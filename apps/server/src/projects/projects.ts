@@ -1,0 +1,995 @@
+import { spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, realpathSync, rmSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
+import {
+  Conflict,
+  terminal,
+  type Approval,
+  type InputRequest,
+  type Pipeline,
+  type Task,
+} from '../domain/types.js';
+import { hash } from '../domain/hash.js';
+import type { Store } from '../store/store.js';
+import {
+  countPurgeItems,
+  createPurgeJob,
+  retentionDays,
+  retentionNotice,
+  runPurge,
+  type PurgeJob,
+  type RetentionNotice,
+} from '../store/retention.js';
+
+export type ProjectLifecycle = 'importing' | 'active' | 'removing' | 'removed';
+export type RepoStatus = 'ok' | 'unavailable';
+
+export interface ProjectDoc {
+  id: string;
+  name: string;
+  repo: string;
+  workflow: Pick<Pipeline, 'developer' | 'reviewers' | 'checks' | 'humanRequired'> & {
+    maxInfraRetries?: number;
+  };
+}
+
+export interface ProjectRow {
+  id: string;
+  name: string;
+  repo: string;
+  workflow: ProjectDoc['workflow'];
+  repoPath: string | null;
+  gitCommonDir: string | null;
+  addedAt: number | null;
+  lifecycle: ProjectLifecycle;
+  repoStatus: RepoStatus;
+  maxParallel: number | null;
+  targetBranch: string | null;
+  allowDependencyScripts: boolean;
+  pushRemote: string | null;
+  pushAfterMerge: boolean;
+  requireSigning: boolean;
+  signRetrySeconds: number;
+}
+
+export interface MergeEntrySnapshot {
+  id: string;
+  projectId: string;
+  taskId: string;
+  state: string;
+  pushStatus?: string | null;
+  localSync?: string | null;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface NeedsYouContext {
+  openRequestTaskIds?: ReadonlySet<string>;
+  openQuestionTaskIds?: ReadonlySet<string>;
+  pendingAcceptanceTaskIds?: ReadonlySet<string>;
+  mergeEntriesByTask?: ReadonlyMap<string, readonly MergeEntrySnapshot[]>;
+}
+
+export type NeedsYouTaskInput = Pick<Task, 'id' | 'status'> & {
+  phase?: Task['phase'];
+  hasOpenQuestion?: boolean;
+  awaitingAcceptance?: boolean;
+  mergeEntries?: readonly MergeEntrySnapshot[];
+};
+
+const NEEDS_YOU_MERGE_STATES = new Set([
+  'conflict',
+  'waiting_clean_worktree',
+  'signing_wait',
+  'message_wait',
+]);
+
+const ACTIVE_MERGE_STATES = new Set([
+  'queued',
+  'rebasing',
+  'verifying',
+  'conflict',
+  'waiting_clean_worktree',
+  'merging',
+  'signing_wait',
+  'message_wait',
+  'pushing',
+]);
+
+/** Active MergeEntry predicate for `project_remove` & `target_branch_set` (R23.12, R25.33). */
+export function isActiveMergeEntry(entry: { state: string; pushStatus?: string | null }): boolean {
+  return ACTIVE_MERGE_STATES.has(entry.state) || entry.pushStatus === 'failed';
+}
+
+function mergeEntryNeedsYou(entry: MergeEntrySnapshot): string | null {
+  if (NEEDS_YOU_MERGE_STATES.has(entry.state)) return entry.state;
+  if (entry.pushStatus === 'failed') return 'push_failed';
+  if (entry.state === 'merged' && entry.localSync === 'pending') return 'local_sync_pending';
+  return null;
+}
+
+/**
+ * Single "Needs You" predicate shared by `projects_list`, `tasks_list`, Command_Center and
+ * `needs_you_list` (design 17 & 18, R13.4, R22.3, R23.7).
+ */
+export function needsYou(task: NeedsYouTaskInput, ctx?: NeedsYouContext): boolean {
+  if (!terminal.has(task.status)) {
+    if (task.status === 'WAITING_INPUT') return true;
+    if (task.hasOpenQuestion || ctx?.openRequestTaskIds?.has(task.id)) return true;
+    if (ctx?.openQuestionTaskIds?.has(task.id)) return true;
+    if (task.awaitingAcceptance || ctx?.pendingAcceptanceTaskIds?.has(task.id)) return true;
+  }
+  const entries = task.mergeEntries ?? ctx?.mergeEntriesByTask?.get(task.id) ?? [];
+  for (const entry of entries) {
+    if (mergeEntryNeedsYou(entry) !== null) return true;
+  }
+  return false;
+}
+
+/** "In progress" predicate from design section 17: non-terminal and `!needsYou(task)` (R22.3). */
+export function inProgress(task: NeedsYouTaskInput, ctx?: NeedsYouContext): boolean {
+  return !terminal.has(task.status) && !needsYou(task, ctx);
+}
+
+/** Prefixes a Notice summary with `[<projectName>]` across desktop, in-app and Telegram (R23.7). */
+export function formatNoticeSummary(projectName: string, summary: string): string {
+  const prefix = `[${projectName}]`;
+  return summary.startsWith(prefix) ? summary : `${prefix} ${summary}`;
+}
+
+export type InitialProjectPrefs =
+  | { lastProjectId?: string | null; last_project_id?: string | null }
+  | string
+  | null
+  | undefined;
+
+export type InitialProjectResult<P> =
+  | { kind: 'project'; projectId: string; project: P }
+  | { kind: 'wizard' };
+
+function codePointCompare(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+export function compareProjectOrder(
+  a: { id: string; addedAt?: number | null },
+  b: { id: string; addedAt?: number | null },
+): number {
+  const ta = a.addedAt ?? 0;
+  const tb = b.addedAt ?? 0;
+  if (ta !== tb) return ta - tb;
+  return codePointCompare(a.id, b.id);
+}
+
+/**
+ * Pure initial-project selector (design 18, R23.11, Property 70):
+ * returns `last_project_id` when it is still `active`, else the earliest `(added_at, id)` `active`
+ * project, else `{ kind: 'wizard' }`.
+ */
+export function initialProject<
+  P extends { id: string; addedAt?: number | null; lifecycle?: ProjectLifecycle | string },
+>(prefs: InitialProjectPrefs, projects: readonly P[]): InitialProjectResult<P> {
+  const lastId =
+    typeof prefs === 'string' ? prefs : (prefs?.lastProjectId ?? prefs?.last_project_id ?? null);
+  const active = projects
+    .filter((p) => (p.lifecycle ?? 'active') === 'active')
+    .slice()
+    .sort(compareProjectOrder);
+  if (!active.length) return { kind: 'wizard' };
+  if (lastId) {
+    const chosen = active.find((p) => p.id === lastId);
+    if (chosen) return { kind: 'project', projectId: chosen.id, project: chosen };
+  }
+  return { kind: 'project', projectId: active[0].id, project: active[0] };
+}
+
+interface RawProjectRow {
+  id: string;
+  doc: string;
+  repo_path: string | null;
+  git_common_dir: string | null;
+  added_at: number | null;
+  lifecycle: ProjectLifecycle;
+  repo_status: RepoStatus;
+  max_parallel: number | null;
+  target_branch: string | null;
+  allow_dependency_scripts: number;
+  push_remote: string | null;
+  push_after_merge: number;
+  require_signing: number;
+  sign_retry_seconds: number;
+}
+
+export function readProjectRow(store: Store, projectId: string): ProjectRow | undefined {
+  const r = store.db
+    .prepare(
+      `SELECT id, doc, repo_path, git_common_dir, added_at, lifecycle, repo_status, max_parallel,
+              target_branch, allow_dependency_scripts, push_remote, push_after_merge,
+              require_signing, sign_retry_seconds
+         FROM projects WHERE id = ?`,
+    )
+    .get(projectId) as unknown as RawProjectRow | undefined;
+  if (!r) return undefined;
+  return parseProjectRow(r);
+}
+
+function parseProjectRow(r: RawProjectRow): ProjectRow {
+  const doc = JSON.parse(String(r.doc)) as ProjectDoc;
+  return {
+    id: r.id,
+    name: doc.name,
+    repo: doc.repo,
+    workflow: doc.workflow,
+    repoPath: r.repo_path ?? doc.repo ?? null,
+    gitCommonDir: r.git_common_dir ?? null,
+    addedAt: r.added_at ?? null,
+    lifecycle: r.lifecycle ?? 'active',
+    repoStatus: r.repo_status ?? 'ok',
+    maxParallel: r.max_parallel ?? null,
+    targetBranch: r.target_branch ?? null,
+    allowDependencyScripts: Boolean(r.allow_dependency_scripts),
+    pushRemote: r.push_remote ?? null,
+    pushAfterMerge: r.push_after_merge !== 0,
+    requireSigning: Boolean(r.require_signing),
+    signRetrySeconds: r.sign_retry_seconds ?? 60,
+  };
+}
+
+export function readAllProjectRows(store: Store): ProjectRow[] {
+  const rows = store.db
+    .prepare(
+      `SELECT id, doc, repo_path, git_common_dir, added_at, lifecycle, repo_status, max_parallel,
+              target_branch, allow_dependency_scripts, push_remote, push_after_merge,
+              require_signing, sign_retry_seconds
+         FROM projects`,
+    )
+    .all() as unknown as RawProjectRow[];
+  return rows.map(parseProjectRow).sort(compareProjectOrder);
+}
+
+export function buildNeedsYouContext(store: Store): {
+  ctx: NeedsYouContext;
+  requestInfoByTask: Map<string, { id: string; question: string; createdAt: number }>;
+  questionInfoByTask: Map<string, { id: string; createdAt: number; summary: string }>;
+} {
+  const openRequestTaskIds = new Set<string>();
+  const requestInfoByTask = new Map<string, { id: string; question: string; createdAt: number }>();
+  for (const r of store.all<InputRequest & { createdAt?: number }>('requests')) {
+    if (r.status === 'open') {
+      openRequestTaskIds.add(r.taskId);
+      const rAt = r.createdAt ?? 0;
+      const prev = requestInfoByTask.get(r.taskId);
+      if (!prev || rAt < prev.createdAt) {
+        requestInfoByTask.set(r.taskId, {
+          id: r.id,
+          question: r.question,
+          createdAt: rAt,
+        });
+      }
+    }
+  }
+  const openQuestionTaskIds = new Set<string>();
+  const questionInfoByTask = new Map<string, { id: string; createdAt: number; summary: string }>();
+  const qRows = store.db
+    .prepare("SELECT id, task_id, created_at, doc FROM open_questions WHERE state = 'open'")
+    .all() as { id: string; task_id: string; created_at: number; doc: string }[];
+  for (const q of qRows) {
+    openQuestionTaskIds.add(q.task_id);
+    const prev = questionInfoByTask.get(q.task_id);
+    if (!prev || q.created_at < prev.createdAt) {
+      let summary = '有待确认的问题';
+      try {
+        const parsed = JSON.parse(String(q.doc)) as { question?: string; prompt?: string };
+        summary = parsed.question ?? parsed.prompt ?? summary;
+      } catch {
+        // Keep default summary.
+      }
+      questionInfoByTask.set(q.task_id, { id: q.id, createdAt: q.created_at, summary });
+    }
+  }
+  const approvedCandidateIds = new Set<string>();
+  for (const a of store.all<Approval>('approvals')) {
+    approvedCandidateIds.add(`${a.taskId}:${a.candidateId}:${a.specVersion}`);
+  }
+  const pendingAcceptanceTaskIds = new Set<string>();
+  const pipelines = new Map<string, Pipeline>();
+  for (const p of store.all<Pipeline>('pipelines')) pipelines.set(p.id, p);
+  for (const t of store.all<Task>('tasks')) {
+    if (terminal.has(t.status)) continue;
+    const p = pipelines.get(t.id);
+    if (
+      t.phase === 'FINALIZE' &&
+      p?.humanRequired &&
+      p.candidateId &&
+      !approvedCandidateIds.has(`${t.id}:${p.candidateId}:${t.specVersion}`)
+    ) {
+      pendingAcceptanceTaskIds.add(t.id);
+    }
+  }
+  const mergeEntriesByTask = new Map<string, MergeEntrySnapshot[]>();
+  const mRows = store.db
+    .prepare(
+      `SELECT id, project_id, task_id, state, push_status, local_sync, created_at, updated_at
+         FROM merge_entries
+        ORDER BY position ASC, created_at ASC`,
+    )
+    .all() as {
+    id: string;
+    project_id: string;
+    task_id: string;
+    state: string;
+    push_status: string | null;
+    local_sync: string | null;
+    created_at: number;
+    updated_at: number;
+  }[];
+  for (const m of mRows) {
+    const list = mergeEntriesByTask.get(m.task_id) ?? [];
+    list.push({
+      id: m.id,
+      projectId: m.project_id,
+      taskId: m.task_id,
+      state: m.state,
+      pushStatus: m.push_status,
+      localSync: m.local_sync,
+      createdAt: m.created_at,
+      updatedAt: m.updated_at,
+    });
+    mergeEntriesByTask.set(m.task_id, list);
+  }
+  return {
+    ctx: {
+      openRequestTaskIds,
+      openQuestionTaskIds,
+      pendingAcceptanceTaskIds,
+      mergeEntriesByTask,
+    },
+    requestInfoByTask,
+    questionInfoByTask,
+  };
+}
+
+export function readLastProjectId(store: Store): string | null {
+  const row = store.db.prepare("SELECT value FROM ui_prefs WHERE key = 'last_project_id'").get() as
+    | { value: string }
+    | undefined;
+  return row ? String(row.value) : null;
+}
+
+/**
+ * `project_select`: updates only `ui_prefs.last_project_id` and returns the project snapshot.
+ * Never mutates tasks, Attempts, MergeEntries or background jobs (R23.6, Property 68).
+ */
+export function selectProject(store: Store, projectId: string, now = Date.now()) {
+  const row = readProjectRow(store, projectId);
+  if (!row || row.lifecycle === 'removed') throw new Conflict('project missing');
+  store.tx(() => {
+    store.sql(
+      `INSERT INTO ui_prefs(key, value, updated_at) VALUES ('last_project_id', ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+      projectId,
+      now,
+    );
+  });
+  const [view] = listProjects(store, (id) => id === projectId);
+  return view;
+}
+
+export interface ListedProject {
+  id: string;
+  name: string;
+  workflow: ProjectDoc['workflow'];
+  lifecycle: Exclude<ProjectLifecycle, 'removed'>;
+  repoStatus: RepoStatus;
+  repoPath: string | null;
+  targetBranch: string | null;
+  addedAt: number | null;
+  inProgressCount: number;
+  needsYouCount: number;
+  notices: NeedsYouListItem[];
+  lastSelected: boolean;
+}
+
+/**
+ * `projects_list`: returns `importing`, `active` and `removing` projects ordered by `(added_at, id)`,
+ * with `inProgressCount` and `needsYouCount` computed from the shared section-17 predicates (R23.1).
+ */
+export function listProjects(
+  store: Store,
+  canAccess: (projectId: string) => boolean,
+): ListedProject[] {
+  const lastId = readLastProjectId(store);
+  const { ctx } = buildNeedsYouContext(store);
+  const tasksByProject = new Map<string, Task[]>();
+  for (const t of store.all<Task>('tasks')) {
+    const list = tasksByProject.get(t.projectId) ?? [];
+    list.push(t);
+    tasksByProject.set(t.projectId, list);
+  }
+  const visible = readAllProjectRows(store).filter(
+    (p): p is ProjectRow & { lifecycle: Exclude<ProjectLifecycle, 'removed'> } =>
+      p.lifecycle !== 'removed' && canAccess(p.id),
+  );
+  const notices = projectNotices(store, visible);
+  return visible.map((p) => {
+    const pTasks = tasksByProject.get(p.id) ?? [];
+    let inProgressCount = 0;
+    let needsYouCount = 0;
+    for (const t of pTasks) {
+      if (needsYou(t, ctx)) needsYouCount++;
+      else if (!terminal.has(t.status)) inProgressCount++;
+    }
+    return {
+      id: p.id,
+      name: p.name,
+      workflow: p.workflow,
+      lifecycle: p.lifecycle,
+      repoStatus: p.repoStatus,
+      repoPath: p.repoPath,
+      targetBranch: p.targetBranch,
+      addedAt: p.addedAt,
+      inProgressCount,
+      needsYouCount: needsYouCount + (notices.get(p.id)?.length ?? 0),
+      notices: notices.get(p.id) ?? [],
+      lastSelected: lastId === p.id,
+    };
+  });
+}
+
+export interface NeedsYouListItem {
+  itemId: string;
+  projectId: string;
+  projectName: string;
+  taskId: string | null;
+  kind: string;
+  summary: string;
+  noticeSummary: string;
+  createdAt: number;
+  link: string;
+}
+
+/** Derive actionable project notices from the same pending rows used by confirmation. */
+function projectNotices(store: Store, projects: ProjectRow[]) {
+  const byId = new Map(projects.filter((p) => p.lifecycle === 'active').map((p) => [p.id, p]));
+  const notices = new Map<string, NeedsYouListItem[]>();
+  for (const p of byId.values()) {
+    if (p.repoStatus !== 'unavailable') continue;
+    const summary = `仓库不可用：${p.repoPath ?? p.repo}`;
+    notices.set(p.id, [
+      {
+        itemId: `repo:${p.id}`,
+        projectId: p.id,
+        projectName: p.name,
+        taskId: null,
+        kind: 'repo_unavailable',
+        summary,
+        noticeSummary: formatNoticeSummary(p.name, summary),
+        createdAt: p.addedAt ?? 0,
+        link: `/?project=${encodeURIComponent(p.id)}&view=settings`,
+      },
+    ]);
+  }
+  const rows = store.db
+    .prepare(
+      `
+    SELECT project_id, id, 'check_set_proposal' AS kind, NULL AS ecosystem, created_at
+    FROM check_set_proposals WHERE state='open'
+    UNION ALL
+    SELECT project_id, lockfile_hash AS id, 'dependency_cache_proposal', ecosystem, created_at
+    FROM dependency_caches WHERE state='proposed'
+    ORDER BY created_at, project_id, kind, id`,
+    )
+    .all();
+  for (const row of rows) {
+    const project = byId.get(String(row.project_id));
+    if (!project) continue;
+    const id = String(row.id);
+    const params = new URLSearchParams({ project: project.id, view: 'settings' });
+    const kind = String(row.kind);
+    let summary: string;
+    if (kind === 'check_set_proposal') {
+      params.set('proposal', id);
+      summary = '确认必需检查集合';
+    } else {
+      params.set('ecosystem', String(row.ecosystem));
+      params.set('lockfileHash', id);
+      summary = `构建 ${row.ecosystem} 依赖缓存 · ${id}`;
+    }
+    const list = notices.get(project.id) ?? [];
+    list.push({
+      itemId: `${kind}:${project.id}:${row.ecosystem ?? ''}:${id}`,
+      projectId: project.id,
+      projectName: project.name,
+      taskId: null,
+      kind,
+      summary,
+      noticeSummary: formatNoticeSummary(project.name, summary),
+      createdAt: Number(row.created_at),
+      link: '/?' + params,
+    });
+    notices.set(project.id, list);
+  }
+  return notices;
+}
+
+/**
+ * Computes the cross-project "Needs You" list across all `active` projects using the exact same
+ * `needsYou` predicate, ordered by `(createdAt ASC, itemId ASC)` (R23.7, R23.8, Property 70).
+ */
+export function listNeedsYou(
+  store: Store,
+  options: { cursor?: string; limit?: number } = {},
+): { items: NeedsYouListItem[]; nextCursor: string | null } {
+  const { ctx, requestInfoByTask, questionInfoByTask } = buildNeedsYouContext(store);
+  const activeProjects = new Map<string, ProjectRow>();
+  for (const p of readAllProjectRows(store)) {
+    if (p.lifecycle === 'active') activeProjects.set(p.id, p);
+  }
+  const allItems = [...projectNotices(store, [...activeProjects.values()]).values()].flat();
+  for (const t of store.all<Task>('tasks')) {
+    const project = activeProjects.get(t.projectId);
+    if (!project) continue;
+    if (!needsYou(t, ctx)) continue;
+
+    let kind = 'waiting_input';
+    let createdAt = t.statusChangedAt ?? t.createdAt ?? 0;
+    let summary = t.error ?? t.goal;
+    let link = `/?project=${encodeURIComponent(project.id)}&task=${encodeURIComponent(t.id)}`;
+
+    const entries = ctx.mergeEntriesByTask?.get(t.id) ?? [];
+    const needingEntry = entries.find((e) => mergeEntryNeedsYou(e) !== null);
+    const req = requestInfoByTask.get(t.id);
+    const q = questionInfoByTask.get(t.id);
+
+    if (!terminal.has(t.status) && req) {
+      kind = 'question';
+      createdAt = req.createdAt;
+      summary = req.question;
+    } else if (!terminal.has(t.status) && q) {
+      kind = 'open_question';
+      createdAt = q.createdAt;
+      summary = q.summary;
+    } else if (!terminal.has(t.status) && ctx.pendingAcceptanceTaskIds?.has(t.id)) {
+      kind = 'human_acceptance';
+      summary = `待人工验收：${t.goal}`;
+    } else if (!terminal.has(t.status) && t.status === 'WAITING_INPUT') {
+      kind = 'waiting_input';
+      summary = t.error ?? `等待处理：${t.goal}`;
+    } else if (needingEntry) {
+      kind = mergeEntryNeedsYou(needingEntry)!;
+      createdAt = needingEntry.updatedAt ?? needingEntry.createdAt ?? createdAt;
+      summary = `合并需要处理（${kind}）：${t.goal}`;
+      link = `/?project=${encodeURIComponent(project.id)}&view=merge&entry=${encodeURIComponent(needingEntry.id)}`;
+    }
+
+    allItems.push({
+      itemId: `task:${t.id}`,
+      projectId: project.id,
+      projectName: project.name,
+      taskId: t.id,
+      kind,
+      summary,
+      noticeSummary: formatNoticeSummary(project.name, summary),
+      createdAt,
+      link,
+    });
+  }
+
+  allItems.sort((a, b) => a.createdAt - b.createdAt || codePointCompare(a.itemId, b.itemId));
+
+  let startIndex = 0;
+  if (options.cursor) {
+    let parsed: { createdAt: number; itemId: string };
+    try {
+      parsed = JSON.parse(Buffer.from(options.cursor, 'base64url').toString('utf8'));
+    } catch {
+      throw new Conflict('invalid cursor');
+    }
+    if (typeof parsed.createdAt !== 'number' || typeof parsed.itemId !== 'string')
+      throw new Conflict('invalid cursor');
+    startIndex = allItems.findIndex(
+      (item) =>
+        item.createdAt > parsed.createdAt ||
+        (item.createdAt === parsed.createdAt && codePointCompare(item.itemId, parsed.itemId) > 0),
+    );
+    if (startIndex === -1) return { items: [], nextCursor: null };
+  }
+
+  const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
+  const slice = allItems.slice(startIndex, startIndex + limit);
+  const last = slice.at(-1);
+  const nextCursor =
+    last && startIndex + limit < allItems.length
+      ? Buffer.from(
+          JSON.stringify({ createdAt: last.createdAt, itemId: last.itemId }),
+          'utf8',
+        ).toString('base64url')
+      : null;
+  return { items: slice, nextCursor };
+}
+
+export type GitProbeRunner = (
+  repoPath: string,
+  args: string[],
+) => { status: number | null; stdout: string; stderr: string };
+
+export const defaultGitProbeRunner: GitProbeRunner = (repoPath, args) => {
+  const r = spawnSync('git', ['-C', repoPath, ...args], {
+    encoding: 'utf8',
+    timeout: 10_000,
+    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  });
+  return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
+};
+
+export const REPO_CHECK_INTERVAL_MS = 60_000;
+
+/**
+ * Checks each active project's repository availability using
+ * `git -C <repo_path> rev-parse --path-format=absolute --git-common-dir` (10s timeout, R23.16).
+ */
+export function checkRepoAvailability(
+  store: Store,
+  options: { now?: number; force?: boolean; gitRunner?: GitProbeRunner } = {},
+): { checked: number; transitions: { projectId: string; to: RepoStatus }[] } {
+  const now = options.now ?? Date.now();
+  if (!options.force) {
+    const last = store.get<{ at: number }>('service_meta', 'repo_availability')?.at ?? 0;
+    if (now - last < REPO_CHECK_INTERVAL_MS) return { checked: 0, transitions: [] };
+  }
+  const runner = options.gitRunner ?? defaultGitProbeRunner;
+  const active = readAllProjectRows(store).filter((p) => p.lifecycle === 'active');
+  const transitions: { projectId: string; to: RepoStatus }[] = [];
+
+  for (const p of active) {
+    const targetPath = p.repoPath;
+    let ok = false;
+    if (targetPath && (options.gitRunner || existsSync(targetPath))) {
+      const r = runner(targetPath, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+      if (r.status === 0 && r.stdout.trim()) {
+        const observed = r.stdout.trim();
+        let matchesCommon = true;
+        if (p.gitCommonDir) {
+          const normObserved = existsSync(observed) ? realpathSync(observed) : resolve(observed);
+          const normExpected = existsSync(p.gitCommonDir)
+            ? realpathSync(p.gitCommonDir)
+            : resolve(p.gitCommonDir);
+          matchesCommon = normObserved === normExpected;
+        }
+        ok = matchesCommon;
+      }
+    }
+    const nextStatus: RepoStatus = ok ? 'ok' : 'unavailable';
+    if (nextStatus !== p.repoStatus) {
+      store.tx(() => {
+        store.sql('UPDATE projects SET repo_status = ? WHERE id = ?', nextStatus, p.id);
+        const kind =
+          nextStatus === 'unavailable' ? 'project.repo_unavailable' : 'project.repo_available';
+        store.sql(
+          'INSERT OR IGNORE INTO feed(source, project_id, task_id, kind, doc) VALUES (?, ?, NULL, ?, ?)',
+          randomUUID(),
+          p.id,
+          kind,
+          JSON.stringify({ projectId: p.id, repoPath: targetPath, at: now }),
+        );
+      });
+      transitions.push({ projectId: p.id, to: nextStatus });
+    }
+  }
+  store.tx(() => store.put('service_meta', 'repo_availability', { at: now }));
+  return { checked: active.length, transitions };
+}
+
+export function isProjectSchedulable(store: Store, projectId: string): boolean {
+  const row = readProjectRow(store, projectId);
+  if (!row) return false;
+  return row.lifecycle === 'active' && row.repoStatus === 'ok';
+}
+
+export class ProjectBusyError extends Conflict {
+  constructor(
+    readonly nonTerminalTasks: number,
+    readonly activeMergeEntries: number,
+  ) {
+    super('project_busy');
+  }
+}
+
+export function countProjectBusy(store: Store, projectId: string) {
+  const nonTerminalTasks = store
+    .all<Task>('tasks')
+    .filter((t) => t.projectId === projectId && !terminal.has(t.status)).length;
+  const mergeRows = store.db
+    .prepare('SELECT state, push_status FROM merge_entries WHERE project_id = ?')
+    .all(projectId) as { state: string; push_status: string | null }[];
+  const activeMergeEntries = mergeRows.filter((m) =>
+    isActiveMergeEntry({ state: m.state, pushStatus: m.push_status }),
+  ).length;
+  return { nonTerminalTasks, activeMergeEntries };
+}
+
+function parsePorcelainWorktrees(stdout: string): { path: string; branch: string | null }[] {
+  const out: { path: string; branch: string | null }[] = [];
+  let currentPath: string | null = null;
+  let currentBranch: string | null = null;
+  for (const rawLine of stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) {
+      if (currentPath) out.push({ path: currentPath, branch: currentBranch });
+      currentPath = null;
+      currentBranch = null;
+      continue;
+    }
+    if (line.startsWith('worktree ')) currentPath = line.slice('worktree '.length).trim();
+    else if (line.startsWith('branch ')) currentBranch = line.slice('branch '.length).trim();
+  }
+  if (currentPath) out.push({ path: currentPath, branch: currentBranch });
+  return out;
+}
+
+function normalizeMaybeRealpath(p: string): string {
+  try {
+    return existsSync(p) ? realpathSync(p) : resolve(p);
+  } catch {
+    return resolve(p);
+  }
+}
+
+function inspectProjectGitArtifacts(
+  store: Store,
+  directory: string,
+  project: ProjectRow,
+  gitRunner: GitProbeRunner,
+): { worktrees: { path: string; kept: true }[]; branches: { name: string; kept: true }[] } {
+  const repoPath = project.repoPath;
+  if (!repoPath || (!existsSync(repoPath) && gitRunner === defaultGitProbeRunner)) {
+    return { worktrees: [], branches: [] };
+  }
+  const mainNorm = normalizeMaybeRealpath(repoPath);
+  const managedRoot = normalizeMaybeRealpath(resolve(directory, 'workspaces', project.id));
+  const taskWorkspaces = new Set(
+    store
+      .all<Task>('tasks')
+      .filter((t) => t.projectId === project.id && t.workspace)
+      .map((t) => normalizeMaybeRealpath(t.workspace))
+      .filter((w) => w !== mainNorm),
+  );
+  const branchPrefix = `refs/heads/baton/${project.id}/`;
+
+  const wtRes = gitRunner(repoPath, ['worktree', 'list', '--porcelain']);
+  const worktrees: { path: string; kept: true }[] = [];
+  if (wtRes.status === 0) {
+    for (const entry of parsePorcelainWorktrees(wtRes.stdout)) {
+      const norm = normalizeMaybeRealpath(entry.path);
+      if (norm === mainNorm) continue;
+      const underManaged = norm === managedRoot || norm.startsWith(managedRoot + sep);
+      const isTaskWt = taskWorkspaces.has(norm);
+      const isBatonBranch = Boolean(entry.branch && entry.branch.startsWith(branchPrefix));
+      if (underManaged || isTaskWt || isBatonBranch) {
+        worktrees.push({ path: entry.path, kept: true });
+      }
+    }
+  }
+  worktrees.sort((a, b) => codePointCompare(a.path, b.path));
+
+  const brRes = gitRunner(repoPath, [
+    'for-each-ref',
+    '--format=%(refname:short)',
+    `refs/heads/baton/${project.id}/`,
+  ]);
+  const branches: { name: string; kept: true }[] = [];
+  if (brRes.status === 0) {
+    for (const line of brRes.stdout.split(/\r?\n/)) {
+      const name = line.trim();
+      if (name) branches.push({ name, kept: true });
+    }
+  }
+  branches.sort((a, b) => codePointCompare(a.name, b.name));
+  return { worktrees, branches };
+}
+
+export interface ProjectRemovePreview {
+  projectId: string;
+  projectName: string;
+  nonTerminalTasks: number;
+  activeMergeEntries: number;
+  purgeCounts: Record<string, number>;
+  worktrees: { path: string; kept: true }[];
+  branches: { name: string; kept: true }[];
+  repoUntouchedNotice: string;
+  retentionNotice: RetentionNotice;
+  previewDigest: string;
+}
+
+/**
+ * `project_remove_preview`: read-only inspection of busy counts, Baton data counts, existing
+ * Baton-created worktrees/branches (marked `kept: true`), and dynamic backup retention notice.
+ */
+export function previewProjectRemove(
+  store: Store,
+  directory: string,
+  projectId: string,
+  options: { now?: number; gitRunner?: GitProbeRunner } = {},
+): ProjectRemovePreview {
+  const project = readProjectRow(store, projectId);
+  if (!project || project.lifecycle === 'removed') throw new Conflict('project missing');
+  const now = options.now ?? Date.now();
+  const runner = options.gitRunner ?? defaultGitProbeRunner;
+  const { nonTerminalTasks, activeMergeEntries } = countProjectBusy(store, projectId);
+  const purgeCounts = countPurgeItems(store, projectId);
+  const { worktrees, branches } = inspectProjectGitArtifacts(store, directory, project, runner);
+  const backupDays = retentionDays(store).backup;
+  const notice = retentionNotice(backupDays, now);
+  const previewDigest = hash(
+    JSON.stringify({
+      projectId,
+      purgeCounts,
+      worktrees: worktrees.map((w) => w.path),
+      branches: branches.map((b) => b.name),
+    }),
+  );
+  return {
+    projectId,
+    projectName: project.name,
+    nonTerminalTasks,
+    activeMergeEntries,
+    purgeCounts,
+    worktrees,
+    branches,
+    repoUntouchedNotice: '仓库文件、分支、提交、Git 配置与工作目录不会被修改或删除。',
+    retentionNotice: notice,
+    previewDigest,
+  };
+}
+
+export function finalizeRemovingProject(
+  store: Store,
+  directory: string,
+  projectId: string,
+  meta: {
+    by: string;
+    via: string;
+    counts: Record<string, number>;
+    revokeCredentials?: (projectId: string) => string[];
+  },
+) {
+  store.tx(() => {
+    store.sql('DELETE FROM check_set_items WHERE project_id = ?', projectId);
+    store.sql('DELETE FROM check_sets WHERE project_id = ?', projectId);
+    store.sql('DELETE FROM check_trials WHERE project_id = ?', projectId);
+    store.sql('DELETE FROM check_set_proposals WHERE project_id = ?', projectId);
+    store.sql('DELETE FROM manifest_hashes WHERE project_id = ?', projectId);
+    store.sql('DELETE FROM dependency_caches WHERE project_id = ?', projectId);
+    store.sql("DELETE FROM review_settings WHERE scope = 'project' AND scope_id = ?", projectId);
+    store.sql('DELETE FROM import_wizards WHERE project_id = ?', projectId);
+    store.sql('DELETE FROM project_rules WHERE project_id = ?', projectId);
+    store.sql('DELETE FROM project_jobs WHERE project_id = ?', projectId);
+    store.sql(
+      `UPDATE projects
+          SET lifecycle = 'removed',
+              target_branch = NULL,
+              push_remote = NULL,
+              push_after_merge = 1,
+              require_signing = 0,
+              allow_dependency_scripts = 0
+        WHERE id = ?`,
+      projectId,
+    );
+    const lastId = readLastProjectId(store);
+    if (lastId === projectId) {
+      store.sql("DELETE FROM ui_prefs WHERE key = 'last_project_id'");
+    }
+    store.sql(
+      'INSERT OR IGNORE INTO feed(source, project_id, task_id, kind, doc) VALUES (?, ?, NULL, ?, ?)',
+      randomUUID(),
+      projectId,
+      'project.removed',
+      JSON.stringify({
+        projectId,
+        by: meta.by,
+        via: meta.via,
+        counts: meta.counts,
+      }),
+    );
+  });
+  rmSync(resolve(directory, 'deps', projectId), { recursive: true, force: true });
+  const revokedCredentials = meta.revokeCredentials?.(projectId) ?? [];
+  return { revokedCredentials };
+}
+
+export interface RemoveProjectParams {
+  projectId: string;
+  previewDigest: string;
+  idempotencyKey: string;
+  by: string;
+  via: 'command_center' | 'cli';
+}
+
+export interface RemoveProjectResult {
+  projectId: string;
+  lifecycle: 'removing' | 'removed';
+  purgeJobId: string;
+  purgeStatus: PurgeJob['status'];
+  counts: Record<string, number>;
+  revokedCredentials: string[];
+}
+
+/**
+ * `project_remove`: re-checks zero non-terminal tasks and zero active MergeEntries inside a
+ * transaction, starts `PurgeJob`, and upon completion clears project settings, `state/deps/<id>/`
+ * and per-project MCP/agent credentials without writing to the Git repository (R23.12～23.15).
+ */
+export function removeProject(
+  store: Store,
+  directory: string,
+  params: RemoveProjectParams,
+  options: {
+    now?: number;
+    gitRunner?: GitProbeRunner;
+    revokeCredentials?: (projectId: string) => string[];
+    purgeFault?: (part: 'body' | 'index' | 'snapshots' | 'launch_context') => void;
+  } = {},
+): RemoveProjectResult {
+  const idemKey = `project_remove:${params.projectId}:${params.idempotencyKey}`;
+  const cached = store.get<RemoveProjectResult>('service_meta', idemKey);
+  if (cached) return cached;
+
+  const now = options.now ?? Date.now();
+  const currentPreview = previewProjectRemove(store, directory, params.projectId, {
+    now,
+    gitRunner: options.gitRunner,
+  });
+
+  // Re-count inside the transaction before mutating anything (R23.14, Property 71).
+  let jobId = '';
+  store.tx(() => {
+    const row = readProjectRow(store, params.projectId);
+    if (!row || row.lifecycle === 'removed') throw new Conflict('project missing');
+    const { nonTerminalTasks, activeMergeEntries } = countProjectBusy(store, params.projectId);
+    if (nonTerminalTasks > 0 || activeMergeEntries > 0) {
+      throw new ProjectBusyError(nonTerminalTasks, activeMergeEntries);
+    }
+    if (params.previewDigest !== currentPreview.previewDigest) {
+      throw new Conflict('preview digest mismatch');
+    }
+    store.sql("UPDATE projects SET lifecycle = 'removing' WHERE id = ?", params.projectId);
+    const job = createPurgeJob(store, params.projectId, now);
+    jobId = job.id;
+    store.put('service_meta', `project_remove_pending:${params.projectId}`, {
+      jobId: job.id,
+      by: params.by,
+      via: params.via,
+      idemKey,
+    });
+  });
+
+  const finishedJob = runPurge(store, directory, jobId, now, options.purgeFault);
+  let lifecycle: 'removing' | 'removed' = 'removing';
+  let revokedCredentials: string[] = [];
+  if (finishedJob.status === 'done') {
+    const fin = finalizeRemovingProject(store, directory, params.projectId, {
+      by: params.by,
+      via: params.via,
+      counts: finishedJob.counts,
+      revokeCredentials: options.revokeCredentials,
+    });
+    revokedCredentials = fin.revokedCredentials;
+    lifecycle = 'removed';
+    store.tx(() => {
+      store.db
+        .prepare('DELETE FROM service_meta WHERE id = ?')
+        .run(`project_remove_pending:${params.projectId}`);
+    });
+  }
+  const result: RemoveProjectResult = {
+    projectId: params.projectId,
+    lifecycle,
+    purgeJobId: finishedJob.id,
+    purgeStatus: finishedJob.status,
+    counts: finishedJob.counts,
+    revokedCredentials,
+  };
+  store.tx(() => store.put('service_meta', idemKey, result));
+  return result;
+}

@@ -1,0 +1,90 @@
+{
+  "kind": "drill (local, no model calls)",
+  "at": "2026-11-21T15:06:45.833Z",
+  "node": "v24.15.0",
+  "lab": "/Users/river/Documents/Tiko/work/p0/retention-drill-2026-11-21T15-06-45-197Z",
+  "passed": true,
+  "steps": [
+    {
+      "step": "migrate",
+      "backup": "/Users/river/Documents/Tiko/work/p0/retention-drill-2026-11-21T15-06-45-197Z/state/backups/control-v4-1795273605220.sqlite",
+      "migrated": [
+        "k-dep"
+      ],
+      "status": "retired"
+    },
+    {
+      "step": "retention",
+      "runs": [
+        {
+          "category": "conversation",
+          "projectId": "p",
+          "deleted": 1,
+          "skipped": 0,
+          "failed": 0
+        },
+        {
+          "category": "evidence",
+          "projectId": "p",
+          "deleted": 1,
+          "skipped": 1,
+          "failed": 0
+        }
+      ],
+      "doneCheckPurged": true,
+      "openCheckKept": true
+    },
+    {
+      "step": "purge",
+      "status": "done",
+      "counts": {
+        "knowledge": 1,
+        "messages": 0,
+        "evidence": 1,
+        "index": 0,
+        "snapshots": 0,
+        "launch_context": 0
+      },
+      "qKnowledge": "deleted",
+      "pKnowledgeUntouched": true
+    },
+    {
+      "step": "restart",
+      "deletedAfterRestart": true
+    },
+    {
+      "step": "rollback-list",
+      "exit": 1,
+      "output": [
+        "已删除内容最长会在备份中保留至备份保留期限（默认 30 天），到期后随备份清除",
+        "Rollback restores 1 migrated knowledge entry to their pre-migration state.",
+        "Migrated entries deleted or retired after the migration:",
+        "  k-dep  deleted  2026-11-21T15:06:45.263Z",
+        "Other data written after the migration is discarded; the v5 database is saved as /Users/river/Documents/Tiko/work/p0/retention-drill-2026-11-21T15-06-45-197Z/state/backups/control-v5-before-rollback-1795273605475.sqlite.",
+        "Confirmation digest: d8e0d382d5f234d6",
+        "Re-run with --confirm d8e0d382d5f234d6 to roll back."
+      ]
+    },
+    {
+      "step": "rollback",
+      "exit": 0,
+      "output": [
+        "已删除内容最长会在备份中保留至备份保留期限（默认 30 天），到期后随备份清除",
+        "Rollback restores 1 migrated knowledge entry to their pre-migration state.",
+        "Migrated entries deleted or retired after the migration:",
+        "  k-dep  deleted  2026-11-21T15:06:45.263Z",
+        "Other data written after the migration is discarded; the v5 database is saved as /Users/river/Documents/Tiko/work/p0/retention-drill-2026-11-21T15-06-45-197Z/state/backups/control-v5-before-rollback-1795273605675.sqlite.",
+        "Confirmation digest: d8e0d382d5f234d6",
+        "Rolled back 1 migrated entry.",
+        "v5 database saved as /Users/river/Documents/Tiko/work/p0/retention-drill-2026-11-21T15-06-45-197Z/state/backups/control-v5-before-rollback-1795273605675.sqlite",
+        "Run the v4 build of Tiko next; a v5 build migrates the database again."
+      ],
+      "userVersion": 4,
+      "kDep": {
+        "status": "deprecated",
+        "contentRestored": true
+      },
+      "auditEvents": 1
+    }
+  ]
+}

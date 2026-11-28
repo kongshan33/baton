@@ -1,0 +1,53 @@
+# Baton development
+
+Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库。
+
+## 开始工作
+
+- 先检查 `git status --short`，保留已有的未提交修改；不要重置、清理或覆盖与当前任务无关的文件。
+- 先读 `PROJECT.md`（当前事实）、`TASK.md`（活跃任务）与 `docs/README.md`（文档职责），再按任务查阅 `DECISIONS.md` 与相关决策记录。
+- 实现前读取 `.kiro/specs/coordinator-command-center/` 中相关的 `requirements.md`、`design.md`、`tasks.md` 条目，以及对应源码、测试和阶段报告。不要求每次读取全部规格与历史报告。
+- 产品规则见 `docs/internals/product-spec.md`，架构见 `docs/internals/architecture.md`，阶段依赖见 `docs/internals/roadmap.md`。UI 工作还需查阅 `docs/internals/design-system.md` 与 `docs/prototypes/v2/`。
+- `docs/history/design-v0.6.md` 是 v0.6 历史基线，不再作为当前实现依据或更新对象。文档统一放在 `docs/`（见 `docs/README.md`）。
+
+## 事实与实现边界
+
+- 用户当前明确要求优先。已接受决策与规格约束预期行为，代码和实际运行结果证明实现状态；遇到冲突应说明差异，不通过修改文档掩盖缺陷。
+- 分开记录 planned、implemented、verified。协议声明、模拟测试、真实 harness 集成与实际用户效果不能互相替代。
+- 当前阶段以 `PROJECT.md` 和 `TASK.md` 为准，不因规格完整就宣称功能已实现，不因历史测试通过就宣称当前改动已验证。
+- 推理、取消、恢复或其他必需验收被额度、认证、权限等阻塞时，记录 blocked 或未运行；不得将 P0 或相关阶段出口标为通过。
+- 能力验证须绑定 harness 版本、配置、环境和证据；升级后复验相关能力。未完成只读边界与报告契约认证的集成不得作为合格审查者。
+
+## 工程与运行约束
+
+- Python 监管代码在 `packages/harness/`；修改 `packages/harness/runtime/worker.py`、`packages/harness/supervisor.py`、`packages/harness/adapters.py` 会改变 Integration 指纹，须重新认证（见 `packages/harness/README.md`）。
+- Web 指挥台在顶层 `apps/web/`（React + TypeScript + CSS Modules，决策 0016）；只允许对 `apps/server/src/domain/types.ts` 与 `apps/server/src/server/types.ts` 做 `import type`（`apps/server/tests/unit/web-boundary.test.ts` 检查）。旧工作台页面在 `apps/server/src/web/`，迁完前保留。
+- `apps/server/src/` 按职责分目录，依赖只能指向下层（见 `docs/internals/architecture.md`「代码布局」，`apps/server/tests/unit/layers.test.ts` 检查）；新模块放入对应职责目录，不按阶段建目录。
+- 在现有 TypeScript、Node.js、SQLite 控制内核上增量实现；业务状态、权限和验收门禁由程序控制，不能仅依赖 Agent 自评或提示词。
+- 保留持久化副作用、恢复对账、候选与契约版本绑定，以及停止确认。无法确认执行者停写时，不释放工作区或冻结候选。
+- harness 能力探测与真实实验只在 `work/p0/` 的隔离仓库运行，操作方法见 `packages/harness/SETUP.md`。保留总超时、进程归属检查与后代进程清理，不终止无关进程。
+- 不修改其他项目或全局 Agent 配置，不自动升级全局工具。各 harness 自行管理登录；不打印、复制或提交凭据、认证文件、完整环境变量或原始会话日志。
+- worktree 不等于安全沙箱；只声明已验证的权限边界。不使用广泛权限绕过，不跳过 Git 钩子，不自动合并或部署。
+
+## 验证与交付
+
+- Node.js 版本遵循 `package.json`（当前为 `>=24.15.0 <25`）；安装依赖使用 `npm ci --ignore-scripts`。
+- 交付前运行 `npm run check` 与 `npm test`。CLI 与 Web 使用 `apps/server/dist/` 与 `apps/web/dist/` 产物（`apps/server/dist/cli` 来自 `apps/server/src/`，`apps/web/dist` 来自 `apps/web/`），直接运行前先执行 `npm run build`；测试编译到 `apps/server/build/`。`npm test` 同时运行前端构建、服务端测试、浏览器端到端（需要本机 Chrome，缺失时跳过）与 Vitest。
+- P0 自动测试：`npm run test:harness`；环境准备见 `packages/harness/SETUP.md`。
+- 真实集成按相关阶段说明运行，记录版本、命令、结果和限制，与模拟测试分开。真实调用会产生模型用量，不把 live 脚本作为普通单测随手运行；P0 真实用例保持串行。
+- 交付时说明改动、验证结果及未验证项；测试失败或未运行须如实报告。
+
+## 文档维护
+
+- 按 `docs/README.md` 只同步受影响的文档职责：能力变化更新 `PROJECT.md`，活跃队列变化更新 `TASK.md`，使用方法变化更新 `README.md`。
+- 需求或设计变化先改 `.kiro/specs/coordinator-command-center/`，再同步产品与架构文档。技术设计只保留规格 `design.md` 一份，其他文档链接它，不另建副本。
+- 长期决策写入 `docs/decisions/NNNN-short-title.md` 并更新 `DECISIONS.md`；保留被替代决策的原因与新记录链接。
+- 阶段验收报告与证据放在 `docs/reports/pN/`；验收勾选须附证据，不将原型或设计中的功能当成产品现状。
+
+## Git commit messages
+
+- 提交前检查 contribution guide、适用的 `AGENTS.md`、Git 提交配置与最近的提交标题，遵循显式仓库或用户约定。
+- 提交前必须审阅 `git diff --cached --stat` 与 `git diff --cached`，仅提交当前任务的相关改动。
+- 无其他显式约定时使用 `<type>(<scope>): <summary>` 或 `<type>: <summary>`；type 为 `feat`、`fix`、`docs`、`refactor`、`perf`、`test`、`build`、`ci`、`chore` 或 `revert`，scope 仅在有助于识别范围时使用。
+- summary 使用英文、小写字母开头的祈使句，准确描述暂存改动；首行不超过 72 个字符，末尾不加句号，避免泛泛的描述或仅写工单号。
+- 钩子拒绝提交时修正原因并重试，禁止绕过钩子。

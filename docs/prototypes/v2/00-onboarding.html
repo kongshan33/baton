@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baton 原型 v2 · 00 导入项目</title>
+<style>
+:root{
+  --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
+  --ink:#1A1A1A;--ink-2:#5C5C5C;--neutral:#9E9E9E;
+  --ok:#1A1A1A;--ok-bg:#EDEDED;--ok-ink:#1A1A1A;
+  --info:#1A1A1A;--info-bg:#EDEDED;--info-ink:#1A1A1A;
+  --warn:#B45309;--warn-bg:#FBEBD3;--warn-ink:#7A3A06;
+  --danger-bg:#FADDD9;--danger-ink:#8E2219;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;background:rgba(255,255,255,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
+.project{position:relative;padding:2px 8px;border-radius:99px;color:var(--ink-2);font-size:12px;font-weight:400;cursor:default}
+.project:hover,.project:focus-visible{background:var(--fill);color:var(--ink)}
+.project::after{content:attr(data-path);position:absolute;left:0;top:calc(100% + 8px);z-index:8;white-space:nowrap;padding:6px 10px;border-radius:8px;background:var(--ink);color:#fff;font:11px/1.4 ui-monospace,Menlo,monospace;opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .15s;pointer-events:none}
+.project:hover::after,.project:focus-visible::after{opacity:1;transform:none}
+.svc{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ok-ink);white-space:nowrap}
+.svc::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav{display:flex;gap:2px;background:var(--fill);border-radius:99px;padding:3px;margin-left:8px}
+.nav a,.nav button{padding:5px 14px;border-radius:99px;color:var(--ink-2);text-decoration:none}
+.nav [aria-current="page"]{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.spacer{flex:1}
+.tagline{font-size:11px;color:var(--ink-2);background:var(--fill);padding:3px 10px;border-radius:99px}
+.bell{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);background:var(--surface)}
+.badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--warn);color:#fff;font:600 11px/18px Inter,system-ui,sans-serif;text-align:center}
+.badge[hidden]{display:none}
+main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
+.back{display:inline-block;color:var(--ink-2);text-decoration:none;font-size:12px;padding:4px 10px;margin-left:-10px;border-radius:99px}
+.back:hover{background:var(--fill);color:var(--ink)}
+.m-body{transform-box:fill-box;transform-origin:50% 100%}
+.mascot.jump .m-body{animation:jump .65s var(--spring)}
+.mascot.nod .m-body{animation:nod .5s ease}
+.m-eye{transform-box:fill-box;transform-origin:center;transition:transform .08s}
+.mascot.blink .m-eye,.mascot.sleep .m-eye{transform:scaleY(.12)}
+.m-pupil{transform:translate(var(--px,0px),var(--py,0px));transition:transform .18s ease-out}
+.m-happy{opacity:0;transition:opacity .15s}
+.mascot.happy .m-eyes{opacity:0}
+.mascot.happy .m-happy{opacity:1}
+.m-tip{fill:var(--info);animation:tip 1.6s ease-in-out infinite;transition:fill .3s}
+.mascot[data-mood="idle"] .m-tip{fill:var(--ok);animation:none}
+.mascot[data-mood="need"] .m-tip{fill:var(--warn);animation:none}
+.st.need .dot{border-color:var(--warn);background:var(--warn-bg);color:var(--warn-ink);font-weight:700}
+.st.need b{color:var(--warn-ink)}
+.st.wait .dot{border-style:dashed;border-color:var(--neutral)}
+.needcard.info{border-color:#D4D4D4;box-shadow:0 8px 24px rgba(26,26,26,.07)}
+.needcard.info .nk .kind{background:var(--info-bg);color:var(--info-ink)}
+.spin2{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid var(--line-strong);border-top-color:var(--info);border-radius:50%;animation:rot .8s linear infinite}
+.needcard{margin-top:16px;background:var(--surface);border:1px solid #E9C48F;border-radius:16px;padding:16px 18px;box-shadow:0 8px 24px rgba(180,83,9,.08);animation:rise .4s var(--spring)}
+.needcard[hidden]{display:none}
+.needcard.out{animation:needOut .35s ease-in forwards}
+.nk{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nk .kind{font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--warn-bg);color:var(--warn-ink)}
+.nk b{font-weight:600}
+.needcard p{margin:6px 0 12px;color:var(--ink-2)}
+.needcard code{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.nbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ghost44{height:44px;padding:0 16px;border-radius:99px;border:1px solid var(--line-strong);color:var(--ink);transition:background .15s}
+.ghost44:hover{background:var(--fill)}
+.lnk{font-size:12px;color:var(--info);font-weight:600;margin-left:4px}
+.exm{font-size:11px;font-weight:400;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px;vertical-align:3px;margin-left:8px}
+@keyframes needOut{to{opacity:0;transform:translateY(-8px);max-height:0;padding:0;margin:0}}
+.mascot[data-mood="off"] .m-tip{fill:var(--neutral);animation:none}
+.conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.intro{display:flex;align-items:center;gap:12px;margin:16px 0}
+.mascot{flex:none;width:44px;height:44px}
+.mascot svg{width:100%;height:100%;overflow:visible}
+.bubble{position:relative;padding:10px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.bubble::before{content:"";position:absolute;left:-6px;top:50%;width:10px;height:10px;margin-top:-5px;background:var(--surface);border-left:1px solid var(--line);border-bottom:1px solid var(--line);transform:rotate(45deg)}
+.bubble.say{animation:say .35s var(--spring)}
+.primary{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;white-space:nowrap;text-decoration:none;transition:transform .15s,box-shadow .15s,background .2s}
+.primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 12px rgba(26,26,26,.2)}
+.primary:active:not(:disabled){transform:scale(.97)}
+.primary:disabled{cursor:default}
+.primary.done{background:var(--ok)}
+.ghost{height:44px;padding:0 16px;border-radius:99px;color:var(--ink-2);white-space:nowrap;transition:background .15s,color .15s}
+.ghost:hover:not(:disabled){background:var(--fill);color:var(--ink)}
+.ghost:disabled{opacity:.4;cursor:default}
+.ghost[aria-expanded="true"]{background:var(--fill);color:var(--ink)}
+.spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:rot .8s linear infinite}
+.spin.dark{border-color:var(--line-strong);border-top-color:var(--info)}
+.demo{display:inline-block;margin-top:20px;font-size:11px;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px}
+.wz{max-width:620px;margin:0 auto}
+.stepper{display:flex;align-items:flex-start;margin:20px 0 18px}
+.sp{display:flex;flex-direction:column;align-items:center;gap:6px;width:72px;flex:none;font-size:11px;color:var(--neutral)}
+.sp i{width:24px;height:24px;border-radius:50%;border:2px solid var(--line-strong);display:grid;place-items:center;font-style:normal;font-size:11px;font-weight:700;color:var(--ink-2);background:var(--surface);transition:all .3s}
+.sp.on{color:var(--ink);font-weight:600}
+.sp.on i{border-color:var(--ink);background:var(--ink);color:#fff;animation:pop .4s var(--spring)}
+.sp.done i{border-color:var(--ok);background:var(--ok);color:#fff}
+.sl{flex:1;height:2px;margin-top:11px;background:var(--line-strong);transition:background .3s}
+.sl.done{background:var(--ok)}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px;animation:slideIn .4s var(--spring)}
+.card h2{margin:0 0 4px;font-size:17px}
+.card .lead{margin:0 0 16px;color:var(--ink-2)}
+.inrow{display:flex;gap:8px}
+.inp{flex:1;min-width:0;height:44px;padding:0 16px;border-radius:99px;border:1px solid var(--line-strong);font:13px ui-monospace,Menlo,monospace;outline:0;transition:border-color .2s}
+.inp:focus{border-color:var(--info)}
+.inp.bad{border-color:var(--danger-ink);animation:shake .35s}
+.err{min-height:18px;margin:6px 0 0 16px;font-size:12px;color:var(--danger-ink)}
+.alt{margin:8px 0 0;font-size:12px;color:var(--ink-2)}
+.alt code,.kv code,.lst code{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.copy{margin-left:6px;font-size:12px;color:var(--info);font-weight:600}
+.lst{list-style:none;margin:14px 0 0;padding:12px 14px;border-radius:12px;background:var(--fill);display:grid;gap:7px;font-size:12px}
+.lst li{display:flex;gap:8px;align-items:flex-start;animation:rise .3s var(--spring) both}
+.lst li i{flex:none;width:16px;height:16px;margin-top:1px;border-radius:50%;display:grid;place-items:center;font-size:9px;font-style:normal;color:#fff;background:var(--ok)}
+.lst li.run i{background:none;border:1.5px solid var(--info);border-right-color:transparent;animation:rot .8s linear infinite}
+.lst li.wait i{background:none;border:1.5px solid var(--line-strong)}
+.lst li.warn i{background:var(--warn)}
+.kv{display:grid;grid-template-columns:96px 1fr;gap:10px 14px;margin:4px 0 16px;font-size:13px}
+.kv dt{color:var(--ink-2);font-size:12px;padding-top:1px}
+.kv dd{margin:0}
+.kv small{display:block;color:var(--ink-2);font-size:12px;margin-top:2px}
+.note{margin:0 0 16px;padding:10px 12px;border-radius:10px;font-size:12px;background:var(--fill);color:var(--ink-2)}
+.note.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:18px}
+.ag{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line);animation:rise .35s var(--spring) both}
+.ag:first-of-type{border-top:0}
+.ag .av{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;color:#fff;font-weight:700;font-size:13px}
+.ag .nm{flex:1;min-width:0}
+.ag .nm b{font-weight:600}
+.ag .nm code{margin-left:6px;font:11px ui-monospace,Menlo,monospace;color:var(--neutral)}
+.ag .nm small{display:block;font-size:11px;color:var(--ink-2)}
+.rb{font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--fill);color:var(--neutral);white-space:nowrap}
+.rb.v{background:var(--ok-bg);color:var(--ok-ink)}
+.rb.w{background:var(--warn-bg);color:var(--warn-ink)}
+.kn{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.kn:first-of-type{border-top:0}
+.kn input{margin-top:3px}
+.kn b{font-weight:600}
+.kn small{display:block;color:var(--ink-2);font-size:12px}
+.bg{position:fixed;right:20px;bottom:20px;z-index:20;width:280px;padding:12px 14px;border-radius:14px;background:var(--surface);border:1px solid var(--line);box-shadow:0 12px 32px rgba(0,0,0,.12);font-size:12px;animation:rise .4s var(--spring)}
+.bg[hidden]{display:none}
+.bg b{display:block;margin-bottom:6px}
+.bg .lst{margin:0;padding:0;background:none}
+.ready{text-align:center}
+.ready .big{font-size:40px;line-height:1;margin:6px 0 10px}
+@keyframes slideIn{from{opacity:0;transform:translateX(24px)}}
+@keyframes shake{20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}
+.btn{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;white-space:nowrap;text-decoration:none;transition:transform .15s,opacity .2s}
+.btn:hover:not(:disabled){transform:translateY(-1px)}
+.btn:disabled{opacity:.4;cursor:default}
+.note a{color:inherit;font-weight:600}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+@keyframes say{from{opacity:0;transform:translateX(-6px) scale(.98)}}
+@keyframes pop{from{transform:scale(0)}}
+@keyframes rot{to{transform:rotate(360deg)}}
+@keyframes tip{50%{opacity:.35}}
+@keyframes jump{0%{transform:none}30%{transform:translateY(-10px) scale(.95,1.06)}60%{transform:translateY(0) scale(1.07,.93)}100%{transform:none}}
+@keyframes nod{30%{transform:rotate(-8deg)}65%{transform:rotate(6deg)}100%{transform:none}}
+@keyframes burst{to{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--r))}}
+@media (max-width:560px){.tagline,.svc{display:none}.tl li{grid-template-columns:48px 1fr}.tl .t,.tl .w{display:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+.btn.big{height:52px;padding:0 26px;font-size:14px}
+.btn.sm{height:36px;padding:0 16px;font-size:12px}
+.ask{margin-top:16px;padding:12px 14px;border-radius:12px;background:var(--info-bg);color:#1A1A1A;font-size:12px}
+.ask p{margin:0}
+.rec{margin-top:18px}
+.rec>b{font-size:12px}
+.rhint{margin-left:8px;font-size:11.5px;color:var(--ink-2)}
+.rec ul{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:6px}
+.rec li{animation:rise .35s var(--spring) both}
+.rr{display:flex;align-items:center;gap:10px;width:100%;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);text-align:left;transition:border-color .15s,transform .15s}
+.rr:hover:not(:disabled){border-color:var(--ink);transform:translateY(-1px)}
+.rr.on{border-color:var(--ink);box-shadow:0 0 0 2px rgba(26,26,26,.12)}
+.rr:disabled{opacity:.55;cursor:default}
+.rr .av{flex:none;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:var(--ink);color:#fff;font-weight:700;font-size:12px}
+.rr .rn{flex:1;min-width:0}
+.rr .rn b{display:block;font-weight:600}
+.rr .rn small{display:block;font:11px ui-monospace,Menlo,monospace;color:var(--neutral);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rr .rt{flex:none;font-size:11.5px;color:var(--ink-2)}
+.rr.done .rt{font-weight:600;color:var(--ok-ink)}
+details.alt2{margin-top:16px;font-size:12px;color:var(--ink-2)}
+details.alt2 summary{cursor:pointer}
+.mac{position:fixed;inset:0;z-index:80;display:grid;place-items:center;background:rgba(0,0,0,.18);animation:fadeIn .15s ease}
+.mac.out{animation:fadeOut .18s ease forwards}
+.mw{width:min(560px,94vw);border-radius:12px;background:#F6F6F6;box-shadow:0 24px 70px rgba(0,0,0,.35),0 0 0 1px rgba(0,0,0,.12);overflow:hidden;font:13px -apple-system,system-ui,sans-serif;animation:dlgIn .3s var(--spring)}
+.mt{display:flex;align-items:center;gap:7px;padding:10px 12px;background:#ECECEC;border-bottom:1px solid #D6D6D6}
+.mt i{width:12px;height:12px;border-radius:50%;background:#D4D4D4}
+.mt i:nth-child(2){background:#BDBDBD}.mt i:nth-child(3){background:#9E9E9E}
+.mt span{flex:1;text-align:center;font-weight:600;color:#444;margin-right:40px}
+.mb{display:flex;height:220px}
+.mside{list-style:none;margin:0;padding:10px 8px;width:110px;background:#EDEDED;border-right:1px solid #DDD;color:#555}
+.mside li{padding:4px 8px;border-radius:6px}
+.mside li.on{background:#D9D9D9}
+.mlist{flex:1;list-style:none;margin:0;padding:8px;overflow:auto;background:#fff}
+.mg{padding:6px 8px 2px;font-size:11px;color:#888}
+.mf{display:flex;gap:8px;padding:5px 8px;border-radius:6px;cursor:default}
+.mf:hover{background:#F0F0F0}
+.mf.on{background:#1A1A1A;color:#fff}
+.mft{display:flex;align-items:center;gap:8px;padding:10px 12px;border-top:1px solid #DDD}
+.mft small{flex:1;color:#888;font-size:11px}
+.mbtn{height:26px;padding:0 14px;border-radius:6px;border:1px solid #CFCFCF;background:#fff;font-size:13px}
+.mbtn.pri{background:#1A1A1A;border-color:#1A1A1A;color:#fff}
+.mbtn:disabled{opacity:.45}
+.spin.dk{border-color:var(--line-strong);border-top-color:var(--info);margin-right:4px;width:10px;height:10px}
+@keyframes fadeIn{from{opacity:0}}
+@keyframes fadeOut{to{opacity:0}}
+@keyframes dlgIn{from{opacity:0;transform:translateY(12px) scale(.96)}}
+.fine2{margin:8px 2px 0;font-size:11px;color:var(--neutral)}
+.btn.line{margin-top:12px;background:var(--surface);color:var(--ink);border:1px solid var(--line-strong)}
+[data-agent]{background:none!important;padding:0!important}
+</style>
+</head><body>
+<header class="top">
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 72 72" aria-hidden="true"><rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/></svg>
+    Baton <span class="project" style="cursor:default">导入项目</span>
+  </div>
+  <nav class="nav" aria-label="页面">
+    <a href="01-today.html">今天</a>
+    <a href="06-agents.html">Agent</a>
+    <a href="07-settings.html">设置</a>
+  </nav>
+  <div class="spacer"></div>
+  <span class="svc" title="服务在本机后台运行，关闭页面后任务继续执行">后台运行中</span>
+  <span class="tagline">本地模式 · 无需登录</span>
+  <button class="bell" id="bell" type="button" aria-label="通知">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+    <span class="badge" id="badge" hidden>0</span>
+  </button>
+</header>
+<main>
+  <div class="wz">
+    <section class="intro">
+    <button class="mascot" id="mascot" type="button" aria-label="Baton" data-mood="idle">
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <g class="m-body">
+          <line x1="36" y1="15" x2="36" y2="6" stroke="#1A1A1A" stroke-width="2.5" stroke-linecap="round"/>
+          <circle class="m-tip" cx="36" cy="6" r="4"/>
+          <rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/>
+          <g class="m-eyes">
+            <g class="m-eye"><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="26" cy="39" r="3.6" fill="#1A1A1A"/></g>
+            <g class="m-eye"><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="46" cy="39" r="3.6" fill="#1A1A1A"/></g>
+          </g>
+          <g class="m-happy" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M20 40q6-8 12 0"/><path d="M40 40q6-8 12 0"/></g>
+          <circle cx="16" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/><circle cx="56" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/>
+        </g>
+      </svg>
+    </button>
+              <div class="bubble" id="bubble" aria-live="polite"></div>
+    </section>
+    <div class="stepper" id="stepper" aria-label="导入步骤"></div>
+    <div id="stage" aria-live="polite"></div>
+    <span class="demo">示意数据</span>
+  </div>
+</main>
+<aside class="bg" id="bg" hidden aria-live="polite"><b>后台准备中</b><ul class="lst" id="bglist"></ul></aside>
+<div class="toast" id="toast" role="status"></div>
+<script>
+(() => {
+  'use strict';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = (ms) => (reduce ? 0 : ms);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, wait(ms)));
+  const $ = (s, r = document) => r.querySelector(s);
+  const mascot = $('#mascot'), bubble = $('#bubble'), stage = $('#stage');
+  const ADD = new URLSearchParams(location.search).get('add') === '1';
+  const KEY = 'baton-proto-wizard';
+  const NAMES = ['选仓库', '项目设置', 'Agent', '知识'];
+  const W = Object.assign({ step: 0, path: '', name: '', skipped: false, bg: null, scan: '' }, JSON.parse(localStorage.getItem(KEY) || '{}'));
+  W.scan = localStorage.getItem('baton-proto-scan') || '';
+  const save = () => { localStorage.setItem(KEY, JSON.stringify(W)); if (W.scan) localStorage.setItem('baton-proto-scan', W.scan); };
+  let toastTimer;
+  function toast(text) {
+    const t = $('#toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+  }
+  function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
+  function cheer() { retrigger(mascot, 'jump'); mascot.classList.add('happy'); setTimeout(() => mascot.classList.remove('jump', 'happy'), 900); }
+  function celebrate(el) {
+    if (reduce || !el) return;
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + 40;
+    const colors = ['#1A1A1A', '#5C5C5C', '#9E9E9E', '#D4D4D4', '#1A1A1A'];
+    for (let i = 0; i < 18; i++) {
+      const s = document.createElement('span');
+      const a = Math.random() * Math.PI * 2, d = 40 + Math.random() * 90;
+      s.className = 'conf';
+      s.style.left = x + 'px';
+      s.style.top = y + 'px';
+      s.style.background = colors[i % colors.length];
+      s.style.setProperty('--dx', (Math.cos(a) * d).toFixed(1) + 'px');
+      s.style.setProperty('--dy', (Math.sin(a) * d - 24).toFixed(1) + 'px');
+      s.style.setProperty('--r', (Math.random() * 540 - 270).toFixed(0) + 'deg');
+      document.body.append(s);
+      setTimeout(() => s.remove(), 950);
+    }
+  }
+  function paintStepper() {
+    let h = '';
+    NAMES.forEach((n, i) => {
+      if (i) h += `<i class="sl${i <= W.step ? ' done' : ''}"></i>`;
+      const cls = i < W.step ? 'done' : i === W.step ? 'on' : '';
+      h += `<span class="sp ${cls}"><i>${i < W.step ? '✓' : i + 1}</i>${n}</span>`;
+    });
+    $('#stepper').innerHTML = h;
+    $('#stepper').hidden = W.step > 3;
+  }
+  function go(step) {
+    W.step = step;
+    save();
+    paintStepper();
+    VIEWS[Math.min(step, 4)]();
+    scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+  }
+  const RECENT = [
+    ['shop-web', '~/Code/shop-web', 'feature/cart', '2 小时前'],
+    ['baton', '~/Documents/Baton', 'main', '3 小时前', true],
+    ['admin-portal', '~/Code/work/admin-portal', 'main', '昨天'],
+    ['blog', '~/Projects/blog', 'draft/2026', '3 天前'],
+    ['dotfiles', '~/dotfiles', 'main', '5 天前'],
+    ['ml-notes', '~/Documents/GitHub/ml-notes', 'main', '2 周前'],
+  ];
+  const PICK = [
+    ['~/Code', ['shop-web', 'admin-portal', 'design-tokens']],
+    ['~/Projects', ['blog', 'old-site']],
+  ];
+  async function checkRepo(v, fromSub) {
+    $('#err').textContent = '';
+    const name = v.replace(/\/+$/, '').split('/').pop() || 'project';
+    const notRepo = /download|desktop|old-site/i.test(v);
+    const rows = notRepo ? [['是 Git 仓库']] : [
+      ['是 Git 仓库' + (fromSub ? `，已定位到仓库根目录 <code>${v}</code>` : '')], ['默认分支：<code>main</code>'],
+      [`远端：<code>origin</code> → <code>git@github.com:river/${name}.git</code>`],
+      ['签名：找到 SSH 签名密钥 <code>~/.ssh/id_ed25519.pub</code>']];
+    $('#res').innerHTML = '<ul class="lst" id="rl"></ul>';
+    const ul = $('#rl');
+    for (const [txt] of rows) {
+      const li = document.createElement('li');
+      li.className = 'run';
+      li.innerHTML = '<i></i><span></span>';
+      ul.append(li);
+      $('span', li).innerHTML = txt;
+      await sleep(420);
+      if (notRepo) {
+        li.className = 'warn';
+        $('i', li).textContent = '!';
+        $('span', li).innerHTML = `<code>${v}</code> 不是 Git 仓库。换一个文件夹试试。`;
+        say('这里没找到 .git。重新选一个吧。');
+        return;
+      }
+      li.className = '';
+      $('i', li).textContent = '✓';
+    }
+    W.path = v;
+    W.name = name;
+    save();
+    const a = document.createElement('div');
+    a.className = 'acts';
+    a.innerHTML = '<button class="btn" type="button" id="n1">下一步</button>';
+    $('#res').append(a);
+    $('#n1').addEventListener('click', () => go(1));
+    $('#n1').focus();
+    cheer();
+    say(`找到了：${name}。默认分支、远端和签名密钥我都读出来了。`);
+  }
+  function openPicker() {
+    let sel = null;
+    const m = document.createElement('div');
+    m.className = 'mac';
+    m.innerHTML = '<div class="mw" role="dialog" aria-modal="true" aria-label="选择要交给 Baton 的仓库">'
+      + '<div class="mt"><i></i><i></i><i></i><span>选择要交给 Baton 的仓库</span></div>'
+      + '<div class="mb"><ul class="mside"><li class="on">个人</li><li>文稿</li><li>桌面</li><li>下载</li></ul>'
+      + '<ul class="mlist" id="ml">' + PICK.map(([p, kids]) => `<li class="mg">${p}</li>`
+        + kids.map((k) => `<li class="mf" tabindex="0" data-p="${p}/${k}"><b>📁</b>${k}</li>`).join('')).join('') + '</ul></div>'
+      + '<div class="mft"><small>由本机 Baton 服务打开的系统选择框（示意）</small>'
+      + '<button type="button" class="mbtn" id="mc">取消</button><button type="button" class="mbtn pri" id="mo" disabled>打开</button></div></div>';
+    document.body.append(m);
+    const close = () => { m.classList.add('out'); setTimeout(() => m.remove(), wait(180)); };
+    m.addEventListener('click', (e) => {
+      const f = e.target.closest('.mf');
+      if (!f) return;
+      m.querySelectorAll('.mf').forEach((x) => x.classList.toggle('on', x === f));
+      sel = f.dataset.p;
+      $('#mo', m).disabled = false;
+    });
+    m.addEventListener('dblclick', (e) => { if (e.target.closest('.mf')) $('#mo', m).click(); });
+    m.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#mc', m).click(); });
+    $('#mc', m).addEventListener('click', () => { close(); say('没关系，想好了再选。'); });
+    $('#mo', m).addEventListener('click', () => {
+      close();
+      $('#path').value = sel;
+      checkRepo(sel, false);
+    });
+    $('.mf', m).focus();
+    say('选择框弹出来了，选仓库的文件夹就行。');
+  }
+  function recentHTML() {
+    return '<div class="rec"><b>本机的 Git 仓库</b><span class="rhint" id="rhint"><span class="spin dk" aria-hidden="true"></span>正在找…</span><ul id="rlist"></ul>'
+      + '<p class="fine2">只读 git 信息，不读文件内容，结果不交给 Agent。扫描“文稿”“桌面”时 macOS 可能会问一次权限。</p></div>';
+  }
+  async function scan() {
+    await sleep(900);
+    const ul = $('#rlist');
+    if (!ul) return;
+    ul.innerHTML = RECENT.map(([n, p, br, at, done], i) => `<li style="animation-delay:${i * 60}ms">`
+      + `<button type="button" class="rr${done ? ' done' : ''}" data-p="${p}"${done ? ' disabled' : ''}>`
+      + `<span class="av">${n[0].toUpperCase()}</span><span class="rn"><b>${n}</b><small>${p} · ${br}</small></span>`
+      + `<span class="rt">${done ? '已导入' : at}</span></button></li>`).join('');
+    $('#rhint').textContent = `按最近活动排序 · 找到 ${RECENT.length} 个 · 用时 0.8 秒`;
+    const first = ul.querySelector('.rr:not(:disabled)');
+    if (first) first.focus();
+  }
+  function v1() {
+    stage.innerHTML = '<section class="card"><h2>选一个 Git 仓库</h2>'
+      + '<p class="lead">Baton 不会改你的主工作目录，每个任务都在独立的工作区里做。</p>'
+      + '<div id="recent">' + recentHTML() + '</div>'
+      + '<button class="btn line" type="button" id="pick">不在列表里？选择文件夹…</button>'
+      + '<details class="alt2"><summary>或者粘贴路径 / 用命令行</summary>'
+      + '<div class="inrow" style="margin-top:10px"><input class="inp" id="path" autocomplete="off" spellcheck="false" placeholder="~/Code/shop-web" aria-label="仓库路径">'
+      + '<button class="btn" type="button" id="chk">检查</button></div><p class="err" id="err"></p>'
+      + '<p class="alt">或在终端运行 <code>baton add ~/Code/shop-web</code><button class="copy" type="button" id="cp">复制</button></p></details>'
+      + '<div id="res"></div></section>';
+    $('#path').value = W.path;
+    say(ADD ? '再加一个项目？选个文件夹就行。' : '你好，我是 Baton。先告诉我要在哪个仓库里干活。');
+    $('#pick').addEventListener('click', openPicker);
+    $('#cp').addEventListener('click', () => toast('已复制命令（示意）'));
+    const wireRecent = () => {
+      const ul = $('#rlist');
+      if (ul) ul.addEventListener('click', (e) => {
+        const b = e.target.closest('.rr');
+        if (!b || b.disabled) return;
+        ul.querySelectorAll('.rr').forEach((x) => x.classList.toggle('on', x === b));
+        $('#path').value = b.dataset.p;
+        checkRepo(b.dataset.p, false);
+      });
+    };
+    wireRecent();
+    scan();
+    const manual = () => {
+      const v = $('#path').value.trim();
+      if (!/^(~|\/)/.test(v)) { retrigger($('#path'), 'bad'); $('#err').textContent = '请填写完整路径，例如 ~/Code/shop-web'; return; }
+      const sub = v.match(/^(.*?\/(shop-web|admin-portal|blog))\/.+/);
+      checkRepo(sub ? sub[1] : v, !!sub);
+    };
+    $('#chk').addEventListener('click', manual);
+    $('#path').addEventListener('keydown', (e) => { if (e.key === 'Enter') manual(); });
+  }
+  const JOBS = [
+    ['构建依赖缓存：<code>npm ci --ignore-scripts</code>（唯一联网的一步）', '依赖缓存已就绪'],
+    ['识别必需检查：读 <code>package.json</code>', '识别出 3 项：构建、类型和格式、测试'],
+    ['断网试跑必需检查', '3 项试跑通过，已启用'],
+  ];
+  function paintBg() {
+    const bg = $('#bg');
+    if (!W.bg) { bg.hidden = true; return; }
+    bg.hidden = false;
+    const done = W.bg.filter((s) => s === 'ok').length;
+    $('b', bg).textContent = done === JOBS.length ? '后台准备完成' : `后台准备中 ${done}/${JOBS.length}`;
+    $('#bglist').innerHTML = JOBS.map(([run, ok], i) => {
+      const s = W.bg[i];
+      return `<li class="${s === 'ok' ? '' : s === 'run' ? 'run' : 'wait'}"><i>${s === 'ok' ? '✓' : ''}</i><span>${s === 'ok' ? ok : run}</span></li>`;
+    }).join('');
+  }
+  async function runBg() {
+    if (!W.bg) W.bg = JOBS.map(() => 'wait');
+    for (let i = 0; i < JOBS.length; i++) {
+      if (W.bg[i] === 'ok') continue;
+      W.bg[i] = 'run';
+      save();
+      paintBg();
+      await sleep([2600, 1400, 3000][i]);
+      W.bg[i] = 'ok';
+      save();
+      paintBg();
+    }
+    if (W.step > 3) VIEWS[4]();
+  }
+  function v2() {
+    const n = W.name || 'shop-web';
+    stage.innerHTML = '<section class="card"><h2>项目设置</h2>'
+      + '<p class="lead">都按仓库的现有配置填好了。没问题就确认一次，剩下的我在后台准备。</p><dl class="kv">'
+      + '<dt>合并目标分支</dt><dd><code>main</code><small>仓库的默认分支</small></dd>'
+      + `<dt>推送到</dt><dd><code>origin/main</code><small>合并后自动推送，只快进、从不强制推送；用你现有的 git 凭据</small></dd>`
+      + '<dt>提交</dt><dd>每个任务压缩成一个提交，作者是你<small>用你的 SSH 签名密钥静默签名，Baton 不保存密钥或口令</small></dd>'
+      + '<dt>依赖缓存</dt><dd>联网运行 <code>npm ci --ignore-scripts</code><small>这是唯一联网的一步；之后检查都在断网沙盒里跑</small></dd>'
+      + '<dt>必需检查</dt><dd>确认后自动识别并试跑<small>以项目自己的脚本为准；试跑失败的会问你</small></dd></dl>'
+      + '<div class="acts"><button class="btn" type="button" id="ok2">确认，开始准备</button>'
+      + '<button class="ghost" type="button" id="sk2">跳过，稍后在设置里做</button></div></section>';
+    say(`${n} 的配置我都读好了，你确认一次就行。`);
+    $('#ok2').addEventListener('click', () => {
+      W.skipped = false;
+      go(2);
+      runBg();
+      toast('已开始在后台准备 · 你可以继续下一步');
+    });
+    $('#sk2').addEventListener('click', () => {
+      W.skipped = true;
+      go(2);
+      toast('已跳过。必需检查确认前，任务会停在草稿');
+    });
+  }
+  function v3() {
+    const A = [
+      ['C', '#5C5C5C', 'Claude Code', '2.1.90', [['开发', 'v'], ['审查', 'v']], '版本没变，沿用之前的认证'],
+      ['D', '#1A1A1A', 'DSH', '0.2.1-rc.5', [['开发', 'v'], ['审查 未验证', '']], '审查角色可以在 Agent 页认证'],
+      ['X', '#1A1A1A', 'Codex', '0.160.0', [['开发', 'v'], ['额度受限', 'w']], '额度恢复后才会派单'],
+    ];
+    stage.innerHTML = '<section class="card"><h2>Agent</h2><p class="lead">在本机找到 3 个工具。登录由它们自己管理，我不碰凭据。</p><div id="al"></div>'
+      + '<p class="note">至少一个 Agent 的开发角色通过认证，才能启动任务。✓ 已满足。其他工具可以之后在 Agent 页添加。</p>'
+      + '<div class="acts"><button class="btn" type="button" id="n3">下一步</button></div></section>';
+    $('#al').innerHTML = A.map(([ini, c, n, v, roles, s], i) => `<div class="ag" style="animation-delay:${i * 120}ms">`
+      + `<span class="av" data-agent="${n}" data-size="30"></span><div class="nm"><b>${n}</b><code>${v}</code><small>${s}</small></div>`
+      + roles.map(([r, k]) => `<span class="rb ${k}">${k === 'v' ? '✓ ' : ''}${r}</span>`).join('') + '</div>').join('');
+    say('Claude Code、DSH、Codex 都在。认证结果跟着版本走，版本没变就不用重测。');
+    $('#n3').addEventListener('click', () => go(3));
+  }
+  function v4() {
+    const K = [['README.md', '项目说明', true], ['AGENTS.md', '识别为项目规则：提交用 Conventional Commits、不绕过钩子', true],
+      ['docs/DESIGN.md', '设计文档', false]];
+    stage.innerHTML = '<section class="card"><h2>项目知识（可选）</h2>'
+      + '<p class="lead">导入的文档先标为“待验证”，你验证之前不会进入 Agent 的上下文。</p><div id="kl"></div>'
+      + '<p class="note">提交说明会按 <code>AGENTS.md</code> 的规范生成：英文 Conventional Commits，小写祈使句，标题不超过 72 字符。</p>'
+      + '<div class="acts"><button class="btn" type="button" id="n4">完成</button><button class="ghost" type="button" id="s4">跳过</button></div></section>';
+    $('#kl').innerHTML = K.map(([f, d, on]) => `<label class="kn"><input type="checkbox"${on ? ' checked' : ''}><span><b><code>${f}</code></b><small>${d}</small></span></label>`).join('');
+    say('最后一步，可以跳过。规则文件我已经认出来了，写提交说明时会照着来。');
+    $('#n4').addEventListener('click', () => { toast('已导入为“待验证”'); go(4); });
+    $('#s4').addEventListener('click', () => go(4));
+  }
+  function v5() {
+    const n = W.name || 'shop-web';
+    const doneBg = W.bg && W.bg.every((s) => s === 'ok');
+    const status = W.skipped
+      ? '<p class="note warn">必需检查还没确认，任务会停在草稿。去 <a href="07-settings.html">设置</a> 完成就行。</p>'
+      : doneBg ? '<p class="note">依赖缓存已就绪，3 项必需检查试跑通过并启用。</p>'
+        : '<p class="note">后台还在准备（右下角能看进度）。现在就可以交代任务，准备好之前任务会先停在草稿。</p>';
+    stage.innerHTML = `<section class="card ready"><div class="big" aria-hidden="true">🎉</div><h2>${n} 准备好了</h2>`
+      + '<p class="lead">接下来只要一句话交代目标。合并、签名、推送都由我来，需要你决定时我再叫你。</p>'
+      + status + '<div class="acts" style="justify-content:center"><a class="btn" href="01-today.html" id="fin">交代第一个任务</a></div></section>';
+    if (!v5.fired) { v5.fired = true; cheer(); celebrate($('.ready')); }
+    say(doneBg ? '全部就绪！' : '差不多了，剩下的我在后台继续准备。');
+    $('#fin').addEventListener('click', () => localStorage.removeItem(KEY));
+  }
+  const VIEWS = [v1, v2, v3, v4, v5];
+  if (!reduce) {
+    (function loop() {
+      setTimeout(() => {
+        if (!document.hidden && !mascot.classList.contains('happy')) { mascot.classList.add('blink'); setTimeout(() => mascot.classList.remove('blink'), 140); }
+        loop();
+      }, 2800 + Math.random() * 3500);
+    })();
+    let raf = 0, px = 0, py = 0;
+    addEventListener('pointermove', (ev) => {
+      px = ev.clientX; py = ev.clientY;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const r = mascot.getBoundingClientRect();
+        const dx = px - (r.left + r.width / 2), dy = py - (r.top + r.height / 2);
+        const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 200) * 3;
+        mascot.style.setProperty('--px', ((dx / d) * k).toFixed(2) + 'px');
+        mascot.style.setProperty('--py', ((dy / d) * k).toFixed(2) + 'px');
+      });
+    });
+  }
+  mascot.addEventListener('click', () => { cheer(); say(['先选仓库。', '确认一次就好。', '这些是我在本机找到的工具。', '可以跳过这一步。', '去交代第一个任务吧。'][Math.min(W.step, 4)]); });
+  const bell = $('#bell');
+  if (bell) bell.addEventListener('click', () => toast('暂时没有需要你处理的事'));
+  if (W.step > 0 && W.step < 4) toast(`接着上次的进度：第 ${W.step + 1} 步「${NAMES[W.step]}」`);
+  paintStepper();
+  VIEWS[Math.min(W.step, 4)]();
+  paintBg();
+  if (W.bg && W.bg.some((s) => s !== 'ok')) runBg();
+})();
+</script>
+<script src="notice.js"></script>
+<script src="conn.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+.dialog {
+  width: min(460px, calc(100% - 32px));
+  box-shadow: 0 16px 60px #1a1b1e29;
+}
+.dialog::backdrop {
+  background: #1a1b1e50;
+}
+.heading {
+  font-size: 20px;
+  margin: 0;
+}
+.body {
+  overflow-wrap: anywhere;
+}
+.body p {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}

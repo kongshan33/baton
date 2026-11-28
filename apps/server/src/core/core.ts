@@ -1,0 +1,1176 @@
+import { randomUUID } from 'node:crypto';
+import { realpathSync } from 'node:fs';
+import { Store } from '../store/store.js';
+import { MAX_REASSIGNMENTS, STOP_CONFIRM_TIMEOUT_MS } from '../store/migrations.js';
+import {
+  computeTaskMetrics,
+  recordIntervention,
+  writeTaskMetrics,
+} from '../store/interventions.js';
+import { hash } from '../domain/hash.js';
+import { workspaceAllowed } from '../domain/policy.js';
+import { resultMatchesCondition, shortAcceptanceIds } from '../domain/acceptance.js';
+import { GateRejected, validatePipelineGate } from './gate.js';
+import {
+  Conflict,
+  NotApplied,
+  terminal,
+  type Task,
+  type Status,
+  type FailureKind,
+  type Phase,
+  type Policy,
+  type Attempt,
+  type Driver,
+  type Effect,
+  type Kind,
+  type Receipt,
+  type Input,
+  type Delivery,
+  type InputRequest,
+  type Notice,
+  type Gate,
+} from '../domain/types.js';
+
+const transitions: Record<Status, Status[]> = {
+  DRAFT: ['QUEUED', 'WAITING_INPUT', 'CANCELLED'],
+  QUEUED: ['RUNNING', 'WAITING_INPUT', 'CANCELLED', 'FAILED'],
+  RUNNING: ['WAITING_INPUT', 'PAUSED', 'RECOVERING', 'DONE', 'FAILED', 'CANCELLED', 'QUEUED'],
+  WAITING_INPUT: ['QUEUED', 'RECOVERING', 'CANCELLED', 'FAILED'],
+  PAUSED: ['QUEUED', 'WAITING_INPUT', 'CANCELLED', 'FAILED'],
+  RECOVERING: ['RUNNING', 'QUEUED', 'WAITING_INPUT', 'FAILED', 'CANCELLED', 'PAUSED'],
+  DONE: [],
+  FAILED: [],
+  CANCELLED: [],
+};
+const phases: Phase[] = ['PLAN', 'IMPLEMENT', 'VERIFY', 'REVIEW', 'REPAIR', 'FINALIZE'];
+const reassignable = (k: FailureKind | undefined) => k === 'quota' || k === 'auth';
+export class Core {
+  constructor(
+    readonly store: Store,
+    readonly driver: Driver,
+    readonly now: () => number = Date.now,
+  ) {}
+  task(id: string): Task {
+    const t = this.store.get<Task>('tasks', id);
+    if (!t) throw new Conflict('task not found');
+    return t;
+  }
+  private put(t: Task) {
+    this.store.put('tasks', t.id, t);
+  }
+  private event(
+    t: Task,
+    kind: string,
+    body: unknown = {},
+    id: string = randomUUID(),
+    dedupeKey: string | null = null,
+  ) {
+    this.store.sql(
+      'INSERT INTO events(id,task_id,version,kind,body,dedupe_key) VALUES (?,?,?,?,?,?)',
+      id,
+      t.id,
+      t.version,
+      kind,
+      JSON.stringify(body),
+      dedupeKey,
+    );
+  }
+  /**
+   * Counts one more sighting of an event already recorded under `key`. Returns false when there is no
+   * such event, so the caller records the first one. Adds no event, bumps no version.
+   */
+  private repeated(t: Task, key: string) {
+    return (
+      Number(
+        this.store.db
+          .prepare(
+            `UPDATE events SET repeat_count=repeat_count+1, last_seen_at=?
+             WHERE cursor=(SELECT max(cursor) FROM events WHERE task_id=? AND dedupe_key=?)`,
+          )
+          .run(this.now(), t.id, key).changes,
+      ) > 0
+    );
+  }
+  /** Records an audit event for a task without changing its state. */
+  note(id: string, kind: string, body: unknown = {}) {
+    this.store.tx(() => this.event(this.task(id), kind, body));
+  }
+  private change(
+    t: Task,
+    status: Status,
+    kind: string,
+    body: unknown = {},
+    dedupeKey: string | null = null,
+  ) {
+    if (status !== t.status && !transitions[t.status].includes(status))
+      throw new Conflict(`invalid transition ${t.status} -> ${status}`);
+    if (status !== t.status && (status === 'DONE' || status === 'FAILED'))
+      writeTaskMetrics(this.store, computeTaskMetrics(this.store, t, status, this.now()));
+    t.status = status;
+    t.version++;
+    this.put(t);
+    this.event(t, kind, body, randomUUID(), dedupeKey);
+  }
+  private active(t: Task) {
+    if (terminal.has(t.status)) throw new Conflict('terminal task requires a new task');
+  }
+  private allowed(t: Task, action: 'launch' | 'deliver') {
+    const policy = this.store.get<Policy>('policies', t.projectId);
+    return !!policy?.actions.includes(action) && workspaceAllowed(policy, t.workspace);
+  }
+  private effect(
+    t: Task,
+    kind: Kind,
+    key: string,
+    payload: Record<string, unknown>,
+    runId = t.activeRun,
+  ): Effect {
+    const old = this.store.get<Effect>('effects', key);
+    if (
+      old &&
+      old.runId === runId &&
+      old.specVersion === t.specVersion &&
+      JSON.stringify(old.payload) === JSON.stringify(payload)
+    )
+      return old;
+    const e: Effect = {
+      key,
+      generation: (old?.generation ?? 0) + 1,
+      taskId: t.id,
+      runId,
+      kind,
+      expectedVersion: t.version,
+      specVersion: t.specVersion,
+      policyVersion: this.store.get<Policy>('policies', t.projectId)!.version,
+      payload,
+      status: 'pending',
+      tries: 0,
+      maxTries: 2,
+      nextAt: this.now(),
+      deadline: this.now() + 60_000,
+      error: null,
+    };
+    this.store.put('effects', key, e);
+    return e;
+  }
+  private notice(t: Task, reason: string) {
+    const id = `notice:${t.id}:${reason}`;
+    if (this.store.get('notices', id)) return;
+    this.store.put('notices', id, {
+      id,
+      taskId: t.id,
+      reason,
+      status: 'pending',
+      receipt: null,
+    } satisfies Notice);
+    this.effect(t, 'notify', id, { noticeId: id, reason }, null);
+  }
+  policy(
+    projectId: string,
+    source: string,
+    workspaces: string[],
+    actions: Policy['actions'],
+    workspaceRoots: string[] = [],
+  ) {
+    if (!source || actions.some((a) => !['launch', 'deliver'].includes(a)))
+      throw new Conflict('invalid policy');
+    const roots = workspaces.map((w) => realpathSync(w));
+    this.store.tx(() => {
+      const old = this.store.get<Policy>('policies', projectId);
+      this.store.put('policies', projectId, {
+        version: (old?.version ?? 0) + 1,
+        source,
+        workspaces: roots,
+        workspaceRoots: workspaceRoots.map((w) => realpathSync(w)),
+        actions,
+      } satisfies Policy);
+      for (const t of this.store
+        .all<Task>('tasks')
+        .filter((t) => t.projectId === projectId && !terminal.has(t.status))) {
+        if (!this.allowed(t, 'launch') || !this.allowed(t, 'deliver'))
+          this.hold(t, 'policy', 'Current authorization no longer permits execution');
+      }
+    });
+  }
+  create(spec: {
+    projectId: string;
+    goal: string;
+    scope: string;
+    acceptance: string[];
+    workspace: string;
+    maxMs?: number;
+    phaseMs?: number;
+    maxAttempts?: number;
+    maxUnits?: number;
+    maxRepairs?: number;
+  }): Task {
+    if (
+      !spec.goal.trim() ||
+      !spec.scope.trim() ||
+      !spec.acceptance.length ||
+      spec.acceptance.some((a) => !a.trim()) ||
+      new Set(spec.acceptance).size !== spec.acceptance.length
+    )
+      throw new Conflict('incomplete task contract');
+    const authorization = this.store.get<Policy>('policies', spec.projectId);
+    if (!authorization) throw new Conflict('policy required');
+    for (const x of [spec.maxMs, spec.phaseMs, spec.maxAttempts, spec.maxUnits])
+      if (x !== undefined && (!Number.isFinite(x) || x <= 0)) throw new Conflict('invalid budget');
+    if (
+      [spec.maxAttempts, spec.maxRepairs].some(
+        (x) => x !== undefined && (!Number.isInteger(x) || x < 1),
+      )
+    )
+      throw new Conflict('invalid retry budget');
+    const t: Task = {
+      id: randomUUID(),
+      projectId: spec.projectId,
+      goal: spec.goal,
+      scope: spec.scope,
+      acceptance: spec.acceptance,
+      acceptanceIds: shortAcceptanceIds(spec.acceptance),
+      workspace: realpathSync(spec.workspace),
+      status: 'DRAFT',
+      phase: 'PLAN',
+      version: 1,
+      specVersion: 1,
+      authorization,
+      activeRun: null,
+      stopRequested: null,
+      inputSeq: 0,
+      spentMs: 0,
+      accountedAt: this.now(),
+      maxMs: spec.maxMs ?? 90 * 60_000,
+      phaseMs: spec.phaseMs ?? 30 * 60_000,
+      maxAttempts: spec.maxAttempts ?? 12,
+      maxUnits: spec.maxUnits ?? null,
+      units: 0,
+      repairRounds: 0,
+      maxRepairs: spec.maxRepairs ?? 2,
+      error: null,
+      createdAt: this.now(),
+      stopConfirmTimeoutMs: STOP_CONFIRM_TIMEOUT_MS,
+      reassignments: 0,
+      maxReassignments: MAX_REASSIGNMENTS,
+    };
+    this.store.tx(() => {
+      this.put(t);
+      this.event(t, 'task.created', {
+        goal: t.goal,
+        scope: t.scope,
+        acceptance: t.acceptance,
+        authorization: t.authorization,
+      });
+    });
+    return t;
+  }
+  queue(id: string) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (!['DRAFT', 'PAUSED', 'WAITING_INPUT', 'RECOVERING'].includes(t.status))
+        throw new Conflict('task is not queueable');
+      if (t.activeRun || this.unresolvedRequests(t).length)
+        throw new Conflict('execution or input still pending');
+      if (!this.allowed(t, 'launch')) {
+        this.hold(t, 'policy', 'Execution needs current authorization');
+        return;
+      }
+      t.stopRequested = null;
+      this.change(t, 'QUEUED', 'task.queued');
+    });
+  }
+  launch(id: string) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (t.status !== 'QUEUED' || t.activeRun) throw new Conflict('task is not launchable');
+      if (!this.allowed(t, 'launch') || !this.allowed(t, 'deliver')) {
+        this.hold(t, 'policy', 'Execution needs current authorization');
+        return;
+      }
+      if (
+        this.store
+          .all<Delivery>('deliveries')
+          .some(
+            (d) =>
+              d.taskId === id && ['unknown', 'delivered'].includes(d.status) && !d.reconciliation,
+          )
+      )
+        throw new Conflict('prior consumption must be reconciled');
+      if (
+        t.spentMs >= t.maxMs ||
+        this.store.all<Attempt>('attempts').filter((a) => a.taskId === id).length >= t.maxAttempts
+      ) {
+        this.fail(t, 'attempt or time budget exhausted');
+        return;
+      }
+      if (this.store.db.prepare('SELECT run_id FROM ownership WHERE workspace=?').get(t.workspace))
+        throw new Conflict('workspace still owned; lease expiry is not stop evidence');
+      const runId = randomUUID();
+      t.activeRun = runId;
+      t.accountedAt = this.now();
+      const policy = this.store.get<Policy>('policies', t.projectId)!;
+      this.store.put('attempts', runId, {
+        runId,
+        taskId: id,
+        phase: t.phase,
+        specVersion: t.specVersion,
+        policyVersion: policy.version,
+        status: 'starting',
+        startedAt: this.now(),
+        endedAt: null,
+        outcome: null,
+        driver: this.driver.identity,
+        deadline: this.now() + t.phaseMs,
+        units: 0,
+        sessionId: null,
+      } satisfies Attempt);
+      this.store.sql(
+        'INSERT INTO ownership VALUES (?,?,?,?)',
+        t.workspace,
+        runId,
+        id,
+        this.now() + 30_000,
+      );
+      this.change(t, 'RUNNING', 'attempt.allocated', { runId });
+      this.effect(t, 'launch', `launch:${runId}`, {
+        workspace: t.workspace,
+        goal: t.goal,
+        scope: t.scope,
+        acceptance: t.acceptance,
+        context: this.driver.context ?? '',
+        driverConfig: this.driver.launchConfig ?? null,
+        execution: this.driver.execution ?? null,
+        deadline: Math.min(this.now() + t.phaseMs, this.now() + t.maxMs - t.spentMs),
+      });
+    });
+  }
+  input(taskId: string, sourceId: string, sourceInputId: string, text: string): Input {
+    if (!sourceId || !sourceInputId || !text.trim())
+      throw new Conflict('input identity and text required');
+    return this.store.tx(() => {
+      const t = this.task(taskId);
+      const prior = this.store.db
+        .prepare('SELECT doc FROM inputs WHERE project_id=? AND source_id=? AND source_input_id=?')
+        .get(t.projectId, sourceId, sourceInputId);
+      if (prior) {
+        const i = JSON.parse(String(prior.doc)) as Input;
+        if (i.taskId !== taskId || i.text !== text)
+          throw new Conflict('input identity reused with different content or task');
+        return i;
+      }
+      this.active(t);
+      t.inputSeq++;
+      const i: Input = {
+        id: randomUUID(),
+        projectId: t.projectId,
+        sourceId,
+        sourceInputId,
+        taskId,
+        seq: t.inputSeq,
+        text,
+      };
+      this.store.sql(
+        'INSERT INTO inputs VALUES (?,?,?,?,?,?,?)',
+        i.id,
+        i.projectId,
+        sourceId,
+        sourceInputId,
+        taskId,
+        i.seq,
+        JSON.stringify(i),
+      );
+      this.change(t, t.status, 'input.accepted', { inputId: i.id, seq: i.seq });
+      return i;
+    });
+  }
+  private unresolvedRequests(t: Task) {
+    return this.store
+      .all<InputRequest>('requests')
+      .filter((r) => r.taskId === t.id && r.status === 'open');
+  }
+  private hold(
+    t: Task,
+    reason: 'wait' | 'policy',
+    question: string,
+    kind: NonNullable<InputRequest['kind']> = reason === 'policy' ? 'blocker' : 'question',
+    extra: Pick<InputRequest, 'lockfileHash'> = {},
+  ) {
+    if (!this.unresolvedRequests(t).some((r) => r.question === question)) {
+      const id = randomUUID();
+      this.store.put('requests', id, {
+        id,
+        taskId: t.id,
+        question,
+        answer: null,
+        status: 'open',
+        specVersion: t.specVersion,
+        kind,
+        ...extra,
+      } satisfies InputRequest);
+      this.notice(t, `input:${id}`);
+    }
+    this.stop(t, reason);
+  }
+  ask(
+    id: string,
+    question: string,
+    kind: NonNullable<InputRequest['kind']> = 'question',
+    extra: Pick<InputRequest, 'lockfileHash'> = {},
+  ) {
+    if (!question.trim()) throw new Conflict('question required');
+    this.store.tx(() => {
+      const t = this.task(id);
+      this.active(t);
+      this.hold(t, 'wait', question, kind, extra);
+    });
+  }
+  /**
+   * Closes open `dependency_cache_missing` requests for `lockfileHash` once the cache is ready
+   * (R20.26). A program resolution is not a user intervention, so no intervention row is
+   * written. Tasks left without open requests are queued again; the workflow then reruns the
+   * check that recorded infra. Returns the affected task ids.
+   */
+  resolveDependencyRequests(projectId: string, lockfileHash: string, evidence: string): string[] {
+    return this.store.tx(() => {
+      const touched = new Set<string>();
+      for (const r of this.store.all<InputRequest>('requests')) {
+        if (
+          r.status !== 'open' ||
+          r.kind !== 'dependency_cache_missing' ||
+          r.lockfileHash !== lockfileHash ||
+          this.task(r.taskId).projectId !== projectId
+        )
+          continue;
+        r.status = 'answered';
+        r.answer = evidence;
+        this.store.put('requests', r.id, r);
+        const t = this.task(r.taskId);
+        this.change(t, t.status, 'input.resolved', { requestId: r.id, evidence });
+        touched.add(t.id);
+      }
+      for (const id of touched) {
+        const t = this.task(id);
+        if (t.status === 'WAITING_INPUT' && !t.activeRun && !this.unresolvedRequests(t).length)
+          this.queue(id);
+      }
+      return [...touched];
+    });
+  }
+  answer(requestId: string, text: string) {
+    this.store.tx(() => {
+      const r = this.store.get<InputRequest>('requests', requestId);
+      if (!r || !text.trim() || r.status !== 'open') throw new Conflict('invalid answer');
+      const t = this.task(r.taskId);
+      this.active(t);
+      if (r.specVersion !== t.specVersion) throw new Conflict('stale input request');
+      if (t.activeRun || t.status !== 'WAITING_INPUT')
+        throw new Conflict('wait for stopped execution');
+      r.answer = text;
+      r.status = 'answered';
+      this.store.put('requests', r.id, r);
+      recordIntervention(this.store, {
+        taskId: t.id,
+        projectId: t.projectId,
+        kind: r.kind === 'acceptance' ? 'acceptance' : r.kind === 'blocker' ? 'unblock' : 'answer',
+        phase: t.phase,
+        causeRef: `request:${r.id}`,
+        idempotencyKey: `request:${r.id}`,
+        at: this.now(),
+      });
+      this.change(t, t.status, 'input.answered', { requestId });
+    });
+  }
+  cancel(id: string) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (terminal.has(t.status)) return;
+      this.stop(t, 'cancel');
+    });
+  }
+  pause(id: string) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (t.status !== 'RUNNING') throw new Conflict('pause requires running task');
+      this.stop(t, 'pause');
+    });
+  }
+  revise(id: string, goal: string) {
+    if (!goal.trim()) throw new Conflict('goal required');
+    this.store.tx(() => {
+      const t = this.task(id);
+      this.active(t);
+      t.goal = goal;
+      t.specVersion++;
+      t.acceptanceIds = shortAcceptanceIds(t.acceptance);
+      for (const r of this.unresolvedRequests(t)) {
+        r.status = 'superseded';
+        this.store.put('requests', r.id, r);
+      }
+      this.change(t, t.status, 'spec.revised', {
+        goal: t.goal,
+        scope: t.scope,
+        acceptance: t.acceptance,
+      });
+      if (t.activeRun) this.stop(t, 'revision');
+    });
+  }
+  private stop(t: Task, reason: NonNullable<Task['stopRequested']>) {
+    if (t.stopRequested === reason) return;
+    // Cancellation and budget stops cannot be weakened by later ordinary input.
+    if (t.stopRequested === 'cancel' || t.stopRequested === 'budget') reason = t.stopRequested;
+    t.stopRequested = reason;
+    this.change(t, t.status, 'stop.requested', { reason });
+    if (t.activeRun) {
+      const launch = this.store.get<Effect>('effects', `launch:${t.activeRun}`);
+      if (launch?.status === 'pending') this.stopped(t);
+      else this.effect(t, 'cancel', `cancel:${t.activeRun}`, { reason });
+    } else this.stopped(t);
+  }
+  private stopped(t: Task, observation: 'completed' | 'recovered_stop' = 'completed') {
+    const runId = t.activeRun;
+    if (runId) {
+      const a = this.store.get<Attempt>('attempts', runId)!;
+      a.status = 'stopped';
+      a.endedAt = this.now();
+      a.outcome = t.stopRequested ?? observation;
+      this.store.put('attempts', runId, a);
+      this.store.sql('DELETE FROM ownership WHERE run_id=?', runId);
+      for (const e of this.store
+        .all<Effect>('effects')
+        .filter(
+          (e) =>
+            e.runId === runId &&
+            (e.status === 'pending' ||
+              (['launch', 'cancel'].includes(e.kind) &&
+                ['sending', 'unknown', 'failed'].includes(e.status))),
+        )) {
+        e.status = 'superseded';
+        this.store.put('effects', e.key, e);
+        if (e.kind === 'deliver') {
+          const d = this.store.get<Delivery>('deliveries', String(e.payload.deliveryId))!;
+          d.status = 'failed';
+          this.store.put('deliveries', d.id, d);
+        }
+      }
+    }
+    t.activeRun = null;
+    if (terminal.has(t.status)) {
+      this.change(t, t.status, 'execution.stopped', { runId, reason: t.stopRequested });
+      return;
+    }
+    const reason = t.stopRequested;
+    t.stopRequested = null;
+    const status: Status =
+      reason === 'cancel'
+        ? 'CANCELLED'
+        : reason === 'pause'
+          ? 'PAUSED'
+          : reason === 'wait' || reason === 'policy'
+            ? 'WAITING_INPUT'
+            : reason === 'revision'
+              ? 'QUEUED'
+              : reason === 'reassign'
+                ? t.status === 'WAITING_INPUT'
+                  ? 'WAITING_INPUT'
+                  : 'RECOVERING'
+                : observation === 'recovered_stop'
+                  ? 'RECOVERING'
+                  : 'RUNNING';
+    this.change(t, status, 'execution.stopped', { runId, reason });
+    if (status === 'CANCELLED') this.notice(t, 'CANCELLED');
+  }
+  private fail(t: Task, error: string) {
+    if (terminal.has(t.status)) return;
+    t.error = error;
+    this.change(t, 'FAILED', 'task.failed', { error });
+    this.notice(t, 'FAILED');
+    if (t.activeRun) {
+      t.stopRequested = 'budget';
+      this.put(t);
+      this.effect(t, 'cancel', `cancel:${t.activeRun}`, { reason: 'failure' });
+    }
+  }
+  private account() {
+    for (const t of this.store.all<Task>('tasks')) {
+      if (t.activeRun) {
+        t.spentMs += Math.max(0, this.now() - t.accountedAt);
+        t.accountedAt = Math.max(this.now(), t.accountedAt);
+        this.put(t);
+        const a = this.store.get<Attempt>('attempts', t.activeRun)!;
+        if (
+          !terminal.has(t.status) &&
+          (t.spentMs >= t.maxMs ||
+            this.now() >= a.deadline ||
+            (t.maxUnits !== null && t.units >= t.maxUnits))
+        )
+          this.fail(t, 'execution budget exhausted');
+      }
+    }
+  }
+  usage(runId: string, cumulative: number) {
+    if (!Number.isFinite(cumulative) || cumulative < 0) throw new Conflict('invalid usage');
+    this.store.tx(() => {
+      const a = this.store.get<Attempt>('attempts', runId);
+      if (!a) return;
+      const t = this.task(a.taskId);
+      if (t.activeRun !== runId || terminal.has(t.status)) return;
+      const delta = Math.max(0, cumulative - a.units);
+      a.units += delta;
+      t.units += delta;
+      this.store.put('attempts', runId, a);
+      this.put(t);
+      this.account();
+    });
+  }
+  private deliveries() {
+    for (const t of this.store.all<Task>('tasks')) {
+      if (t.status !== 'RUNNING' || t.stopRequested || !t.activeRun || !this.allowed(t, 'deliver'))
+        continue;
+      if (this.store.get<Attempt>('attempts', t.activeRun)?.status !== 'running') continue;
+      const ds = this.store.all<Delivery>('deliveries').filter((d) => d.taskId === t.id);
+      if (ds.some((d) => (d.status === 'pending' || d.status === 'unknown') && !d.reconciliation))
+        continue;
+      const i = this.store
+        .all<Input>('inputs')
+        .find(
+          (i) =>
+            i.taskId === t.id &&
+            !ds.some((d) => d.inputId === i.id && (d.status !== 'failed' || d.reconciliation)),
+        );
+      if (!i) continue;
+      const d: Delivery = {
+        id: randomUUID(),
+        taskId: t.id,
+        inputId: i.id,
+        runId: t.activeRun,
+        seq: i.seq,
+        status: 'pending',
+        receipt: null,
+        reconciliation: null,
+      };
+      this.store.put('deliveries', d.id, d);
+      this.effect(t, 'deliver', `deliver:${d.id}`, {
+        deliveryId: d.id,
+        inputId: i.id,
+        text: i.text,
+        seq: i.seq,
+      });
+    }
+  }
+  /** A single bounded dispatch. Time is injected in tests; no polling sleeps. */
+  step(): boolean {
+    const e = this.store.tx(() => {
+      this.account();
+      this.deliveries();
+      const due = this.store
+        .all<Effect>('effects')
+        .filter((e) => e.status === 'pending' && e.nextAt <= this.now())
+        .sort((a, b) => Number(b.kind === 'cancel') - Number(a.kind === 'cancel'));
+      for (const e of due) {
+        const t = this.task(e.taskId);
+        if (['launch', 'deliver'].includes(e.kind)) {
+          if (
+            terminal.has(t.status) ||
+            t.stopRequested ||
+            t.activeRun !== e.runId ||
+            e.specVersion !== t.specVersion
+          ) {
+            e.status = 'superseded';
+            this.store.put('effects', e.key, e);
+            continue;
+          }
+          if (!this.allowed(t, e.kind as 'launch' | 'deliver')) {
+            this.hold(t, 'policy', 'Execution needs current authorization');
+            continue;
+          }
+          if (t.status !== 'RUNNING') continue;
+          if (
+            e.kind === 'deliver' &&
+            this.store
+              .all<Delivery>('deliveries')
+              .some(
+                (d) =>
+                  d.taskId === t.id &&
+                  d.seq < Number(e.payload.seq) &&
+                  ['pending', 'unknown'].includes(d.status) &&
+                  !d.reconciliation,
+              )
+          )
+            continue;
+        }
+        if (e.tries >= e.maxTries || this.now() >= e.deadline) {
+          this.exhausted(t, e);
+          continue;
+        }
+        e.status = 'sending';
+        e.tries++;
+        e.expectedVersion = t.version;
+        e.policyVersion = this.store.get<Policy>('policies', t.projectId)!.version;
+        this.store.put('effects', e.key, e);
+        return e;
+      }
+      return undefined;
+    });
+    if (!e) return false;
+    this.store.fault?.('after_claim');
+    let receipt: Receipt;
+    try {
+      receipt = this.driver.execute(e);
+    } catch (error) {
+      this.store.tx(() => {
+        const current = this.store.get<Effect>('effects', e.key)!;
+        if (current.generation !== e.generation) return;
+        if (error instanceof NotApplied) {
+          current.error = 'not_applied';
+          current.status = 'pending';
+          current.nextAt = this.now() + 1000 * 2 ** (current.tries - 1);
+          if (current.tries >= current.maxTries) this.exhausted(this.task(e.taskId), current);
+          else this.store.put('effects', e.key, current);
+        } else this.unknown(current, 'receipt missing');
+      });
+      return true;
+    }
+    this.store.fault?.('after_external');
+    this.ack(e.key, e.generation, receipt);
+    return true;
+  }
+  private exhausted(t: Task, e: Effect) {
+    e.status = 'failed';
+    e.error = 'effect retry/deadline budget exhausted';
+    this.store.put('effects', e.key, e);
+    if (e.kind === 'notify') {
+      const n = this.store.get<Notice>('notices', String(e.payload.noticeId))!;
+      n.status = 'dropped';
+      this.store.put('notices', n.id, n);
+    } else if (e.kind === 'cancel') {
+      t.error = 'stop_unconfirmed';
+      this.put(t);
+      this.event(t, 'stop.unconfirmed');
+    } else this.fail(t, e.error);
+  }
+  private unknown(e: Effect, error: string) {
+    const t = this.task(e.taskId);
+    // Reconciliation polls the same unresolved effect on every tick. While the task already waits in
+    // RECOVERING for this very error, count the sighting instead of recording another event.
+    const key = `effect.unknown:${e.key}:${hash(error).slice(0, 12)}`;
+    if (
+      e.kind !== 'notify' &&
+      e.status === 'unknown' &&
+      e.error === error &&
+      t.status === 'RECOVERING' &&
+      this.repeated(t, key)
+    )
+      return;
+    e.status = 'unknown';
+    e.error = error;
+    this.store.put('effects', e.key, e);
+    if (e.kind === 'notify') {
+      const n = this.store.get<Notice>('notices', String(e.payload.noticeId))!;
+      n.status = 'unknown';
+      this.store.put('notices', n.id, n);
+      return;
+    }
+    if (e.kind === 'deliver') {
+      const d = this.store.get<Delivery>('deliveries', String(e.payload.deliveryId))!;
+      d.status = 'unknown';
+      this.store.put('deliveries', d.id, d);
+    }
+    if (!terminal.has(t.status))
+      this.change(t, 'RECOVERING', 'effect.unknown', { key: e.key }, key);
+  }
+  /** Records that a callback was ignored and why; repeats of the same callback are counted. */
+  private ignore(e: Effect, reason: 'duplicate' | 'stale_generation' | 'stale_run') {
+    const t = this.task(e.taskId);
+    const key = `event.ignored:${e.key}:${reason}`;
+    if (!this.repeated(t, key))
+      this.event(t, 'event.ignored', { key: e.key, reason }, randomUUID(), key);
+    return false;
+  }
+  ack(key: string, generation: number, r: Receipt): boolean {
+    return this.store.tx(() => {
+      const e = this.store.get<Effect>('effects', key);
+      if (!e) return false;
+      if (e.generation !== generation) return this.ignore(e, 'stale_generation');
+      if (!['sending', 'unknown'].includes(e.status)) return this.ignore(e, 'duplicate');
+      const t = this.task(e.taskId);
+      if (!r.proof) {
+        this.unknown(e, 'receipt lacks evidence');
+        return false;
+      }
+      if (e.kind !== 'notify' && e.runId !== t.activeRun) return this.ignore(e, 'stale_run');
+      if (
+        e.kind !== 'notify' &&
+        (t.version !== e.expectedVersion || t.specVersion !== e.specVersion) &&
+        e.kind !== 'cancel'
+      ) {
+        this.unknown(e, 'stale receipt requires reconciliation');
+        return false;
+      }
+      e.status = 'done';
+      e.error = null;
+      if (e.kind === 'launch') {
+        const a = this.store.get<Attempt>('attempts', e.runId!)!;
+        if (!r.sessionId) {
+          this.unknown(e, 'missing session');
+          return false;
+        }
+        a.status = 'running';
+        a.sessionId = r.sessionId;
+        this.store.put('attempts', a.runId, a);
+        this.event(t, 'attempt.started', { runId: a.runId });
+      } else if (e.kind === 'deliver') {
+        const d = this.store.get<Delivery>('deliveries', String(e.payload.deliveryId))!;
+        d.receipt = r;
+        d.status =
+          r.consumed === true
+            ? 'consumed'
+            : r.received === true && r.consumed === false
+              ? 'delivered'
+              : 'unknown';
+        this.store.put('deliveries', d.id, d);
+        this.event(t, 'input.receipt', { deliveryId: d.id, status: d.status });
+      } else if (e.kind === 'cancel') {
+        if (r.stopped !== true) {
+          this.unknown(e, 'stop_unconfirmed');
+          return false;
+        }
+        this.stopped(t);
+      } else {
+        const n = this.store.get<Notice>('notices', String(e.payload.noticeId))!;
+        n.receipt = r;
+        n.status = r.noticeId === n.id ? 'sent' : 'unknown';
+        this.store.put('notices', n.id, n);
+        if (n.status === 'unknown') e.status = 'unknown';
+      }
+      this.store.put('effects', key, e);
+      return true;
+    });
+  }
+  recover() {
+    this.store.tx(() => this.account());
+    for (const e of this.store
+      .all<Effect>('effects')
+      .filter((e) => ['sending', 'unknown'].includes(e.status))) {
+      let query = this.driver.query(e);
+      if (e.kind === 'cancel' && this.driver.inspect(e.runId!) === 'stopped')
+        query = { status: 'found', receipt: { stopped: true, proof: `inspect:${e.runId}` } };
+      if (query.status === 'found') {
+        this.store.tx(() => {
+          const t = this.task(e.taskId);
+          e.expectedVersion = t.version;
+          this.store.put('effects', e.key, e);
+        });
+        this.ack(e.key, e.generation, query.receipt);
+      } else if (query.status === 'not_applied') {
+        this.store.tx(() => {
+          e.status = 'pending';
+          this.store.put('effects', e.key, e);
+          const t = this.task(e.taskId);
+          if (
+            t.status === 'RECOVERING' &&
+            !t.stopRequested &&
+            t.activeRun === e.runId &&
+            this.allowed(t, 'launch') &&
+            this.allowed(t, 'deliver')
+          )
+            this.change(t, 'RUNNING', 'effect.not_applied', { key: e.key });
+        });
+      } else this.store.tx(() => this.unknown(e, 'recovery cannot determine external result'));
+    }
+    for (const d of this.store
+      .all<Delivery>('deliveries')
+      .filter((d) => ['delivered', 'unknown'].includes(d.status) && !d.reconciliation)) {
+      const e = this.store.get<Effect>('effects', `deliver:${d.id}`)!;
+      const q = this.driver.query(e);
+      if (q.status === 'found' && q.receipt.consumed === true)
+        this.store.tx(() => {
+          d.status = 'consumed';
+          d.receipt = q.receipt;
+          this.store.put('deliveries', d.id, d);
+        });
+    }
+    for (const t0 of this.store.all<Task>('tasks').filter((t) => t.activeRun))
+      this.store.tx(() => {
+        const t = this.task(t0.id);
+        const pendingLaunch = this.store.get<Effect>('effects', `launch:${t.activeRun}`);
+        // pending is durable proof that launch is unclaimed or explicitly not applied.
+        // No native run is expected yet; an empty ledger must not strand the first dispatch.
+        if (pendingLaunch?.status === 'pending') {
+          if (!this.allowed(t, 'launch') || !this.allowed(t, 'deliver'))
+            this.hold(t, 'policy', 'Current authorization no longer permits execution');
+          else if (t.status === 'RECOVERING' && !t.stopRequested)
+            this.change(t, 'RUNNING', 'launch.awaiting_dispatch');
+          return;
+        }
+        const state = this.driver.inspect(t.activeRun!);
+        if (state === 'stopped') {
+          // A launch with an unresolved outcome must be settled before releasing ownership.
+          const launch = this.store.get<Effect>('effects', `launch:${t.activeRun}`)!;
+          if (
+            launch.status === 'done' ||
+            !!this.driver.completion?.(t.activeRun!)?.proof ||
+            (t.stopRequested && this.driver.query(launch).status === 'not_applied')
+          ) {
+            const completion = this.driver.completion?.(t.activeRun!);
+            const success =
+              completion?.success && completion.specVersion === t.specVersion && !!completion.proof;
+            if (completion?.identity) {
+              const a = this.store.get<Attempt>('attempts', t.activeRun!)!;
+              a.driver = completion.identity;
+              this.store.put('attempts', a.runId, a);
+            }
+            if (!success && completion && reassignable(completion.failureKind))
+              this.markReassign(t, t.activeRun!, completion.failureKind!);
+            this.stopped(t, success ? 'completed' : 'recovered_stop');
+          }
+        } else if (!terminal.has(t.status)) {
+          if (!this.allowed(t, 'launch') || !this.allowed(t, 'deliver'))
+            this.hold(t, 'policy', 'Current authorization no longer permits execution');
+          else if (state === 'unknown') {
+            const key = `execution.unknown:${t.activeRun}`;
+            if (!(t.status === 'RECOVERING' && this.repeated(t, key)))
+              this.change(t, 'RECOVERING', 'execution.unknown', {}, key);
+          } else if (
+            t.status === 'RECOVERING' &&
+            !this.store
+              .all<Effect>('effects')
+              .some((e) => e.runId === t.activeRun && e.status === 'unknown')
+          )
+            this.change(t, 'RUNNING', 'execution.reconciled');
+        }
+      });
+  }
+  /** Records a quota/auth failure on its Attempt and remembers that the task needs a new executor. */
+  private markReassign(t: Task, runId: string, kind: FailureKind) {
+    const a = this.store.get<Attempt>('attempts', runId)!;
+    if (a.failureKind && t.pendingReassign?.runId === runId) return;
+    a.failureKind = kind;
+    a.endedAt ??= this.now();
+    this.store.put('attempts', runId, a);
+    t.pendingReassign = { failedIntegrationId: a.driver.name, failureKind: kind, runId };
+    t.stopRequestedAt ??= this.now();
+    this.put(t);
+    this.event(t, 'attempt.failed', { runId, failureKind: kind });
+  }
+  /**
+   * A running execution reported a quota or auth failure: in one transaction, record it, move the task
+   * to RECOVERING and request stop confirmation for the run and its descendants (R4.1).
+   */
+  requestReassign(id: string, kind: FailureKind) {
+    if (!reassignable(kind)) throw new Conflict('only quota and auth failures are reassigned');
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (!t.activeRun || t.pendingReassign) return;
+      this.markReassign(t, t.activeRun, kind);
+      if (t.status !== 'RECOVERING') this.change(t, 'RECOVERING', 'execution.failed', { kind });
+      this.stop(t, 'reassign');
+    });
+  }
+  /**
+   * Stop confirmation did not arrive in time: the task waits for the user, while the workspace stays
+   * owned by the unconfirmed run (R4.3). Nothing is released.
+   */
+  waitUnconfirmed(id: string, question: string) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      this.active(t);
+      if (!this.unresolvedRequests(t).some((r) => r.question === question)) {
+        const rid = randomUUID();
+        this.store.put('requests', rid, {
+          id: rid,
+          taskId: t.id,
+          question,
+          answer: null,
+          status: 'open',
+          specVersion: t.specVersion,
+          kind: 'blocker',
+        } satisfies InputRequest);
+        this.notice(t, `input:${rid}`);
+      }
+      if (t.status !== 'WAITING_INPUT') this.change(t, 'WAITING_INPUT', 'stop.unconfirmed_timeout');
+    });
+  }
+  /** Ends a pending reassignment: either a new executor takes over, or the user decides. */
+  resolveReassign(
+    id: string,
+    outcome:
+      | { kind: 'reassigned'; from: string; to: string; failureKind: FailureKind }
+      | { kind: 'abandoned' },
+  ) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (!t.pendingReassign) throw new Conflict('no pending reassignment');
+      t.pendingReassign = null;
+      t.stopRequestedAt = null;
+      if (outcome.kind === 'reassigned') {
+        t.reassignments = (t.reassignments ?? 0) + 1;
+        this.change(t, 'QUEUED', 'task.reassigned', {
+          from: outcome.from,
+          to: outcome.to,
+          failureKind: outcome.failureKind,
+          reassignments: t.reassignments,
+        });
+      } else this.put(t);
+    });
+  }
+  reconcileDelivery(id: string, outcome: 'satisfied' | 'superseded', evidence: string) {
+    if (!['satisfied', 'superseded'].includes(outcome) || !evidence.trim())
+      throw new Conflict('reconciliation evidence required');
+    this.store.tx(() => {
+      const d = this.store.get<Delivery>('deliveries', id);
+      if (!d || !['unknown', 'delivered'].includes(d.status))
+        throw new Conflict('delivery is not uncertain');
+      if (this.driver.inspect(d.runId) !== 'stopped')
+        throw new Conflict('stop old execution before manual reconciliation');
+      d.reconciliation = { outcome, evidence };
+      this.store.put('deliveries', id, d);
+      this.event(this.task(d.taskId), 'input.reconciled', { id, outcome, evidence });
+      const e = this.store.get<Effect>('effects', `deliver:${id}`)!;
+      e.status = 'done';
+      this.store.put('effects', e.key, e);
+    });
+  }
+  completed(eventId: string, runId: string, specVersion: number): boolean {
+    return this.store.tx(() => {
+      this.account();
+      if (this.store.db.prepare('SELECT id FROM events WHERE id=?').get(`driver:${eventId}`))
+        return false;
+      const a = this.store.get<Attempt>('attempts', runId);
+      if (!a) return false;
+      const t = this.task(a.taskId);
+      this.event(t, 'driver.completed.observed', { runId, specVersion }, `driver:${eventId}`);
+      if (
+        terminal.has(t.status) ||
+        t.activeRun !== runId ||
+        specVersion !== a.specVersion ||
+        t.specVersion !== specVersion
+      )
+        return false;
+      if (this.driver.inspect(runId) !== 'stopped') return false;
+      this.stopped(t);
+      return true; // End an Attempt, never approve a candidate here.
+    });
+  }
+  advance(id: string, phase: Phase, execute = true) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (!['RUNNING', 'QUEUED'].includes(t.status) || t.activeRun || !phases.includes(phase))
+        throw new Conflict('phase requires stopped attempt');
+      const next: Record<Phase, Phase[]> = {
+        PLAN: ['IMPLEMENT'],
+        IMPLEMENT: ['VERIFY'],
+        VERIFY: ['REVIEW', 'REPAIR'],
+        REVIEW: ['REPAIR', 'FINALIZE'],
+        REPAIR: ['VERIFY'],
+        FINALIZE: [],
+      };
+      if (!next[t.phase].includes(phase)) throw new Conflict('invalid phase transition');
+      if (phase === 'REPAIR') {
+        if (t.repairRounds >= t.maxRepairs) {
+          this.fail(t, 'repair budget exhausted');
+          return;
+        }
+        t.repairRounds++;
+      }
+      t.phase = phase;
+      this.change(t, execute ? 'QUEUED' : 'RUNNING', 'phase.advanced', { phase });
+    });
+  }
+  retry(id: string) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (!['RUNNING', 'RECOVERING'].includes(t.status) || t.activeRun || t.stopRequested)
+        throw new Conflict('retry requires stopped execution');
+      this.change(t, 'QUEUED', 'phase.retry', { phase: t.phase });
+    });
+  }
+  systemReady(id: string) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (t.status !== 'QUEUED' || t.activeRun || !['VERIFY', 'FINALIZE'].includes(t.phase))
+        throw new Conflict('system stage not ready');
+      this.change(t, 'RUNNING', 'system.stage.ready');
+    });
+  }
+  charge(id: string, elapsedMs: number) {
+    if (!Number.isFinite(elapsedMs) || elapsedMs < 0) throw new Conflict('invalid elapsed time');
+    this.store.tx(() => {
+      const t = this.task(id);
+      t.spentMs += elapsedMs;
+      this.put(t);
+      if (!terminal.has(t.status) && (t.spentMs >= t.maxMs || elapsedMs >= t.phaseMs))
+        this.fail(t, 'execution budget exhausted');
+    });
+  }
+  abort(id: string, reason: string) {
+    this.store.tx(() => this.fail(this.task(id), reason));
+  }
+  /**
+   * Finishes a task only if the gate holds. A refusal rolls everything back; when this call owns the
+   * transaction, the refusal is then recorded in its own transaction. A caller that wraps finish in a
+   * larger transaction records it with recordGateRejected after that transaction rolls back.
+   */
+  finish(id: string, gate: Gate) {
+    try {
+      this.finishInTransaction(id, gate);
+    } catch (e) {
+      if (e instanceof GateRejected && !this.store.inTransaction) this.recordGateRejected(id, e);
+      throw e;
+    }
+  }
+  recordGateRejected(id: string, e: GateRejected) {
+    this.store.tx(() =>
+      this.event(this.task(id), 'gate.rejected', {
+        failures: e.failures.map(({ condition, evidenceIds, missing }) => ({
+          condition,
+          evidenceIds,
+          missing,
+          // R20.24: the report names the dependency-cache cause in words.
+          ...(missing === 'infra:dependency_cache_missing' ? { note: '依赖缓存缺失' } : {}),
+        })),
+      }),
+    );
+  }
+  private finishInTransaction(id: string, gate: Gate) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (t.status !== 'RUNNING' || t.phase !== 'FINALIZE' || t.activeRun || t.stopRequested)
+        throw new Conflict('task not ready for finalization');
+      if (
+        gate.taskVersion !== t.version ||
+        gate.specVersion !== t.specVersion ||
+        gate.inputSeq !== t.inputSeq
+      )
+        throw new Conflict('stale gate');
+      if (
+        !gate.candidateId ||
+        !gate.checksPassed ||
+        !gate.reviewPassed ||
+        gate.unresolvedFindings !== 0 ||
+        t.acceptance.some(
+          (_, i) => !gate.acceptanceIds.some((id) => resultMatchesCondition(t, i, id)),
+        )
+      )
+        throw new Conflict('incomplete gate evidence');
+      validatePipelineGate(this.store, t, gate.candidateId);
+      this.change(t, 'DONE', 'task.completed', { gate });
+      this.notice(t, 'DONE');
+    });
+  }
+  facts(id: string) {
+    const t = this.task(id);
+    return {
+      task: t,
+      currentPolicy: this.store.get<Policy>('policies', t.projectId),
+      attempts: this.store.all<Attempt>('attempts').filter((a) => a.taskId === id),
+      inputs: this.store.all<Input>('inputs').filter((i) => i.taskId === id),
+      deliveries: this.store.all<Delivery>('deliveries').filter((d) => d.taskId === id),
+      requests: this.store.all<InputRequest>('requests').filter((r) => r.taskId === id),
+      effects: this.store.all<Effect>('effects').filter((e) => e.taskId === id),
+      notices: this.store.all<Notice>('notices').filter((n) => n.taskId === id),
+      events: this.store.db.prepare('SELECT * FROM events WHERE task_id=? ORDER BY cursor').all(id),
+      ownership: this.store.db.prepare('SELECT * FROM ownership WHERE task_id=?').all(id),
+    };
+  }
+}

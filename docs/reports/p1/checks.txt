@@ -1,0 +1,6 @@
+
+> tiko@0.1.0 check
+> tsc --noEmit && prettier --check src tests package.json tsconfig.json .prettierrc.json
+
+Checking formatting...
+All matched files use Prettier code style!

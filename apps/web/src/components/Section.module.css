@@ -1,0 +1,45 @@
+.block {
+  margin-top: 44px;
+}
+.head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.title {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+  scroll-margin-top: 70px;
+}
+.count {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 99px;
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  line-height: 20px;
+}
+.count.zero {
+  background: var(--fill);
+  color: var(--ink-2);
+}
+.sub {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.all {
+  margin-left: auto;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--info);
+  text-decoration: none;
+}
+.all:hover {
+  text-decoration: underline;
+}

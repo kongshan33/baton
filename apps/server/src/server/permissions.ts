@@ -1,0 +1,236 @@
+import { randomUUID } from 'node:crypto';
+import type { Store } from '../store/store.js';
+import type { Task } from '../domain/types.js';
+import {
+  ApiError,
+  type CallContext,
+  type ChannelClass,
+  type Identity,
+  type Principal,
+  type Via,
+} from './types.js';
+
+/**
+ * High-risk operations (design 1.2, R6.12, R15.10～15.11). `App.dispatch` calls `requireHighRisk`
+ * once before its switch, so every method listed here is refused for non-local channels even
+ * before it is implemented. Methods outside the table keep the role checks in auth.ts.
+ */
+export const HIGH_RISK = {
+  merge_enqueue: 'merge_enqueue',
+  merge_revert: 'merge_revert',
+  contract_revision_confirm: 'contract_revision',
+  contract_revision_create: 'contract_revision_edit',
+  contract_revision_update: 'contract_revision_edit',
+  contract_revision_cancel: 'contract_revision_edit',
+  contract_revision_retry_stop: 'contract_revision_edit',
+  tasks_draft_start: 'confirm_start',
+  tasks_start: 'confirm_start',
+  policy_set: 'authorization',
+  project_purge: 'project_purge',
+  memory_change: 'memory_delete_or_verify',
+  memory_verify: 'memory_delete_or_verify',
+  credential_reset: 'credential_reset',
+  tasks_approve: 'human_acceptance',
+  review_settings_set: 'same_source_setting',
+  merge_redirect_branch: 'merge_redirect',
+  migration_rollback_prepare: 'migration_rollback',
+  checks_trial: 'check_trial',
+  checks_confirm: 'check_set_confirm',
+  target_branch_set: 'target_branch',
+  deps_cache_build: 'deps_cache_build',
+  deps_scripts_set: 'dependency_scripts_enable',
+  integrations_add: 'integration_change',
+  integrations_retry: 'integration_change',
+  integrations_remove: 'integration_change',
+  project_remove_preview: 'project_remove',
+  project_remove: 'project_remove',
+  import_setup_confirm: 'import_setup',
+  wizard_agents_confirm: 'integration_change',
+  mission_confirm: 'mission_confirm',
+  mission_update_apply: 'mission_confirm',
+  checkpoint_rollback: 'checkpoint_rollback',
+  // Local channels only; not high-risk operations in the requirements, but they run repository
+  // code or use the network (DD-15).
+  projects_add: 'channel_only',
+  git_settings_set: 'channel_only',
+  commit_message_set: 'channel_only',
+  commit_message_resolve: 'channel_only',
+  merge_push_retry: 'channel_only',
+  prefs_set: 'channel_only',
+  discussion_start: 'channel_only',
+  discussion_settings_set: 'channel_only',
+  // Draft developer tool/model preference and invalid_model recovery (R6.14～6.18, decision 0021).
+  draft_developer_preference_set: 'channel_only',
+  developer_model_recover: 'channel_only',
+  // Issuing and revoking per-project external memory_reader MCP credentials (R32.4, decision 0020).
+  memory_reader_issue: 'channel_only',
+  memory_reader_revoke: 'channel_only',
+  // Only the Command_Center cookie session; the local CLI is refused as well (DD-24, DD-25).
+  repo_pick_folder: 'command_center_only',
+  repo_scan_recent: 'command_center_only',
+  draft_session_list: 'command_center_only',
+  draft_session_read: 'command_center_only',
+  discussion_open_terminal: 'command_center_only',
+} as const;
+export type HighRiskMethod = keyof typeof HIGH_RISK;
+export type Operation = (typeof HIGH_RISK)[HighRiskMethod] | 'check_set_relax';
+
+/** Methods that answer a question: any channel, but only the user identity (R6.13). */
+export const ANSWER_METHODS = ['tasks_answer', 'draft_answer'] as const;
+
+/** Methods a `memory_reader` credential is allowed to invoke (R32.1, R32.4). */
+export const MEMORY_READER_ALLOWED = [
+  'identity',
+  'capabilities',
+  'memory_search',
+  'memory_get',
+  'decisions_search',
+  'tasks_history',
+  'memory_propose',
+] as const;
+
+const ROLE_IDENTITY: Record<Principal['role'], Identity> = {
+  owner: 'user',
+  coordinator: 'coordinator',
+  developer: 'developer',
+  reviewer: 'reviewer',
+  memory_reader: 'memory_reader',
+};
+const ROLE_CHANNEL: Record<Principal['role'], ChannelClass> = {
+  owner: 'local',
+  coordinator: 'mcp',
+  developer: 'agent',
+  reviewer: 'agent',
+  memory_reader: 'mcp',
+};
+export const identityOf = (p: Principal): Identity => p.identity ?? ROLE_IDENTITY[p.role];
+export const channelOf = (p: Principal): ChannelClass => p.channelClass ?? ROLE_CHANNEL[p.role];
+
+/**
+ * `via` of one request (design 1.2): cookie sessions of a local credential are the Command_Center,
+ * bearer requests of a local credential the CLI, other credentials their own class. A request that
+ * says `X-Baton-Channel: mcp` never gets more than mcp.
+ */
+export function viaOf(
+  p: Principal,
+  transport: 'cookie' | 'bearer' | 'internal',
+  header?: string,
+): Via {
+  const channel = channelOf(p);
+  let via: Via =
+    channel === 'local' ? (transport === 'cookie' ? 'command_center' : 'cli') : channel;
+  if (header === 'mcp' && (via === 'command_center' || via === 'cli')) via = 'mcp';
+  return via;
+}
+/** Default `via` for in-process callers that pass no context (tests, CLI tools on the store). */
+export const defaultVia = (p: Principal): Via => viaOf(p, 'bearer');
+export const isLocal = (via: Via) => via === 'command_center' || via === 'cli';
+
+/** The confirmation diff comes from the project store through App, never the request body. */
+export function classify(
+  method: string,
+  args: Record<string, unknown>,
+  relaxation = false,
+): Operation | null {
+  if (!Object.hasOwn(HIGH_RISK, method)) return null;
+  if (method === 'memory_change')
+    return ['delete', 'activate', 'verify'].includes(String(args.operation))
+      ? 'memory_delete_or_verify'
+      : null;
+  if (method === 'deps_scripts_set')
+    return args.allowed === true ? 'dependency_scripts_enable' : null;
+  if (method === 'checks_confirm') return relaxation ? 'check_set_relax' : 'check_set_confirm';
+  return HIGH_RISK[method as HighRiskMethod];
+}
+
+/** Project id an audit event belongs to: the call's project, else the task's, else global (''). */
+function projectOf(store: Store, args: Record<string, unknown>) {
+  if (typeof args.projectId === 'string') return args.projectId;
+  if (typeof args.taskId === 'string')
+    return store.get<Task>('tasks', args.taskId)?.projectId ?? '';
+  return '';
+}
+
+function audit(
+  store: Store,
+  kind: 'permission.denied' | 'answer.denied',
+  ctx: CallContext,
+  method: string,
+  args: Record<string, unknown>,
+  operation?: string,
+) {
+  // Parameters are never written; only who asked, through which channel, for what.
+  const body = {
+    via: ctx.via,
+    identity: identityOf(ctx.principal),
+    principalId: ctx.principal.id,
+    ...(operation ? { operation } : {}),
+    method,
+  };
+  store.tx(() =>
+    store.sql(
+      'INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,?,?,?,?)',
+      `${kind}:${randomUUID()}`,
+      projectOf(store, args),
+      typeof args.taskId === 'string' && store.get('tasks', args.taskId) ? args.taskId : null,
+      kind,
+      JSON.stringify(body),
+    ),
+  );
+}
+
+/**
+ * The single high-risk check. Refuses with 403 and records `permission.denied` when the operation
+ * is high-risk and the request is not the local user, or when it is Command_Center-only and the
+ * request is not a cookie session.
+ */
+export function requireHighRisk(
+  store: Store,
+  ctx: CallContext,
+  method: string,
+  args: Record<string, unknown>,
+  relaxation = false,
+) {
+  const operation = classify(method, args, relaxation);
+  if (!operation) return;
+  const user = identityOf(ctx.principal) === 'user';
+  if (operation === 'command_center_only') {
+    if (user && ctx.via === 'command_center') return;
+    audit(store, 'permission.denied', ctx, method, args, operation);
+    throw new ApiError(
+      403,
+      'channel_not_allowed: this operation can only be started from the Command Center in a local browser',
+    );
+  }
+  if (user && isLocal(ctx.via)) return;
+  audit(store, 'permission.denied', ctx, method, args, operation);
+  throw new ApiError(403, `${operation} requires the local user (command center or CLI)`);
+}
+
+/** Answers require the user identity on any channel; others are refused and recorded (R6.13). */
+export function requireAnswerer(
+  store: Store,
+  ctx: CallContext,
+  method: string,
+  args: Record<string, unknown>,
+) {
+  if (identityOf(ctx.principal) === 'user') return;
+  audit(store, 'answer.denied', ctx, method, args);
+  throw new ApiError(403, 'only the user can answer questions');
+}
+
+/**
+ * Enforces the `memory_reader` allowlist (R32.4): external memory-reader credentials may only call
+ * `MEMORY_READER_ALLOWED` methods; every other method is refused with 403 and audited.
+ */
+export function requireMemoryReader(
+  store: Store,
+  ctx: CallContext,
+  method: string,
+  args: Record<string, unknown>,
+) {
+  if (identityOf(ctx.principal) !== 'memory_reader') return;
+  if ((MEMORY_READER_ALLOWED as readonly string[]).includes(method)) return;
+  audit(store, 'permission.denied', ctx, method, args, 'memory_reader_scope');
+  throw new ApiError(403, 'method not permitted for memory_reader');
+}

@@ -1,0 +1,111 @@
+{
+  "phase": "P6.1",
+  "wave": "Wave 1",
+  "date": "2026-11-27",
+  "environment": {
+    "os": "macOS 15.8.1",
+    "build": "24H32",
+    "platform": "darwin",
+    "node": "v24.15.0",
+    "python": "3.12.0 (work/p0/venv/bin/python)",
+    "chrome": "158.0.8127.38",
+    "gitBaseline": "f4cd41ad4d4f2fd004c3e8557c45307c2cea414a"
+  },
+  "automated": {
+    "check": "pass",
+    "serverTests": { "passed": 288, "failed": 0, "skipped": 0 },
+    "webTests": { "files": 4, "passed": 56, "failed": 0 },
+    "harnessTests": { "passed": 17, "failed": 0 },
+    "webScreenshots": {
+      "status": "pass",
+      "count": 8,
+      "cspViolations": 0,
+      "dir": "work/p0/web-shots-wave1"
+    }
+  },
+  "real": {
+    "sandboxProbe": {
+      "task": "16.25",
+      "status": "pass",
+      "evidencePath": "work/p0/sandbox-u89d3ynz/evidence.json",
+      "checks": {
+        "tcpControl": "CONNECTED",
+        "tcpSandbox": "EPERM",
+        "loopbackV4": "ok",
+        "loopbackV6": "ok",
+        "dnsControl": "resolved",
+        "dnsCheck": "ENOTFOUND",
+        "mdns": "EPERM",
+        "nodeTest": "pass",
+        "checkWriteCache": "EPERM",
+        "checkWriteTmp": "wrote",
+        "buildWriteFixtureHome": "EPERM",
+        "buildWriteTmp": "EPERM",
+        "buildWriteCache": "wrote"
+      }
+    },
+    "postinstallProbe": {
+      "task": "16.25",
+      "status": "pass",
+      "evidencePath": "work/p0/sandbox-postinstall-90esc3ha/evidence.json",
+      "argv": ["npm", "ci", "--no-audit", "--no-fund"],
+      "observed": "EPERM",
+      "markerExists": false,
+      "quiescent": true
+    },
+    "isolatedRepoTrials": {
+      "task": "16.25",
+      "status": "completed",
+      "evidencePath": "work/p0/wave1-live-qw2MlgDF/evidence.json",
+      "targetRevision": "f4cd41ad4d4f2fd004c3e8557c45307c2cea414a",
+      "dependencyCacheBuild": {
+        "jobId": "a0fe641e-7dec-4a60-a2f5-a21a6d2e12c1",
+        "lockfileHash": "e558ada08ab843937cd6d902fdf45ec840f53026520244c9a850bd8f257a7d5c",
+        "scriptsAllowed": false,
+        "state": "ready",
+        "durationMs": 8689
+      },
+      "trials": [
+        {
+          "id": "27d3eb65-5c47-4b6f-aaa2-4d1ce9d2dba2",
+          "itemKey": "npm:build",
+          "result": "pass",
+          "durationMs": 7973,
+          "quiescent": true
+        },
+        {
+          "id": "f1b9fb29-5afa-4d81-a8de-74a0f0035821",
+          "itemKey": "npm:check",
+          "result": "pass",
+          "durationMs": 11153,
+          "quiescent": true
+        },
+        {
+          "id": "1ae267a3-bb2b-41a8-9778-992f57b33480",
+          "itemKey": "npm:test",
+          "result": "baseline_fail",
+          "extraction": "unavailable",
+          "durationMs": 78375,
+          "quiescent": true,
+          "allowedActions": ["fix", "not_required"]
+        }
+      ]
+    },
+    "cliLifecycleDrill": {
+      "task": "31.5",
+      "reportPath": "docs/reports/p6/cli-live.md",
+      "browserExchange": "pass_with_headless_chrome_note",
+      "terminalCloseSurvival": "pass",
+      "liveHarnessActiveCancel": "not_run"
+    }
+  },
+  "exitCriteria": {
+    "P6-13": "partial_open_signout_in_legacy_panel",
+    "P6-14": "pass",
+    "P6-28": "partial_open_cli_and_telegram_waves",
+    "P6-30": "pass_service_scope",
+    "P6-31": "partial_open_revision_and_merge_queue_waves",
+    "P6-34": "pass_service_scope",
+    "P6-35": "pass_service_scope"
+  }
+}

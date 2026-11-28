@@ -1,0 +1,36 @@
+.main {
+  max-width: 680px;
+  margin: 0 auto;
+  padding: 56px 24px 64px;
+}
+@media (max-width: 560px) {
+  .main {
+    padding-top: 32px;
+  }
+}
+
+.regions {
+  display: flex;
+  gap: 0.25rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 1.25rem;
+}
+.regions button {
+  padding: 0.55rem 0.7rem;
+  color: var(--ink-2);
+  border-bottom: 2px solid transparent;
+}
+.regions [aria-current='page'] {
+  color: var(--ink);
+  border-color: currentColor;
+  font-weight: 600;
+}
+.summary {
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.summary b {
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}

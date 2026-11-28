@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baton 原型 v2 · 09 按方案创建任务组</title>
+<style>
+:root{
+  --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
+  --ink:#1A1A1A;--ink-2:#5C5C5C;--neutral:#9E9E9E;
+  --warn:#B45309;--warn-bg:#FBEBD3;--warn-ink:#7A3A06;--warn-line:#E9C48F;
+  --danger:#C0362C;--danger-bg:#FADDD9;--danger-ink:#8E2219;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;background:rgba(255,255,255,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
+.project{position:relative;padding:2px 8px;border-radius:99px;color:var(--ink-2);font-size:12px;font-weight:400;cursor:default}
+.svc{display:flex;align-items:center;gap:6px;font-size:11px;white-space:nowrap}
+.svc::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.nav{display:flex;gap:2px;background:var(--fill);border-radius:99px;padding:3px;margin-left:8px}
+.nav a{padding:5px 14px;border-radius:99px;color:var(--ink-2);text-decoration:none}
+.nav [aria-current="page"]{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.spacer{flex:1}
+.tagline{font-size:11px;color:var(--ink-2);background:var(--fill);padding:3px 10px;border-radius:99px}
+.bell{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);background:var(--surface)}
+.badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--warn);color:#fff;font:600 11px/18px Inter,system-ui,sans-serif;text-align:center}
+.badge[hidden]{display:none}
+main{max-width:720px;margin:0 auto;padding:28px 24px 140px}
+.back{display:inline-block;color:var(--ink-2);text-decoration:none;font-size:12px;padding:4px 10px;margin-left:-10px;border-radius:99px}
+.back:hover{background:var(--fill);color:var(--ink)}
+h1{font-size:20px;font-weight:600;margin:14px 0 0}
+.intro{display:flex;align-items:center;gap:12px;margin:14px 0 18px}
+.mascot{flex:none;width:44px;height:44px}
+.mascot svg{width:100%;height:100%;overflow:visible}
+.bubble{position:relative;padding:10px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.bubble.say{animation:say .35s var(--spring)}
+.m-body{transform-box:fill-box;transform-origin:50% 100%}
+.mascot.jump .m-body{animation:jump .65s var(--spring)}
+.mascot.nod .m-body{animation:nod .5s ease}
+.m-eye{transform-box:fill-box;transform-origin:center;transition:transform .08s}
+.mascot.blink .m-eye{transform:scaleY(.12)}
+.m-pupil{transform:translate(var(--px,0px),var(--py,0px));transition:transform .18s ease-out}
+.m-happy{opacity:0;transition:opacity .15s}
+.mascot.happy .m-eyes{opacity:0}
+.mascot.happy .m-happy{opacity:1}
+.m-tip{fill:var(--ink);animation:tip 1.6s ease-in-out infinite}
+.mascot[data-mood="idle"] .m-tip{animation:none}
+.mascot[data-mood="need"] .m-tip{fill:var(--warn);animation:none}
+.card{margin-top:12px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px 18px;animation:rise .4s var(--spring) both}
+.ch{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.ch b{font-weight:600}
+.ch .sub{flex:1;min-width:160px;color:var(--ink-2);font-size:12px}
+.lnk{font-size:12px;font-weight:600;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+.lnk:hover{text-decoration-color:var(--ink)}
+.files{list-style:none;margin:12px 0 8px;padding:0;display:grid;gap:4px}
+.files li{animation:rise .3s var(--spring) both}
+.files label{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;border:1px solid var(--line);cursor:pointer;transition:border-color .15s,background .15s}
+.files label:hover{border-color:var(--ink-2)}
+.files input{width:15px;height:15px;accent-color:#1A1A1A}
+.files label:has(input:checked){border-color:var(--ink);background:#FAFAFA}
+.files code{font:12px ui-monospace,Menlo,monospace}
+.files small{margin-left:auto;color:var(--neutral);font-size:11px;white-space:nowrap}
+.inrow{display:flex;gap:8px;margin-top:8px}
+.inp{flex:1;min-width:0;height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line);font:12px ui-monospace,Menlo,monospace;outline:0}
+.inp:focus{border-color:var(--ink)}
+.err{min-height:16px;margin:6px 2px 0;font-size:12px;color:var(--danger-ink)}
+.row{display:flex;align-items:center;gap:10px;margin-top:6px}
+.fine{margin:0;font-size:11px;color:var(--neutral)}
+.primary{height:44px;padding:0 20px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;white-space:nowrap;transition:transform .15s,box-shadow .15s,opacity .2s}
+.primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 12px rgba(26,26,26,.2)}
+.primary:active:not(:disabled){transform:scale(.97)}
+.primary:disabled{opacity:.35;cursor:default}
+.primary.sm,.ghost44.sm{height:32px;padding:0 12px;font-size:12px}
+.ghost44{height:44px;padding:0 16px;border-radius:99px;border:1px solid var(--line-strong);transition:background .15s}
+.ghost44:hover{background:var(--fill)}
+.spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:rot .8s linear infinite}
+.spin.dk{border-color:var(--line-strong);border-top-color:var(--ink)}
+.prog{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:4px;font-size:12px;color:var(--ink-2)}
+.prog li{display:flex;align-items:center;gap:8px;animation:rise .3s var(--spring) both}
+.prog li::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.prog li.cur::before{animation:tip 1s ease-in-out infinite}
+.planbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:12px;padding:10px 14px;border-radius:12px;background:var(--fill);font-size:12px;color:var(--ink-2)}
+.planbar code{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.planbar.upd{background:var(--warn-bg);color:var(--warn-ink);animation:drop .35s var(--spring)}
+.planbar.gone{background:var(--danger-bg);color:var(--danger-ink)}
+.planbar .sp{flex:1}
+.meter{display:flex;height:6px;margin:12px 0 4px;border-radius:99px;overflow:hidden;background:var(--fill)}
+.meter i{display:block;height:100%;transition:width .6s ease}
+.meter .m-merged{background:var(--ink)}
+.meter .m-done{background:#5C5C5C}
+.meter .m-run{background:#BDBDBD}
+.meter .m-un{background:var(--warn)}
+.items{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:1px}
+.items li{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:10px;align-items:baseline;padding:5px 6px;border-radius:8px;font-size:12px;animation:rise .3s var(--spring) both;transition:background .2s}
+.items li.hot{background:var(--fill)}
+.items code{font:11px ui-monospace,Menlo,monospace;color:var(--ink-2)}
+.items .st{font-size:11px;color:var(--neutral);white-space:nowrap}
+.items li.un .st{color:var(--warn-ink);font-weight:600}
+.items li.un code{color:var(--warn-ink)}
+.items .addun{font-size:11px;font-weight:600;text-decoration:underline;text-decoration-color:var(--warn-line);text-underline-offset:2px;color:var(--warn-ink)}
+.warn{display:flex;gap:10px;align-items:flex-start;margin:10px 0 4px;padding:10px 12px;border-radius:12px;background:var(--warn-bg);color:var(--warn-ink);font-size:12px;animation:drop .35s var(--spring)}
+.warn.bad{background:var(--danger-bg);color:var(--danger-ink)}
+.warn div{flex:1}
+.warn b{display:block;margin-bottom:2px}
+.warn .acts{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.warn .acts button{height:28px;padding:0 12px;border-radius:99px;background:#fff;font-size:12px;font-weight:600;border:1px solid var(--warn-line)}
+.warn .acts button:hover{border-color:var(--warn-ink)}
+.chain{list-style:none;margin:10px 0 0;padding:0;counter-reset:t}
+.tk{position:relative;padding:0 0 14px 34px;animation:rise .35s var(--spring) both}
+.tk::before{counter-increment:t;content:counter(t);position:absolute;left:0;top:2px;display:grid;place-items:center;width:22px;height:22px;border-radius:50%;background:var(--ink);color:#fff;font-size:11px;font-weight:700}
+.tk::after{content:"";position:absolute;left:10.5px;top:28px;bottom:2px;width:1px;background:var(--line-strong)}
+.tk:last-child::after{display:none}
+.tk.par::before{background:#fff;color:var(--ink);border:1.5px solid var(--ink)}
+.tk.cyc::before{background:var(--danger)}
+.tk.flash{animation:tkf 1s ease}
+.tkh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.tkh b{font-weight:600}
+.tkh .dep{font-size:11px;color:var(--ink-2)}
+.tkh .sp{flex:1}
+.tkh .mini{height:26px;padding:0 10px;border-radius:99px;font-size:11px;color:var(--ink-2);transition:background .15s}
+.tkh .mini:hover{background:var(--fill);color:var(--ink)}
+.tkh .mini.rm:hover{color:var(--danger-ink)}
+.scope{margin:4px 0 4px;font:11px ui-monospace,Menlo,monospace;color:var(--ink-2)}
+.scope .nw{color:var(--neutral)}
+.acs{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:3px;font-size:12px}
+.acs li{display:flex;gap:8px}
+.acs .ref{flex:none;display:inline-flex;gap:3px}
+.acs .ref button{padding:0 6px;border-radius:99px;background:var(--fill);font:10px/18px ui-monospace,Menlo,monospace;color:var(--ink-2);transition:background .15s}
+.acs .ref button:hover{background:var(--ink);color:#fff}
+.acs .ref button.miss{background:var(--danger-bg);color:var(--danger-ink);text-decoration:line-through}
+.acs .missn{color:var(--danger-ink);font-size:11px}
+.tkst{font-size:11px;padding:1px 8px;border-radius:99px;background:var(--fill);color:var(--ink-2)}
+.tkst.draft{background:var(--warn-bg);color:var(--warn-ink)}
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-top:1px solid var(--line);transition:transform .4s var(--spring)}
+.bar[hidden]{display:none}
+.bar-in{max-width:720px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:8px}
+.why{flex:1;min-width:0;display:flex;align-items:center;gap:6px;font-size:12px;color:var(--ink-2)}
+.why::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--ink)}
+.why.bad{color:var(--warn-ink)}
+.why.bad::before{background:var(--warn)}
+.primary.ready{animation:ready 1.2s ease-out}
+.dbg{position:fixed;inset:0;z-index:40;background:rgba(26,26,26,.16);opacity:0;transition:opacity .25s}
+.dbg.show{opacity:1}
+.drawer{position:fixed;top:0;right:0;bottom:0;z-index:41;display:flex;flex-direction:column;width:min(560px,100vw);background:var(--surface);border-left:1px solid var(--line);box-shadow:-16px 0 40px rgba(0,0,0,.08);transform:translateX(104%);transition:transform .42s var(--spring)}
+.drawer.show{transform:none}
+.dh{display:flex;align-items:center;gap:10px;padding:14px 16px 12px;border-bottom:1px solid var(--line)}
+.dh div{flex:1;min-width:0}
+.dh b{display:block;font:600 13px ui-monospace,Menlo,monospace}
+.dh small{display:block;margin-top:2px;color:var(--ink-2);font-size:11px}
+.dh .x{width:32px;height:32px;border-radius:50%;color:var(--ink-2);font-size:18px}
+.dh .x:hover{background:var(--fill)}
+.dbody{flex:1;overflow:auto;padding:10px 16px}
+.md{font:12px/1.75 ui-monospace,Menlo,monospace;white-space:pre-wrap;color:var(--ink-2)}
+.md .hl{background:var(--fill);color:var(--ink);border-radius:4px;box-shadow:inset 2px 0 var(--ink)}
+.md .ad{background:#F0F0F0;color:var(--ink)}
+.md .rm{color:var(--neutral);text-decoration:line-through}
+.dfoot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--line)}
+.done{display:flex;gap:12px;align-items:center;margin-top:12px;padding:14px 16px;border-radius:14px;background:var(--surface);border:1px solid var(--line);animation:rise .4s var(--spring)}
+.done .tick{flex:none;display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:var(--ink);color:#fff;font-weight:700;animation:pop .5s var(--spring)}
+.done p{margin:2px 0 0;color:var(--ink-2);font-size:12px}
+.done .sp{flex:1}
+.demo{display:inline-block;margin-top:20px;font-size:11px;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px}
+.conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
+.toast{position:fixed;left:50%;bottom:92px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+@keyframes drop{from{opacity:0;transform:translateY(-6px)}}
+@keyframes say{from{opacity:0;transform:translateX(-6px) scale(.98)}}
+@keyframes pop{from{transform:scale(0)}}
+@keyframes rot{to{transform:rotate(360deg)}}
+@keyframes tip{50%{opacity:.35}}
+@keyframes tkf{0%{background:var(--fill)}100%{background:transparent}}
+@keyframes ready{0%{box-shadow:0 0 0 0 rgba(26,26,26,.4)}100%{box-shadow:0 0 0 14px rgba(26,26,26,0)}}
+@keyframes jump{0%{transform:none}30%{transform:translateY(-10px) scale(.95,1.06)}60%{transform:translateY(0) scale(1.07,.93)}100%{transform:none}}
+@keyframes nod{30%{transform:rotate(-8deg)}65%{transform:rotate(6deg)}100%{transform:none}}
+@keyframes burst{to{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--r))}}
+@media (max-width:560px){.tagline,.svc{display:none}.items li{grid-template-columns:52px minmax(0,1fr)}.items .st{grid-column:2}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 72 72" aria-hidden="true"><rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/></svg>
+    Baton <span class="project" tabindex="0" data-path="~/Documents/Baton" aria-label="当前项目 baton，位于 ~/Documents/Baton">baton</span>
+  </div>
+  <nav class="nav" aria-label="页面">
+    <a href="01-today.html" aria-current="page">今天</a>
+    <a href="06-agents.html">Agent</a>
+    <a href="07-settings.html">设置</a>
+  </nav>
+  <div class="spacer"></div>
+  <span class="svc" title="服务在本机后台运行，关闭页面后任务继续执行">后台运行中</span>
+  <span class="tagline">本地模式 · 无需登录</span>
+  <button class="bell" id="bell" type="button" aria-label="通知">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+    <span class="badge" id="badge" hidden>0</span>
+  </button>
+</header>
+<main>
+  <a class="back" href="01-today.html">← 今天</a>
+  <h1 id="title">按方案创建一组任务</h1>
+  <section class="intro">
+    <button class="mascot" id="mascot" type="button" aria-label="Baton" data-mood="idle">
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <g class="m-body">
+          <line x1="36" y1="15" x2="36" y2="6" stroke="#1A1A1A" stroke-width="2.5" stroke-linecap="round"/>
+          <circle class="m-tip" cx="36" cy="6" r="4"/>
+          <rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/>
+          <g class="m-eyes">
+            <g class="m-eye"><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="26" cy="39" r="3.6" fill="#1A1A1A"/></g>
+            <g class="m-eye"><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="46" cy="39" r="3.6" fill="#1A1A1A"/></g>
+          </g>
+          <g class="m-happy" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M20 40q6-8 12 0"/><path d="M40 40q6-8 12 0"/></g>
+          <circle cx="16" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/><circle cx="56" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/>
+        </g>
+      </svg>
+    </button>
+    <div class="bubble" id="bubble" aria-live="polite"></div>
+  </section>
+
+  <section class="card" id="pick">
+    <div class="ch"><b>选方案文件</b><span class="sub">只读，不复制、不修改；方案在你自己的编辑器里改</span></div>
+    <ul class="files" id="files"></ul>
+    <div class="inrow"><input class="inp" id="pathIn" autocomplete="off" spellcheck="false" placeholder="或输入仓库里的路径，例如 docs/plan.md" aria-label="方案文件路径"><button class="ghost44 sm" id="addPath" type="button">添加</button></div>
+    <p class="err" id="err" aria-live="polite"></p>
+    <div class="row"><button class="primary" id="goBtn" type="button">拆成任务</button><span class="fine" id="pickHint"></span></div>
+    <ul class="prog" id="prog" hidden></ul>
+  </section>
+
+  <section id="work" hidden>
+    <div class="planbar" id="planbar"></div>
+    <section class="card">
+      <div class="ch"><b>方案条目 · tasks.md</b><span class="sub" id="covSum"></span><button class="lnk" id="viewPlan" type="button">查看方案原文</button></div>
+      <div class="meter" id="meter" aria-hidden="true"></div>
+      <ul class="items" id="items"></ul>
+    </section>
+    <section class="card">
+      <div class="ch"><b>任务组</b><span class="sub" id="grpSum"></span></div>
+      <div id="warns" aria-live="polite"></div>
+      <ol class="chain" id="chain"></ol>
+    </section>
+    <div id="doneZone"></div>
+  </section>
+  <span class="demo">示意数据</span>
+</main>
+<div class="bar" id="bar" hidden>
+  <div class="bar-in">
+    <span class="why" id="why"></span>
+    <button class="primary" id="confirmBtn" type="button" disabled>确认任务组</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<div class="dbg" id="dbg" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle" hidden>
+  <div class="dh"><div><b id="dTitle"></b><small id="dTag"></small></div><button class="x" id="dClose" type="button" aria-label="关闭">×</button></div>
+  <div class="dbody" id="dBody"></div>
+  <div class="dfoot" id="dFoot"></div>
+</aside>
+<script>
+(() => {
+  'use strict';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = (ms) => (reduce ? 0 : ms);
+  const $ = (s) => document.querySelector(s);
+  const mascot = $('#mascot'), bubble = $('#bubble');
+  const qs = new URLSearchParams(location.search);
+  const MODE = qs.get('state');
+
+  const FILES = [
+    { path: '.kiro/specs/export/tasks.md', size: '3.1 KB · 6 个任务条目', on: true },
+    { path: '.kiro/specs/export/requirements.md', size: '5.4 KB · 9 条验收', on: false },
+    { path: 'docs/plans/onboarding.md', size: '1.2 KB · 4 个标题', on: false },
+  ];
+  const ITEMS = [
+    ['1.1', '导出对话框支持选择列'], ['1.2', '记住上次选择的列'], ['2.1', 'Excel 导出（xlsx）'],
+    ['2.2', '大于 10 万行时分批写入'], ['3.1', '导出进度条与取消'], ['3.2', '导出完成后发通知'],
+  ];
+  const SRC = `# 导出功能
+
+- [ ] 1. 列选择
+  - [ ] 1.1 导出对话框支持选择列
+  - [ ] 1.2 记住上次选择的列
+- [ ] 2. Excel
+  - [ ] 2.1 Excel 导出（xlsx）
+  - [ ] 2.2 大于 10 万行时分批写入
+- [ ] 3. 体验
+  - [ ] 3.1 导出进度条与取消
+  - [ ] 3.2 导出完成后发通知`;
+  let T = [
+    { id: 'A', title: '导出 CSV 支持自定义列', scope: ['src/export/columns.ts', 'src/export/dialog.tsx'], acs: [['列选择框列出全部可导出的列', ['1.1']], ['下次打开记住上次的选择', ['1.2']]], dep: [], st: 'q' },
+    { id: 'B', title: '导出 Excel', scope: ['src/export/excel.ts', 'src/export/dialog.tsx'], acs: [['生成 xlsx，列与 CSV 一致', ['2.1']], ['超过 10 万行分批写入，内存不超过 200 MB', ['2.2', '2.4']]], dep: ['A'], st: 'q' },
+    { id: 'C', title: '导出进度条', scope: ['src/export/progress.tsx', 'src/export/dialog.tsx'], acs: [['显示进度并可以取消', ['3.1']]], dep: [], st: 'd', newp: ['src/export/progress.tsx'] },
+  ];
+  const S = { phase: 'pick', confirmed: false, cyc: false };
+
+  function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('show'), 2800); }
+  function retrigger(el, c) { el.classList.remove(c); void el.offsetWidth; el.classList.add(c); }
+  function say(t) { bubble.textContent = t; retrigger(bubble, 'say'); }
+  function cheer() { retrigger(mascot, 'jump'); mascot.classList.add('happy'); setTimeout(() => mascot.classList.remove('jump', 'happy'), 900); }
+  function nod() { retrigger(mascot, 'nod'); setTimeout(() => mascot.classList.remove('nod'), 520); }
+  function celebrate(el) {
+    if (reduce || !el) return;
+    const r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + 20;
+    for (let i = 0; i < 16; i++) {
+      const s = document.createElement('span'), a = Math.random() * Math.PI * 2, d = 40 + Math.random() * 80;
+      s.className = 'conf'; s.style.left = x + 'px'; s.style.top = y + 'px';
+      s.style.background = ['#1A1A1A', '#5C5C5C', '#9E9E9E', '#D4D4D4'][i % 4];
+      s.style.setProperty('--dx', (Math.cos(a) * d).toFixed(1) + 'px'); s.style.setProperty('--dy', (Math.sin(a) * d - 24).toFixed(1) + 'px'); s.style.setProperty('--r', (Math.random() * 540 - 270).toFixed(0) + 'deg');
+      document.body.append(s); setTimeout(() => s.remove(), 950);
+    }
+  }
+
+  /* ---------- 选文件（R27.1、27.2） ---------- */
+  function renderFiles() {
+    $('#files').innerHTML = FILES.map((f, i) => `<li style="animation-delay:${i * 50}ms"><label><input type="checkbox" data-i="${i}"${f.on ? ' checked' : ''}><code>${f.path}</code><small>${f.size}</small></label></li>`).join('');
+    $('#files').querySelectorAll('input').forEach((c) => c.addEventListener('change', () => { FILES[c.dataset.i].on = c.checked; syncPick(); }));
+    syncPick();
+  }
+  function syncPick() {
+    const n = FILES.filter((f) => f.on).length;
+    $('#goBtn').disabled = !n;
+    $('#pickHint').textContent = n ? `${n} 个文件 · 协调者只读读取，最多 60 秒` : '先选一个文件';
+  }
+  $('#addPath').addEventListener('click', () => {
+    const v = $('#pathIn').value.trim(), err = $('#err');
+    err.textContent = '';
+    if (!v) return;
+    if (/^(\/|~|\.\.)/.test(v)) { err.textContent = `「${v}」不在这个项目的仓库里，没有导入`; return; }
+    if (!/\.md$/i.test(v)) { err.textContent = `「${v}」不是 markdown 文件，没有导入`; return; }
+    if (!/plan|spec|todo/i.test(v)) { err.textContent = `仓库里找不到「${v}」`; return; }
+    FILES.push({ path: v, size: '示意', on: true });
+    $('#pathIn').value = '';
+    renderFiles();
+  });
+  $('#pathIn').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#addPath').click(); });
+  $('#goBtn').addEventListener('click', () => {
+    const b = $('#goBtn');
+    b.disabled = true;
+    b.innerHTML = '<span class="spin" aria-hidden="true"></span>正在拆分';
+    mascot.dataset.mood = 'work';
+    say('我读一下方案，按条目拆成任务。只读，不改你的文件。');
+    const prog = $('#prog');
+    prog.hidden = false;
+    const steps = ['记录路径与内容哈希 · tasks.md a3f9…', '提取方案条目：6 条（1.1～3.2）', '读了 src/export/ 下 5 个文件', '提议 3 个任务，校验依赖和范围'];
+    let i = 0;
+    const tick = () => {
+      prog.querySelectorAll('.cur').forEach((x) => x.classList.remove('cur'));
+      if (i < steps.length) { const li = document.createElement('li'); li.className = 'cur'; li.textContent = steps[i++]; prog.append(li); setTimeout(tick, wait(480)); return; }
+      showWork();
+    };
+    tick();
+  });
+
+  /* ---------- 检查（R27.5～27.11，由程序算，不靠模型） ---------- */
+  const extracted = () => ITEMS.map(([id]) => id);
+  function check() {
+    const ids = extracted();
+    const mapped = new Map();
+    T.forEach((t) => t.acs.forEach(([, refs]) => refs.forEach((r) => { if (ids.includes(r)) { if (!mapped.has(r)) mapped.set(r, []); mapped.get(r).push(t.id); } })));
+    const uncovered = ids.filter((id) => !mapped.has(id));
+    const missing = [];
+    T.forEach((t) => t.acs.forEach(([, refs]) => refs.forEach((r) => { if (!ids.includes(r)) missing.push([t.id, r]); })));
+    // cycle
+    const seen = {}, stack = {}, cyc = [];
+    const dfs = (id, path) => {
+      if (stack[id]) { cyc.push(...path.slice(path.indexOf(id))); return; }
+      if (seen[id]) return;
+      seen[id] = stack[id] = true;
+      const t = T.find((x) => x.id === id);
+      (t ? t.dep : []).forEach((d) => dfs(d, path.concat(d)));
+      stack[id] = false;
+    };
+    T.forEach((t) => dfs(t.id, [t.id]));
+    // reachability for overlap
+    const reach = (a, b) => { const st = [a], vis = {}; while (st.length) { const x = st.pop(); if (x === b) return true; if (vis[x]) continue; vis[x] = 1; const t = T.find((y) => y.id === x); if (t) st.push(...t.dep); } return false; };
+    const overlaps = [];
+    for (let i = 0; i < T.length; i++) for (let j = i + 1; j < T.length; j++) {
+      const a = T[i], b = T[j];
+      const sh = a.scope.filter((p) => b.scope.includes(p));
+      if (sh.length && !reach(a.id, b.id) && !reach(b.id, a.id)) overlaps.push([a.id, b.id, sh]);
+    }
+    return { mapped, uncovered, missing, cyc: [...new Set(cyc)], overlaps };
+  }
+  function order() {
+    const out = [], vis = {};
+    const visit = (id) => { if (vis[id]) return; vis[id] = 1; const t = T.find((x) => x.id === id); t.dep.forEach(visit); out.push(t); };
+    T.forEach((t) => visit(t.id));
+    return out;
+  }
+  const byId = (id) => T.find((t) => t.id === id);
+  const label = (id) => { const i = order().findIndex((t) => t.id === id); return i < 0 ? id : `任务 ${i + 1}`; };
+
+  function showWork() {
+    S.phase = 'review';
+    $('#pick').hidden = true;
+    $('#work').hidden = false;
+    $('#bar').hidden = false;
+    $('#title').textContent = '导出功能 · 任务组';
+    $('#planbar').innerHTML = '<span>方案 <code>.kiro/specs/export/tasks.md</code> · 已记录内容哈希 a3f9…</span><span class="sp"></span><span>只读</span>';
+    render(true);
+    mascot.dataset.mood = 'need';
+    nod();
+    const c = check();
+    say(`拆成了 ${T.length} 个任务。${c.uncovered.length ? `有 ${c.uncovered.length} 条没被覆盖，` : ''}${c.overlaps.length ? '还有两个任务会改同一个文件，' : ''}看一下再确认。`);
+  }
+  function render(anim) {
+    const c = check(), ids = extracted();
+    S.cyc = c.cyc.length > 0;
+    // items
+    const st = (id) => {
+      if (!c.mapped.has(id)) return 'un';
+      const ts = c.mapped.get(id).map(byId);
+      if (S.merged && ts.every((t) => t.id === 'A')) return 'merged';
+      return S.confirmed ? 'run' : 'mapped';
+    };
+    const ST = { un: '未覆盖', mapped: '', run: '进行中', merged: '已合并', done: '已完成' };
+    $('#items').innerHTML = ITEMS.map(([id, t], i) => {
+      const s = st(id);
+      const who = c.mapped.has(id) ? c.mapped.get(id).map(label).join('、') : '';
+      return `<li class="${s === 'un' ? 'un' : ''}" data-item="${id}" style="animation-delay:${anim ? i * 40 : 0}ms"><code>${id}</code><span>${t}</span><span class="st">${s === 'un' ? (S.confirmed ? '未覆盖' : '未覆盖 · <button class="addun" type="button" data-un="' + id + '">加进任务</button>') : (ST[s] ? ST[s] + ' · ' : '') + who}</span></li>`;
+    }).join('');
+    $('#items').querySelectorAll('[data-un]').forEach((b) => b.addEventListener('click', () => coverItem(b.dataset.un)));
+    const cnt = { merged: 0, run: 0, mapped: 0, un: 0 };
+    ids.forEach((id) => { cnt[st(id)] += 1; });
+    const n = ids.length;
+    $('#covSum').textContent = S.confirmed ? `已合并 ${cnt.merged} · 进行中 ${cnt.run} · 未覆盖 ${cnt.un}（共 ${n} 条）` : `${n} 条 · 已映射 ${n - cnt.un} · 未覆盖 ${cnt.un}`;
+    $('#meter').innerHTML = `<i class="m-merged" style="width:${cnt.merged / n * 100}%"></i><i class="m-run" style="width:${(cnt.run + cnt.mapped) / n * 100}%"></i><i class="m-un" style="width:${cnt.un / n * 100}%"></i>`;
+    // warnings
+    const W = $('#warns');
+    W.innerHTML = '';
+    if (!S.confirmed) {
+      if (c.cyc.length) addWarn(W, true, '依赖有环', `${c.cyc.map(label).join(' → ')} 互相依赖，排不出顺序。删掉其中一条依赖才能确认。`, [['去掉最后加的依赖', () => { const t = byId(c.cyc[0]); t.dep = t.dep.filter((d) => !c.cyc.includes(d)); rerender(); }]]);
+      c.overlaps.forEach(([a, b, sh]) => addWarn(W, false, `${label(a)} 与${label(b)}会改同一个文件`, `<code>${sh.join('、')}</code>。它们之间没有依赖，按规则无论如何都会排队、不会同时跑。`, [[`让${label(b)}等${label(a)}合并`, () => { byId(b).dep.push(a); rerender(`已添加依赖：${label(b)}在${label(a)}合并后开始`); }], ['合并成一个任务', () => mergeTasks(a, b)]]));
+      c.missing.forEach(([tid, r]) => addWarn(W, true, `方案里没有 ${r}`, `${label(tid)}的一条验收引用了 tasks.md ${r}，方案中没有这个条目，不算已映射。`, [['去掉这个引用', () => { byId(tid).acs.forEach((a) => { a[1] = a[1].filter((x) => x !== r); }); rerender(); }]]));
+    }
+    // chain
+    const ol = $('#chain');
+    ol.innerHTML = '';
+    order().forEach((t, i) => {
+      const li = document.createElement('li');
+      li.className = 'tk' + (t.dep.length ? '' : ' par') + (c.cyc.includes(t.id) ? ' cyc' : '');
+      li.dataset.t = t.id;
+      li.style.animationDelay = anim ? (i * 80) + 'ms' : '0ms';
+      const dep = t.dep.length ? `等${t.dep.map(label).join('、')}合并后开始` : '可以先开始';
+      const stt = S.confirmed ? (t.st === 'd' ? '<span class="tkst draft">草稿 · 有 1 个问题</span>' : S.merged && t.id === 'A' ? '<span class="tkst">已合并</span>' : t.dep.length ? '<span class="tkst">排队 · 等前序合并</span>' : '<span class="tkst">已排队</span>') : '';
+      li.innerHTML = `<div class="tkh"><b></b><span class="dep">${dep}</span>${stt}<span class="sp"></span>${S.confirmed ? '' : '<button class="mini" type="button" data-a="dep">依赖…</button><button class="mini rm" type="button" data-a="rm">删除</button>'}</div><div class="scope"></div><ul class="acs"></ul>`;
+      li.querySelector('b').textContent = t.title;
+      li.querySelector('.scope').innerHTML = t.scope.map((p) => (t.newp || []).includes(p) ? `${p} <span class="nw">（新建）</span>` : p).join(' · ');
+      const ul = li.querySelector('.acs');
+      t.acs.forEach(([txt, refs]) => {
+        const a = document.createElement('li');
+        a.innerHTML = '<span class="ref"></span><span></span>';
+        refs.forEach((r) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = r; if (!ids.includes(r)) { b.className = 'miss'; b.title = '方案中没有该条目'; } b.addEventListener('click', () => ids.includes(r) ? showSrc(r) : toast('方案中没有该条目')); a.querySelector('.ref').append(b); });
+        a.lastElementChild.textContent = txt;
+        if (refs.some((r) => !ids.includes(r))) { const m = document.createElement('span'); m.className = 'missn'; m.textContent = ' 方案中没有该条目'; a.lastElementChild.append(m); }
+        ul.append(a);
+      });
+      li.querySelectorAll('[data-a]').forEach((b) => b.addEventListener('click', () => b.dataset.a === 'rm' ? removeTask(t.id) : depMenu(t.id)));
+      li.addEventListener('mouseenter', () => t.acs.forEach(([, refs]) => refs.forEach((r) => { const it = document.querySelector(`[data-item="${r}"]`); if (it) it.classList.add('hot'); })));
+      li.addEventListener('mouseleave', () => document.querySelectorAll('.items .hot').forEach((x) => x.classList.remove('hot')));
+      ol.append(li);
+    });
+    const seq = T.filter((t) => t.dep.length || T.some((x) => x.dep.includes(t.id))).length;
+    $('#grpSum').textContent = `${T.length} 个任务 · ${seq ? `${seq} 个按顺序做` : '都可以独立开始'}${seq ? '，后一个基于前一个合并后的代码' : ''}`;
+    // bar
+    const why = $('#why'), btn = $('#confirmBtn'), was = btn.disabled;
+    if (S.confirmed) { $('#bar').hidden = true; return; }
+    const blockers = [];
+    if (c.cyc.length) blockers.push('依赖有环');
+    if (order().length > 20) blockers.push('顺序组超过 20 个任务');
+    btn.disabled = blockers.length > 0;
+    const q = T.filter((t) => t.st !== 'd').length, d = T.length - q;
+    why.className = 'why' + (blockers.length ? ' bad' : '');
+    why.textContent = blockers.length ? `不能确认：${blockers.join('、')}` : `确认后创建 ${T.length} 个任务：${q} 个直接排队${d ? `，${d} 个有问题要答，先留在草稿` : ''}${c.uncovered.length ? ` · ${c.uncovered.length} 条未覆盖` : ''}`;
+    if (was && !btn.disabled) retrigger(btn, 'ready');
+  }
+  function addWarn(W, bad, title, html, acts) {
+    const d = document.createElement('div');
+    d.className = 'warn' + (bad ? ' bad' : '');
+    d.innerHTML = `<div><b></b><span>${html}</span><div class="acts"></div></div>`;
+    d.querySelector('b').textContent = title;
+    acts.forEach(([t, fn]) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.addEventListener('click', fn); d.querySelector('.acts').append(b); });
+    W.append(d);
+  }
+  function rerender(msg, flashId) {
+    const t0 = performance.now();
+    render(false);
+    if (flashId) { const el = document.querySelector(`.tk[data-t="${flashId}"]`); if (el) retrigger(el, 'flash'); }
+    if (msg) toast(msg + ` · 已重新检查（${Math.max(1, Math.round(performance.now() - t0))} 毫秒）`);
+    nod();
+  }
+  function mergeTasks(a, b) {
+    const A = byId(a), B = byId(b);
+    A.title = `${A.title}，并${B.title.replace(/^导出/, '加')}`;
+    A.scope = [...new Set(A.scope.concat(B.scope))];
+    A.acs = A.acs.concat(B.acs);
+    A.newp = (A.newp || []).concat(B.newp || []);
+    A.st = B.st === 'd' ? 'd' : A.st;
+    T = T.filter((t) => t.id !== b);
+    T.forEach((t) => { t.dep = [...new Set(t.dep.map((d) => (d === b ? a : d)).filter((d) => d !== t.id))]; });
+    rerender(`已合并成一个任务`, a);
+  }
+  function removeTask(id) {
+    const t = byId(id);
+    T = T.filter((x) => x.id !== id);
+    T.forEach((x) => { x.dep = x.dep.filter((d) => d !== id); });
+    rerender(`已删除「${t.title}」，它覆盖的条目变成未覆盖`);
+  }
+  function depMenu(id) {
+    const others = T.filter((t) => t.id !== id);
+    const t = byId(id);
+    $('#dTitle').textContent = t.title;
+    $('#dTag').textContent = '选它要等哪些任务合并后再开始';
+    $('#dBody').innerHTML = '<div style="display:grid;gap:6px">' + others.map((o) => `<label style="display:flex;gap:8px;align-items:center;padding:8px 10px;border:1px solid var(--line);border-radius:10px;cursor:pointer"><input type="checkbox" data-d="${o.id}"${t.dep.includes(o.id) ? ' checked' : ''} style="accent-color:#1A1A1A">${o.title}</label>`).join('') + '</div>';
+    $('#dFoot').innerHTML = '<button class="primary sm" id="depOk" type="button">完成</button><span class="fine">有依赖的任务按顺序做，后一个基于前一个合并后的代码</span>';
+    $('#depOk').addEventListener('click', () => {
+      t.dep = [...$('#dBody').querySelectorAll('input:checked')].map((x) => x.dataset.d);
+      hideDrawer();
+      rerender('依赖已更新', id);
+    });
+    showDrawer();
+  }
+  function coverItem(id) {
+    const txt = ITEMS.find((x) => x[0] === id)[1];
+    const host = byId('A') || T[0];
+    host.acs.push([txt, [id]]);
+    rerender(`已把 ${id} 加进「${host.title}」`, host.id);
+  }
+
+  /* ---------- 方案原文（只读，R27.18） ---------- */
+  const drawer = $('#drawer'), dbg = $('#dbg');
+  let from = null;
+  function showDrawer() { from = document.activeElement; drawer.hidden = dbg.hidden = false; requestAnimationFrame(() => { drawer.classList.add('show'); dbg.classList.add('show'); }); setTimeout(() => $('#dClose').focus(), wait(200)); }
+  function hideDrawer() { drawer.classList.remove('show'); dbg.classList.remove('show'); setTimeout(() => { drawer.hidden = dbg.hidden = true; }, wait(400)); if (from) from.focus(); }
+  $('#dClose').addEventListener('click', hideDrawer);
+  dbg.addEventListener('click', hideDrawer);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !drawer.hidden) hideDrawer(); });
+  function showSrc(hl, diff) {
+    $('#dTitle').textContent = '.kiro/specs/export/tasks.md';
+    $('#dTag').textContent = diff ? '与导入时相比的变化 · 只读' : '只读 · 在你的编辑器里修改，改完这里会提示“方案已更新”';
+    const esc = (x) => x.replace(/&/g, '&amp;').replace(/</g, '&lt;');
+    let lines = SRC.split('\n').map(esc);
+    if (diff) {
+      lines = lines.map((l) => (/3\.2 /.test(l) ? `<span class="rm">${l}</span>` : /2\.2 /.test(l) ? `<span class="rm">${l}</span>\n<span class="ad">  - [ ] 2.2 大于 5 万行时分批写入</span>` : l));
+      lines.push('<span class="ad">- [ ] 4. 导出历史</span>', '<span class="ad">  - [ ] 4.1 最近 10 次导出可以重新下载</span>');
+    } else if (hl) lines = lines.map((l) => (l.includes(' ' + hl + ' ') ? `<span class="hl">${l}</span>` : l));
+    $('#dBody').innerHTML = `<div class="md">${lines.join('\n')}</div>`;
+    $('#dFoot').innerHTML = '<button class="ghost44 sm" type="button" id="openEd">在 VS Code 中打开</button><span class="fine">Baton 不编辑方案文件</span>';
+    $('#openEd').addEventListener('click', () => toast('已在 VS Code 中打开（示意）'));
+    showDrawer();
+    const h = $('#dBody .hl');
+    if (h) h.scrollIntoView({ block: 'center' });
+  }
+  $('#viewPlan').addEventListener('click', () => showSrc());
+
+  /* ---------- 确认（R27.12，高风险，计 1 次人工介入） ---------- */
+  $('#confirmBtn').addEventListener('click', () => {
+    const b = $('#confirmBtn');
+    b.disabled = true;
+    b.innerHTML = '<span class="spin" aria-hidden="true"></span>创建中';
+    setTimeout(() => {
+      S.confirmed = true;
+      render(false);
+      const q = T.filter((t) => t.st !== 'd').length, d = T.length - q;
+      const z = $('#doneZone');
+      z.innerHTML = `<div class="done"><span class="tick" aria-hidden="true">✓</span><div><b>已创建 ${T.length} 个任务</b><p>${q} 个已排队，${d ? `${d} 个还有问题要答，先留在草稿。` : ''}整次确认记为 1 次人工介入。</p></div><span class="sp"></span><a class="primary" href="01-today.html" style="display:inline-flex;align-items:center;text-decoration:none">回到今天</a></div>`;
+      cheer();
+      celebrate(z.firstElementChild);
+      mascot.dataset.mood = 'work';
+      say(d ? '任务组建好了。「导出进度条」有个问题要你答，答完它就排队。' : '任务组建好了，按顺序开工。');
+      toast('已创建任务组 · 记为 1 次人工介入');
+    }, wait(700));
+  });
+
+  /* ---------- 确认之后：进度、方案更新、方案文件不存在（R27.14～27.16、27.19） ---------- */
+  function afterMode() {
+    showWork();
+    S.confirmed = true;
+    S.merged = true;
+    T.forEach((t) => { if (t.id === 'C') t.st = 'q'; });
+    T.find((t) => t.id === 'B').acs[1][1] = ['2.2'];
+    T.find((t) => t.id === 'C').acs.push(['完成后发通知', ['3.2']]);
+    $('#title').textContent = '导出功能 · 任务组';
+    render(false);
+    const pb = $('#planbar');
+    if (MODE === 'updated') {
+      pb.className = 'planbar upd';
+      pb.innerHTML = '<span><b>方案已更新</b> · <code>tasks.md</code> 的内容和导入时不同：改了 1 条、删了 1 条、加了 1 条</span><span class="sp"></span><button class="lnk" id="seeDiff" type="button">看变化</button>';
+      $('#seeDiff').addEventListener('click', () => {
+        showSrc(null, true);
+        $('#dFoot').innerHTML = '<div style="display:grid;gap:6px;font-size:12px;color:var(--ink-2)"><span><b style="color:var(--ink)">2.2 改为“5 万行”</b> → 改「导出 Excel」的验收（已在排队，按修改契约处理）</span><span><b style="color:var(--ink)">删除 3.2</b> → 从「导出进度条」去掉对应的验收</span><span><b style="color:var(--ink)">新增 4.1</b> → 未覆盖，需要时再加任务</span><div style="display:flex;gap:8px;margin-top:6px"><button class="primary sm" id="applyUpd" type="button">应用这些变化</button><button class="ghost44 sm" id="keepUpd" type="button">先不改</button></div></div>';
+        $('#applyUpd').addEventListener('click', () => {
+          ITEMS.splice(ITEMS.findIndex((x) => x[0] === '3.2'), 1);
+          ITEMS.find((x) => x[0] === '2.2')[1] = '大于 5 万行时分批写入';
+          ITEMS.push(['4.1', '最近 10 次导出可以重新下载']);
+          T.find((t) => t.id === 'C').acs.pop();
+          T.find((t) => t.id === 'B').acs[1][0] = '超过 5 万行分批写入，内存不超过 200 MB';
+          hideDrawer();
+          pb.className = 'planbar';
+          pb.innerHTML = '<span>方案 <code>.kiro/specs/export/tasks.md</code> · 内容哈希已更新为 7c21…</span><span class="sp"></span><span>只读</span>';
+          render(false);
+          toast('已应用 · 「导出 Excel」契约升为 v2 · 记为 1 次人工介入');
+          say('应用好了。「导出 Excel」的契约升到 v2，新加的 4.1 还没有任务。');
+        });
+        $('#keepUpd').addEventListener('click', () => { hideDrawer(); toast('任务保持不变'); });
+      });
+      mascot.dataset.mood = 'need';
+      say('方案文件改过了。看一下变化，决定要不要同步到任务。');
+    } else if (MODE === 'missing') {
+      pb.className = 'planbar gone';
+      pb.innerHTML = '<span><b>方案文件不存在</b> · <code>.kiro/specs/export/tasks.md</code> 已被移走或删除，任务保持不变</span>';
+      say('方案文件找不到了。任务都还在，进度按最后一次读到的内容显示。');
+    } else {
+      say('「导出 CSV 支持自定义列」已经合并，「导出 Excel」开始做了。');
+    }
+    $('#doneZone').innerHTML = '';
+  }
+
+  renderFiles();
+  if (MODE === 'progress' || MODE === 'updated' || MODE === 'missing') afterMode();
+  else if (MODE === 'cycle') {
+    showWork();
+    T.find((t) => t.id === 'A').dep.push('B');
+    render(false);
+    say('依赖绕成了一个圈，我排不出顺序。去掉其中一条就好。');
+  } else say('选一个方案文件，我按条目拆成任务。你确认一次，全部一起创建。');
+})();
+</script>
+<script src="agent-icons.js"></script>
+<script src="switcher.js"></script>
+<script src="notice.js"></script>
+<script src="conn.js"></script>
+</body>
+</html>

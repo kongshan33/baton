@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Baton · 任务工作台</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script src="/app.js" type="module"></script>
+  </head>
+  <body>
+    <header>
+      <a id="today-link" href="/">Baton<span>返回今天</span></a
+      ><span id="connection">等待连接</span>
+    </header>
+    <main>
+      <section id="login">
+        <p class="eyebrow">YOUR AGENT WORKSPACE</p>
+        <h1>交代一次，持续推进。</h1>
+        <p>开发、独立审查与修复，在一个工作台里接力。</p>
+        <form id="login-form">
+          <label
+            >本地访问令牌<input name="token" type="password" required autocomplete="off" /></label
+          ><button>连接工作台</button>
+        </form>
+      </section>
+      <div id="workspace" hidden>
+        <nav>
+          <label>项目<select id="project"></select></label
+          ><button id="refresh" type="button">刷新</button
+          ><button id="logout" type="button">退出</button>
+        </nav>
+        <div class="layout">
+          <section>
+            <h1>任务</h1>
+            <p>关闭页面后，后台仍会继续推进。</p>
+            <form id="submit">
+              <label>目标<input name="goal" required /></label
+              ><label>修改范围<input name="scope" required /></label
+              ><label>验收条件（每行一条）<textarea name="acceptance" required></textarea></label
+              ><button>创建并启动</button>
+            </form>
+            <div id="tasks"></div>
+          </section>
+          <section>
+            <h1>进展与消息</h1>
+            <div id="detail" tabindex="-1">选择一个任务，查看执行与审查结果。</div>
+            <form id="message">
+              <label>补充说明<textarea name="text" required></textarea></label
+              ><label><input name="bind" type="checkbox" checked /> 发送到当前任务</label
+              ><button>发送</button>
+            </form>
+            <h2 id="pending-title">待归属消息</h2>
+            <div id="pending"></div>
+            <h2>最近事件</h2>
+            <ol id="events"></ol>
+          </section>
+          <section id="knowledge">
+            <h1>项目记忆</h1>
+            <p>知识修改会暂停受影响的执行，并清理旧上下文。</p>
+            <form id="search">
+              <label>搜索知识<input name="query" placeholder="中文、English、路径或版本" /></label
+              ><button>搜索</button>
+            </form>
+            <form id="memory">
+              <label>添加知识<textarea name="content" required></textarea></label
+              ><button>保存知识</button>
+            </form>
+            <div id="memories"></div>
+            <small id="retention"></small>
+          </section>
+        </div>
+      </div>
+      <p id="error" role="alert"></p>
+    </main>
+  </body>
+</html>

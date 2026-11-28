@@ -1,0 +1,13 @@
+
+> tiko@0.1.0 check
+> tsc --noEmit && prettier --check src tests package.json tsconfig.json .prettierrc.json
+
+Checking formatting...
+All matched files use Prettier code style!
+
+Python: py_compile scripts/p2/worker.py scripts/p2/check.py scripts/p2/cli_smoke.py tests/acp-fixture.py -> exit 0
+
+PASS: fresh-process CLI register, role gate, policy, task, knowledge, context, native ACP launch, recovery, handoff, revise, pause, deprecate, reindex and cancel
+Directory: /Users/river/Documents/Tiko/work/p2/cli-smoke-0hg845gl
+Coordinator-only knowledge omitted from developer launch context: PASS
+Selected real run process identities still live: 0

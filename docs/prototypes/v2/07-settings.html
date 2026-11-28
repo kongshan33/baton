@@ -1,0 +1,884 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baton 原型 v2 · 07 设置</title>
+<style>
+:root{
+  --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
+  --ink:#1A1A1A;--ink-2:#5C5C5C;--neutral:#9E9E9E;
+  --ok:#1A1A1A;--ok-bg:#EDEDED;--ok-ink:#1A1A1A;
+  --info:#1A1A1A;--info-bg:#EDEDED;--info-ink:#1A1A1A;
+  --warn:#B45309;--warn-bg:#FBEBD3;--warn-ink:#7A3A06;
+  --danger-bg:#FADDD9;--danger-ink:#8E2219;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;background:rgba(255,255,255,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
+.project{position:relative;padding:2px 8px;border-radius:99px;color:var(--ink-2);font-size:12px;font-weight:400;cursor:default}
+.project:hover,.project:focus-visible{background:var(--fill);color:var(--ink)}
+.project::after{content:attr(data-path);position:absolute;left:0;top:calc(100% + 8px);z-index:8;white-space:nowrap;padding:6px 10px;border-radius:8px;background:var(--ink);color:#fff;font:11px/1.4 ui-monospace,Menlo,monospace;opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .15s;pointer-events:none}
+.project:hover::after,.project:focus-visible::after{opacity:1;transform:none}
+.svc{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ok-ink);white-space:nowrap}
+.svc::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav{display:flex;gap:2px;background:var(--fill);border-radius:99px;padding:3px;margin-left:8px}
+.nav a,.nav button{padding:5px 14px;border-radius:99px;color:var(--ink-2);text-decoration:none}
+.nav [aria-current="page"]{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.spacer{flex:1}
+.tagline{font-size:11px;color:var(--ink-2);background:var(--fill);padding:3px 10px;border-radius:99px}
+.bell{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);background:var(--surface)}
+.badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--warn);color:#fff;font:600 11px/18px Inter,system-ui,sans-serif;text-align:center}
+.badge[hidden]{display:none}
+main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
+.back{display:inline-block;color:var(--ink-2);text-decoration:none;font-size:12px;padding:4px 10px;margin-left:-10px;border-radius:99px}
+.back:hover{background:var(--fill);color:var(--ink)}
+.m-body{transform-box:fill-box;transform-origin:50% 100%}
+.mascot.jump .m-body{animation:jump .65s var(--spring)}
+.mascot.nod .m-body{animation:nod .5s ease}
+.m-eye{transform-box:fill-box;transform-origin:center;transition:transform .08s}
+.mascot.blink .m-eye,.mascot.sleep .m-eye{transform:scaleY(.12)}
+.m-pupil{transform:translate(var(--px,0px),var(--py,0px));transition:transform .18s ease-out}
+.m-happy{opacity:0;transition:opacity .15s}
+.mascot.happy .m-eyes{opacity:0}
+.mascot.happy .m-happy{opacity:1}
+.m-tip{fill:var(--info);animation:tip 1.6s ease-in-out infinite;transition:fill .3s}
+.mascot[data-mood="idle"] .m-tip{fill:var(--ok);animation:none}
+.mascot[data-mood="need"] .m-tip{fill:var(--warn);animation:none}
+.st.need .dot{border-color:var(--warn);background:var(--warn-bg);color:var(--warn-ink);font-weight:700}
+.st.need b{color:var(--warn-ink)}
+.st.wait .dot{border-style:dashed;border-color:var(--neutral)}
+.needcard.info{border-color:#D4D4D4;box-shadow:0 8px 24px rgba(26,26,26,.07)}
+.needcard.info .nk .kind{background:var(--info-bg);color:var(--info-ink)}
+.spin2{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid var(--line-strong);border-top-color:var(--info);border-radius:50%;animation:rot .8s linear infinite}
+.needcard{margin-top:16px;background:var(--surface);border:1px solid #E9C48F;border-radius:16px;padding:16px 18px;box-shadow:0 8px 24px rgba(180,83,9,.08);animation:rise .4s var(--spring)}
+.needcard[hidden]{display:none}
+.needcard.out{animation:needOut .35s ease-in forwards}
+.nk{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nk .kind{font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--warn-bg);color:var(--warn-ink)}
+.nk b{font-weight:600}
+.needcard p{margin:6px 0 12px;color:var(--ink-2)}
+.needcard code{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.nbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ghost44{height:44px;padding:0 16px;border-radius:99px;border:1px solid var(--line-strong);color:var(--ink);transition:background .15s}
+.ghost44:hover{background:var(--fill)}
+.lnk{font-size:12px;color:var(--info);font-weight:600;margin-left:4px}
+.exm{font-size:11px;font-weight:400;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px;vertical-align:3px;margin-left:8px}
+@keyframes needOut{to{opacity:0;transform:translateY(-8px);max-height:0;padding:0;margin:0}}
+.mascot[data-mood="off"] .m-tip{fill:var(--neutral);animation:none}
+.conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.intro{display:flex;align-items:center;gap:12px;margin:16px 0}
+.mascot{flex:none;width:44px;height:44px}
+.mascot svg{width:100%;height:100%;overflow:visible}
+.bubble{position:relative;padding:10px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.bubble::before{content:"";position:absolute;left:-6px;top:50%;width:10px;height:10px;margin-top:-5px;background:var(--surface);border-left:1px solid var(--line);border-bottom:1px solid var(--line);transform:rotate(45deg)}
+.bubble.say{animation:say .35s var(--spring)}
+.primary{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;white-space:nowrap;text-decoration:none;transition:transform .15s,box-shadow .15s,background .2s}
+.primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 12px rgba(26,26,26,.2)}
+.primary:active:not(:disabled){transform:scale(.97)}
+.primary:disabled{cursor:default}
+.primary.done{background:var(--ok)}
+.ghost{height:44px;padding:0 16px;border-radius:99px;color:var(--ink-2);white-space:nowrap;transition:background .15s,color .15s}
+.ghost:hover:not(:disabled){background:var(--fill);color:var(--ink)}
+.ghost:disabled{opacity:.4;cursor:default}
+.ghost[aria-expanded="true"]{background:var(--fill);color:var(--ink)}
+.spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:rot .8s linear infinite}
+.spin.dark{border-color:var(--line-strong);border-top-color:var(--info)}
+.demo{display:inline-block;margin-top:20px;font-size:11px;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px}
+.ph{display:flex;align-items:flex-end;gap:12px;margin-top:14px}
+.ph h1{font-size:20px;font-weight:600;margin:0}
+.ph p{flex:1;margin:0;color:var(--ink-2);font-size:12px}
+.seg{position:relative;display:flex;margin-top:4px;padding:3px;border-radius:99px;background:var(--fill)}
+.seg button{position:relative;z-index:1;flex:1;height:34px;border-radius:99px;color:var(--ink-2);transition:color .2s}
+.seg button[aria-selected="true"]{color:var(--ink);font-weight:600}
+.seg .pill{position:absolute;top:3px;bottom:3px;left:3px;border-radius:99px;background:var(--surface);box-shadow:0 1px 3px rgba(0,0,0,.1);transition:left .4s var(--spring),width .4s var(--spring)}
+.card{margin-top:16px;padding:4px 20px;background:var(--surface);border:1px solid var(--line);border-radius:16px;animation:rise .4s var(--spring)}
+.card.danger{border-color:#F0B8B1}
+.item{display:flex;align-items:center;gap:16px;padding:14px 0;border-top:1px solid var(--line)}
+.item:first-child{border-top:0}
+.il{flex:1;min-width:0}
+.il b{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-weight:600}
+.il small{display:block;margin-top:2px;color:var(--ink-2);font-size:12px}
+.il code,.box code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
+.val{font-size:12px;color:var(--ink-2);white-space:nowrap}
+.hr{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:99px;background:var(--danger-bg);color:var(--danger-ink)}
+.p6{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:99px;background:var(--info-bg);color:var(--info-ink)}
+.sw{flex:none;position:relative;width:42px;height:24px;border-radius:99px;background:var(--line-strong);transition:background .25s}
+.sw::after{content:"";position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.2);transition:transform .35s var(--spring)}
+.sw[aria-checked="true"]{background:var(--ok)}
+.sw[aria-checked="true"]::after{transform:translateX(18px)}
+.sw:disabled{opacity:.45;cursor:default}
+.btn{height:36px;padding:0 16px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;font-size:12px;white-space:nowrap;transition:transform .15s,opacity .2s}
+.btn:hover:not(:disabled){transform:translateY(-1px)}
+.btn:disabled{opacity:.35;cursor:default}
+.btn.line{background:var(--surface);color:var(--ink);border:1px solid var(--line-strong)}
+.btn.red{background:var(--danger-ink)}
+.btn.redline{background:var(--surface);color:var(--danger-ink);border:1px solid #F0B8B1}
+.box{margin:0 0 14px;padding:12px 14px;border-radius:12px;background:var(--fill);font-size:12px;animation:rise .3s var(--spring)}
+.box.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.box.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.box p{margin:4px 0}
+.box ul{margin:6px 0;padding-left:18px}
+.bb{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
+.inp{flex:1;min-width:160px;height:36px;padding:0 14px;border-radius:99px;border:1px solid var(--line-strong);background:var(--surface);font:12px ui-monospace,Menlo,monospace;outline:0}
+.inp:focus{border-color:var(--info)}
+.inp.shake{animation:shake .35s}
+select{height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);font:inherit;font-size:12px}
+.step{display:flex;align-items:center;gap:4px}
+.step button{width:30px;height:30px;border-radius:50%;border:1px solid var(--line-strong);font-weight:600}
+.step button:disabled{opacity:.35;cursor:default}
+.step b{min-width:24px;text-align:center;font-size:15px}
+.step b.bump{animation:bump .35s var(--spring)}
+.digits{display:flex;gap:6px;margin:8px 0}
+.digits span{width:34px;height:44px;border-radius:10px;background:var(--ink);color:#fff;font:600 20px ui-monospace,Menlo,monospace;display:grid;place-items:center;animation:roll .5s var(--spring) both}
+.date{display:inline-block;font-weight:600}
+.date.bump{animation:bump .4s var(--spring)}
+@keyframes roll{from{transform:translateY(-14px) rotateX(80deg);opacity:0}}
+@keyframes bump{40%{transform:scale(1.25)}}
+@keyframes shake{20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+@keyframes say{from{opacity:0;transform:translateX(-6px) scale(.98)}}
+@keyframes pop{from{transform:scale(0)}}
+@keyframes rot{to{transform:rotate(360deg)}}
+@keyframes tip{50%{opacity:.35}}
+@keyframes jump{0%{transform:none}30%{transform:translateY(-10px) scale(.95,1.06)}60%{transform:translateY(0) scale(1.07,.93)}100%{transform:none}}
+@keyframes nod{30%{transform:rotate(-8deg)}65%{transform:rotate(6deg)}100%{transform:none}}
+@keyframes burst{to{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--r))}}
+@media (max-width:560px){.tagline,.svc{display:none}.tl li{grid-template-columns:48px 1fr}.tl .t,.tl .w{display:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+.ck{display:grid;grid-template-columns:72px minmax(0,1fr) auto;gap:4px 12px;align-items:start;padding:12px 0;border-top:1px solid var(--line);animation:rise .35s var(--spring)}
+.ck .u{font-size:12px;color:var(--ink-2);padding-top:2px}
+.ck .c code{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.ck .c small{display:block;margin-top:2px;font:11px/1.5 ui-monospace,Menlo,monospace;color:var(--neutral);overflow-wrap:anywhere}
+.ck .m{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.tag{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:99px;background:var(--fill);color:var(--ink-2)}
+.tag.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.tag.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.tag.info{background:var(--info-bg);color:var(--info-ink)}
+.mini{height:28px;padding:0 10px;border-radius:99px;color:var(--ink-2);font-size:12px;white-space:nowrap}
+.mini:hover{background:var(--fill);color:var(--danger-ink)}
+.ver{display:inline-block;font-weight:600}
+.ver.bump{animation:bump .4s var(--spring)}
+details.exc{padding:10px 0 14px;border-top:1px solid var(--line);font-size:12px;color:var(--ink-2)}
+details.exc summary{cursor:pointer}
+details.exc ul{margin:8px 0 0;padding-left:18px}
+details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
+.spin.dk{border-color:var(--line-strong);border-top-color:var(--info);margin-right:6px}
+.modal{position:fixed;inset:0;z-index:70;display:grid;place-items:center;padding:24px;background:rgba(26,26,26,.35);animation:fadeIn .2s ease}
+.modal.out{animation:fadeOut .2s ease forwards}
+.dlg{width:min(460px,100%);padding:22px;border-radius:16px;background:var(--surface);box-shadow:0 20px 60px rgba(0,0,0,.25);font-size:13px;animation:dlgIn .35s var(--spring)}
+.dlg h3{margin:0 0 8px;font-size:16px}
+.dlg p{margin:0 0 8px;color:var(--ink-2)}
+.dlg ul{margin:0 0 12px;padding-left:18px;color:var(--ink-2)}
+.ck2{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600}
+@keyframes fadeIn{from{opacity:0}}
+@keyframes fadeOut{to{opacity:0}}
+@keyframes dlgIn{from{opacity:0;transform:translateY(12px) scale(.96)}}
+.kcard{padding:12px 16px 8px}
+.kfil{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
+.kfil button{height:28px;padding:0 12px;border-radius:99px;font-size:12px;color:var(--ink-2);transition:background .15s,color .15s}
+.kfil button:hover{background:var(--fill)}
+.kfil button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.kn{border-top:1px solid var(--line);animation:rise .3s var(--spring) both}
+.kn.flash{animation:kflash 1s ease}
+.knh{display:flex;align-items:center;gap:10px;width:100%;padding:11px 4px;text-align:left}
+.knh:hover .kt{text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+.kst{flex:none;min-width:64px;padding:1px 8px;border-radius:99px;background:var(--fill);color:var(--ink);font-size:11px;font-weight:600;text-align:center}
+.kst.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.kst.gray{color:var(--neutral);font-weight:400}
+.kt{flex:1;min-width:0}
+.kid{flex:none;font:11px ui-monospace,Menlo,monospace;color:var(--neutral)}
+.ku{flex:none;font-size:11px;color:var(--neutral)}
+.knb{padding:0 4px 12px 78px;animation:rise .3s var(--spring)}
+.knb dl{margin:0 0 10px;display:grid;gap:4px;font-size:12px}
+.knb dl div{display:grid;grid-template-columns:48px 1fr;gap:8px}
+.knb dt{color:var(--ink-2)}
+.knb dd{margin:0}
+.knb select{height:28px;border-radius:8px;border:1px solid var(--line);font:inherit;font-size:12px}
+@keyframes kflash{0%{background:var(--fill)}100%{background:transparent}}
+@media (max-width:560px){.knb{padding-left:4px}}
+.cli{padding-bottom:4px}
+.clig{display:grid;gap:1px;padding:8px 0;border-top:1px solid var(--line)}
+.clih{font-size:11px;color:var(--neutral);margin:0 0 4px 2px}
+.clir{display:grid;grid-template-columns:minmax(0,230px) minmax(0,1fr);gap:12px;align-items:baseline;padding:5px 6px;border-radius:8px;text-align:left;transition:background .15s}
+.clir:hover{background:var(--fill)}
+.clir code{font:12px ui-monospace,Menlo,monospace;color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.clir span{font-size:12px;color:var(--ink-2)}
+.clir.copied{animation:kflash .8s ease}
+@media (max-width:560px){.clir{grid-template-columns:1fr;gap:0}}
+</style>
+</head><body>
+<header class="top">
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 72 72" aria-hidden="true"><rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/></svg>
+    Baton <span class="project" tabindex="0" data-path="~/Documents/Baton" aria-label="当前项目 baton，位于 ~/Documents/Baton">baton</span>
+  </div>
+  <nav class="nav" aria-label="页面">
+    <a href="01-today.html">今天</a>
+    <a href="06-agents.html">Agent</a>
+    <a href="07-settings.html" aria-current="page">设置</a>
+  </nav>
+  <div class="spacer"></div>
+  <span class="svc" title="服务在本机后台运行，关闭页面后任务继续执行">后台运行中</span>
+  <span class="tagline">本地模式 · 无需登录</span>
+  <button class="bell" id="bell" type="button" aria-label="通知">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+    <span class="badge" id="badge" hidden>0</span>
+  </button>
+</header>
+<main>
+  <a class="back" href="01-today.html">← 今天</a>
+  <div class="ph">
+    <h1>设置</h1>
+    <p>标 <span class="hr">高风险</span> 的设置只能在指挥台或本机 CLI 修改</p>
+  </div>
+  <section class="intro">
+    <button class="mascot" id="mascot" type="button" aria-label="Baton" data-mood="idle">
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <g class="m-body">
+          <line x1="36" y1="15" x2="36" y2="6" stroke="#1A1A1A" stroke-width="2.5" stroke-linecap="round"/>
+          <circle class="m-tip" cx="36" cy="6" r="4"/>
+          <rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/>
+          <g class="m-eyes">
+            <g class="m-eye"><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="26" cy="39" r="3.6" fill="#1A1A1A"/></g>
+            <g class="m-eye"><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="46" cy="39" r="3.6" fill="#1A1A1A"/></g>
+          </g>
+          <g class="m-happy" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M20 40q6-8 12 0"/><path d="M40 40q6-8 12 0"/></g>
+          <circle cx="16" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/><circle cx="56" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/>
+        </g>
+      </svg>
+    </button>
+            <div class="bubble" id="bubble" aria-live="polite"></div>
+  </section>
+  <div class="seg" role="tablist" aria-label="设置分组" id="seg">
+    <span class="pill" id="pill" aria-hidden="true"></span>
+    <button role="tab" type="button" data-t="project" aria-selected="true">项目</button>
+    <button role="tab" type="button" data-t="notify" aria-selected="false">通知</button>
+    <button role="tab" type="button" data-t="review" aria-selected="false">审查</button>
+    <button role="tab" type="button" data-t="know" aria-selected="false">知识</button>
+    <button role="tab" type="button" data-t="data" aria-selected="false">数据</button>
+    <button role="tab" type="button" data-t="access" aria-selected="false">本机访问</button>
+  </div>
+  <section id="panel" role="tabpanel" aria-live="polite"></section>
+  <span class="demo">示意数据</span>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+(() => {
+  'use strict';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = (ms) => (reduce ? 0 : ms);
+  const $ = (s, r = document) => r.querySelector(s);
+  const mascot = $('#mascot'), bubble = $('#bubble'), panel = $('#panel');
+  const S = {
+    tab: 'project', par: 2, tg: 'off', dnd: true, same: false, sameAsk: false, sameLog: '',
+    ret: { chat: 90, log: 30, ev: 180, bak: 30 }, purge: 'idle', cred: 'idle', credAt: '',
+    editor: 'vscode', dsNet: true, dsMcp: true, dsWall: 10,
+  };
+  const SAY = {
+    project: '必需检查以项目自己的脚本为准，缺的才用技术栈默认补。每一条都要你确认。',
+    notify: '我只在开始、卡住、需要你和完成时通知你，中间过程不打扰。',
+    review: '默认只用不同的工具做独立审查。找不到时，宁可停下来问你。',
+    data: '删掉的东西还会在备份里留一段时间，这里写清楚留多久。',
+    access: '这里只有一件事：凭据泄露时重置它。',
+    know: '只有你确认过的知识才会交给 Agent。依赖一变，我就先把它停下来等你看。',
+  };
+  let toastTimer;
+  function toast(text) {
+    const t = $('#toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+  }
+  function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
+  function cheer() {
+    retrigger(mascot, 'jump');
+    mascot.classList.add('happy');
+    setTimeout(() => mascot.classList.remove('jump', 'happy'), 900);
+  }
+  function nod() { retrigger(mascot, 'nod'); setTimeout(() => mascot.classList.remove('nod'), 520); }
+  const clock = () => new Date().toTimeString().slice(0, 5);
+  function purgeDate() {
+    const d = new Date(Date.now() + S.ret.bak * 864e5);
+    return `${d.getMonth() + 1} 月 ${d.getDate()} 日`;
+  }
+  function backupLine() {
+    return `已删除的内容最长会在备份中保留 <b>${S.ret.bak}</b> 天，到期后随备份清除`
+      + `（今天删除的，预计 <span class="date" id="pdate">${purgeDate()}</span> 清除）。`;
+  }
+  const sw = (a, on, dis) => `<button class="sw" type="button" role="switch" aria-checked="${on}" data-a="${a}"${dis ? ' disabled' : ''}></button>`;
+  const item = (title, desc, right) => `<div class="item"><div class="il"><b>${title}</b><small>${desc}</small></div>${right}</div>`;
+  const P = {
+    target: 'main', branchEdit: false, ver: 3, prop: null, removing: null,
+    checks: [
+      { id: 'build', use: '构建', cmd: 'npm run build', res: 'tsc', src: '来自 package.json', trial: '试跑通过 · 14 秒' },
+      { id: 'check', use: '类型和格式', cmd: 'npm run check',
+        res: 'tsc --noEmit && prettier --check src tests package.json …', src: '来自 package.json', trial: '试跑通过 · 9 秒' },
+      { id: 'test', use: '测试', cmd: 'npm test',
+        res: 'npm run build && node --test dist/tests/*.test.js', src: '来自 package.json', trial: '试跑通过 · 48 秒' },
+    ],
+    excluded: [
+      ['test:p2:live', '调用真实 Agent，会消耗额度'], ['test:p3:live', '调用真实 Agent，会消耗额度'],
+      ['test:p4', '已被 npm test 覆盖'], ['format', '会改写文件，不是检查'],
+      ['baton、native、workflow、ui、serve、mcp', '启动程序，不是检查'],
+    ],
+  };
+  function ckRow(c) {
+    const known = c.known ? `<span class="tag warn">${c.known}</span>` : '';
+    const box = P.removing === c.id
+      ? '<div class="box warn" style="grid-column:1/-1;margin:8px 0 0">'
+        + `<p>移除「${c.use}」后门禁会变松：之后的任务不再要求 <code>${c.cmd}</code> 通过。已启动的任务仍按各自启动时的版本判定，新任务从 v${P.ver + 1} 起不再要求它。</p>`
+        + '<div class="bb"><button class="btn red" type="button" data-a="ck-rm-yes">移除（高风险）</button>'
+        + '<button class="btn line" type="button" data-a="ck-rm-no">取消</button></div></div>'
+      : '';
+    return `<div class="ck" data-id="${c.id}"><span class="u">${c.use}</span>`
+      + `<div class="c"><code>${c.cmd}</code><small>→ ${c.res}</small>`
+      + `<div class="m"><span class="tag info">${c.src}</span><span class="tag ok">${c.trial}</span>${known}</div></div>`
+      + `<button class="mini" type="button" data-a="ck-rm" aria-label="移除${c.use}">移除</button>${box}</div>`;
+  }
+  function propBox() {
+    const p = P.prop;
+    if (!p) return '';
+    if (p === 'scan') return '<div class="box"><span class="spin dk" aria-hidden="true"></span>正在读 package.json 和 pyproject.toml…</div>';
+    if (p === 'found') {
+      return '<div class="box"><p><b>package.json 有变化：</b>新增脚本 <code>lint</code> → <code>eslint src</code>。'
+        + '归为「静态检查」，来源：来自 package.json。没有自动加入。</p>'
+        + '<div class="bb"><button class="btn" type="button" data-a="pp-trial">试跑</button>'
+        + '<button class="btn line" type="button" data-a="pp-ignore">忽略</button></div></div>';
+    }
+    if (p === 'trial') {
+      return '<div class="box"><span class="spin dk" aria-hidden="true"></span>'
+        + '在隔离工作区的 <code>main</code> 上试跑 <code>eslint src</code>（CI=1，超时 10 分钟，结束后清理进程）…</div>';
+    }
+    if (p === 'baseline') {
+      return '<div class="box warn"><p><b>main 上本来就有 3 个问题</b>，例如 '
+        + '<code>no-unused-vars · src/p2/live.ts:41</code>。直接设为必需，每个任务都会被它挡住。</p>'
+        + '<div class="bb"><button class="btn" type="button" data-a="pp-known">记为已知失败并加入</button>'
+        + '<button class="btn line" type="button" data-a="pp-fix">先修好，暂不加入</button>'
+        + '<button class="btn line" type="button" data-a="pp-skip">暂不设为必需</button></div>'
+        + '<p style="margin-top:8px">记为已知失败：只要候选没有新增问题就算通过；出现任何新问题都不通过。</p></div>';
+    }
+    return '';
+  }
+  const DEP = { state: 'ready', hash: 'a3f9c1e', at: '今天 09:10', ask: false, scripts: false, log: '' };
+  function depCard() {
+    let box = '';
+    if (DEP.ask) {
+      box = '<div class="box"><p>依赖缓存构建是<b>唯一联网</b>的步骤：在只能写缓存目录的沙盒里运行 '
+        + `<code>npm ci${DEP.scripts ? '' : ' --ignore-scripts'}</code>，有超时、进程清理和日志。</p>`
+        + '<div class="bb"><button class="btn" type="button" data-a="dc-go">开始构建</button>'
+        + '<button class="btn line" type="button" data-a="dc-no">取消</button></div></div>';
+    } else if (DEP.state === 'building') {
+      box = '<div class="box"><span class="spin dk" aria-hidden="true"></span>'
+        + '正在联网构建依赖缓存（只写 <code>state/deps/baton/</code>）…</div>';
+    }
+    const st = DEP.state === 'building' ? '构建中' : `已就绪 · lockfile <code>${DEP.hash}</code> · 构建于 ${DEP.at}`;
+    const btn = DEP.ask || DEP.state === 'building' ? '' : '<button class="btn line" type="button" data-a="dc-ask">重新构建</button>';
+    return '<div class="card">'
+      + item('依赖缓存', `${st}。检查和试跑只用它，运行时断网；缓存缺失时直接报错，不会临时联网安装`, btn)
+      + box
+      + item('允许依赖安装脚本 <span class="hr">高风险</span>',
+        '默认关闭：构建缓存时带 <code>--ignore-scripts</code>，依赖包自带的安装脚本不会执行', sw('ds', DEP.scripts))
+      + (DEP.log ? `<div class="box"><p>${DEP.log}</p></div>` : '')
+      + '</div>';
+  }
+  function openScriptsModal() {
+    const m = document.createElement('div');
+    m.className = 'modal';
+    m.innerHTML = '<div class="dlg" role="dialog" aria-modal="true" aria-labelledby="dlgT">'
+      + '<h3 id="dlgT">允许依赖安装脚本？</h3>'
+      + '<p>开启后，构建依赖缓存时会执行依赖包自带的安装脚本（postinstall 等）。</p>'
+      + '<ul><li>脚本在沙盒内执行，只能写缓存目录；检查运行时仍然断网</li>'
+      + '<li>脚本内容来自第三方，Baton 无法判断它是否安全</li>'
+      + '<li>你需要人工审计这个项目的依赖，再开启</li></ul>'
+      + '<label class="ck2"><input type="checkbox" id="audited"> 我已人工审计这个项目的依赖</label>'
+      + '<div class="bb"><button class="btn red" type="button" id="dsYes" disabled>开启（高风险）</button>'
+      + '<button class="btn line" type="button" id="dsNo">取消</button></div></div>';
+    document.body.append(m);
+    const close = () => { m.classList.add('out'); setTimeout(() => m.remove(), wait(200)); };
+    $('#audited', m).addEventListener('change', (e) => { $('#dsYes', m).disabled = !e.target.checked; });
+    $('#dsNo', m).addEventListener('click', close);
+    m.addEventListener('click', (e) => { if (e.target === m) close(); });
+    m.addEventListener('keydown', (e) => { if (e.key === 'Escape') close(); });
+    $('#dsYes', m).addEventListener('click', () => {
+      DEP.scripts = true;
+      DEP.log = `已开启 · 你在指挥台 · ${clock()} · 已记录审计事件。下次构建缓存时生效。`;
+      close();
+      render();
+      toast('已允许依赖安装脚本 · 已记录审计事件');
+      say('开了。脚本还是关在沙盒里跑，下次构建缓存时生效。');
+    });
+    $('#audited', m).focus();
+  }
+  const GIT = { push: true, sign: true };
+  function gitCard() {
+    return '<div class="card">'
+      + item('提交方式', '每个任务压缩成 1 个提交，作者是你；提交说明按 <code>AGENTS.md</code> 的规范生成', '<span class="val">压缩合并</span>')
+      + item('要求签名', '用 <code>~/.ssh/id_ed25519.pub</code> 静默签名 · 已就绪。需要解锁时会进“需要你”；开启时不会生成未签名的提交', sw('git-sign', GIT.sign))
+      + item('合并后自动推送', '推送到 <code>origin/main</code>，只快进、从不强制推送，用你现有的 git 凭据。远端前进时自动重放后再推', sw('git-push', GIT.push))
+      + '</div><div class="card danger">'
+      + item('移除这个项目 <span class="hr">高风险</span>', '只删除 Baton 的数据，不动仓库；有进行中的任务或合并条目时不能移除',
+        '<button class="btn redline" type="button" data-a="proj-rm">移除…</button>')
+      + '</div>';
+  }
+  function discCard() {
+    const ed = `<select data-e="editor" aria-label="用哪个编辑器打开文件">`
+      + [['vscode', 'VS Code（检测到）'], ['cursor', 'Cursor（检测到）'], ['zed', 'Zed'], ['none', '不打开，只复制路径']]
+        .map(([v, l]) => `<option value="${v}"${S.editor === v ? ' selected' : ''}>${l}</option>`).join('') + '</select>';
+    const wall = `<select data-e="dsWall" aria-label="每条消息最长运行时间">`
+      + [5, 10, 20, 30, 60].map((m) => `<option value="${m}"${S.dsWall === m ? ' selected' : ''}>${m} 分钟</option>`).join('') + '</select>';
+    return '<div class="card">'
+      + item('讨论会话', '在临时工作区里运行，改动不会进入仓库；它以你的权限运行命令', '')
+      + item('允许联网', '查文档、装依赖时需要', sw('ds-net', S.dsNet))
+      + item('允许使用你配置的 MCP', '和你平时在 Claude Code、Codex 里用的一样', sw('ds-mcp', S.dsMcp))
+      + item('每条消息最长运行', '到时会停下，随时也可以手动停止', wall)
+      + item('用哪个编辑器打开文件', '文件预览里的“在编辑器中打开”；默认用检测到的第一个', ed)
+      + '</div>';
+  }
+  function vProject() {
+    const br = P.branchEdit
+      ? '<div class="box warn"><p>改成哪个分支？合并队列有进行中的条目时不能改。</p><div class="bb">'
+        + '<select id="brSel" aria-label="合并目标分支"><option>main</option><option>develop</option><option>release</option></select>'
+        + '<button class="btn red" type="button" data-a="br-yes">修改（高风险）</button>'
+        + '<button class="btn line" type="button" data-a="br-no">取消</button></div></div>'
+      : '';
+    return '<div class="card">'
+      + item('项目 baton', '<code>~/Documents/Baton</code> · 切换或添加项目在左上角', '')
+      + item('合并目标分支 <span class="hr">高风险</span>', '默认取仓库的默认分支；合并队列有进行中的条目时不能改',
+        `<span class="val"><code>${P.target}</code></span>`
+        + (P.branchEdit ? '' : '<button class="btn line" type="button" data-a="br-edit">修改</button>')) + br
+      + item('同时运行的任务', '范围重叠的任务仍会排队，没有“强制并行”',
+        `<div class="step"><button type="button" data-a="par-" ${S.par <= 1 ? 'disabled' : ''} aria-label="减少">−</button>`
+        + `<b id="parv">${S.par}</b><button type="button" data-a="par+" ${S.par >= 4 ? 'disabled' : ''} aria-label="增加">＋</button></div>`)
+      + '</div><div class="card">'
+      + item(`必需检查 · <span class="ver" id="ckv">v${P.ver}</span>`,
+        '技术栈：Node / TypeScript。以项目自己的脚本为准；类型检查和格式已由项目脚本覆盖，没有需要补的技术栈默认检查',
+        '<button class="btn line" type="button" data-a="ck-scan">重新识别</button>')
+      + propBox()
+      + P.checks.map(ckRow).join('')
+      + `<details class="exc"><summary>已排除 ${P.excluded.length} 项（不参与门禁）</summary><ul>`
+      + P.excluded.map(([n, why]) => `<li><code>${n}</code>：${why}</li>`).join('') + '</ul></details>'
+      + '<p class="val" style="white-space:normal;margin:0 0 14px">已启动的任务按启动时的版本判定；新任务和合并队列重放用当前版本。删除或放宽检查是高风险操作，会留审计记录。</p>'
+      + '</div>' + discCard() + depCard() + gitCard();
+  }
+  function tgRight() {
+    if (S.tg === 'on') return '<button class="btn line" type="button" data-a="tg-off">断开</button>';
+    if (S.tg === 'off') return '<button class="btn" type="button" data-a="tg-start">连接</button>';
+    return '<button class="btn line" type="button" data-a="tg-cancel">取消</button>';
+  }
+  function tgBox() {
+    if (S.tg === 'token') {
+      return '<div class="box"><p><b>第 1 步：</b>在 Telegram 里找 @BotFather 创建一个机器人，把它给你的 Token 粘到这里。</p>'
+        + '<p>Token 只存在系统钥匙串里，不写进数据库，也不进日志。</p>'
+        + '<div class="bb"><input class="inp" id="tok" type="password" autocomplete="off" aria-label="机器人 Token" placeholder="123456:ABC…">'
+        + '<button class="btn" type="button" data-a="tg-next">下一步</button></div></div>';
+    }
+    if (S.tg === 'code') {
+      return '<div class="box"><p><b>第 2 步：</b>把这个一次性配对码发给你的机器人。只有发过配对码的聊天才会收到通知。</p>'
+        + '<div class="digits" aria-label="配对码 TK4829">' + 'TK4829'.split('').map((c, i) => `<span style="animation-delay:${i * 70}ms">${c}</span>`).join('') + '</div>'
+        + '<div class="bb"><button class="btn" type="button" data-a="tg-done">我已发送（模拟）</button></div></div>';
+    }
+    if (S.tg === 'on') {
+      return '<div class="box ok"><p>已连接 @baton_river_bot。通知里只有一句结论，不带代码和差异。</p>'
+        + '<p>可以在 Telegram 里答复问题；合并、取消、调整范围这类操作只能回到指挥台或本机 CLI。</p></div>';
+    }
+    return '';
+  }
+  function vNotify() {
+    const tgDesc = S.tg === 'on' ? '已连接 · 需要你、卡住、完成时推送到手机' : '推送到手机；电脑在线时才能发出';
+    return '<div class="card">'
+      + item('应用内', '始终开启；“需要你”类通知至少保留这个渠道', sw('noop', true, true))
+      + item('桌面通知', '桌面版提供', sw('noop', false, true))
+      + item('Telegram', tgDesc, tgRight()) + tgBox()
+      + item('勿扰 22:00–08:00', '勿扰时桌面通知合并成一条摘要，Telegram 静默发送，不丢消息', sw('dnd', S.dnd))
+      + '</div>';
+  }
+  function vReview() {
+    let box = '';
+    if (S.sameAsk) {
+      box = '<div class="box warn"><p><b>开启后会这样：</b></p><ul>'
+        + '<li>找不到不同工具的合格审查者时，用同一个工具的新会话审查，不复用作者的会话</li>'
+        + '<li>这类审查在审查记录和汇报卡里标为「同源审查」，并计为偏差</li>'
+        + '<li>不计入任何独立审查指标；只有开启期间开始的审查才算数</li></ul>'
+        + '<div class="bb"><button class="btn red" type="button" data-a="same-yes">开启同源审查</button>'
+        + '<button class="btn line" type="button" data-a="same-no">不开启</button></div></div>';
+    } else if (S.sameLog) box = `<div class="box"><p>${S.sameLog}</p></div>`;
+    return '<div class="card">'
+      + item('允许同源审查 <span class="hr">高风险</span> <span class="p6">P6</span>',
+        '默认关闭：找不到不同工具的审查者时，任务停下来等你，不会降级成作者自审', sw('same', S.same))
+      + box + '</div>';
+  }
+  function retRow(key, label, opts, note) {
+    const sel = `<select data-r="${key}" aria-label="${label}保留天数">`
+      + opts.map((d) => `<option value="${d}"${S.ret[key] === d ? ' selected' : ''}>${d} 天</option>`).join('') + '</select>';
+    return item(label, note, sel);
+  }
+  function vData() {
+    let pz = '';
+    if (S.purge === 'ask') {
+      pz = `<div class="box warn"><p>${backupLine()}</p><p>原仓库文件、Agent 自己的会话历史和外部备份不会被自动删除。</p>`
+        + '<p>输入项目名 <code>baton</code> 确认：</p><div class="bb">'
+        + '<input class="inp" id="pz" autocomplete="off" aria-label="输入项目名确认">'
+        + '<button class="btn red" type="button" data-a="pz-go" disabled>清除</button>'
+        + '<button class="btn line" type="button" data-a="pz-no">取消</button></div></div>';
+    } else if (S.purge === 'done') {
+      pz = '<div class="box ok"><p>已清除：知识 23 条、索引、上下文快照和证据正文。只留下一条不含内容的删除标记。</p></div>';
+    }
+    return '<div class="card">'
+      + retRow('chat', '对话', [30, 90, 180, 365], '默认 90 天')
+      + retRow('log', '日志', [7, 30, 90], '默认 30 天')
+      + retRow('ev', '任务证据', [90, 180, 365], '过期后清除，不能再用于新的门禁判定')
+      + item('知识', '不过期；按有效期、依赖失效和删除规则处理', '<span class="val">不过期</span>')
+      + retRow('bak', '备份', [7, 30, 90], '决定删除后内容还会在备份里留多久')
+      + `<div class="box">${backupLine()}<br>上次清理：今天 09:12，清理了 14 条，没有失败。</div>`
+      + '</div><div class="card danger">'
+      + item('清除这个项目的数据 <span class="hr">高风险</span>', '删除知识、索引、快照和证据正文；其他项目不受影响',
+        S.purge === 'idle' ? '<button class="btn redline" type="button" data-a="pz-ask">清除…</button>' : '')
+      + pz + '</div>';
+  }
+  function vAccess() {
+    let box = '';
+    if (S.cred === 'ask') {
+      box = '<div class="box warn"><p>重置后，旧的浏览器 Cookie 和本机 CLI 凭据会立刻失效。浏览器会用新凭据重新打开这个页面。</p>'
+        + '<div class="bb"><button class="btn red" type="button" data-a="cred-go">重置</button>'
+        + '<button class="btn line" type="button" data-a="cred-no">取消</button></div></div>';
+    } else if (S.cred === 'done') {
+      box = `<div class="box ok"><p>已在 ${S.credAt} 重置。旧凭据已失效，日志里只记录了“已重置”，不含凭据内容。</p></div>`;
+    }
+    return '<div class="card">'
+      + item('只在本机可访问', '服务只监听 <code>127.0.0.1</code>，校验 Host 和 Origin，其他网页不能调用', '<span class="val">✓</span>')
+      + item('指挥台和本机 CLI 权限相同', 'Telegram、MCP 和 Agent 不能做高风险操作，只能答复问题', '<span class="val">✓</span>')
+      + item('重置本机访问凭据 <span class="hr">高风险</span>', '凭据可能泄露，或换了设备环境时使用',
+        S.cred === 'ask' ? '' : '<button class="btn redline" type="button" data-a="cred-ask">重置</button>')
+      + box + '</div>'
+      + '<p class="val" style="margin:12px 4px 0;white-space:normal">Baton 不防御以你的用户权限运行的恶意代码。上面的隔离只防止 Agent 和 MCP 客户端通过 Baton 的接口越权。</p>'
+      + cliCard();
+  }
+  const CLI = [
+    ['日常', [['baton', '打开指挥台（后台服务没开就先开）'], ['baton status', '服务和任务状态'], ['baton stop', '停止服务；有任务在跑时会先拒绝'], ['baton logs', '看日志'], ['baton doctor', '诊断']]],
+    ['项目', [['baton add <路径>', '添加项目，和导入向导一样'], ['baton project list', '列出项目'], ['baton project use <名字>', '切换项目'], ['baton branch set <分支>', '修改合并目标分支']]],
+    ['任务', [['baton discuss <任务>', '为草稿开讨论会话'], ['baton draft accept <任务>', '接受协调者的修改建议'], ['baton revision create <任务>', '启动后修改契约（另有 show、confirm、cancel）'], ['baton commit-message edit <任务>', '编辑提交说明']]],
+    ['检查与 Agent', [['baton checks show', '看必需检查'], ['baton checks confirm', '确认检查集合'], ['baton agent add --command <命令>', '添加 ACP Agent'], ['baton deps build', '构建依赖缓存']]],
+  ];
+  function cliCard() {
+    return '<div class="card cli"><div class="item"><div class="il"><b>在终端里做同样的事</b><small>指挥台和本机 CLI 权限相同。高风险操作在终端会先打印和这里一样的确认信息，再要你输入确认词</small></div><button class="btn line" type="button" data-a="cli-copy">复制全部</button></div>'
+      + CLI.map(([g, rows]) => `<div class="clig"><span class="clih">${g}</span>` + rows.map(([c, d]) => `<button class="clir" type="button" data-a="cli-one" data-c="${c}"><code>${c}</code><span>${d}</span></button>`).join('') + '</div>').join('')
+      + '<p class="val" style="white-space:normal;margin:10px 0 14px">启动任务、答复问题、加入合并队列只在指挥台里做，终端没有对应命令。</p></div>';
+  }
+  const VIEWS = { project: vProject, notify: vNotify, review: vReview, know: vKnow, data: vData, access: vAccess };
+  function render(anim) {
+    panel.innerHTML = VIEWS[S.tab]();
+    if (!anim) panel.querySelectorAll('.card,.box').forEach((c) => { c.style.animation = 'none'; });
+  }
+  function movePill() {
+    const b = $(`#seg [data-t="${S.tab}"]`), seg = $('#seg');
+    const pill = $('#pill');
+    pill.style.left = (b.offsetLeft) + 'px';
+    pill.style.width = b.offsetWidth + 'px';
+    void seg.offsetWidth;
+  }
+  $('#seg').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-t]');
+    if (!b || b.dataset.t === S.tab) return;
+    S.tab = b.dataset.t;
+    document.querySelectorAll('#seg [data-t]').forEach((x) => x.setAttribute('aria-selected', String(x === b)));
+    movePill();
+    render(true);
+    say(SAY[S.tab]);
+    history.replaceState(null, '', '#' + S.tab);
+  });
+  addEventListener('resize', movePill);
+  function busyBtn(b, text) { b.disabled = true; b.innerHTML = `<span class="spin" aria-hidden="true"></span>${text}`; }
+  const ACT = {
+    'par-': () => { S.par -= 1; render(); retrigger($('#parv'), 'bump'); toast(`同时最多运行 ${S.par} 个任务`); },
+    'par+': () => { S.par += 1; render(); retrigger($('#parv'), 'bump'); toast(`同时最多运行 ${S.par} 个任务`); },
+    'br-edit': () => { P.branchEdit = true; render(true); },
+    'br-no': () => { P.branchEdit = false; render(); },
+    'br-yes': () => {
+      const v = $('#brSel').value;
+      P.branchEdit = false;
+      if (v === P.target) { render(); return; }
+      P.target = v;
+      render();
+      toast(`合并目标分支改为 ${v} · 已记录审计事件`);
+      say(`之后的合并都写入 ${v}。已经在 main 上的合并不受影响。`);
+    },
+    'ck-rm': (b) => {
+      if (P.checks.length <= 1) { toast('至少要保留一项必需检查'); return; }
+      P.removing = b.closest('.ck').dataset.id;
+      render(true);
+    },
+    'ck-rm-no': () => { P.removing = null; render(); },
+    'ck-rm-yes': () => {
+      const c = P.checks.find((x) => x.id === P.removing);
+      P.checks = P.checks.filter((x) => x.id !== P.removing);
+      P.removing = null;
+      P.excluded.push([c.cmd, '你移除了它']);
+      P.ver += 1;
+      render();
+      retrigger($('#ckv'), 'bump');
+      toast(`已移除「${c.use}」 · 必需检查升为 v${P.ver} · 已记录审计事件`);
+    },
+    'ck-scan': () => {
+      P.prop = 'scan';
+      render(true);
+      setTimeout(() => {
+        P.prop = 'found';
+        render(true);
+        nod();
+        say('package.json 里多了一个 lint 脚本。我先拿出来给你看，不会自己加。');
+      }, wait(900));
+    },
+    'pp-ignore': () => { P.prop = null; render(); },
+    'pp-trial': () => {
+      P.prop = 'trial';
+      render(true);
+      setTimeout(() => {
+        P.prop = 'baseline';
+        render(true);
+        nod();
+        say('main 上本来就有 3 个问题。要不要先修，你来定。');
+      }, wait(1600));
+    },
+    'pp-known': () => {
+      P.checks.push({ id: 'lint', use: '静态检查', cmd: 'npm run lint', res: 'eslint src', src: '来自 package.json',
+        trial: '试跑完成', known: '3 个已知失败 · 不新增就算通过' });
+      P.prop = null;
+      P.ver += 1;
+      render(true);
+      retrigger($('#ckv'), 'bump');
+      cheer();
+      toast(`已加入「静态检查」 · 必需检查升为 v${P.ver}`);
+    },
+    'pp-fix': () => { P.prop = null; render(); toast('先不加入。修好之后点「重新识别」再试跑'); },
+    'pp-skip': () => {
+      P.prop = null;
+      P.excluded.push(['lint', '你选择暂不设为必需']);
+      render();
+      toast('已记下：lint 不参与门禁');
+    },
+    'dc-ask': () => { DEP.ask = true; render(true); },
+    'dc-no': () => { DEP.ask = false; render(); },
+    'dc-go': () => {
+      DEP.ask = false;
+      DEP.state = 'building';
+      render(true);
+      say('只有这一步能联网。装好之后，检查就能离线跑了。');
+      setTimeout(() => {
+        DEP.state = 'ready';
+        DEP.at = '今天 ' + clock();
+        render(true);
+        toast('依赖缓存已就绪');
+      }, wait(1600));
+    },
+    ds: () => {
+      if (DEP.scripts) {
+        DEP.scripts = false;
+        DEP.log = `已关闭 · ${clock()} · 已记录审计事件`;
+        render();
+        toast('已关闭依赖安装脚本');
+        return;
+      }
+      openScriptsModal();
+    },
+    'git-sign': () => {
+      GIT.sign = !GIT.sign;
+      render();
+      toast(GIT.sign ? '已要求签名' : '已关闭签名要求：之后的提交显示为“未签名”');
+    },
+    'git-push': () => {
+      GIT.push = !GIT.push;
+      render();
+      toast(GIT.push ? '合并后会自动推送' : '合并后只写本地分支，你自己推送');
+      say(GIT.push ? '好，合并完我就推上去。' : '好，合并后我只提示你推送命令。');
+    },
+    'proj-rm': () => { toast('还有 4 个进行中的任务和 3 个合并条目，现在不能移除'); nod(); },
+    'tg-start': () => { S.tg = 'token'; render(true); $('#tok').focus(); },
+    'tg-cancel': () => { S.tg = 'off'; render(); },
+    'tg-next': () => {
+      const t = $('#tok');
+      if (!t.value.trim()) { retrigger(t, 'shake'); t.focus(); return; }
+      S.tg = 'code';
+      render(true);
+      say('配对码只能用一次。别的聊天发消息过来，我一律不理。');
+    },
+    'tg-done': (b) => {
+      busyBtn(b, '等待配对');
+      setTimeout(() => { S.tg = 'on'; render(true); cheer(); toast('已连接 Telegram'); say('连上了。以后需要你的时候，手机上也能收到。'); }, wait(900));
+    },
+    'tg-off': () => { S.tg = 'off'; render(); toast('已断开，不会再往这个聊天发消息'); },
+    dnd: () => { S.dnd = !S.dnd; render(); toast(S.dnd ? '已开启勿扰' : '已关闭勿扰'); },
+    'ds-net': () => { S.dsNet = !S.dsNet; render(); toast(S.dsNet ? '讨论会话可以联网' : '讨论会话不再联网，下次启动生效'); },
+    'ds-mcp': () => { S.dsMcp = !S.dsMcp; render(); toast(S.dsMcp ? '讨论会话可以用你的 MCP' : '讨论会话不再加载你的 MCP，下次启动生效'); },
+    same: () => {
+      if (S.same) {
+        S.same = false;
+        S.sameLog = `已关闭 · 你在指挥台 · ${clock()} · 已记录审计事件`;
+        render();
+        toast('已关闭同源审查');
+        return;
+      }
+      S.sameAsk = true;
+      render(true);
+      nod();
+      say('开之前先看清楚后果。');
+    },
+    'same-yes': () => {
+      S.same = true;
+      S.sameAsk = false;
+      S.sameLog = `已开启 · 你在指挥台 · ${clock()} · 已记录审计事件。只对这个项目生效。`;
+      render(true);
+      toast('已开启同源审查（计为偏差）');
+      say('开了。同源审查会在汇报里标出来，不会冒充独立审查。');
+    },
+    'same-no': () => { S.sameAsk = false; render(); },
+    'pz-ask': () => { S.purge = 'ask'; render(true); $('#pz').focus(); },
+    'pz-no': () => { S.purge = 'idle'; render(); },
+    'pz-go': (b) => {
+      const i = $('#pz');
+      if (i.value.trim() !== 'baton') { retrigger(i, 'shake'); return; }
+      busyBtn(b, '清除中');
+      setTimeout(() => { S.purge = 'done'; render(true); nod(); say('清掉了。备份里的副本会按上面的天数过期。'); }, wait(900));
+    },
+    'cred-ask': () => { S.cred = 'ask'; render(true); },
+    'cli-one': (b) => { if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.c).catch(() => {}); retrigger(b, 'copied'); toast(`已复制 ${b.dataset.c}`); },
+    'cli-copy': () => { if (navigator.clipboard) navigator.clipboard.writeText(CLI.flatMap(([, r]) => r.map(([c, d]) => `${c}  # ${d}`)).join('\n')).catch(() => {}); toast('已复制全部命令'); },
+    'cred-no': () => { S.cred = 'idle'; render(); },
+    'cred-go': (b) => {
+      busyBtn(b, '重置中');
+      setTimeout(() => { S.cred = 'done'; S.credAt = clock(); render(true); toast('已重置本机访问凭据'); }, wait(800));
+    },
+  };
+  /* ---------- 知识（R7） ---------- */
+  const KN = [
+    { id: 'K-12', t: '路由守卫改动需要全量回归', st: 'active', src: '任务「统一权限跳转」的复盘 · t-31', dep: 'src/router/guard.ts @ 9e1f…', ver: '你 · 11-02', used: 4, exp: '' },
+    { id: 'K-15', t: 'returnTo 只能是站内路径（防开放跳转）', st: 'active', src: 'docs/security.md#redirect · 哈希 51ac…', dep: 'docs/security.md @ 51ac…', ver: '你 · 11-05', used: 2, exp: '2027-05-05' },
+    { id: 'K-21', t: '导出超过 10 万行要分批写入', st: 'proposed', src: 'DSH 在任务 t-40 中提交 · MCP', dep: 'src/export/csv.ts', ver: '', used: 0, exp: '' },
+    { id: 'K-08', t: '测试用 vitest，不用 jest', st: 'invalid', src: 'README.md · 哈希 77d0…', dep: 'package.json 变了（哈希 77d0… → c3b2…）', ver: '你 · 10-21', used: 9, exp: '' },
+    { id: 'K-05', t: '登录态存在 localStorage', st: 'expired', src: '任务 t-12', dep: 'src/auth/session.ts', ver: '你 · 09-30', used: 6, exp: '2026-11-01' },
+    { id: 'K-02', t: '旧版接口统一走 /api/v1', st: 'retired', src: 'docs/api.md', dep: 'docs/api.md', ver: '你 · 08-12', used: 0, exp: '' },
+  ];
+  const KST = { active: ['在用', ''], proposed: ['待你确认', 'warn'], invalid: ['依赖变了', 'warn'], expired: ['已过期', 'warn'], retired: ['已停用', 'gray'] };
+  const K = { f: 'all', open: null, ask: null, fail: false };
+  function knRow(k) {
+    const [lab, cls] = KST[k.st];
+    const open = K.open === k.id;
+    let acts = '';
+    if (['proposed', 'invalid', 'expired'].includes(k.st)) acts += `<button class="btn" type="button" data-a="k-verify" data-k="${k.id}">${k.st === 'proposed' ? '确认可用' : '重新验证'}</button>`;
+    if (k.st !== 'retired') acts += `<button class="btn line" type="button" data-a="k-retire" data-k="${k.id}">停用</button>`;
+    acts += `<button class="btn redline" type="button" data-a="k-del" data-k="${k.id}">删除…</button>`;
+    let ask = '';
+    if (K.ask === k.id) {
+      ask = `<div class="box warn"><p>删除后，正文、索引、上下文快照和启动上下文都会清理，检索和 MCP 再也查不到它。</p><p>${backupLine()}</p><p>原仓库文件和 Agent 自己的会话历史不会被自动删除。</p><div class="bb"><button class="btn red" type="button" data-a="k-del-go" data-k="${k.id}">删除</button><button class="btn line" type="button" data-a="k-del-no">取消</button></div></div>`;
+    }
+    const exp = k.st === 'active' ? `<select data-kexp="${k.id}" aria-label="有效期"><option value=""${!k.exp ? ' selected' : ''}>不过期</option><option value="30">30 天后过期</option><option value="90">90 天后过期</option><option value="365">1 年后过期</option>${k.exp ? `<option selected>到 ${k.exp}</option>` : ''}</select>` : '';
+    return `<div class="kn${open ? ' open' : ''}" data-row="${k.id}"><button class="knh" type="button" data-a="k-open" data-k="${k.id}" aria-expanded="${open}"><span class="kst ${cls}">${lab}</span><span class="kt">${k.t}</span><code class="kid">${k.id}</code><span class="ku">${k.used ? `用过 ${k.used} 次` : ''}</span></button>`
+      + (open ? `<div class="knb"><dl><div><dt>来源</dt><dd>${k.src}</dd></div><div><dt>依赖</dt><dd>${k.dep}</dd></div><div><dt>验证</dt><dd>${k.ver || '还没验证'}</dd></div>${exp ? `<div><dt>有效期</dt><dd>${exp}</dd></div>` : ''}</dl><div class="bb">${acts}</div>${ask}</div>` : '') + '</div>';
+  }
+  function vKnow() {
+    const cnt = (s) => KN.filter((k) => k.st === s).length;
+    const need = cnt('proposed') + cnt('invalid') + cnt('expired');
+    const F = [['all', `全部 ${KN.length}`], ['need', `要你看 ${need}`], ['active', `在用 ${cnt('active')}`], ['retired', `已停用 ${cnt('retired')}`]];
+    const list = KN.filter((k) => K.f === 'all' || (K.f === 'need' ? ['proposed', 'invalid', 'expired'].includes(k.st) : k.st === K.f));
+    const fail = K.fail ? '<div class="box warn"><p><b>K-03 的删除还没清理完</b>：上下文快照 2 份清理失败（文件被占用）。条目已经查不到，剩下的部分可以重试。</p><div class="bb"><button class="btn" type="button" data-a="k-retry">重试清理</button></div></div>' : '';
+    return '<div class="card kcard"><div class="kfil" role="group" aria-label="筛选">'
+      + F.map(([v, l]) => `<button type="button" data-a="k-f" data-f="${v}" aria-pressed="${K.f === v}">${l}</button>`).join('')
+      + '</div>' + fail + (list.length ? list.map(knRow).join('') : '<p class="val" style="padding:18px 0;text-align:center">这里没有条目</p>')
+      + '</div><p class="val" style="margin:12px 4px 0;white-space:normal">只有“在用”的条目会交给 Agent。Agent 提交的知识先是“待你确认”；依赖的文件或接口变了会自动变成“依赖变了”，验证后才恢复。</p>';
+  }
+  function setKnow(id, st, msg) {
+    const k = KN.find((x) => x.id === id);
+    k.st = st;
+    if (st === 'active') k.ver = '你 · 刚刚';
+    K.ask = null;
+    render();
+    const el = panel.querySelector(`[data-row="${id}"]`);
+    if (el) retrigger(el, 'flash');
+    toast(msg);
+  }
+  Object.assign(ACT, {
+    'k-f': (b) => { K.f = b.dataset.f; K.open = null; render(); },
+    'k-open': (b) => { K.open = K.open === b.dataset.k ? null : b.dataset.k; K.ask = null; render(); },
+    'k-verify': (b) => setKnow(b.dataset.k, 'active', '已验证，记下了验证者和当前依赖 · 会交给 Agent'),
+    'k-retire': (b) => setKnow(b.dataset.k, 'retired', '已停用：不再交给 Agent，正文和来源保留'),
+    'k-del': (b) => { K.ask = b.dataset.k; render(); },
+    'k-del-no': () => { K.ask = null; render(); },
+    'k-del-go': (b) => {
+      busyBtn(b, '删除中');
+      setTimeout(() => {
+        const i = KN.findIndex((x) => x.id === b.dataset.k);
+        KN.splice(i, 1);
+        K.ask = K.open = null;
+        render();
+        toast('已删除，检索和 MCP 都查不到了');
+        say('删掉了。备份里的副本会按期限自动清除。');
+      }, wait(700));
+    },
+    'k-retry': (b) => { busyBtn(b, '清理中'); setTimeout(() => { K.fail = false; render(); toast('清理完成'); }, wait(800)); },
+  });
+  panel.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-a]');
+    if (b && !b.disabled && ACT[b.dataset.a]) ACT[b.dataset.a](b);
+  });
+  panel.addEventListener('input', (ev) => {
+    if (ev.target.id === 'pz') $('[data-a="pz-go"]').disabled = ev.target.value.trim() !== 'baton';
+  });
+  panel.addEventListener('change', (ev) => {
+    if (ev.target.dataset.kexp !== undefined) { toast('已保存有效期 · 到期后不再交给 Agent，验证后恢复'); return; }
+    const e = ev.target.dataset.e;
+    if (e) { S[e] = e === 'dsWall' ? Number(ev.target.value) : ev.target.value; toast('已保存'); return; }
+    const k = ev.target.dataset.r;
+    if (!k) return;
+    S.ret[k] = Number(ev.target.value);
+    render();
+    if (k === 'bak') retrigger($('#pdate'), 'bump');
+    toast('已保存');
+  });
+  if (!reduce) {
+    (function loop() {
+      setTimeout(() => {
+        if (!document.hidden && !mascot.classList.contains('happy')) { mascot.classList.add('blink'); setTimeout(() => mascot.classList.remove('blink'), 140); }
+        loop();
+      }, 2800 + Math.random() * 3500);
+    })();
+    let raf = 0, px = 0, py = 0;
+    addEventListener('pointermove', (ev) => {
+      px = ev.clientX; py = ev.clientY;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const r = mascot.getBoundingClientRect();
+        const dx = px - (r.left + r.width / 2), dy = py - (r.top + r.height / 2);
+        const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 200) * 3;
+        mascot.style.setProperty('--px', ((dx / d) * k).toFixed(2) + 'px');
+        mascot.style.setProperty('--py', ((dy / d) * k).toFixed(2) + 'px');
+      });
+    });
+  }
+  mascot.addEventListener('click', () => { cheer(); say(SAY[S.tab]); });
+  $('#bell').addEventListener('click', () => toast('暂时没有需要你处理的事'));
+  if (new URLSearchParams(location.search).get('kfail') === '1') K.fail = true;
+  const h = location.hash.slice(1);
+  if (VIEWS[h]) {
+    S.tab = h;
+    document.querySelectorAll('#seg [data-t]').forEach((x) => x.setAttribute('aria-selected', String(x.dataset.t === h)));
+  }
+  render(true);
+  say(SAY[S.tab]);
+  requestAnimationFrame(movePill);
+})();
+</script>
+<script src="switcher.js"></script>
+<script src="notice.js"></script>
+<script src="conn.js"></script>
+</body>
+</html>

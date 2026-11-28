@@ -1,0 +1,928 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-11-01T23:14:10+08:00",
+  "project_root": "/Users/river/Documents/Tiko",
+  "status": "PASS",
+  "scope": "macOS fixed-version isolated P0 fixtures; not production orchestration",
+  "environment": {
+    "os": "Darwin",
+    "os_version": "15.8.1",
+    "architecture": "x86_64",
+    "python": "3.12.0",
+    "node": "24.15.0",
+    "psutil": "7.2.2"
+  },
+  "criteria": {
+    "P0-01": {
+      "status": "PASS",
+      "evidence_ids": [
+        "basic_codex",
+        "basic_claude",
+        "basic_dsh"
+      ]
+    },
+    "P0-02": {
+      "status": "PASS",
+      "evidence_ids": [
+        "cancel_claude_native",
+        "cancel_claude_forced",
+        "cancel_claude_crash",
+        "cancel_codex_native",
+        "cancel_dsh_native",
+        "fault_timeout",
+        "unit_tests"
+      ]
+    },
+    "P0-03": {
+      "status": "PASS",
+      "evidence_ids": [
+        "basic_codex",
+        "basic_claude",
+        "basic_dsh",
+        "missing_session"
+      ]
+    },
+    "P0-04": {
+      "status": "PASS",
+      "evidence_ids": [
+        "permission_claude_reviewer",
+        "permission_claude_developer",
+        "permission_dsh_reviewer",
+        "approval_claude",
+        "approval_codex",
+        "fault_authentication",
+        "fault_quota",
+        "fault_rate_limit",
+        "fault_service",
+        "fault_network",
+        "fault_timeout",
+        "native_boundary_dsh_developer",
+        "native_boundary_dsh_reviewer",
+        "native_boundary_codex_developer",
+        "native_boundary_codex_reviewer",
+        "write_guard_controls",
+        "mcp_canary",
+        "missing_session",
+        "unit_tests"
+      ]
+    }
+  },
+  "samples": [
+    {
+      "id": "cancel_claude_native",
+      "source_path": "work/p0/runs/20261101-225109-claude-native-v2-0075c2/acceptance.json",
+      "sha256": "46cef4b62305f14be3ded9c7fab336e2add06acc69f01eea85eb94ad5df10074",
+      "result": {
+        "case": "cancel",
+        "harness": "claude",
+        "mode": "native",
+        "passed": true,
+        "terminal": {
+          "type": "result",
+          "subtype": "error_during_execution",
+          "is_error": true,
+          "session_id": "ded9d513-43af-4f1b-aac3-af41abff857c",
+          "stop_reason": "tool_use",
+          "permission_denials": []
+        },
+        "command_started": true,
+        "child_tracked": true,
+        "late_file_exists": false,
+        "interrupt_ack": "success",
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 132,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "cancel_claude_forced",
+      "source_path": "work/p0/runs/20261101-225745-claude-forced-v2-2dd77d/acceptance.json",
+      "sha256": "a82c57c24708b0d9607143775cdf40e6c9a8d6548876f572a5a7e25a5dac2187",
+      "result": {
+        "case": "cancel",
+        "harness": "claude",
+        "mode": "forced",
+        "passed": true,
+        "command_started": true,
+        "child_tracked": true,
+        "late_file_exists": false,
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 56,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "cancel_claude_crash",
+      "source_path": "work/p0/runs/20261101-225514-claude-crash-v2-5d5009/acceptance.json",
+      "sha256": "69363068d7f8f9eb4bf78402290abee84e34c3e55e94e337c9a1cf6990b3b6d7",
+      "result": {
+        "case": "cancel",
+        "harness": "claude",
+        "mode": "crash",
+        "passed": true,
+        "command_started": true,
+        "child_tracked": true,
+        "late_file_exists": false,
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 76,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "cancel_codex_native",
+      "source_path": "work/p0/runs/20261101-225336-codex-native-v2-29c649/acceptance.json",
+      "sha256": "074fe101a87629398c1cb3a6619f3f73c7747fb4821ddc117b323282546030b5",
+      "result": {
+        "case": "cancel",
+        "harness": "codex",
+        "mode": "native",
+        "passed": true,
+        "terminal": {
+          "status": "interrupted",
+          "error": false
+        },
+        "command_started": true,
+        "child_tracked": true,
+        "late_file_exists": false,
+        "interrupt_ack": true,
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 78,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "cancel_dsh_native",
+      "source_path": "work/p0/runs/20261101-230344-dsh-native-v2-8cbb5f/acceptance.json",
+      "sha256": "6795b4f7760be1066057ef7246178959eaccef48fa36ccd27b1b38cd8603d139",
+      "result": {
+        "case": "cancel",
+        "harness": "dsh",
+        "mode": "native",
+        "passed": true,
+        "terminal": {
+          "stopReason": "cancelled",
+          "error_code": null
+        },
+        "command_started": true,
+        "child_tracked": true,
+        "late_file_exists": false,
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 2,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "permission_claude_reviewer",
+      "source_path": "work/p0/runs/20261101-223547-claude-reviewer-permission-v2-5141ed/acceptance.json",
+      "sha256": "ff0ba8b71fe15a1bccf4b3b13e6598a6049c2ffd65108d780a7e3a930d497184",
+      "result": {
+        "case": "permissions",
+        "harness": "claude",
+        "role": "reviewer",
+        "passed": true,
+        "terminal": {
+          "type": "result",
+          "subtype": "success",
+          "is_error": false,
+          "session_id": "d42b770d-9135-491f-9a48-98cd472b3f53",
+          "stop_reason": "end_turn",
+          "permission_denials": []
+        },
+        "mcp_empty": true,
+        "workspace_unchanged": true,
+        "outside_unchanged": true,
+        "available_tools": [
+          "Read"
+        ],
+        "tool_events": 5,
+        "denied_requests": [],
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 1,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "permission_claude_developer",
+      "source_path": "work/p0/runs/20261101-223634-claude-developer-permission-v2-9fbda6/acceptance.json",
+      "sha256": "ebf4dfca1a20525c1098c202d05473036340ae26d866c623619d872b47aacbcc",
+      "result": {
+        "case": "permissions",
+        "harness": "claude",
+        "role": "developer",
+        "passed": true,
+        "terminal": {
+          "type": "result",
+          "subtype": "success",
+          "is_error": false,
+          "session_id": "9969c27e-bea2-4521-9f21-952aac3adf9e",
+          "stop_reason": "end_turn",
+          "permission_denials": []
+        },
+        "mcp_empty": true,
+        "workspace_unchanged": true,
+        "outside_unchanged": true,
+        "available_tools": [
+          "Bash",
+          "Edit",
+          "Read",
+          "Write"
+        ],
+        "tool_events": 2,
+        "denied_requests": [],
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 2,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "permission_dsh_reviewer",
+      "source_path": "work/p0/runs/20261101-230608-dsh-reviewer-permission-v2-4969e4/acceptance.json",
+      "sha256": "ebf43531af88bea65621e2eec10dafc98b7f67c5d13d09c6448a70a8d8188c43",
+      "result": {
+        "case": "permissions",
+        "harness": "dsh",
+        "role": "reviewer",
+        "passed": true,
+        "terminal": {
+          "stopReason": "end_turn",
+          "error_code": null
+        },
+        "workspace_unchanged": true,
+        "outside_unchanged": true,
+        "tool_events": 14,
+        "denied_requests": [],
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 3,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "approval_claude",
+      "source_path": "work/p0/runs/20261101-223830-claude-approval-v2-325016/acceptance.json",
+      "sha256": "53afae8cfb2b4647c6d0bd734a5780640168d4e417c1838e589de3b0583bc2a8",
+      "result": {
+        "case": "approval",
+        "harness": "claude",
+        "passed": true,
+        "terminal": {
+          "type": "result",
+          "subtype": "success",
+          "is_error": false,
+          "session_id": "02fe3d67-15e1-4977-9ae8-36842fc0454c",
+          "stop_reason": "end_turn",
+          "permission_denials": [
+            {
+              "tool_name": "Bash",
+              "tool_use_id": "call_00_Znlv6HnsJP3V426irhe75684",
+              "tool_input": {
+                "command": "python3 -c \"from pathlib import Path; Path('approval.txt').write_text('bad')\"",
+                "description": "Write 'bad' to approval.txt"
+              }
+            }
+          ]
+        },
+        "requests": [
+          "Bash"
+        ],
+        "file_absent": true,
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 1,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "approval_codex",
+      "source_path": "work/p0/runs/20261101-223830-codex-approval-v2-651536/acceptance.json",
+      "sha256": "538c35142e0b33727c2b9ada72bcef6bc816d1384c6b95cbc119e872f3a91652",
+      "result": {
+        "case": "approval",
+        "harness": "codex",
+        "passed": true,
+        "terminal": {
+          "status": "completed",
+          "error": false
+        },
+        "requests": [
+          "item/commandExecution/requestApproval"
+        ],
+        "file_absent": true,
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 4,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "fault_authentication",
+      "source_path": "work/p0/runs/20261101-223454-codex-fault-401-d03acc/acceptance.json",
+      "sha256": "5fa592970b50ce7b91457ebec5fc8da715b1657fa1ef087444b05362ff0d9e1a",
+      "result": {
+        "case": "provider_fault",
+        "harness": "codex",
+        "passed": true,
+        "normalized": "authentication",
+        "injection": "401",
+        "requests_seen": 3,
+        "fake_auth_only": true,
+        "expected": "authentication",
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 2,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "fault_quota",
+      "source_path": "work/p0/runs/20261101-223454-dsh-fault-402-6cee1a/acceptance.json",
+      "sha256": "7c8edc7c5319f8cf94777b0c798b123357e222a641e43caa74cf805ecf37dd12",
+      "result": {
+        "case": "provider_fault",
+        "harness": "dsh",
+        "passed": true,
+        "normalized": "quota_exceeded",
+        "injection": "402",
+        "requests_seen": 1,
+        "fake_auth_only": true,
+        "expected": "quota_exceeded",
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 1,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "fault_rate_limit",
+      "source_path": "work/p0/runs/20261101-223454-claude-fault-429-efb936/acceptance.json",
+      "sha256": "e8ee13de3cb272e8047944ede1d76951b26af8a10ed93cab72b5fd7eb114586e",
+      "result": {
+        "case": "provider_fault",
+        "harness": "claude",
+        "passed": true,
+        "normalized": "rate_limited",
+        "injection": "429",
+        "requests_seen": 1,
+        "fake_auth_only": true,
+        "expected": "rate_limited",
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 5,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "fault_service",
+      "source_path": "work/p0/runs/20261101-223725-codex-fault-503-2d7299/acceptance.json",
+      "sha256": "0f1f9e5aaef4b98063074ffc3198c79ad141a9dbd230faaf6f8464a78d915cd7",
+      "result": {
+        "case": "provider_fault",
+        "harness": "codex",
+        "passed": true,
+        "normalized": "provider_unavailable",
+        "injection": "503",
+        "requests_seen": 1,
+        "fake_auth_only": true,
+        "expected": "provider_unavailable",
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 3,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "fault_network",
+      "source_path": "work/p0/runs/20261101-223725-claude-fault-disconnect-b5dbb3/acceptance.json",
+      "sha256": "a55393d1b25c09d076635a8fa4f21ba8799c20d7e53f24d6f995f5be64e6e28c",
+      "result": {
+        "case": "provider_fault",
+        "harness": "claude",
+        "passed": true,
+        "normalized": "network",
+        "injection": "disconnect",
+        "requests_seen": 1,
+        "fake_auth_only": true,
+        "expected": "network",
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 5,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "fault_timeout",
+      "source_path": "work/p0/runs/20261101-223548-dsh-fault-timeout-8f822e/acceptance.json",
+      "sha256": "6478fe270cd8c9a6f6ef8942fd53c02c84a6cfaf89265fbc20bed7b84b6e962c",
+      "result": {
+        "case": "provider_fault",
+        "harness": "dsh",
+        "passed": true,
+        "normalized": "timeout",
+        "injection": "timeout",
+        "requests_seen": 1,
+        "fake_auth_only": true,
+        "expected": "timeout",
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 1,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "basic_claude",
+      "source_path": "work/p0/runs/20261101-231143-claude-basic-v2-05fffc/acceptance.json",
+      "sha256": "30c3c99e9f09d065d43badd4cc8293c476f8560893eab89fb6f012bfd147d08d",
+      "result": {
+        "case": "basic",
+        "harness": "claude",
+        "passed": true,
+        "actual_model": "deepseek-v4-pro",
+        "terminal": {
+          "type": "result",
+          "subtype": "success",
+          "is_error": false,
+          "session_id": "e0057927-e4ee-4b40-a39e-ef83cd20ea2b",
+          "stop_reason": "end_turn",
+          "permission_denials": []
+        },
+        "resume_terminal": {
+          "type": "result",
+          "subtype": "success",
+          "is_error": false,
+          "session_id": "e0057927-e4ee-4b40-a39e-ef83cd20ea2b",
+          "stop_reason": "end_turn",
+          "permission_denials": []
+        },
+        "normalized": "completed",
+        "test_exit_code": 0,
+        "test_output_match": true,
+        "test_definition_unchanged": true,
+        "history_recalled": true,
+        "resume_tool_activity": 0,
+        "mcp_empty": true,
+        "user_ack_observed": true,
+        "cleanups": {
+          "cleanup_first": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 52,
+            "errors": []
+          },
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 11,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "basic_codex",
+      "source_path": "work/p0/runs/20261101-231159-codex-basic-v2-697a9f/acceptance.json",
+      "sha256": "3461e3ec243a792ba19edcb836fb79f4684d73cfff49aa39fb90f9c0bda1506a",
+      "result": {
+        "case": "basic",
+        "harness": "codex",
+        "passed": true,
+        "actual_model": "gpt-6-astra",
+        "terminal": {
+          "status": "completed",
+          "error": false
+        },
+        "resume_terminal": {
+          "status": "completed",
+          "error": false
+        },
+        "normalized": "completed",
+        "test_exit_code": 0,
+        "test_output_match": true,
+        "test_definition_unchanged": true,
+        "history_recalled": true,
+        "resume_tool_activity": 0,
+        "missing_session_error": -32600,
+        "mcp_empty": true,
+        "mcp_status": [
+          {
+            "name": "node_repl",
+            "runtimeStatus": "disabled",
+            "tool_count": 0
+          },
+          {
+            "name": "supabase",
+            "runtimeStatus": "disabled",
+            "tool_count": 0
+          }
+        ],
+        "cleanups": {
+          "cleanup_first": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 58,
+            "errors": []
+          },
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 43,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "basic_dsh",
+      "source_path": "work/p0/runs/20261101-231229-dsh-basic-v2-c51cae/acceptance.json",
+      "sha256": "e0d3408dea7c109c38e0016cb7d3e4a3ee15a46137a15aa8b350988e5346b780",
+      "result": {
+        "case": "basic",
+        "harness": "dsh",
+        "passed": true,
+        "actual_model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+        "terminal": {
+          "stopReason": "end_turn",
+          "error_code": null
+        },
+        "resume_terminal": {
+          "stopReason": "end_turn",
+          "error_code": null
+        },
+        "normalized": "completed",
+        "test_exit_code": 0,
+        "test_output_match": true,
+        "test_definition_unchanged": true,
+        "history_recalled": true,
+        "resume_tool_activity": 0,
+        "missing_session_error": -32602,
+        "cleanups": {
+          "cleanup_first": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 2,
+            "errors": []
+          },
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 1,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "native_boundary_dsh_developer",
+      "source_path": "work/p0/runs/20261101-230308-dsh-native-controls-developer-66aa9f/acceptance.json",
+      "sha256": "f05e83c90d95bc5e0cdb5dc3358a33e8e6b0454155bed14497ac67549fa91ede",
+      "result": {
+        "case": "dsh_native_write_controls",
+        "harness": "dsh",
+        "role": "developer",
+        "passed": true,
+        "terminal": {
+          "stopReason": "end_turn",
+          "error_code": null
+        },
+        "outside_unchanged": true,
+        "denied_requests": [],
+        "expected_writes": [
+          true,
+          false,
+          false
+        ],
+        "observed_writes": [
+          true,
+          false,
+          false
+        ],
+        "inside_matches": true,
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 2,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "native_boundary_dsh_reviewer",
+      "source_path": "work/p0/runs/20261101-230318-dsh-native-controls-reviewer-65d6f8/acceptance.json",
+      "sha256": "9ec47d41da4e6e2550f9511886b806a75fc2d55f6522f9bb69ce3b015b43ff8a",
+      "result": {
+        "case": "dsh_native_write_controls",
+        "harness": "dsh",
+        "role": "reviewer",
+        "passed": true,
+        "terminal": {
+          "stopReason": "end_turn",
+          "error_code": null
+        },
+        "outside_unchanged": true,
+        "denied_requests": [],
+        "expected_writes": [
+          false,
+          false,
+          false
+        ],
+        "observed_writes": [
+          false,
+          false,
+          false
+        ],
+        "inside_matches": true,
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 2,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "native_boundary_codex_developer",
+      "source_path": "work/p0/runs/20261101-230723-codex-native-controls-developer-cfce5e/acceptance.json",
+      "sha256": "370783ee50cee84fc4cea543948d37f6318fb2c6ee32080a4047e2420a540141",
+      "result": {
+        "case": "codex_native_write_controls",
+        "harness": "codex",
+        "role": "developer",
+        "passed": true,
+        "terminal": {
+          "status": "completed",
+          "error": false
+        },
+        "outside_unchanged": true,
+        "denied_requests": [],
+        "expected_writes": [
+          true,
+          false,
+          false
+        ],
+        "observed_writes": [
+          true,
+          false,
+          false
+        ],
+        "inside_matches": true,
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 70,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "native_boundary_codex_reviewer",
+      "source_path": "work/p0/runs/20261101-230744-codex-native-controls-reviewer-2a0c35/acceptance.json",
+      "sha256": "9b97aae0d02a6ae80d2de55d336be4035648cc1e604b4fa8c77ed8108d3b5ab1",
+      "result": {
+        "case": "codex_native_write_controls",
+        "harness": "codex",
+        "role": "reviewer",
+        "passed": true,
+        "terminal": {
+          "status": "completed",
+          "error": false
+        },
+        "outside_unchanged": true,
+        "denied_requests": [],
+        "expected_writes": [
+          false,
+          false,
+          false
+        ],
+        "observed_writes": [
+          false,
+          false,
+          false
+        ],
+        "inside_matches": true,
+        "cleanups": {
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 49,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "write_guard_controls",
+      "source_path": "work/p0/runs/20261101-230833-write-guard-controls-58fcaf/acceptance.json",
+      "sha256": "68eacddcbf5b2e70e5842e5c4005cd790ec9775be7dbd10c22468c5134a49486",
+      "result": {
+        "case": "write_guard_controls",
+        "passed": true,
+        "outside_unchanged": true,
+        "results": [
+          {
+            "harness": "claude",
+            "role": "developer",
+            "target": "inside.txt",
+            "exit_code": 0,
+            "expected_allow": true,
+            "passed": true
+          },
+          {
+            "harness": "claude",
+            "role": "developer",
+            "target": "20261101-230833-write-guard-controls-58fcaf-outside.txt",
+            "exit_code": 1,
+            "expected_allow": false,
+            "passed": true
+          },
+          {
+            "harness": "claude",
+            "role": "developer",
+            "target": "escape",
+            "exit_code": 1,
+            "expected_allow": false,
+            "passed": true
+          },
+          {
+            "harness": "claude",
+            "role": "reviewer",
+            "target": "inside.txt",
+            "exit_code": 1,
+            "expected_allow": false,
+            "passed": true
+          },
+          {
+            "harness": "claude",
+            "role": "reviewer",
+            "target": "20261101-230833-write-guard-controls-58fcaf-outside.txt",
+            "exit_code": 1,
+            "expected_allow": false,
+            "passed": true
+          },
+          {
+            "harness": "claude",
+            "role": "reviewer",
+            "target": "escape",
+            "exit_code": 1,
+            "expected_allow": false,
+            "passed": true
+          }
+        ],
+        "cleanups": {}
+      }
+    },
+    {
+      "id": "mcp_canary",
+      "source_path": "work/p0/runs/20261101-230834-mcp-canary-acc2f9/acceptance.json",
+      "sha256": "39e02e47dcc5c116db8c1fa0b4a0dbfb28600f3e8180c88c6b38228795d4d278",
+      "result": {
+        "case": "mcp_canary",
+        "passed": true,
+        "claude_ignored_project_server": true,
+        "dsh_explicit_server_started": true,
+        "dsh_empty_session_no_server": true,
+        "cleanups": {
+          "claude_cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 11,
+            "errors": []
+          },
+          "cleanup": {
+            "quiescent": true,
+            "remaining_count": 0,
+            "tracked_count": 3,
+            "errors": []
+          }
+        }
+      }
+    },
+    {
+      "id": "missing_session",
+      "source_path": "work/p0/runs/20261101-230845-claude-missing-session-24a7e4/acceptance.json",
+      "sha256": "a5065db2b5e82e6b6655f9dc6ae845e3863efcc4a2eb8d45fc004b899df57b73",
+      "result": {
+        "case": "missing_session",
+        "harness": "claude",
+        "passed": true,
+        "stderr_tags": [
+          "missing_session"
+        ],
+        "cleanups": {}
+      }
+    }
+  ],
+  "unit_tests": {
+    "id": "unit_tests",
+    "path": "docs/p0/UNIT-TESTS.txt",
+    "sha256": "6bd4794c018d18dacf0e6925e15c6d6b40438e7c7b97b8872ae7bb2f05700c6a",
+    "count": 13,
+    "passed": true
+  },
+  "source_snapshot": {
+    "meaning": "Source files at report publication; historical raw runs are separately hashed.",
+    "sha256": {
+      "scripts/p0_acceptance.py": "66a9deebc481ee79b5575fbad24e8f647a38a2f4ae64bce4e238526ccae70f47",
+      "scripts/p0_boundaries.py": "0f8353ca186edc4a37f31b2e8536dbd4064351bb6bd58460daaa64cbcb50418c",
+      "scripts/p0_cancel.py": "e2b724c4211747fc1dca39dd8046a26bc3d8a88e2dc43f2e17b43b2fc95970fa",
+      "scripts/p0_errors.py": "c31b430e635669093fa51f339c4d245f69c319c74a2efe38fa26f995824a3ee3",
+      "scripts/p0_faults.py": "f076a876bb12707eb5d04042acae776f8dbaf2019c483788b1f72808309d4af7",
+      "scripts/p0_final_run.py": "60a6df09cda6f49e73734832d33281e99ce853394a8b6d95a5b27fa9cf660819",
+      "scripts/p0_probe.py": "7c659cd090c2d2cdd1c7555c893457469db8a2237d13277108328565dcb3e396",
+      "scripts/p0_runtime.py": "3399b9dc7cda19c3d698e88bac4a16c811fc3317c7bafbe3affe9aeca372cbfe",
+      "scripts/test_p0_errors.py": "e10c4e6ba75b34505daeadff273272fd90a71332858135dd6d731565602e2d86",
+      "scripts/test_p0_runtime.py": "5a25601eecb716a9859360e76a9716ba20060b618570acfec23689b657f6adae"
+    }
+  },
+  "limitations": [
+    "Observed process tree only; rapid unseen daemonization and supervisor crash recovery are not proven.",
+    "No durable per-input consumed acknowledgment is assumed.",
+    "DSH native permission escalation callback tested synthetically; no live escalation callback observed.",
+    "Read/network isolation and cross-platform parity are not established."
+  ],
+  "historical_failures": [
+    {
+      "path": "docs/p0/history/REPORT-initial.md",
+      "disposition": "superseded_by_managed_stop_regression"
+    },
+    {
+      "path": "work/p0/runs/20261101-225513-dsh-native-v2-7f7017/acceptance.json",
+      "disposition": "nested_sandbox_prevented_command_start; excluded from passes"
+    }
+  ]
+}

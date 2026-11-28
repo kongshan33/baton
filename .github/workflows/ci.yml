@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # Verified behavior is limited to macOS; keep CI on the same platform.
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.15.0
+          cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      # Same venv layout as packages/harness/SETUP.md; the runtime and tests default to it.
+      - run: python -m venv work/p0/venv && work/p0/venv/bin/pip install -r packages/harness/requirements.txt
+      # Test fixtures are registered with /usr/local/bin/python3 (the verified local path).
+      - run: test -x /usr/local/bin/python3 || sudo ln -s "$(command -v python3)" /usr/local/bin/python3
+      - run: npm ci --ignore-scripts
+      - run: npm run check
+      - run: npm run build
+      - run: npm test
+      - run: npm run test:harness

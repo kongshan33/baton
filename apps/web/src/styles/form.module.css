@@ -1,0 +1,29 @@
+/* Shared by the login form and the dialogs. */
+.surface {
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 24px;
+}
+.field {
+  display: grid;
+  gap: 6px;
+  margin: 16px 0;
+}
+.field input,
+.field textarea {
+  width: 100%;
+  font: inherit;
+  color: inherit;
+  padding: 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+}
+.field textarea {
+  resize: vertical;
+}
+.acts {
+  display: flex;
+  gap: 8px;
+}

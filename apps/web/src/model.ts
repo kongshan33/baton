@@ -1,0 +1,166 @@
+import type { NeedsYouItem, Phase, ProjectView, Status, TodayTask, TodayView } from './types';
+export const phases: Record<string, string> = {
+  PLAN: '整理契约',
+  IMPLEMENT: '开发',
+  REPAIR: '修复',
+  VERIFY: '运行检查',
+  REVIEW: '独立审查',
+  FINALIZE: '最终门禁',
+};
+export const states: Record<string, string> = {
+  DRAFT: '草稿待确认',
+  QUEUED: '排队中',
+  RUNNING: '进行中',
+  WAITING_INPUT: '等待处理',
+  PAUSED: '已暂停',
+  RECOVERING: '恢复中',
+};
+export const steps: Phase[] = ['PLAN', 'IMPLEMENT', 'VERIFY', 'REVIEW', 'FINALIZE'];
+export interface Need {
+  id: string;
+  task: TodayTask;
+  kind: string;
+  text: string;
+}
+export type Dot = 'done' | 'cur' | 'need' | '';
+export interface Row {
+  task: TodayTask;
+  /** Open question text, when the task is waiting for an answer. */
+  question: string | null;
+  description: string;
+  minutes: number;
+  /** True when an open question is attached to the task (drawn in the warning colour). */
+  warn: boolean;
+  /** Dot state for each of the five steps; `lines[i]` is true when the line before dot i is done. */
+  dots: Dot[];
+  lines: boolean[];
+}
+/** One card per open question; a draft or a waiting task without a question gets a generic card. */
+export function deriveNeeds(data: TodayView): Need[] {
+  const open = new Map<string, TodayView['requests']>();
+  for (const r of data.requests) open.set(r.taskId, [...(open.get(r.taskId) ?? []), r]);
+  const needs: Need[] = [];
+  for (const task of data.tasks) {
+    const requests = open.get(task.id) ?? [];
+    for (const r of requests) needs.push({ task, id: r.id, kind: '待答复', text: r.question });
+    if (!requests.length && (task.status === 'DRAFT' || task.status === 'WAITING_INPUT'))
+      needs.push({
+        task,
+        id: task.id,
+        kind: task.status === 'DRAFT' ? '草稿' : '待处理',
+        text:
+          task.error ||
+          (task.status === 'DRAFT'
+            ? '请查看任务范围和验收条件，确认后启动。'
+            : '请查看任务详情，确认是否继续推进。'),
+      });
+  }
+  return needs;
+}
+export function deriveRows(data: TodayView): Row[] {
+  return data.tasks.map((task) => {
+    const requests = data.requests.filter((r) => r.taskId === task.id);
+    const question = requests[0]?.question ?? null;
+    const step = steps.indexOf(task.phase === 'REPAIR' ? 'IMPLEMENT' : task.phase);
+    const waiting = requests.length > 0 || task.status === 'WAITING_INPUT';
+    return {
+      task,
+      question,
+      warn: requests.length > 0,
+      minutes: Math.floor(task.spentMs / 60000),
+      description: [phases[task.phase] ?? task.phase, states[task.status] ?? task.status, question]
+        .filter(Boolean)
+        .join(' · '),
+      dots: steps.map((_, i) =>
+        i < step
+          ? 'done'
+          : i !== step
+            ? ''
+            : waiting
+              ? 'need'
+              : task.status === 'RUNNING'
+                ? 'cur'
+                : '',
+      ),
+      lines: steps.map((_, i) => i <= step),
+    };
+  });
+}
+export type Mood = 'need' | 'work' | 'idle';
+const working: Status[] = ['RUNNING', 'QUEUED', 'RECOVERING'];
+export function mood(needs: Need[], data: TodayView): Mood {
+  if (needs.length) return 'need';
+  return data.tasks.some((t) => working.includes(t.status)) ? 'work' : 'idle';
+}
+export const moodLabel: Record<Mood, string> = { need: '需要你', work: '正在推进', idle: '空闲' };
+export function greeting(hour: number) {
+  const part = hour < 11 ? '早上好' : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
+  return part + '，今天交给 Baton 什么？';
+}
+export function workspaceUrl(projectId: string, taskId?: string) {
+  const params = new URLSearchParams({ project: projectId });
+  if (taskId) params.set('task', taskId);
+  return '/workspace?' + params;
+}
+/** The card to show: the first not deferred, else the longest-deferred one. */
+export function currentNeed(needs: Need[], deferred: string[]) {
+  return needs.find((n) => !deferred.includes(n.id)) ?? needs.find((n) => n.id === deferred[0]);
+}
+/**
+ * The project to show (R23.11): the one named in the address (links from notices and other
+ * projects), else the last one selected on the service, else the earliest added. The service lists
+ * projects in the order they were added.
+ */
+export function chooseProject<P extends Pick<ProjectView, 'id' | 'lastSelected'>>(
+  projects: P[],
+  wanted: string | null,
+): P | undefined {
+  return (
+    projects.find((p) => p.id === wanted) ?? projects.find((p) => p.lastSelected) ?? projects[0]
+  );
+}
+/** One line per project in the switcher: name, then in-progress and "needs you" counts. */
+export function projectLabel(p: ProjectView) {
+  const parts = [p.name];
+  if (p.lifecycle === 'importing') parts.push('导入中');
+  if (p.lifecycle === 'removing') parts.push('移除中');
+  if (p.repoStatus === 'unavailable') parts.push('仓库不可用');
+  if (p.inProgressCount) parts.push('进行中 ' + p.inProgressCount);
+  if (p.needsYouCount) parts.push('需要你 ' + p.needsYouCount);
+  return parts.join(' · ');
+}
+export const needKinds: Record<string, string> = {
+  question: '待答复',
+  open_question: '待确认',
+  human_acceptance: '待验收',
+  waiting_input: '待处理',
+  repo_unavailable: '仓库不可用',
+  check_set_proposal: '检查待确认',
+  dependency_cache_proposal: '依赖缓存',
+};
+/**
+ * Where a "needs you" item opens. Task items open the task (still the legacy workspace until its
+ * views move here); others follow the service link when it is a same-origin path.
+ */
+export function needHref(item: Pick<NeedsYouItem, 'projectId' | 'taskId' | 'kind' | 'link'>) {
+  const merge = /[?&]view=merge(&|$)/.test(item.link);
+  if (item.taskId && !merge) return workspaceUrl(item.projectId, item.taskId);
+  if (item.link.startsWith('/') && !item.link.startsWith('//')) return item.link;
+  return '/?' + new URLSearchParams({ project: item.projectId });
+}
+/** Turns the current project's derived needs into the cross-project item shape. */
+export function localNeedItems(needs: Need[], project: Pick<ProjectView, 'id' | 'name'>) {
+  return needs.map(
+    (n): NeedsYouItem => ({
+      itemId: n.id,
+      projectId: project.id,
+      projectName: project.name,
+      taskId: n.task.id,
+      kind: n.kind,
+      summary: n.task.goal + '：' + n.text,
+      noticeSummary: n.text,
+      createdAt: 0,
+      link: workspaceUrl(project.id, n.task.id),
+    }),
+  );
+}

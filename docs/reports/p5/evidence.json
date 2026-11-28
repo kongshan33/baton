@@ -1,0 +1,182 @@
+{
+  "date": "2026-11-11",
+  "stateDir": "work/p5/state",
+  "service": "P4 serve loopback HTTP, restarted once mid-trial",
+  "integrations": {
+    "codex": {
+      "version": "0.160.0",
+      "developer": true,
+      "reviewer": false
+    },
+    "claude": {
+      "version": "2.1.90",
+      "developer": true,
+      "reviewer": true
+    },
+    "dsh": {
+      "version": "0.2.1-rc.5",
+      "developer": true,
+      "reviewer": false
+    }
+  },
+  "tasks": {
+    "c94491f0-3bc0-42b3-9917-61b3063d12c7": {
+      "project": "p5-cx",
+      "developer": "codex",
+      "status": "FAILED",
+      "reason": "provider usage_limit_exceeded",
+      "spentMs": 50726
+    },
+    "68ad390e-f6d9-415d-92d1-0316f4a65997": {
+      "project": "p5-dsh",
+      "developer": "dsh",
+      "status": "FAILED",
+      "reason": "review contract invalid x2 (missing candidate_id/spec_version)",
+      "spentMs": 150867
+    },
+    "e155cb41-b5f4-4969-9ce5-6bc50a3900f0": {
+      "project": "p5-dsh",
+      "developer": "dsh",
+      "status": "DONE",
+      "reviewer": "claude",
+      "verdict": "pass",
+      "independent": true,
+      "spentMs": 187978
+    },
+    "16c4e723-d0b6-45e9-8263-cb48d66b0c44": {
+      "project": "p5-claude",
+      "developer": "claude",
+      "status": "WAITING_INPUT",
+      "reason": "no qualified independent reviewer",
+      "spentMs": 79990
+    },
+    "cc2fbc2e-91c6-45d3-a1a8-5143d3513d91": {
+      "project": "p5-ab-plain",
+      "developer": "dsh",
+      "status": "DONE",
+      "knowledge": false,
+      "spentMs": 113784
+    },
+    "5bcb8af2-02af-43e1-91ee-e7c17a4e3035": {
+      "project": "p5-ab-mem",
+      "developer": "dsh",
+      "status": "DONE",
+      "knowledge": true,
+      "humanApprovalAfterRestart": true,
+      "spentMs": 103108
+    },
+    "9b18a67f-353a-4bc6-82ea-4a46ae3f4018": {
+      "project": "p5-ab2-plain",
+      "developer": "dsh",
+      "status": "DONE",
+      "knowledge": false,
+      "spentMs": 136655
+    },
+    "09c853a8-8f82-4c7a-80db-ee1ed578789f": {
+      "project": "p5-ab2-mem",
+      "developer": "dsh",
+      "status": "DONE",
+      "knowledge": true,
+      "spentMs": 100263
+    }
+  },
+  "knowledgeInjectionVerified": "developer launch prompts for p5-ab-mem and p5-ab2-mem contain the convention text; plain projects do not",
+  "reviewContract": {
+    "firstReviewInvalid": "5 of 6 tasks reaching REVIEW",
+    "models": "claude code running deepseek-v4-pro"
+  },
+  "coldStart": {
+    "taskId": "5bcb8af2-02af-43e1-91ee-e7c17a4e3035",
+    "serviceRestartedAt": "WAITING_INPUT/FINALIZE",
+    "approvedByNewSession": true,
+    "finalStatus": "DONE"
+  },
+  "retentionDrill": {
+    "entryId": "8f24f29e-d60c-45f7-ab51-83c4be3f1475",
+    "operation": "delete",
+    "jobStatus": "done",
+    "sourceFileRemoved": true,
+    "indexCleared": true
+  },
+  "blocked": [
+    "codex real task: provider quota until ~19:14 local",
+    "claude developer DONE: requires second certified reviewer",
+    "mid-pipeline harness switch: not supported by P4 workflow"
+  ],
+  "closeout": {
+    "date": "2026-11-21",
+    "scope": "tasks.md 2-11",
+    "simulated": {
+      "node": "npm test: 206 node tests, 52 web tests, all pass",
+      "python": "harness/tests: 17 tests pass",
+      "files": [
+        "tests/prop-01..08, 11..16, 23..27, 37, 38, 44 .test.ts",
+        "tests/p5-review.test.ts",
+        "tests/p5-reassign.test.ts",
+        "tests/p5-stats.test.ts",
+        "tests/p5-retention.test.ts",
+        "harness/tests/test_p0_worker_failure.py"
+      ],
+      "driver": "fake and scripted drivers; not evidence of real harness behaviour"
+    },
+    "drill": {
+      "file": "retention-drill.json",
+      "postReorganizationRerun": "retention-drill-2026-11-23.json",
+      "kind": "local temporary state, no model calls",
+      "passed": true
+    },
+    "real": {
+      "status": "run 2026-11-21",
+      "file": "live-2026-11-21.json",
+      "reviewerRoles": {
+        "claude": true,
+        "dsh": true,
+        "codex": false
+      },
+      "structured_output": {
+        "claude": "pass",
+        "codex": "pass",
+        "dsh": "inconclusive (no native channel)"
+      },
+      "review_multiturn": {
+        "claude": "pass",
+        "dsh": "pass"
+      },
+      "samples": {
+        "count": 17,
+        "done": 16,
+        "failed": 1,
+        "claudeDeveloperNonClaudeReviewerDone": [
+          2,
+          5,
+          8,
+          14
+        ]
+      },
+      "reviewContract": {
+        "overall": {
+          "n": 29,
+          "k": 28,
+          "ci": [
+            0.8224,
+            0.9991
+          ],
+          "status": "pass"
+        },
+        "workflowSamplesOnly": {
+          "n": 20,
+          "k": 19,
+          "ci": [
+            0.7513,
+            0.9987
+          ]
+        }
+      },
+      "notRun": [
+        "Cross-harness reassignment after a real quota or auth failure: no such failure occurred; not forced (would require changing harness credentials).",
+        "P5-02 knowledge A/B: not rerun; still 2 samples per group from 2026-11-11."
+      ]
+    },
+    "recertification": "harness/runtime/worker.py changed; every registered integration fingerprint changed and needs npm run certify:live"
+  }
+}

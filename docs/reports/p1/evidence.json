@@ -1,0 +1,125 @@
+{
+  "schema_version": 1,
+  "date": "2026-11-02",
+  "status": "PASS",
+  "scope": "P1 persistent fake driver and local CLI; native harness recovery not yet verified",
+  "environment": {
+    "os": "Darwin",
+    "os_version": "15.8.1",
+    "architecture": "x86_64",
+    "node": "24.15.0",
+    "typescript": "5.9.3"
+  },
+  "commands": [
+    "npm run check",
+    "npm test"
+  ],
+  "results": {
+    "tests": 37,
+    "pass": 37,
+    "fail": 0,
+    "skipped": 0,
+    "actual_sigkill_cases": 6
+  },
+  "criteria": {
+    "P1-01": {
+      "status": "PASS",
+      "tests": [
+        "P1-01 actual process crash: before_commit",
+        "P1-01 actual process crash: after_commit",
+        "P1-01 actual process crash: after_claim",
+        "P1-01 actual process crash: after_external",
+        "P1-01 transaction rollback has no partial task/event/effect/owner",
+        "P1-01 single controller and workspace ownership survive expired lease",
+        "P1-01 unknown launch outcome holds ownership and never blindly replays",
+        "P1-01 process killed after external deliver before receipt commit",
+        "P1-01 process killed after external notify before receipt commit",
+        "P1-01 stopped execution without completion evidence requires recovery, not phase success"
+      ]
+    },
+    "P1-02": {
+      "status": "PASS",
+      "tests": [
+        "P1-02 durable dedup, attribution conflict and sequential delivery",
+        "P1-02 receipt lost after delivery is reconciled without replay",
+        "P1-02 delivered is not consumed; later durable consumed evidence is accepted",
+        "P1-02 unsupported consumed ack blocks following input; reconciliation preserves unknown",
+        "P1-02 unknown consumption blocks DONE even after writer stops"
+      ]
+    },
+    "P1-03": {
+      "status": "PASS",
+      "tests": [
+        "P1-03 duplicate and old-run completion never advances current attempt",
+        "P1-03 old generation callback cannot overwrite new cancel intent",
+        "P1-03 revised spec invalidates completion and stops before replacement",
+        "P1-03 finalization requires current checks, review and acceptance evidence",
+        "P1-03 illegal status and phase transitions fail without mutation",
+        "P1-03 old run receipt cannot change a new run after reconciliation",
+        "P1-03 revised requirement supersedes old questions without inventing answers"
+      ]
+    },
+    "P1-04": {
+      "status": "PASS",
+      "tests": [
+        "P1-04 cancellation is durable, has priority, and waits for stop evidence",
+        "P1-04 time and phase budgets survive restart; FAILED retains writer until stopped",
+        "P1-04 usage is cumulative and duplicate reports cannot double-charge",
+        "P1-04 retry count and backoff survive restart and exhaust finitely",
+        "P1-04 pause, input waiting, answers and excluded waiting time survive restart",
+        "P1-04 duplicate cancellation does not reset generation, retry count or deadline",
+        "P1-04 cumulative task budget does not reset on a new attempt",
+        "P1-04 allocated but not launched cancellation never creates an external writer",
+        "P1-04 repair rounds remain bounded across restart"
+      ]
+    },
+    "P1-05": {
+      "status": "PASS",
+      "tests": [
+        "P1-05 CLI persists task, input, execution and cancellation across separate processes",
+        "P1-05 facts reconstruct goal, phase, input and pending decision without summaries",
+        "P1-05 current tightened policy supersedes historical authorization"
+      ]
+    },
+    "P1-06": {
+      "status": "PASS",
+      "tests": [
+        "P1-06 final gate rejects stale/new input; completion creates exactly one local notice",
+        "P1-06 lost notify receipt reconciles to one inbox item and stable notice id",
+        "P1-06 notify retries are bounded and unknown receipt is never sent"
+      ]
+    }
+  },
+  "artifacts": {
+    "TEST-RESULTS.txt": {
+      "path": "docs/p1/TEST-RESULTS.txt",
+      "sha256": "4e51ff5b48083964e92787fb00c6f5422dff1cb6b4ba40f4635d4bce87c57900"
+    },
+    "CHECKS.txt": {
+      "path": "docs/p1/CHECKS.txt",
+      "sha256": "3e2e5a40b81e1d7da113daef697ebae0327598abea9ca5b7c766923e94265a58"
+    }
+  },
+  "source_sha256": {
+    "src/cli.ts": "09f92c06c6ea34343f0c6da61520c0c7fe609c70240b0dee9cad2048a7608a9e",
+    "src/core.ts": "5cd41ef9089b720bc3470774e5377b044b8f2bb00f919f2cccd2668a3419d59d",
+    "src/fake-driver.ts": "c8f7ec13fb5bf6aeab296330a3f2338d3358a9e54400507df4773de0d3cc6915",
+    "src/store.ts": "7153f29b2c6d8cf9c1707c2babc2e8a194fe4be2966fbf32b19990387fa56988",
+    "src/types.ts": "20a886dd2dc4dc6cfb23a023620536e3fd7e7361d84cf1a9e58ce457afdae1a2",
+    "tests/cli.test.ts": "29f059825845174642f8edd40678ad6fff5709451e1c39422b5416210b998f30",
+    "tests/core.test.ts": "fbc0576fa10ed5265a76aeb77362d29a18b0c80f8f8f68f36706e7dce42ddbbe",
+    "tests/crash-worker.ts": "be856983f8d32de6dbce854ff788d4777df95e87ec77a354098406efc0381561",
+    "tests/helpers.ts": "736986286cc5a40f0466991fd91d39becdaefe3efbc7a48b7b1d7540c4c5071e",
+    "package.json": "86fe820f6e358e7967709ca49b3cbbadda7176517433e66c52a7ec4285a279cf",
+    "package-lock.json": "be06ba5a0e936f3b84433a812c7fe1090a47fd041d47b0ff1fa756a19c0e0fe1",
+    "tsconfig.json": "4e7223f0daaf2a499669a8354cdf57b2f272599ea8c29b5bb116770fbc03c2ec",
+    ".prettierrc.json": "c6bc6fc6b031c97774bea2caa5e77ae85d2d02d4ea80962ffafc7a2b1f50d734"
+  },
+  "limitations": [
+    "Only fake driver; real process reconciliation requires P2.",
+    "One controller per canonical database; no distributed or cross-database workspace lock.",
+    "Synchronous bounded fake calls; no daemon, HTTP/SSE or MCP service.",
+    "Gate evidence supplied by tests; real candidate/check/review generation requires P2/P3.",
+    "Unknown consumed/side-effect/delivery receipts must not be treated as success."
+  ]
+}

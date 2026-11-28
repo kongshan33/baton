@@ -1,0 +1,44 @@
+# 变更记录
+
+格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，版本号遵循
+[语义化版本](https://semver.org/lang/zh-CN/)。尚未发布正式版本。各阶段的验收证据见 [PROJECT.md](PROJECT.md)。
+
+## [Unreleased]
+
+### Added
+
+- Web 指挥台改用 React：「今天」页迁移到 `web/`（Vite、React 19、TypeScript、CSS Modules、TanStack Query），构建到 `dist/web`；`baton doctor` 增加 `web_console` 检查；新增 `npm run build:web`、`dev:web`、`test:web`。
+- `npm run certify:live`：按真实版本注册 harness，并把开发与审查认证写入指定状态目录。
+- 日常 `baton` 命令（`package.json` 的 `bin`）：`baton`/`open` 打开 Web，`start`、`status`、`stop`、`logs`、`doctor`、`serve` 管理本地服务；`--web` 为别名。停止在有活动执行时默认拒绝。
+- 免令牌打开 Web：`serve --open` 启动服务并在浏览器中直接登录，`ui open` 连接已运行的服务；一次性链接 60 秒有效、只能用一次。
+- 服务发现文件 `service.json` 带协议版本与启动时间，退出时删除；默认端口 4870，被占用时改用随机端口。
+- SQLite 结构迁移：按 `user_version` 逐级迁移到 v5，迁移前用 `VACUUM INTO` 备份。
+- 审查格式纠正最多 2 次，优先发给同一审查会话，不再消耗基础设施重试；用尽后任务等待用户而不是失败。验收条件在审查中使用 AC-n 短 ID。
+- Codex/Claude/DSH 额度或认证失败时，确认旧执行停写后自动改派到另一已认证 Integration，并带结构化交接内容。
+- `baton memory delete`、`baton project purge`、`baton data cleanup`、`baton migrate rollback`；数据按类别保留并定期清理。
+- 知识增加 invalid、expired、retired 状态；写入含凭据的内容会被整次拒绝。
+- `npm run p5:live`：P5 真实探测与样本（会调用模型）。
+- Web「今天」首页：按当前项目展示未结束任务、待答问题、草稿与待处理事项。
+- MIT 许可证、贡献指南、安全策略与 CI。
+
+### Changed
+
+- 仓库改为 npm workspaces（决策 [0017](docs/decisions/0017-monorepo-layout.md)）：服务端与 CLI 在 `apps/server/`，Web 指挥台在 `apps/web/`，Python 监管代码在 `packages/harness/`（去掉 `p0_` 前缀），文档统一到 `docs/`。测试按被测模块重命名。`live:*` 取代 `test:p2:live`、`test:p3:live`、`certify:live`、`p5:live`。harness 文件改名后已注册的 Integration 需重新运行 `npm run live:certify`。
+- 修复 `agents_list`、`baton doctor` 与每次角色检查反复哈希整个 Agent 二进制导致服务阻塞 12～17 秒的问题：摘要按文件身份缓存，服务启动后异步预热。指纹取值不变，已有认证保持有效。
+- `harness/runtime/worker.py` 改动（审查会话保持输入、失败类别、DSH 审查者写拒绝）：已注册 Integration 的指纹变化，需重新运行 `npm run certify:live`。审查角色认证改为需要连续 3 次首轮有效的审查。
+- 能力观测改为追加记录；`memory_propose` 必须带 `sourceRefs`；“弃用”知识改为“停用”（retired）。
+
+- 服务端静态文件改由 `src/server/static.ts` 提供：`/` 与 `/assets/*` 来自 `dist/web`（带哈希的资源长期缓存），未构建时 `/` 返回 503；删除 `src/web/today.*`。
+- `npm run baton` 改为日常入口；P1 模拟内核调试 CLI 改为 `npm run fake`。服务协议版本升到 2。
+- 源码按职责重组为 `src/domain`、`store`、`core`、`agents`、`workspace`、`knowledge`、`workflow`、`server`、`cli`、`web`，
+  不再按阶段分 `src/p2`～`p4`。npm 命令不变；直接运行 `dist/` 的路径改变（见下文构建产物）。
+- 真实集成脚本移至 `tests/live/`，测试夹具移至 `tests/fixtures/`。
+- `scripts/` 拆为 `harness/`（共享监管模块）、`harness/runtime/`（运行时启动）、`harness/lab/`（P0 实验）与 `harness/tests/`；
+  运行时 Python 文件内容未变，已注册 Integration 的指纹不受影响。
+- `npm run build` 只编译 `src/` 到 `dist/`，入口改为 `dist/cli/*.js`（如 MCP bridge 为 `dist/cli/mcp.js`）；测试编译到 `build/`。
+- 文档迁至 `design/docs/`；技术设计只保留规格 `design.md`，删除副本 `TECH_DESIGN.md`。
+
+## 0.1.0（未发布）
+
+P0～P4 的初始实现：持久化任务状态机、原生 harness 适配、worktree 候选、独立审查与有限修复、
+Web/CLI/MCP 统一入口与记忆管理。

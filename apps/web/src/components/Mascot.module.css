@@ -1,0 +1,30 @@
+.mascot {
+  display: block;
+  width: 72px;
+  height: 72px;
+  margin: 0 auto 12px;
+}
+.body {
+  transform-box: fill-box;
+  transform-origin: 50% 100%;
+}
+.happy {
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+.tip {
+  fill: var(--ok);
+  transition: fill 0.3s;
+}
+.mascot[data-mood='work'] .tip {
+  fill: var(--info);
+  animation: tip 1.6s ease-in-out infinite;
+}
+.mascot[data-mood='need'] .tip {
+  fill: var(--warn);
+}
+@keyframes tip {
+  50% {
+    opacity: 0.35;
+  }
+}

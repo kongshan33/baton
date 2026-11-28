@@ -1,0 +1,245 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { createHash } from 'node:crypto';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
+import { resolve } from 'node:path';
+import fc from 'fast-check';
+import { Store } from '../../src/store/store.js';
+import {
+  LATEST_VERSION,
+  V4_SCHEMA,
+  backupDir,
+  tombstonesPath,
+} from '../../src/store/migrations.js';
+import type { Review, Task } from '../../src/domain/types.js';
+import { drain, setup } from '../support/helpers.js';
+
+function tempDir() {
+  const base = resolve('work/p1');
+  mkdirSync(base, { recursive: true });
+  return mkdtempSync(resolve(base, 'migrate-'));
+}
+const version = (db: DatabaseSync) => Number(db.prepare('PRAGMA user_version').get()!.user_version);
+const tables = (db: DatabaseSync) =>
+  db
+    .prepare("SELECT name FROM sqlite_master WHERE type IN ('table','trigger') ORDER BY name")
+    .all()
+    .map((r) => String(r.name));
+const mode = (path: string) => statSync(path).mode & 0o777;
+
+/** A database exactly as the P4 code left it: v4 schema plus representative documents. */
+function v4Fixture(path: string, acceptance: string[] = ['adds', 'handles-negative']) {
+  const db = new DatabaseSync(path);
+  db.exec(`PRAGMA journal_mode=WAL; BEGIN IMMEDIATE; ${V4_SCHEMA} PRAGMA user_version=4; COMMIT;`);
+  const put = (table: string, id: string, doc: unknown) =>
+    db.prepare(`INSERT INTO ${table}(id,doc) VALUES (?,?)`).run(id, JSON.stringify(doc));
+  put('tasks', 't1', { id: 't1', projectId: 'p', acceptance, status: 'DONE', version: 3 });
+  put('reviews', 'review:r1', { id: 'review:r1', taskId: 't1', valid: true, independent: true });
+  put('integrations', 'claude', {
+    id: 'claude',
+    kind: 'claude',
+    version: '2.1.90',
+    fingerprint: 'fp-1',
+    observations: [
+      { capability: 'execute', result: 'pass', evidence: 'run:a', fingerprint: 'fp-1' },
+      { capability: 'readonly', result: 'unknown', evidence: 'run:b', fingerprint: 'fp-1' },
+    ],
+  });
+  db.prepare('INSERT INTO events(id,task_id,version,kind,body) VALUES (?,?,?,?,?)').run(
+    'e1',
+    't1',
+    1,
+    'task.created',
+    '{}',
+  );
+  db.close();
+}
+
+test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', () => {
+  const dir = tempDir();
+  const path = resolve(dir, 'control.sqlite');
+  try {
+    v4Fixture(path);
+    const store = new Store(path);
+    try {
+      const db = store.db;
+      assert.equal(version(db), LATEST_VERSION);
+      for (const name of [
+        'capability_observations',
+        'capobs_immutable',
+        'review_rounds',
+        'review_outcomes',
+        'interventions',
+        'task_metrics',
+        'retention_settings',
+        'retention_runs',
+        'purge_markers',
+        'purge_jobs',
+        'migration_log',
+      ])
+        assert.ok(tables(db).includes(name), name);
+
+      const backups = readdirSync(backupDir(path)).sort();
+      assert.equal(backups.length, 2);
+      assert.match(backups[0], /^control-v4-\d+\.sqlite$/);
+      // The tombstones in force before the migration are copied beside the backup.
+      assert.match(backups[1], /^tombstones-v4-\d+\.sqlite$/);
+      assert.equal(mode(resolve(backupDir(path), backups[1])), 0o600);
+      const backupPath = resolve(backupDir(path), backups[0]);
+      assert.equal(mode(backupPath), 0o600);
+      const copy = new DatabaseSync(backupPath, { readOnly: true });
+      assert.equal(version(copy), 4);
+      assert.equal(copy.prepare('SELECT count(*) n FROM tasks').get()!.n, 1);
+      copy.close();
+      // One backup taken before the first step; v4 -> v6 records each level against it.
+      const log = db.prepare('SELECT * FROM migration_log ORDER BY from_version').all();
+      assert.deepEqual(
+        log.map((l) => [l.from_version, l.to_version, l.backup_path]),
+        [
+          [4, 5, backupPath],
+          [5, 6, backupPath],
+        ],
+      );
+      assert.equal(log[0].from_version, 4);
+      assert.equal(log[0].to_version, 5);
+      assert.equal(log[0].backup_path, backupPath);
+      assert.equal(
+        log[0].backup_sha256,
+        createHash('sha256').update(readFileSync(backupPath)).digest('hex'),
+      );
+      assert.equal(mode(tombstonesPath(path)), 0o600);
+
+      const task = store.get<Task>('tasks', 't1')!;
+      assert.deepEqual(task.acceptanceIds, ['AC-1', 'AC-2']);
+      assert.equal(task.stopConfirmTimeoutMs, 120_000);
+      assert.equal(task.reassignments, 0);
+      assert.equal(task.maxReassignments, 2);
+      const review = store.get<Review>('reviews', 'review:r1')!;
+      assert.equal(review.reviewKind, 'independent');
+      assert.equal(review.real, false);
+      assert.equal(review.correctionPath, 'none');
+
+      const obs = db
+        .prepare(
+          'SELECT capability, evidence_level, result, harness, harness_version, env_fingerprint, evidence_ref, doc FROM capability_observations ORDER BY capability',
+        )
+        .all();
+      assert.deepEqual(
+        obs.map((o) => [o.capability, o.evidence_level, o.result, o.harness, o.harness_version]),
+        [
+          ['execute', 'verified', 'pass', 'claude', '2.1.90'],
+          ['readonly', 'verified', 'inconclusive', 'claude', '2.1.90'],
+        ],
+      );
+      assert.ok(obs.every((o) => JSON.parse(String(o.doc)).migrated === true));
+      assert.throws(
+        () => db.exec("UPDATE capability_observations SET result='pass'"),
+        /append-only/,
+      );
+
+      const event = db.prepare('SELECT dedupe_key, repeat_count, last_seen_at FROM events').get()!;
+      assert.deepEqual({ ...event }, { dedupe_key: null, repeat_count: 0, last_seen_at: null });
+      // Existing write paths keep working on the migrated schema.
+      store.put('task_metrics', 't1', { taskId: 't1' });
+      assert.deepEqual(store.get('task_metrics', 't1'), { taskId: 't1' });
+    } finally {
+      store.close();
+    }
+    // Reopening an up-to-date database neither backs up nor migrates again.
+    new Store(path).close();
+    assert.equal(readdirSync(backupDir(path)).length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('backup failure leaves the v4 database unchanged and refuses to start', () => {
+  const dir = tempDir();
+  const path = resolve(dir, 'control.sqlite');
+  try {
+    v4Fixture(path);
+    writeFileSync(backupDir(path), 'not a directory');
+    assert.throws(() => new Store(path), /migration backup failed/);
+    const db = new DatabaseSync(path);
+    assert.equal(version(db), 4);
+    assert.ok(!tables(db).includes('capability_observations'));
+    const task = JSON.parse(String(db.prepare("SELECT doc FROM tasks WHERE id='t1'").get()!.doc));
+    assert.equal(task.acceptanceIds, undefined);
+    assert.equal(db.prepare('SELECT * FROM events').columns().length, 6);
+    db.close();
+    assert.ok(!existsSync(tombstonesPath(path)));
+    // The controller lock was released, so the service can start once the cause is fixed.
+    rmSync(backupDir(path));
+    new Store(path).close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('new databases start at the latest version without a backup; newer schemas are rejected', () => {
+  const dir = tempDir();
+  const path = resolve(dir, 'control.sqlite');
+  try {
+    const store = new Store(path);
+    assert.equal(version(store.db), LATEST_VERSION);
+    assert.equal(store.db.prepare('SELECT count(*) n FROM migration_log').get()!.n, 0);
+    store.db.exec(`PRAGMA user_version=${LATEST_VERSION + 1}`);
+    store.close();
+    assert.ok(!existsSync(backupDir(path)));
+    assert.throws(() => new Store(path), /unsupported database schema/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('acceptance IDs are backfilled one-to-one for any acceptance list', () => {
+  const dir = tempDir();
+  let n = 0;
+  try {
+    fc.assert(
+      fc.property(fc.array(fc.string(), { maxLength: 8 }), (acceptance) => {
+        const path = resolve(dir, `case-${n++}`, 'control.sqlite');
+        mkdirSync(resolve(path, '..'));
+        v4Fixture(path, acceptance);
+        const store = new Store(path);
+        try {
+          const ids = store.get<Task>('tasks', 't1')!.acceptanceIds!;
+          assert.deepEqual(
+            ids,
+            acceptance.map((_, i) => `AC-${i + 1}`),
+          );
+        } finally {
+          store.close();
+        }
+      }),
+      { numRuns: 100 },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('drain runs the injected-clock core until idle', () => {
+  const h = setup();
+  try {
+    const t = h.task();
+    h.core.queue(t.id);
+    h.core.launch(t.id);
+    assert.ok(drain(h.core) >= 1);
+    assert.equal(h.core.step(), false);
+    assert.equal(h.core.task(t.id).status, 'RUNNING');
+    assert.throws(() => drain({ step: () => true }, 3), /did not become idle/);
+  } finally {
+    h.close();
+  }
+});

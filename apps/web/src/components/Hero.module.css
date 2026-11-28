@@ -1,0 +1,64 @@
+.hero {
+  text-align: center;
+}
+.hero > * {
+  animation: rise 0.6s var(--spring) both;
+}
+.hero > *:nth-child(2) {
+  animation-delay: 0.06s;
+}
+.hero > *:nth-child(3) {
+  animation-delay: 0.12s;
+}
+.hero > *:nth-child(4) {
+  animation-delay: 0.18s;
+}
+.title {
+  font-size: 24px;
+  font-weight: 600;
+  margin: 0 0 20px;
+  letter-spacing: -0.01em;
+}
+.ask {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 6px 22px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  box-shadow: 0 6px 24px rgba(26, 26, 26, 0.06);
+  transition:
+    box-shadow 0.2s,
+    border-color 0.2s;
+}
+.ask:focus-within {
+  border-color: var(--line-strong);
+  box-shadow: 0 10px 32px rgba(26, 26, 26, 0.1);
+}
+.ask input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  color: var(--ink);
+}
+.ask input::placeholder {
+  color: var(--ink-2);
+}
+.hint {
+  margin: 12px 0 0;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}

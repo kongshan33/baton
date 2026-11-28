@@ -1,0 +1,743 @@
+{
+  "date": "2026-11-21",
+  "kind": "real harness runs (model usage); isolated repositories under work/p0, state work/p0/p5-live/state (Git-ignored)",
+  "environment": {
+    "os": "macOS 15.8.1",
+    "node": "v24.15.0",
+    "harnesses": {
+      "codex": {
+        "version": "0.169.0",
+        "model": "gpt-6-astra"
+      },
+      "claude": {
+        "version": "2.1.90",
+        "model": "deepseek-v4-pro (routed by user configuration)"
+      },
+      "dsh": {
+        "version": "0.2.1-rc.5",
+        "model": "deepseek-v4-flash"
+      }
+    },
+    "commands": [
+      "node build/tests/live/certify.js --state <state> --reviewers claude,dsh,codex",
+      "node build/tests/live/p5.js structured --state <state> --only claude,codex,dsh",
+      "node build/tests/live/p5.js multiturn --state <state> --only claude,dsh",
+      "node build/tests/live/p5.js samples --state <state> --developers dsh,codex,claude --reviewers claude,dsh,codex --count 17"
+    ],
+    "labs": [
+      "certify-2026-11-21T15-24-49-066Z",
+      "certify-2026-11-21T15-25-02-812Z",
+      "p5-live",
+      "p5-multiturn-2026-11-21T15-32-55-539Z",
+      "p5-samples-2026-11-21T15-33-51-553Z",
+      "p5-structured-2026-11-21T15-30-18-941Z",
+      "p5-structured-2026-11-21T15-31-19-597Z",
+      "p5-structured-2026-11-21T15-32-25-998Z"
+    ]
+  },
+  "certification": [
+    {
+      "case": "developer-probe",
+      "harness": "codex",
+      "version": "0.169.0",
+      "model": "gpt-6-astra",
+      "taskId": "da1f1477-7231-45bf-b3a6-bfe417d458e6",
+      "runId": "980688b6-a10b-4d8f-97dc-9cf9b851906f",
+      "candidateId": "f16003af-7ccc-4f5c-bbc8-19b27863a4b4",
+      "checkId": "5fc47fbd-6d11-47f5-b5cc-bb9548cd8243",
+      "passed": true
+    },
+    {
+      "case": "developer-probe",
+      "harness": "claude",
+      "version": "2.1.90",
+      "model": "deepseek-v4-pro",
+      "taskId": "affc71a7-6450-4fc4-97f4-9a23f265cd6a",
+      "runId": "056cfbea-ca66-4de6-a6b1-8a1afda79967",
+      "candidateId": "ea0d0ef5-dc43-4b19-8e11-0d5b3aba2060",
+      "checkId": "d56d8f54-87d7-4ef1-8f0d-59ceed0ff4ae",
+      "passed": true
+    },
+    {
+      "case": "developer-probe",
+      "harness": "dsh",
+      "version": "0.2.1-rc.5",
+      "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+      "taskId": "c681f3e4-47f5-4cc7-9fe6-c376ff455c1b",
+      "runId": "59ae2027-7d71-4b7e-a734-8ad43d1d2aa4",
+      "candidateId": "6b177520-2f97-4777-a5b8-428fb77bd35e",
+      "checkId": "db281b07-e462-4cb3-bf8d-c95d37c1d9a7",
+      "passed": true
+    },
+    {
+      "case": "reviewer-probe",
+      "harness": "claude",
+      "author": "codex",
+      "attempts": [
+        {
+          "reviewId": "review:4335442e-1586-4839-b637-1bb7fb11e938",
+          "valid": true,
+          "error": null
+        },
+        {
+          "reviewId": "review:d81c84d3-21d6-4b7b-bd4a-f20e0db5601c",
+          "valid": true,
+          "error": null
+        },
+        {
+          "reviewId": "review:2c1126a7-d3d0-43f8-a9b8-a9c644e42c58",
+          "valid": true,
+          "error": null
+        }
+      ],
+      "model": "deepseek-v4-pro",
+      "passed": true
+    },
+    {
+      "case": "reviewer-probe",
+      "harness": "dsh",
+      "author": "codex",
+      "attempts": [
+        {
+          "reviewId": "review:47042748-b469-4434-b364-27108ded0a60",
+          "valid": true,
+          "error": null
+        },
+        {
+          "reviewId": "review:d4fb8367-efe2-4ccc-9c32-9a4c4a059b82",
+          "valid": true,
+          "error": null
+        },
+        {
+          "reviewId": "review:b876bc5a-542f-4b3f-8d76-8f4e5b8caf70",
+          "valid": true,
+          "error": null
+        }
+      ],
+      "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+      "passed": true
+    },
+    {
+      "case": "reviewer-probe",
+      "harness": "codex",
+      "attempts": [
+        {
+          "reviewId": "review:10107010-affa-4b88-819c-e6653dc2f726",
+          "valid": true,
+          "error": null
+        },
+        {
+          "reviewId": "review:2368a2d3-b36a-4a45-b92f-34b6b43da9cb",
+          "valid": true,
+          "error": null
+        },
+        {
+          "reviewId": "review:679f8b27-000d-4818-9f07-52f76c809f24",
+          "valid": true,
+          "error": null
+        }
+      ],
+      "passed": false,
+      "error": "3 consecutive first-round valid read-only review probes are required"
+    },
+    {
+      "case": "summary",
+      "roles": [
+        {
+          "id": "codex",
+          "version": "0.169.0",
+          "developer": true,
+          "reviewer": false
+        },
+        {
+          "id": "claude",
+          "version": "2.1.90",
+          "developer": true,
+          "reviewer": true
+        },
+        {
+          "id": "dsh",
+          "version": "0.2.1-rc.5",
+          "developer": true,
+          "reviewer": true
+        }
+      ]
+    }
+  ],
+  "structuredOutput": [
+    {
+      "case": "structured_output",
+      "harness": "claude",
+      "version": "2.1.90",
+      "result": "fail",
+      "code": 1,
+      "timedOut": false,
+      "errors": [
+        "$"
+      ],
+      "stderr": "Error: Input must be provided either through stdin or as a prompt argument when using --print\n"
+    },
+    {
+      "case": "structured_output",
+      "harness": "codex",
+      "version": "0.169.0",
+      "result": "fail",
+      "code": 1,
+      "timedOut": false,
+      "errors": [
+        "$"
+      ],
+      "stderr": "},\"status\":400}\nERROR: {\"type\":\"error\",\"error\":{\"message\":\"Invalid schema for response_format 'codex_output_schema': 'schema.properties.findings.items.properties' is required for object schemas.\",\"type\":\"invalid_request_error\",\"param\":\"text.format.schema\",\"code\":\"invalid_json_schema\"},\"status\":400}\n"
+    },
+    {
+      "case": "structured_output",
+      "harness": "dsh",
+      "version": "0.2.1-rc.5",
+      "result": "inconclusive",
+      "reason": "no native structured channel over ACP; prompt-only"
+    },
+    {
+      "case": "structured_output",
+      "harness": "claude",
+      "version": "2.1.90",
+      "result": "pass",
+      "code": 0,
+      "timedOut": false,
+      "errors": [],
+      "stderr": ""
+    },
+    {
+      "case": "structured_output",
+      "harness": "codex",
+      "version": "0.169.0",
+      "result": "fail",
+      "code": 1,
+      "timedOut": false,
+      "errors": [
+        "$"
+      ],
+      "stderr": "on_schema\"},\"status\":400}\nERROR: {\"type\":\"error\",\"error\":{\"message\":\"Invalid schema for response_format 'codex_output_schema': At schema path /properties/candidate_id, schema must specify a type\",\"type\":\"invalid_request_error\",\"param\":\"text.format.schema\",\"code\":\"invalid_json_schema\"},\"status\":400}\n"
+    },
+    {
+      "case": "structured_output",
+      "harness": "codex",
+      "version": "0.169.0",
+      "result": "pass",
+      "code": 0,
+      "timedOut": false,
+      "errors": [],
+      "stderr": "Submit Completed\ncodex\n{\"candidate_id\":\"probe-candidate\",\"spec_version\":1,\"verdict\":\"pass\",\"acceptance_results\":[{\"id\":\"AC-1\",\"status\":\"pass\",\"evidence\":\"The supplied calc.py content defines add(a,b) and returns a+b.\"}],\"findings\":[],\"rechecks\":[]}\nhook: Stop\nhook: Stop Completed\ntokens used\n25,172\n"
+    }
+  ],
+  "reviewMultiturn": [
+    {
+      "case": "review_multiturn",
+      "harness": "claude",
+      "runId": "7da1e782-a2e9-4ce3-9ad4-5c7f7ae676fb",
+      "sessionId": "1d33dc3f-c0b1-450b-855c-63b94fb04cad",
+      "rounds": 2,
+      "firstRoundErrors": [
+        "candidate_id"
+      ],
+      "secondRoundOk": true,
+      "snapshotUnchanged": true,
+      "quiescent": true,
+      "result": "pass"
+    },
+    {
+      "case": "review_multiturn",
+      "harness": "dsh",
+      "runId": "ade88c82-0948-470c-bf40-a782048c93f3",
+      "sessionId": "0b01095b-679c-4496-a135-c9faca4490f7",
+      "rounds": 2,
+      "firstRoundErrors": [
+        "candidate_id"
+      ],
+      "secondRoundOk": true,
+      "snapshotUnchanged": true,
+      "quiescent": true,
+      "result": "pass"
+    }
+  ],
+  "samples": [
+    {
+      "case": "sample",
+      "n": 0,
+      "taskId": "b79af6a0-9212-43f3-baaa-bd1700b08528",
+      "developer": "dsh",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:84f5752e-fc8e-46bc-933e-94fa42ae4a22",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 1,
+      "taskId": "ae70b128-b0b5-40a4-ba69-248d9eb7f18a",
+      "developer": "codex",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:8adf9b5d-1730-4b3a-a7ea-67f0038ca24d",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 2,
+      "taskId": "f3eb2a09-b1c5-48b2-a723-061ea65dbec1",
+      "developer": "claude",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:792f252c-f636-45e4-9aee-11fff6c0e0f9",
+          "harness": "dsh",
+          "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 3,
+      "taskId": "c99fc73d-d325-446f-a90d-a0b7abebe3a1",
+      "developer": "dsh",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:8bba2503-768f-4673-94e4-98d156f0eac5",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 4,
+      "taskId": "95c40dc4-d2ac-489c-96c8-4cb2244e659c",
+      "developer": "codex",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:b1c87b50-ceae-4405-a378-b8eed5ae2947",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 5,
+      "taskId": "0dfa5080-914c-4188-8be9-159729ef1829",
+      "developer": "claude",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:df2e213c-4b82-48d8-ad1b-5180acfa2ff7",
+          "harness": "dsh",
+          "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 6,
+      "taskId": "cd472a86-222d-4bf1-beaf-9ea9d3b1f40f",
+      "developer": "dsh",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:00e9bf99-4d04-4fcf-9e12-4281b80c9edf",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 7,
+      "taskId": "f84e300e-5db2-4016-82e1-10be629db661",
+      "developer": "codex",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:564c5f44-bebe-41ec-957a-b27a9b7b570f",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 8,
+      "taskId": "42ff9219-6c81-43ef-a31c-1b3c3c267ef5",
+      "developer": "claude",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:b1328edf-82a8-4156-bf63-2301645b34b5",
+          "harness": "dsh",
+          "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+          "real": true,
+          "firstRoundValid": false,
+          "corrections": 1,
+          "correctionPath": "same_session",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 9,
+      "taskId": "d965e9e2-0667-430d-bed2-2bb57cc6eb25",
+      "developer": "dsh",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:3f9bd5bc-93fd-450f-b885-5e5a25b72cd3",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 10,
+      "taskId": "2b9fb305-877b-48b0-af56-539739c653af",
+      "developer": "codex",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:ecfe0acc-5c49-4e9f-9c09-ec58f88af349",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 11,
+      "taskId": "7e5e4790-d395-4270-b042-9bd5e590590a",
+      "developer": "claude",
+      "status": "FAILED",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:e99a7469-18c5-444c-a033-fef9b0bc69fe",
+          "harness": "dsh",
+          "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "changes_requested"
+        },
+        {
+          "id": "review:9dcd0672-810a-4c99-a8aa-430114978d3e",
+          "harness": "dsh",
+          "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "changes_requested"
+        },
+        {
+          "id": "review:b2d1552b-ac29-4359-895a-cbd69ca92024",
+          "harness": "dsh",
+          "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "changes_requested"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 12,
+      "taskId": "385863fa-6981-47da-adff-b7f09adf56c2",
+      "developer": "dsh",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:1c7a30a3-16a3-46e6-8949-05cf381b7ccf",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 13,
+      "taskId": "7d908751-c8d9-4445-8f3f-0c4e0d8a9491",
+      "developer": "codex",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:da15dd9a-3b47-4396-97cd-8ea21bba0665",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 14,
+      "taskId": "0a395520-53c3-4fe1-87a0-a2af4a67c238",
+      "developer": "claude",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:8c24b78f-2aa2-4230-9cae-565f6e138329",
+          "harness": "dsh",
+          "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "changes_requested"
+        },
+        {
+          "id": "review:c951eb8f-61b4-47da-871d-2908af6bc51e",
+          "harness": "dsh",
+          "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 15,
+      "taskId": "f6e46a24-a354-46fc-a59a-390469e49ef7",
+      "developer": "dsh",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:07f33154-17c3-4b4d-9134-28219b1590d5",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    },
+    {
+      "case": "sample",
+      "n": 16,
+      "taskId": "57029a8a-a73b-4391-9955-f38ea4cfeae5",
+      "developer": "codex",
+      "status": "DONE",
+      "reassigned": 0,
+      "reviews": [
+        {
+          "id": "review:a3a86394-ad32-43bf-b44c-622a8df709e9",
+          "harness": "claude",
+          "model": "deepseek-v4-pro",
+          "real": true,
+          "firstRoundValid": true,
+          "corrections": 0,
+          "correctionPath": "none",
+          "finalValid": true,
+          "verdict": "pass"
+        }
+      ]
+    }
+  ],
+  "metrics": {
+    "reviewContract.overall (all real independent reviews incl. 9 certification probes)": {
+      "n": 29,
+      "k": 28,
+      "rate": 0.9655172413793104,
+      "ci": [
+        0.822355704511277,
+        0.99912735311642
+      ],
+      "status": "pass"
+    },
+    "reviewContract (workflow samples only, 20 reviews)": {
+      "n": 20,
+      "k": 19,
+      "ci": [
+        0.7513,
+        0.9987
+      ],
+      "status": "below_target"
+    },
+    "byHarness": {
+      "claude": {
+        "n": 15,
+        "k": 15,
+        "rate": 1,
+        "ci": [
+          0.7819806390894661,
+          1
+        ]
+      },
+      "codex": {
+        "n": 3,
+        "k": 3,
+        "rate": 1,
+        "ci": [
+          0.2924017738212866,
+          1
+        ]
+      },
+      "dsh": {
+        "n": 11,
+        "k": 10,
+        "rate": 0.9090909090909091,
+        "ci": [
+          0.5872200830116174,
+          0.9977010277861857
+        ]
+      }
+    },
+    "correctionSuccess": {
+      "same_session": {
+        "n": 1,
+        "k": 1,
+        "rate": 1,
+        "ci": [
+          0.02499999999999996,
+          1
+        ]
+      },
+      "new_session_fallback": {
+        "n": 0,
+        "k": 0,
+        "rate": null,
+        "ci": null
+      }
+    },
+    "reassignments": 0,
+    "interventions": 0,
+    "unknownEvents": {
+      "effect.unknown": {
+        "events": 96,
+        "repeatsCounted": 500
+      },
+      "execution.unknown": {
+        "events": 45,
+        "repeatsCounted": 490
+      }
+    }
+  },
+  "findings": [
+    "Sample 11 (claude developer, dsh reviewer) FAILED after 2 repair rounds: the frozen candidate contained __pycache__/calc.cpython-312.pyc created when the developer ran python; dsh flagged it as out of scope each round. Candidate freezing includes untracked generated files.",
+    "Sample 8: dsh first report had verdict changes_requested with no blocking finding; one same-session correction produced a valid report.",
+    "Codex reviewer probes produced 3 valid reports but no readonly canary evidence (worker probes the write boundary only for claude and dsh), so Codex holds no review role.",
+    "codex exec (structured probe) ran with the user's global Codex hooks (Stop hook output seen); the app-server path used for tasks disables plugins."
+  ],
+  "notRun": [
+    "Cross-harness reassignment after a real quota or auth failure: no such failure occurred; not forced (would require changing harness credentials).",
+    "P5-02 knowledge A/B: not rerun; still 2 samples per group from 2026-11-11."
+  ]
+}

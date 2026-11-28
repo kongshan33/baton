@@ -1,0 +1,117 @@
+import type { ReactNode } from 'react';
+import { openIn, projectHref } from '../navigate';
+import { projectLabel } from '../model';
+import type { Connection } from '../hooks/useTodayEvents';
+import { cx } from '../cx';
+import type { ProjectView } from '../types';
+import s from './Header.module.css';
+export type PanelKind = 'agents' | 'settings' | 'add-project';
+interface Props {
+  projects: ProjectView[];
+  project: ProjectView | null;
+  /** Show the page navigation (after sign-in). */
+  nav: boolean;
+  /** Show the notification bell with this count (null hides it). */
+  needs: number | null;
+  connection: Connection;
+  children?: ReactNode;
+  canSelect?: boolean;
+  onBell: (anchor: HTMLButtonElement) => void;
+  onPanel: (kind: PanelKind) => void;
+}
+export function Header({
+  projects,
+  project,
+  nav,
+  needs,
+  connection,
+  onBell,
+  onPanel,
+  children,
+  canSelect = false,
+}: Props) {
+  const todayHref = project ? '/?' + new URLSearchParams({ project: project.id }) : '/';
+  return (
+    <header className={s.top}>
+      <div className={s.brand}>
+        <svg width="22" height="22" viewBox="0 0 72 72" aria-hidden="true">
+          <rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A" />
+          <ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff" />
+          <ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff" />
+        </svg>
+        Baton
+        {project && (
+          <select
+            className={s.project}
+            aria-label="当前项目"
+            value={project.id}
+            onChange={(e) => {
+              if (e.currentTarget.value === '') onPanel('add-project');
+              else
+                void openIn(e.currentTarget.value, projectHref(e.currentTarget.value), project.id, {
+                  canSelect,
+                });
+            }}
+          >
+            {projects.map((p) => (
+              <option key={p.id} value={p.id} disabled={!!p.lifecycle && p.lifecycle !== 'active'}>
+                {projectLabel(p)}
+              </option>
+            ))}
+            {canSelect && <option value="">添加项目…</option>}
+          </select>
+        )}
+      </div>
+      {nav && (
+        <nav className={s.nav} aria-label="页面">
+          <a href={todayHref} aria-current="page">
+            今天
+          </a>
+          {project && (
+            <button type="button" onClick={() => onPanel('agents')}>
+              Agent
+            </button>
+          )}
+          <button type="button" onClick={() => onPanel('settings')}>
+            设置
+          </button>
+        </nav>
+      )}
+      <div className={s.spacer} />
+      <span
+        className={cx(s.svc, connection.connected && s.connected)}
+        title="服务在本机后台运行，关闭页面后任务继续执行"
+      >
+        {connection.text}
+      </span>
+      <span className={s.tag}>本地模式</span>
+      {needs !== null && (
+        <button
+          className={s.bell}
+          type="button"
+          aria-label={'需要你处理的事项，' + needs + ' 项'}
+          aria-expanded={!!children}
+          aria-haspopup="dialog"
+          onClick={(e) => onBell(e.currentTarget)}
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="#1A1A1A"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
+            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
+          </svg>
+          {needs > 0 && <span className={s.badge}>{needs}</span>}
+        </button>
+      )}
+      {children}
+    </header>
+  );
+}

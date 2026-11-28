@@ -1,0 +1,42 @@
+{
+  "name": "@baton/monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "workspaces": [
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=24.15.0 <25"
+  },
+  "scripts": {
+    "build": "npm run build -w @baton/server && npm run build -w @baton/web",
+    "build:server": "npm run build -w @baton/server",
+    "build:web": "npm run build -w @baton/web",
+    "build:test": "npm run build:test -w @baton/server",
+    "dev:web": "npm run dev -w @baton/web",
+    "typecheck": "npm run typecheck --workspaces",
+    "check": "npm run typecheck && prettier --check apps package.json tsconfig.base.json .prettierrc.json",
+    "format": "prettier --write apps package.json tsconfig.base.json .prettierrc.json",
+    "test": "npm run build:test && npm run build:web && npm run test:server && npm run test:web",
+    "test:server": "node --test apps/server/build/tests/unit/*.test.js",
+    "test:web": "npm run test -w @baton/web",
+    "test:harness": "work/p0/venv/bin/python -m unittest discover -s packages/harness/tests -p 'test_*.py' -v",
+    "live:native": "npm run build:test && node apps/server/build/tests/live/native.js",
+    "live:workflow": "npm run build:test && node apps/server/build/tests/live/workflow.js",
+    "live:certify": "npm run build:test && node apps/server/build/tests/live/certify.js",
+    "live:p5": "npm run build:test && node apps/server/build/tests/live/p5.js",
+    "baton": "node apps/server/dist/cli/baton.js",
+    "fake": "node apps/server/dist/cli/fake.js",
+    "native": "node apps/server/dist/cli/native.js",
+    "workflow": "node apps/server/dist/cli/workflow.js",
+    "ui": "node apps/server/dist/cli/ui.js",
+    "serve": "node apps/server/dist/cli/serve.js",
+    "mcp": "node apps/server/dist/cli/mcp.js"
+  },
+  "devDependencies": {
+    "prettier": "3.6.2",
+    "typescript": "5.9.3"
+  }
+}

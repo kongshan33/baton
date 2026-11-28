@@ -1,0 +1,467 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baton 原型 v2 · 08 全部任务</title>
+<style>
+:root{
+  --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
+  --ink:#1A1A1A;--ink-2:#5C5C5C;--neutral:#9E9E9E;
+  --ok:#1A1A1A;--ok-bg:#EDEDED;--ok-ink:#1A1A1A;
+  --info:#1A1A1A;--info-bg:#EDEDED;--info-ink:#1A1A1A;
+  --warn:#B45309;--warn-bg:#FBEBD3;--warn-ink:#7A3A06;
+  --danger-bg:#FADDD9;--danger-ink:#8E2219;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;background:rgba(255,255,255,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
+.project{position:relative;padding:2px 8px;border-radius:99px;color:var(--ink-2);font-size:12px;font-weight:400;cursor:default}
+.project:hover,.project:focus-visible{background:var(--fill);color:var(--ink)}
+.project::after{content:attr(data-path);position:absolute;left:0;top:calc(100% + 8px);z-index:8;white-space:nowrap;padding:6px 10px;border-radius:8px;background:var(--ink);color:#fff;font:11px/1.4 ui-monospace,Menlo,monospace;opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .15s;pointer-events:none}
+.project:hover::after,.project:focus-visible::after{opacity:1;transform:none}
+.svc{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ok-ink);white-space:nowrap}
+.svc::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav{display:flex;gap:2px;background:var(--fill);border-radius:99px;padding:3px;margin-left:8px}
+.nav a,.nav button{padding:5px 14px;border-radius:99px;color:var(--ink-2);text-decoration:none}
+.nav [aria-current="page"]{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.spacer{flex:1}
+.tagline{font-size:11px;color:var(--ink-2);background:var(--fill);padding:3px 10px;border-radius:99px}
+.bell{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);background:var(--surface)}
+.badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--warn);color:#fff;font:600 11px/18px Inter,system-ui,sans-serif;text-align:center}
+.badge[hidden]{display:none}
+main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
+.back{display:inline-block;color:var(--ink-2);text-decoration:none;font-size:12px;padding:4px 10px;margin-left:-10px;border-radius:99px}
+.back:hover{background:var(--fill);color:var(--ink)}
+.m-body{transform-box:fill-box;transform-origin:50% 100%}
+.mascot.jump .m-body{animation:jump .65s var(--spring)}
+.mascot.nod .m-body{animation:nod .5s ease}
+.m-eye{transform-box:fill-box;transform-origin:center;transition:transform .08s}
+.mascot.blink .m-eye,.mascot.sleep .m-eye{transform:scaleY(.12)}
+.m-pupil{transform:translate(var(--px,0px),var(--py,0px));transition:transform .18s ease-out}
+.m-happy{opacity:0;transition:opacity .15s}
+.mascot.happy .m-eyes{opacity:0}
+.mascot.happy .m-happy{opacity:1}
+.m-tip{fill:var(--info);animation:tip 1.6s ease-in-out infinite;transition:fill .3s}
+.mascot[data-mood="idle"] .m-tip{fill:var(--ok);animation:none}
+.mascot[data-mood="need"] .m-tip{fill:var(--warn);animation:none}
+.st.need .dot{border-color:var(--warn);background:var(--warn-bg);color:var(--warn-ink);font-weight:700}
+.st.need b{color:var(--warn-ink)}
+.st.wait .dot{border-style:dashed;border-color:var(--neutral)}
+.needcard.info{border-color:#D4D4D4;box-shadow:0 8px 24px rgba(26,26,26,.07)}
+.needcard.info .nk .kind{background:var(--info-bg);color:var(--info-ink)}
+.spin2{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid var(--line-strong);border-top-color:var(--info);border-radius:50%;animation:rot .8s linear infinite}
+.needcard{margin-top:16px;background:var(--surface);border:1px solid #E9C48F;border-radius:16px;padding:16px 18px;box-shadow:0 8px 24px rgba(180,83,9,.08);animation:rise .4s var(--spring)}
+.needcard[hidden]{display:none}
+.needcard.out{animation:needOut .35s ease-in forwards}
+.nk{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nk .kind{font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--warn-bg);color:var(--warn-ink)}
+.nk b{font-weight:600}
+.needcard p{margin:6px 0 12px;color:var(--ink-2)}
+.needcard code{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.nbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ghost44{height:44px;padding:0 16px;border-radius:99px;border:1px solid var(--line-strong);color:var(--ink);transition:background .15s}
+.ghost44:hover{background:var(--fill)}
+.lnk{font-size:12px;color:var(--info);font-weight:600;margin-left:4px}
+.exm{font-size:11px;font-weight:400;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px;vertical-align:3px;margin-left:8px}
+@keyframes needOut{to{opacity:0;transform:translateY(-8px);max-height:0;padding:0;margin:0}}
+.mascot[data-mood="off"] .m-tip{fill:var(--neutral);animation:none}
+.conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.intro{display:flex;align-items:center;gap:12px;margin:16px 0}
+.mascot{flex:none;width:44px;height:44px}
+.mascot svg{width:100%;height:100%;overflow:visible}
+.bubble{position:relative;padding:10px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.bubble::before{content:"";position:absolute;left:-6px;top:50%;width:10px;height:10px;margin-top:-5px;background:var(--surface);border-left:1px solid var(--line);border-bottom:1px solid var(--line);transform:rotate(45deg)}
+.bubble.say{animation:say .35s var(--spring)}
+.primary{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;white-space:nowrap;text-decoration:none;transition:transform .15s,box-shadow .15s,background .2s}
+.primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 12px rgba(26,26,26,.2)}
+.primary:active:not(:disabled){transform:scale(.97)}
+.primary:disabled{cursor:default}
+.primary.done{background:var(--ok)}
+.ghost{height:44px;padding:0 16px;border-radius:99px;color:var(--ink-2);white-space:nowrap;transition:background .15s,color .15s}
+.ghost:hover:not(:disabled){background:var(--fill);color:var(--ink)}
+.ghost:disabled{opacity:.4;cursor:default}
+.ghost[aria-expanded="true"]{background:var(--fill);color:var(--ink)}
+.spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:rot .8s linear infinite}
+.spin.dark{border-color:var(--line-strong);border-top-color:var(--info)}
+.demo{display:inline-block;margin-top:20px;font-size:11px;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px}
+.ph{display:flex;align-items:flex-end;gap:12px;margin-top:14px}
+.ph h1{font-size:20px;font-weight:600;margin:0}
+.ph p{flex:1;margin:0;color:var(--ink-2);font-size:12px}
+.srch{display:flex;align-items:center;gap:8px;height:44px;padding:0 16px;background:var(--surface);border:1px solid var(--line);border-radius:99px;transition:border-color .2s,box-shadow .2s}
+.srch:focus-within{border-color:var(--line-strong);box-shadow:0 6px 20px rgba(26,26,26,.08)}
+.srch input{flex:1;min-width:0;border:0;outline:0;font:inherit;font-size:14px;background:transparent}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px}
+.fc{height:30px;padding:0 12px;border-radius:99px;color:var(--ink-2);font-size:12px;transition:background .2s,color .2s}
+.fc:hover{background:var(--fill)}
+.fc[aria-pressed="true"]{background:var(--ink);color:#fff}
+.fc b{font-weight:600;margin-left:4px;opacity:.7}
+.grp{margin:20px 0 8px;font-size:12px;font-weight:600;color:var(--ink-2)}
+.list{list-style:none;margin:0;padding:0;background:var(--surface);border:1px solid var(--line);border-radius:16px;overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;width:100%;padding:13px 16px;border-top:1px solid var(--line);text-align:left;transition:background .15s;animation:rise .35s var(--spring) both}
+.list li:first-child .row{border-top:0}
+.row:hover{background:#FAFAFA}
+.rm{flex:1;min-width:0}
+.rt{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.rt b{font-weight:600}
+.rs{margin-top:2px;font-size:12px;color:var(--ink-2)}
+.rs.ct{color:var(--neutral)}
+mark{background:#E5E5E5;color:inherit;border-radius:3px;padding:0 1px}
+.st{flex:none;font-size:11px;font-weight:600;padding:2px 9px;border-radius:99px;background:var(--fill);color:var(--ink-2)}
+.st.run{background:var(--info-bg);color:var(--info-ink)}
+.st.need{background:var(--warn-bg);color:var(--warn-ink)}
+.st.done{background:var(--surface);color:var(--ok-ink);box-shadow:0 0 0 1px #BDBDBD inset}
+.st.merged{background:var(--ok-bg);color:var(--ok-ink)}
+.st.failed{background:var(--danger-bg);color:var(--danger-ink)}
+.tg{font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:99px;background:var(--warn-bg);color:var(--warn-ink)}
+.tg.g{background:var(--fill);color:var(--ink-2)}
+.arr{flex:none;color:var(--neutral)}
+.empty{padding:28px;text-align:center;color:var(--ink-2)}
+.sk{height:52px;margin:0;border-top:1px solid var(--line);background:linear-gradient(90deg,#fff,#F5F5F5,#fff);background-size:200% 100%;animation:skel 1.2s linear infinite}
+.moreb{display:block;margin:14px auto 0;height:36px;padding:0 18px;border-radius:99px;border:1px solid var(--line-strong);background:var(--surface);font-size:12px}
+.moreb:disabled{opacity:.4;cursor:default}
+@keyframes skel{to{background-position:-200% 0}}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+@keyframes say{from{opacity:0;transform:translateX(-6px) scale(.98)}}
+@keyframes pop{from{transform:scale(0)}}
+@keyframes rot{to{transform:rotate(360deg)}}
+@keyframes tip{50%{opacity:.35}}
+@keyframes jump{0%{transform:none}30%{transform:translateY(-10px) scale(.95,1.06)}60%{transform:translateY(0) scale(1.07,.93)}100%{transform:none}}
+@keyframes nod{30%{transform:rotate(-8deg)}65%{transform:rotate(6deg)}100%{transform:none}}
+@keyframes burst{to{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--r))}}
+@media (max-width:560px){.tagline,.svc{display:none}.tl li{grid-template-columns:48px 1fr}.tl .t,.tl .w{display:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+.stats{margin:14px 0 4px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:12px 16px}
+.stats summary{display:flex;align-items:center;gap:10px;cursor:pointer;list-style:none}
+.stats summary::-webkit-details-marker{display:none}
+.stats summary::before{content:"▸";color:var(--neutral);transition:transform .2s}
+.stats[open] summary::before{transform:rotate(90deg)}
+.stats summary span{color:var(--ink-2);font-size:12px}
+.stb{margin-top:12px;animation:rise .3s var(--spring)}
+.srow{display:flex;align-items:center;gap:8px}
+.srow .sp{flex:1}
+.rng{display:flex;gap:2px;padding:2px;border-radius:99px;background:var(--fill)}
+.rng button{height:26px;padding:0 12px;border-radius:99px;font-size:12px;color:var(--ink-2)}
+.rng button[aria-pressed="true"]{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.exp{height:30px;padding:0 14px;border-radius:99px;border:1px solid var(--line-strong);font-size:12px;font-weight:600;transition:background .15s}
+.exp:hover{background:var(--fill)}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:12px}
+.kpi{padding:10px 12px;border-radius:12px;background:var(--fill);animation:rise .3s var(--spring) both}
+.kpi b{display:block;font-size:20px;font-weight:600;font-variant-numeric:tabular-nums}
+.kpi small{display:block;color:var(--ink-2);font-size:11px}
+.kpi i{font-style:normal;font-size:11px;color:var(--neutral)}
+.fk{margin-top:12px;font-size:12px}
+.fk>b{display:block;margin-bottom:6px;font-weight:600}
+.fkr{display:grid;grid-template-columns:96px 1fr 28px;gap:8px;align-items:center;margin:3px 0;color:var(--ink-2)}
+.fkr span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+.fkb{height:6px;border-radius:99px;background:var(--fill);overflow:hidden}
+.fkb i{display:block;height:100%;width:0;border-radius:99px;background:var(--ink);transition:width .6s ease}
+.sfoot{margin:10px 0 0;font-size:11px;color:var(--neutral)}
+@media (max-width:560px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+</style>
+</head><body>
+<header class="top">
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 72 72" aria-hidden="true"><rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/></svg>
+    Baton <span class="project" tabindex="0" data-path="~/Documents/Baton" aria-label="当前项目 baton，位于 ~/Documents/Baton">baton</span>
+  </div>
+  <nav class="nav" aria-label="页面">
+    <a href="01-today.html">今天</a>
+    <a href="06-agents.html">Agent</a>
+    <a href="07-settings.html">设置</a>
+  </nav>
+  <div class="spacer"></div>
+  <span class="svc" title="服务在本机后台运行，关闭页面后任务继续执行">后台运行中</span>
+  <span class="tagline">本地模式 · 无需登录</span>
+  <button class="bell" id="bell" type="button" aria-label="通知">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+    <span class="badge" id="badge" hidden>0</span>
+  </button>
+</header>
+<main>
+  <a class="back" href="01-today.html">← 今天</a>
+  <div class="ph">
+    <h1>全部任务</h1>
+    <p>项目 baton 的所有任务，包括已经结束的。这里只看不改。</p>
+  </div>
+  <section class="intro">
+    <button class="mascot" id="mascot" type="button" aria-label="Baton" data-mood="idle">
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <g class="m-body">
+          <line x1="36" y1="15" x2="36" y2="6" stroke="#1A1A1A" stroke-width="2.5" stroke-linecap="round"/>
+          <circle class="m-tip" cx="36" cy="6" r="4"/>
+          <rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/>
+          <g class="m-eyes">
+            <g class="m-eye"><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="26" cy="39" r="3.6" fill="#1A1A1A"/></g>
+            <g class="m-eye"><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="46" cy="39" r="3.6" fill="#1A1A1A"/></g>
+          </g>
+          <g class="m-happy" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M20 40q6-8 12 0"/><path d="M40 40q6-8 12 0"/></g>
+          <circle cx="16" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/><circle cx="56" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/>
+        </g>
+      </svg>
+    </button>
+            <div class="bubble" id="bubble" aria-live="polite"></div>
+  </section>
+  <details class="stats" id="stats">
+    <summary><b>统计</b><span id="stSum">近 30 天 · 交付 14 · 每个任务平均介入 0.6 次</span></summary>
+    <div class="stb">
+      <div class="srow"><div class="rng" role="group" aria-label="时间范围"><button type="button" data-r="7" aria-pressed="false">7 天</button><button type="button" data-r="30" aria-pressed="true">30 天</button><button type="button" data-r="90" aria-pressed="false">90 天</button></div><span class="sp"></span><button class="exp" id="expBtn" type="button">导出 CSV</button></div>
+      <div class="kpis" id="kpis"></div>
+      <div class="fk"><b>失败原因</b><div id="fkbars"></div></div>
+      <p class="sfoot" id="sfoot"></p>
+    </div>
+  </details>
+  <label class="srch">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#9E9E9E" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    <input id="q" type="search" autocomplete="off" placeholder="搜标题或契约内容，例如 登录、导出、src/auth" aria-label="搜索任务">
+  </label>
+  <div class="chips" id="chips" role="group" aria-label="按状态筛选"></div>
+  <div id="out" aria-live="polite"></div>
+  <button class="moreb" id="more" type="button">加载更早的任务</button>
+  <br><span class="demo">示意数据</span>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+(() => {
+  'use strict';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = (ms) => (reduce ? 0 : ms);
+  const $ = (s, r = document) => r.querySelector(s);
+  const mascot = $('#mascot'), bubble = $('#bubble');
+  const DS = 'DSH 开发 · Claude Code 审查', CD = 'Claude Code 开发 · DSH 审查';
+  const T = [
+    { t: '登录页记住用户名', c: '改 src/auth/session.ts、src/auth/login.tsx', s: 'run', d: 0,
+      who: '排队 · 和「统一错误提示文案」改同一个文件', dur: '未开始', go: '03-running.html?state=overlap&t=登录页记住用户名' },
+    { t: '导出 Excel', c: '新增 src/export/excel.ts；起点是合并后的 main', s: 'run', d: 0,
+      who: 'DSH 开发中', dur: '3 分钟', go: '03-running.html?t=导出 Excel' },
+    { t: '给导出功能加一个进度条', c: '契约草稿：导出超过 2 秒时显示进度条', s: 'need', why: '草稿等你确认', d: 0,
+      who: '协调者已起草', dur: '—', go: '02-draft.html?t=给导出功能加一个进度条' },
+    { t: '清理旧的日志格式', c: '改 src/log/format.ts，删除旧的 v1 格式', s: 'need', why: '合并冲突', d: 0,
+      who: DS, dur: '19 分钟', go: '05-merge-queue.html' },
+    { t: '统一错误提示文案', c: '范围 src/ui/messages.ts；越界改了 src/auth/legacy.ts', s: 'need', why: '越界待确认', d: 0,
+      who: 'DSH 开发', dur: '9 分钟', go: '03-running.html?need=scope&t=统一错误提示文案' },
+    { t: '修复登录超时后不跳转', c: '改 src/auth/redirect.ts、src/auth/session.ts、src/storage/draft.ts', s: 'merged',
+      dev: '修复 1 轮', d: 0, who: DS, dur: '26 分钟', go: '04-report.html' },
+    { t: '导出 CSV 支持自定义列', c: '改 src/export/csv.ts，新增列选择', s: 'merged', d: 0,
+      who: DS, dur: '22 分钟', go: '04-report.html?clean=1' },
+    { t: '补充 P4 回归测试', c: '新增 tests/p4.test.ts 中的游标重连用例', s: 'done', d: 0,
+      who: CD, dur: '18 分钟', go: '04-report.html?clean=1' },
+    { t: '统一搜索的分页参数', c: '改 src/search/index.ts、src/search/paging.ts', s: 'merged', d: 0,
+      who: DS, dur: '15 分钟', go: '04-report.html?clean=1' },
+    { t: '搜索结果按相关度排序', c: '改 src/search/rank.ts、src/search/index.ts', s: 'merged', rev: true, d: 0,
+      who: 'Codex 开发 · Claude Code 审查', dur: '31 分钟', go: '04-report.html?clean=1' },
+    { t: '迁移到 Node 24.15', c: '更新 engines 与 CI 配置', s: 'failed', why: 'Codex 额度用完，改派后预算耗尽', d: 1,
+      who: 'Codex 开发', dur: '51 秒', dev: '改派 1 次' },
+    { t: '移除旧的 CLI 参数', c: '删除 --legacy 与 --old-format 参数', s: 'cancelled', why: '你在开发中取消', d: 1,
+      who: 'DSH 开发', dur: '4 分钟' },
+    { t: '升级 TypeScript 到 5.9', c: '更新 tsconfig 与类型声明', s: 'merged', dev: '修复 1 轮', d: 3,
+      who: DS, dur: '34 分钟', go: '04-report.html' },
+    { t: '修复 Windows 路径分隔符', c: '改 src/p2/workspace.ts 中的路径拼接', s: 'failed', why: '修复 2/2 轮后仍未通过检查',
+      d: 3, who: DS, dur: '58 分钟', dev: '修复 2 轮' },
+    { t: '给 MCP 加事件游标', c: '改 src/p4/mcp.ts，新增 events_since 工具', s: 'merged', d: 6,
+      who: CD, dur: '27 分钟', go: '04-report.html?clean=1' },
+    { t: '记忆删除后重建索引', c: '改 src/p4/memory.ts，删除后重建全文索引', s: 'merged', d: 12,
+      who: DS, dur: '41 分钟', go: '04-report.html?clean=1' },
+    { t: '本地访问凭据自动配对', c: '改 src/p4/auth.ts，一次性兑换码', s: 'merged', dev: '修复 1 轮', d: 40,
+      who: CD, dur: '52 分钟', go: '04-report.html' },
+    { t: '初始化项目脚手架', c: 'TypeScript、Prettier、node --test', s: 'merged', purged: true, d: 200,
+      who: 'Codex 开发 · Claude Code 审查', dur: '12 分钟' },
+    { t: '接入 Codex 0.160', c: '新增 Codex 适配器与探测脚本', s: 'merged', purged: true, d: 210,
+      who: 'Codex 开发 · Claude Code 审查', dur: '1 小时 8 分' },
+  ];
+  const ST = { run: ['进行中', 'run'], need: ['需要你', 'need'], done: ['已完成待合并', 'done'],
+    merged: ['已合并', 'merged'], failed: ['失败', 'failed'], cancelled: ['已取消', ''] };
+  const FILTERS = [['all', '全部'], ['run', '进行中'], ['need', '需要你'], ['done', '已完成待合并'],
+    ['merged', '已合并'], ['failed', '失败'], ['cancelled', '已取消']];
+  const F = { f: 'all', q: '', older: false };
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  let toastTimer;
+  function toast(text) {
+    const t = $('#toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+  }
+  function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
+  function nod() { retrigger(mascot, 'nod'); setTimeout(() => mascot.classList.remove('nod'), 520); }
+  function mark(text) {
+    const s = esc(text);
+    if (!F.q) return s;
+    const q = esc(F.q).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return s.replace(new RegExp(q, 'gi'), (m) => `<mark>${m}</mark>`);
+  }
+  function dayLabel(d) {
+    if (d === 0) return '今天';
+    if (d === 1) return '昨天';
+    const x = new Date(Date.now() - d * 864e5);
+    return `${x.getFullYear() === new Date().getFullYear() ? '' : x.getFullYear() + ' 年 '}${x.getMonth() + 1} 月 ${x.getDate()} 日`;
+  }
+  const hit = (x) => !F.q || (x.t + ' ' + x.c).toLowerCase().includes(F.q.toLowerCase());
+  const inFilter = (x) => F.f === 'all' || x.s === F.f;
+  const visible = (x) => F.older || x.d <= 7;
+  function renderChips() {
+    const base = T.filter((x) => visible(x) && hit(x));
+    $('#chips').innerHTML = FILTERS.map(([k, label]) => {
+      const n = k === 'all' ? base.length : base.filter((x) => x.s === k).length;
+      return `<button class="fc" type="button" data-f="${k}" aria-pressed="${F.f === k}">${label}<b>${n}</b></button>`;
+    }).join('');
+  }
+  function rowHTML(x, i) {
+    const [sl, sc] = ST[x.s];
+    const tags = [];
+    if (x.why) tags.push(`<span class="tg${x.s === 'cancelled' ? ' g' : ''}">${esc(x.why)}</span>`);
+    if (x.rev) tags.push('<span class="tg g">已撤销</span>');
+    if (x.dev) tags.push(`<span class="tg">偏差 · ${esc(x.dev)}</span>`);
+    if (x.purged) tags.push('<span class="tg g">证据已过期清除</span>');
+    const inTitle = !F.q || x.t.toLowerCase().includes(F.q.toLowerCase());
+    const ct = !inTitle ? `<div class="rs ct">契约：${mark(x.c)}</div>` : '';
+    return `<li><button class="row" type="button" data-i="${T.indexOf(x)}" style="animation-delay:${Math.min(i, 8) * 30}ms">`
+      + `<span class="st ${sc}">${sl}</span><div class="rm"><div class="rt"><b>${mark(x.t)}</b>${tags.join('')}</div>`
+      + `<div class="rs">${esc(x.who)} · ${esc(x.dur)}</div>${ct}</div><span class="arr" aria-hidden="true">›</span></button></li>`;
+  }
+  function render() {
+    renderChips();
+    const rows = T.filter((x) => visible(x) && hit(x) && inFilter(x));
+    const out = $('#out');
+    if (!rows.length) {
+      out.innerHTML = '<div class="list"><div class="empty">没有符合条件的任务。</div></div>';
+    } else {
+      const groups = [];
+      rows.forEach((x) => {
+        const g = dayLabel(x.d);
+        if (!groups.length || groups[groups.length - 1][0] !== g) groups.push([g, []]);
+        groups[groups.length - 1][1].push(x);
+      });
+      let i = 0;
+      out.innerHTML = groups.map(([g, xs]) => `<div class="grp">${g}</div><ul class="list">${xs.map((x) => rowHTML(x, i++)).join('')}</ul>`).join('');
+    }
+    const more = $('#more');
+    more.hidden = F.older || !T.some((x) => x.d > 7);
+    return rows.length;
+  }
+  const SAYF = {
+    all: '最近一周的任务都在这里，更早的点最下面加载。', run: '这些正在干活，点进去看进度。',
+    need: '这些在等你。先处理它们，后面的任务才能接着走。', done: '通过了门禁，还没合并。打开汇报决定要不要合并。',
+    merged: '合并过的任务。撤销合并在合并队列里做。', failed: '失败的任务都写了原因。重新做会创建关联的新任务。',
+    cancelled: '取消的任务不会合并任何改动。',
+  };
+  $('#chips').addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-f]');
+    if (!b) return;
+    F.f = b.dataset.f;
+    render();
+    say(SAYF[F.f]);
+    history.replaceState(null, '', F.f === 'all' ? location.pathname : `?f=${F.f}`);
+  });
+  let qt;
+  $('#q').addEventListener('input', (ev) => {
+    clearTimeout(qt);
+    qt = setTimeout(() => {
+      F.q = ev.target.value.trim();
+      const n = render();
+      if (F.q && !n) { nod(); say(F.older ? '没找到。换个词试试，比如文件名。' : '最近一周没找到。点最下面加载更早的再找找。'); }
+      else if (F.q) say(`找到 ${n} 个。标黄的是匹配的地方。`);
+    }, wait(180));
+  });
+  $('#more').addEventListener('click', () => {
+    const btn = $('#more');
+    btn.disabled = true;
+    const sk = document.createElement('div');
+    sk.innerHTML = '<div class="grp">更早</div><div class="list"><div class="sk"></div><div class="sk"></div><div class="sk"></div></div>';
+    $('#out').append(sk);
+    setTimeout(() => {
+      F.older = true;
+      btn.disabled = false;
+      render();
+      say('更早的也加载出来了。超过保留期限的任务只剩结果和时间，证据已经清除。');
+    }, wait(800));
+  });
+  $('#out').addEventListener('click', (ev) => {
+    const b = ev.target.closest('.row');
+    if (!b) return;
+    const x = T[Number(b.dataset.i)];
+    if (x.purged) { toast('证据已按保留期限清除，只保留结果、时间和执行者'); return; }
+    if (x.s === 'failed') { toast(`失败原因：${x.why}（失败汇报为示意，未单独做原型）`); return; }
+    if (x.s === 'cancelled') { toast(`已取消：${x.why}，改动没有合并`); return; }
+    if (x.go) location.href = x.go;
+  });
+  if (!reduce) {
+    (function loop() {
+      setTimeout(() => {
+        if (!document.hidden && !mascot.classList.contains('happy')) { mascot.classList.add('blink'); setTimeout(() => mascot.classList.remove('blink'), 140); }
+        loop();
+      }, 2800 + Math.random() * 3500);
+    })();
+    let raf = 0, px = 0, py = 0;
+    addEventListener('pointermove', (ev) => {
+      px = ev.clientX; py = ev.clientY;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const r = mascot.getBoundingClientRect();
+        const dx = px - (r.left + r.width / 2), dy = py - (r.top + r.height / 2);
+        const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 200) * 3;
+        mascot.style.setProperty('--px', ((dx / d) * k).toFixed(2) + 'px');
+        mascot.style.setProperty('--py', ((dy / d) * k).toFixed(2) + 'px');
+      });
+    });
+  }
+  mascot.addEventListener('click', () => { retrigger(mascot, 'jump'); say(SAYF[F.f]); });
+  $('#bell').addEventListener('click', () => toast('需要你：3 件事，在筛选「需要你」里'));
+  const qf = new URLSearchParams(location.search).get('f');
+  if (qf && ST[qf]) F.f = qf;
+  render();
+  say(F.f === 'all' ? `最近一周有 ${T.filter((x) => x.d <= 7).length} 个任务。找不到的话，试试搜文件名。` : SAYF[F.f]);
+  /* ---------- 统计（R11.5） ---------- */
+  const STATS = {
+    7: { done: 4, failed: 1, touch: 2, med: '19 分钟', rep: 1, rr: 1, unk: 1, fk: [['额度（quota）', 1]] },
+    30: { done: 14, failed: 2, touch: 8, med: '22 分钟', rep: 4, rr: 1, unk: 3, fk: [['检查未通过', 1], ['额度（quota）', 1]] },
+    90: { done: 31, failed: 5, touch: 17, med: '24 分钟', rep: 9, rr: 3, unk: 6, fk: [['检查未通过', 2], ['额度（quota）', 2], ['认证（auth）', 1]] },
+  };
+  let rng = 30;
+  function renderStats(anim) {
+    const d = STATS[rng], n = d.done + d.failed;
+    const rate = Math.round((d.done / n) * 100);
+    const avg = (d.touch / d.done).toFixed(1);
+    $('#stSum').textContent = `近 ${rng} 天 · 交付 ${d.done} · 每个任务平均介入 ${avg} 次`;
+    $('#kpis').innerHTML = [
+      [d.done, '交付', `失败 ${d.failed}`], [`${rate}%`, '成功率', `${d.done}/${n}`],
+      [avg, '平均介入', `共 ${d.touch} 次`], [d.med, '中位耗时', `${d.unk} 个用量未知，不计入`],
+    ].map(([v, l, x], i) => `<div class="kpi" style="animation-delay:${anim ? i * 50 : 0}ms"><b>${v}</b><small>${l}</small><i>${x}</i></div>`).join('');
+    const max = Math.max(...d.fk.map((x) => x[1]));
+    $('#fkbars').innerHTML = d.fk.map(([k, v]) => `<div class="fkr"><span>${k}</span><span class="fkb"><i data-w="${(v / max) * 100}"></i></span><span>${v}</span></div>`).join('');
+    requestAnimationFrame(() => document.querySelectorAll('.fkb i').forEach((i) => { i.style.width = i.dataset.w + '%'; }));
+    $('#sfoot').textContent = `修复 ${d.rep} 轮、改派 ${d.rr} 次。成功率 = 交付 ÷（交付 + 失败），取消的任务不算。用量拿不到可核验值的记为“未知”，不计入求和和平均。`;
+  }
+  document.querySelectorAll('.rng button').forEach((b) => b.addEventListener('click', () => {
+    rng = Number(b.dataset.r);
+    document.querySelectorAll('.rng button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+    renderStats(true);
+  }));
+  $('#expBtn').addEventListener('click', () => {
+    const d = STATS[rng];
+    const csv = `project,start,end,terminal,done,failed,interventions,avg_per_done,median_duration,repairs,reroutes,unknown_usage\nbaton,${rng}d,today,${d.done + d.failed},${d.done},${d.failed},${d.touch},${(d.touch / d.done).toFixed(2)},${d.med},${d.rep},${d.rr},${d.unk}\n`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+    a.download = `baton-stats-${rng}d.csv`;
+    a.click();
+    toast(`已导出近 ${rng} 天的统计（示意 CSV）`);
+  });
+  $('#stats').addEventListener('toggle', () => { if ($('#stats').open) renderStats(true); });
+  renderStats(false);
+})();
+</script>
+<script src="switcher.js"></script>
+<script src="notice.js"></script>
+<script src="conn.js"></script>
+</body>
+</html>

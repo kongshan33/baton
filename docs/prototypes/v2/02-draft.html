@@ -1,0 +1,1725 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baton 原型 v2 · 02 任务形成</title>
+<style>
+:root{
+  --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
+  --ink:#1A1A1A;--ink-2:#5C5C5C;--neutral:#9E9E9E;
+  --ok:#1A1A1A;--ok-bg:#EDEDED;--ok-ink:#1A1A1A;
+  --info:#1A1A1A;--info-bg:#EDEDED;
+  --warn:#B45309;--warn-bg:#FBEBD3;--warn-ink:#7A3A06;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;background:rgba(255,255,255,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
+.project{position:relative;padding:2px 8px;border-radius:99px;color:var(--ink-2);font-size:12px;font-weight:400;cursor:default}
+.project:hover,.project:focus-visible{background:var(--fill);color:var(--ink)}
+.project::after{content:attr(data-path);position:absolute;left:0;top:calc(100% + 8px);z-index:8;white-space:nowrap;padding:6px 10px;border-radius:8px;background:var(--ink);color:#fff;font:11px/1.4 ui-monospace,Menlo,monospace;opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .15s;pointer-events:none}
+.project:hover::after,.project:focus-visible::after{opacity:1;transform:none}
+.svc{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ok-ink);white-space:nowrap}
+.svc::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav{display:flex;gap:2px;background:var(--fill);border-radius:99px;padding:3px;margin-left:8px}
+.nav a,.nav button{padding:5px 14px;border-radius:99px;color:var(--ink-2);text-decoration:none}
+.nav [aria-current="page"]{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.spacer{flex:1}
+.tagline{font-size:11px;color:var(--ink-2);background:var(--fill);padding:3px 10px;border-radius:99px}
+.badge[hidden]{display:none}
+.bell{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);background:var(--surface)}
+.badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--warn);color:#fff;font:600 11px/18px Inter,system-ui,sans-serif;text-align:center}
+main{max-width:680px;margin:0 auto;padding:28px 24px 140px}
+.back{display:inline-block;color:var(--ink-2);text-decoration:none;font-size:12px;padding:4px 10px;margin-left:-10px;border-radius:99px}
+.back:hover{background:var(--fill);color:var(--ink)}
+.intro{display:flex;align-items:center;gap:12px;margin:16px 0 20px}
+.mascot{flex:none;width:48px;height:48px}
+.mascot svg{width:100%;height:100%;overflow:visible}
+.bubble{position:relative;padding:10px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px;max-width:560px}
+.bubble::before{content:"";position:absolute;left:-6px;top:50%;width:10px;height:10px;margin-top:-5px;background:var(--surface);border-left:1px solid var(--line);border-bottom:1px solid var(--line);transform:rotate(45deg)}
+.bubble.say{animation:say .35s var(--spring)}
+.qcard{background:var(--surface);border:1px solid #E9C48F;border-radius:16px;padding:18px;box-shadow:0 8px 24px rgba(180,83,9,.08)}
+.qcard.in{animation:slideIn .4s var(--spring)}
+.qcard.out{animation:slideOut .28s ease-in forwards}
+.qcard.shake{animation:shake .35s}
+.qhead{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.kind{flex:none;font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--warn-bg);color:var(--warn-ink)}
+.qwhy{font-size:12px;color:var(--ink-2)}
+.q{font-size:16px;font-weight:600;margin:10px 0 14px}
+.opts{display:flex;flex-wrap:wrap;gap:8px}
+.opt{display:inline-flex;align-items:center;gap:6px;min-height:44px;padding:0 18px;border-radius:99px;border:1px solid var(--line-strong);background:var(--surface);transition:transform .15s,background .2s,color .2s,border-color .2s,opacity .2s}
+.opt:hover:not(:disabled){transform:translateY(-1px);border-color:var(--ink)}
+.opt:active:not(:disabled){transform:scale(.97)}
+.opt i{font-style:normal;font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;background:var(--ok-bg);color:var(--ok-ink)}
+.opt.picked{background:var(--ink);border-color:var(--ink);color:#fff;animation:pick .35s var(--spring)}
+.opt.picked i{background:rgba(255,255,255,.18);color:#fff}
+.opt.dim{opacity:.35}
+.delegate{margin-top:12px;font-size:12px;color:var(--ink-2);text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+.delegate:hover{color:var(--ink)}
+.qdone,.launched{display:flex;gap:12px;align-items:flex-start;background:var(--surface);border:1px solid #BDBDBD;border-radius:16px;padding:18px;animation:slideIn .4s var(--spring)}
+.qdone p,.launched p{margin:2px 0 0;color:var(--ink-2)}
+.tick{flex:none;width:28px;height:28px;border-radius:50%;background:var(--ok-bg);color:var(--ok);display:grid;place-items:center;font-weight:700;animation:pop .5s var(--spring)}
+.launched{display:block}
+.lh{display:flex;align-items:center;gap:8px}
+.steps{display:flex;align-items:flex-start;margin:16px 0 12px}
+.step{display:flex;flex-direction:column;align-items:center;gap:6px;width:52px;font-size:11px;color:var(--ink-2)}
+.step.cur{color:var(--info);font-weight:600}
+.dot{position:relative;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--line-strong);display:grid;place-items:center;font-size:10px;line-height:1;color:#fff}
+.dot.done{background:var(--ok);border-color:var(--ok);animation:pop .45s var(--spring)}
+.dot.cur{border-color:var(--info);background:var(--info-bg)}
+.dot.cur::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:1.5px solid var(--info);opacity:0;animation:ring 1.6s ease-out infinite}
+.ln{flex:1;height:2px;margin-top:8px;background:var(--line-strong)}
+.ln.done{background:var(--ok)}
+.ln.flow{background:repeating-linear-gradient(90deg,var(--info) 0 4px,transparent 4px 7px);animation:flow .7s linear infinite}
+.route{font-size:12px}
+.home{display:inline-flex;align-items:center;margin-top:14px;height:44px;padding:0 20px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;text-decoration:none}
+.contract{margin-top:20px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px 20px 8px;transition:border-color .3s}
+.ch{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+h1{font-size:18px;font-weight:600;margin:0;flex:1;min-width:0}
+.state{font-size:11px;font-weight:600;padding:2px 10px;border-radius:99px;background:var(--warn-bg);color:var(--warn-ink)}
+.state.ok{background:var(--ok-bg);color:var(--ok-ink);animation:pop .4s var(--spring)}
+.note{display:flex;align-items:center;gap:6px;margin:6px 0 4px;color:var(--ink-2);font-size:12px}
+.f{display:grid;grid-template-columns:72px minmax(0,1fr);gap:12px;padding:12px 0;border-top:1px solid var(--line)}
+.f:first-of-type{margin-top:10px}
+.f dt{color:var(--ink-2);font-size:12px;padding-top:3px}
+.f dd{margin:0;display:flex;flex-direction:column;gap:6px}
+.it{display:flex;align-items:flex-start;gap:10px;padding:4px 8px;margin:0 -8px;border-radius:8px;transition:background .3s}
+.it .id{flex:none;width:34px;padding-top:2px;font:11px/1.6 ui-monospace,Menlo,monospace;color:var(--neutral)}
+.val{flex:1;min-width:0;padding:1px 2px;border-radius:4px;overflow-wrap:anywhere}
+.val.pending{color:var(--warn-ink)}
+.it.edit{cursor:text}
+.it.edit:hover{background:#FAFAFA}
+.it.edit:hover .val:not([contenteditable="true"])::after{content:"  可改";color:var(--neutral);font-size:11px}
+.val[contenteditable="true"]{outline:2px solid var(--info);background:#fff}
+.it.focus{background:var(--warn-bg);animation:breathe 2.4s ease-in-out infinite}
+.it.flash{animation:flash 1.1s ease}
+.it.lock{cursor:pointer}
+.src{flex:none;font-size:11px;padding:2px 8px;border-radius:99px;background:var(--fill);color:var(--ink-2);white-space:nowrap}
+.src.user{background:var(--ok-bg);color:var(--ok-ink)}
+.src.pending{background:var(--warn-bg);color:var(--warn-ink)}
+.src.pop{animation:pop .4s var(--spring)}
+details.log{border-top:1px solid var(--line);padding:10px 0}
+details.log summary{cursor:pointer;color:var(--ink-2);font-size:12px;list-style:none}
+details.log summary::-webkit-details-marker{display:none}
+details.log summary::before{content:"▸ ";display:inline-block;transition:transform .2s}
+details.log[open] summary::before{transform:rotate(90deg)}
+details.log ol{margin:8px 0 4px;padding-left:20px;color:var(--ink-2);font-size:12px}
+details.log li{margin:4px 0}
+details.log li b{color:var(--ink);font-weight:600}
+.talk{margin-top:16px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px;animation:slideIn .35s var(--spring)}
+.talk[hidden]{display:none}
+.th{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+.th .sub{flex:1;color:var(--ink-2);font-size:12px}
+.linkbtn{font-size:12px}
+.linkbtn:disabled{color:var(--neutral);cursor:default}
+.msgs{display:flex;flex-direction:column;gap:8px;margin:12px 0}
+.msg{max-width:80%;padding:8px 12px;border-radius:14px;animation:rise .3s var(--spring);overflow-wrap:anywhere}
+.msg.me{align-self:flex-end;background:var(--ink);color:#fff;border-bottom-right-radius:4px}
+.msg.ai{align-self:flex-start;background:var(--fill);border-bottom-left-radius:4px}
+.typing span{display:inline-block;width:5px;height:5px;margin:0 2px;border-radius:50%;background:var(--ink-2);animation:dots 1s infinite}
+.typing span:nth-child(2){animation-delay:.15s}.typing span:nth-child(3){animation-delay:.3s}
+.sayform{display:flex;gap:8px;padding:4px 4px 4px 16px;border:1px solid var(--line);border-radius:99px}
+.sayform input{flex:1;min-width:0;border:0;outline:0;font:inherit;background:transparent}
+.sm{height:36px!important;padding:0 16px!important}
+.bar{position:fixed;left:0;right:0;bottom:0;z-index:6;background:rgba(255,255,255,.92);backdrop-filter:blur(8px);border-top:1px solid var(--line);transition:transform .4s var(--spring)}
+.bar.gone{transform:translateY(110%)}
+.bar-in{max-width:680px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:8px}
+.why{flex:1;min-width:0;display:flex;align-items:center;gap:6px;color:var(--warn-ink);font-size:12px}
+.why::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.why.ok{color:var(--ok-ink)}
+.why.ok::before{background:var(--ok)}
+.primary{height:44px;padding:0 20px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;white-space:nowrap;transition:transform .15s,box-shadow .15s,opacity .2s,background .2s}
+.primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 12px rgba(26,26,26,.2)}
+.primary:active:not(:disabled){transform:scale(.97)}
+.primary:disabled{opacity:.35;cursor:default}
+.primary.ready{animation:ready 1.2s ease-out}
+.ghost{height:44px;padding:0 16px;border-radius:99px;color:var(--ink-2);white-space:nowrap;transition:background .15s,color .15s}
+.ghost:hover:not(:disabled){background:var(--fill);color:var(--ink)}
+.ghost:disabled{opacity:.4;cursor:default}
+.ghost[aria-expanded="true"]{background:var(--fill);color:var(--ink)}
+.spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:rot .8s linear infinite}
+.demo{display:inline-block;margin-top:20px;font-size:11px;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px}
+.m-body{transform-box:fill-box;transform-origin:50% 100%}
+.mascot.jump .m-body{animation:jump .65s var(--spring)}
+.mascot.nod .m-body{animation:nod .5s ease}
+.m-eye{transform-box:fill-box;transform-origin:center;transition:transform .08s}
+.mascot.blink .m-eye{transform:scaleY(.1)}
+.m-pupil{transform:translate(var(--px,0px),var(--py,0px));transition:transform .18s ease-out}
+.m-happy{opacity:0;transition:opacity .15s}
+.mascot.happy .m-eyes{opacity:0}
+.mascot.happy .m-happy{opacity:1}
+.m-tip{fill:var(--warn);transition:fill .3s}
+.mascot[data-mood="work"] .m-tip{fill:var(--info);animation:tip 1.6s ease-in-out infinite}
+.conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
+.toast{position:fixed;left:50%;bottom:92px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}}
+@keyframes say{from{opacity:0;transform:translateX(-6px) scale(.98)}}
+@keyframes slideIn{from{opacity:0;transform:translateX(24px)}}
+@keyframes slideOut{to{opacity:0;transform:translateX(-32px)}}
+@keyframes pop{from{transform:scale(0)}}
+@keyframes pick{40%{transform:scale(1.06)}}
+@keyframes ring{0%{transform:scale(.6);opacity:.8}100%{transform:scale(1.4);opacity:0}}
+@keyframes flow{to{background-position:7px 0}}
+@keyframes rot{to{transform:rotate(360deg)}}
+@keyframes tip{50%{opacity:.35}}
+@keyframes dots{0%,100%{opacity:.25;transform:translateY(0)}50%{opacity:1;transform:translateY(-3px)}}
+@keyframes shake{20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}
+@keyframes breathe{50%{box-shadow:0 0 0 4px rgba(180,83,9,.14)}}
+@keyframes flash{0%{background:var(--ok-bg)}100%{background:transparent}}
+@keyframes ready{0%{box-shadow:0 0 0 0 rgba(26,26,26,.55)}100%{box-shadow:0 0 0 14px rgba(26,26,26,0)}}
+@keyframes jump{0%{transform:none}30%{transform:translateY(-10px) scale(.95,1.06)}60%{transform:translateY(0) scale(1.07,.93)}100%{transform:none}}
+@keyframes nod{30%{transform:rotate(-8deg)}65%{transform:rotate(6deg)}100%{transform:none}}
+@keyframes burst{to{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--r))}}
+@media (max-width:560px){.tagline,.svc{display:none}.f{grid-template-columns:1fr;gap:4px}.bar-in{flex-wrap:wrap}.why{flex-basis:100%}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+.revcard{background:var(--surface);border:1px solid #D4D4D4;border-radius:16px;padding:18px;box-shadow:0 8px 24px rgba(26,26,26,.07);animation:slideIn .4s var(--spring)}
+.kind.info,.state.info{background:var(--info-bg);color:#1A1A1A}
+.kind.okk{background:var(--ok-bg);color:var(--ok-ink)}
+.revlist{list-style:none;margin:0;padding:0;display:grid;gap:6px}
+.revlist li{display:flex;gap:10px;animation:rise .3s var(--spring)}
+.revlist code{flex:none;min-width:34px;font:11px/1.8 ui-monospace,Menlo,monospace;color:var(--neutral)}
+.revlist em{flex:none;font-style:normal;color:var(--info);font-weight:600}
+.revlist span{min-width:0;overflow-wrap:anywhere}
+.conseq{margin:12px 0 0;padding:10px 12px;border-radius:12px;background:var(--warn-bg);color:var(--warn-ink);font-size:12px}
+.fine{margin:8px 0 0;font-size:11px;color:var(--neutral)}
+.stopping{display:flex;align-items:center;gap:8px;margin:12px 0 0;color:var(--ink-2);font-size:12px}
+.spin.dark{border-color:var(--line-strong);border-top-color:var(--info);margin:0}
+.addac{align-self:flex-start;font-size:12px;color:var(--info);font-weight:600;padding:4px 0}
+.val:empty::before{content:attr(data-ph);color:var(--neutral)}
+.rowbtns{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.ghost[hidden]{display:none}
+.inv{background:var(--surface);border:1px solid #D4D4D4;border-radius:16px;padding:18px;box-shadow:0 8px 24px rgba(26,26,26,.07);animation:slideIn .4s var(--spring)}
+.meter{margin-left:auto;font:11px/1.6 ui-monospace,Menlo,monospace;color:var(--ink-2)}
+.tools{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:4px;font-size:12px;color:var(--ink-2)}
+.tools li{display:flex;gap:8px;align-items:center;animation:rise .3s var(--spring)}
+.tools li::before{content:"";flex:none;width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.tools li.sys::before{background:var(--neutral)}
+.tools li.now::before{background:var(--info);animation:tip 1s ease-in-out infinite}
+.tools code{font:11px ui-monospace,Menlo,monospace;color:var(--ink)}
+details.sum{margin-top:12px;font-size:12px}
+details.sum summary{cursor:pointer;color:var(--ink-2);list-style:none}
+details.sum summary::-webkit-details-marker{display:none}
+details.sum summary::before{content:"▸ ";display:inline-block;transition:transform .2s}
+details.sum[open] summary::before{transform:rotate(90deg)}
+details.sum p{margin:8px 0 0;padding:10px 12px;border-radius:12px;background:var(--fill);color:var(--ink-2)}
+details.sum p.fine{background:none;padding:0 12px}
+.tag{font-size:10px;font-weight:600;padding:1px 6px;border-radius:99px;background:var(--fill);color:var(--ink-2)}
+.skel{height:14px;margin:3px 0;border-radius:6px;background:linear-gradient(90deg,var(--fill) 0,#F7F7F7 40%,var(--fill) 80%);background-size:300% 100%;animation:shimmer 1.4s linear infinite}
+@keyframes shimmer{to{background-position:-300% 0}}
+.it.changed{background:var(--info-bg)}
+.it.changed .src::after{content:" · 本轮修改"}
+.body{flex:1;min-width:0;display:flex;flex-direction:column;gap:6px}
+.sugg{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:6px 10px;border-radius:10px;border:1px dashed #BDBDBD;background:#F7F7F7;font-size:12px;cursor:default;animation:rise .3s var(--spring)}
+.sugg span{flex:1;min-width:0}
+.sugg b{font-weight:600;color:#1A1A1A}
+.mini{height:28px;padding:0 12px;border-radius:99px;font-size:12px;font-weight:600;transition:background .15s}
+.mini.ok{background:var(--ink);color:#fff}
+.mini.no{color:var(--ink-2)}
+.mini.no:hover{background:var(--fill)}
+.mini:disabled{opacity:.4;cursor:default}
+.msg .tl{display:block;font-style:normal;margin-bottom:2px;font-size:11px;color:var(--ink-2)}
+.msg.ask{display:flex;flex-direction:column;gap:8px;background:var(--warn-bg);color:var(--warn-ink)}
+.msg.ask div{display:flex;gap:6px;font-size:12px}
+.queued{align-self:flex-end;font-size:11px;color:var(--neutral);animation:rise .3s var(--spring)}
+a.opt{text-decoration:none}
+.chips{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 10px;font-size:12px;color:var(--neutral)}
+.chip{padding:4px 10px;border-radius:99px;border:1px solid var(--line);font-size:12px;color:var(--ink-2);transition:border-color .15s,color .15s}
+.chip:hover{border-color:var(--ink);color:var(--ink)}
+/* ---------- 导入讨论（2026-11-22） ---------- */
+.ch .linkbtn{margin-left:auto}
+.prov{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 2px;padding:8px 12px;border-radius:12px;background:var(--fill);font-size:12px;color:var(--ink-2);animation:rise .4s var(--spring)}
+.prov[hidden]{display:none}
+.prov b{color:var(--ink);font-weight:600}
+.prov .hx{flex:none;display:grid;place-items:center;width:22px;height:22px;border-radius:7px;background:var(--ink);color:#fff;font:600 10px/1 Inter,system-ui,sans-serif}
+.prov .ign{flex-basis:100%;padding-left:30px;color:var(--neutral);font-size:11px}
+details.log ul.rej{list-style:none;margin:8px 0 4px;padding:0;display:grid;gap:6px;font-size:12px}
+.rej li{display:flex;gap:8px;color:var(--ink-2)}
+.rej li s{flex:none;color:var(--neutral);text-decoration-color:var(--line-strong)}
+.it.stagger{animation:fillIn .55s var(--spring) both}
+.it.stagger .src{animation:pop .4s var(--spring) both;animation-delay:inherit}
+.hintq{display:flex;align-items:center;gap:6px;margin:-6px 0 12px;font-size:12px;color:var(--ink-2)}
+.hintq::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ink-2)}
+.opt.fromd{border-style:dashed;border-color:var(--ink);animation:nudge 1.6s ease-out 2}
+.opt u{text-decoration:none;font-size:11px;font-weight:600;padding:1px 7px;border-radius:99px;background:var(--fill);color:var(--ink-2)}
+.longhint{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding:10px 12px;border-radius:12px;background:var(--fill);font-size:12px;color:var(--ink-2);animation:drop .4s var(--spring)}
+.longhint span{flex:1;min-width:200px}
+.prompt{position:relative;padding:12px 84px 12px 14px;border-radius:12px;background:var(--ink);color:#E6E6E6;font:12px/1.6 ui-monospace,Menlo,monospace}
+.prompt .mini{position:absolute;top:8px;right:8px;background:rgba(255,255,255,.12);color:#fff;min-width:64px}
+.prompt .mini:hover{background:rgba(255,255,255,.2)}
+.prompt .mini.done{background:#fff;color:var(--ink);animation:pick .35s var(--spring)}
+@keyframes fadeUp{from{opacity:0;transform:translateY(6px)}}
+@keyframes drop{from{opacity:0;transform:translateY(-6px)}}
+@keyframes fillIn{0%{opacity:.2;transform:translateX(-6px);background:var(--fill)}60%{opacity:1;background:var(--fill)}100%{transform:none;background:transparent}}
+@keyframes nudge{0%{box-shadow:0 0 0 0 rgba(26,26,26,.25)}100%{box-shadow:0 0 0 10px rgba(26,26,26,0)}}
+/* ---------- 讨论会话（决策 0018）：只用灰阶 ---------- */
+.linkbtn{color:var(--ink);font-weight:600;text-decoration:underline;text-decoration-color:var(--line-strong);text-underline-offset:3px}
+.linkbtn:hover{text-decoration-color:var(--ink)}
+.th{align-items:center}
+.th .sp{flex:1}
+.mode{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:99px;background:var(--fill);color:var(--ink-2);font-size:11px;transition:background .3s,color .3s}
+.mode.live{background:var(--ink);color:#fff}
+.mode.live::before{content:"";width:6px;height:6px;border-radius:50%;background:#fff;animation:tip 1.4s ease-in-out infinite}
+.capcard{align-self:stretch;padding:12px 14px;border:1px solid var(--line-strong);border-radius:12px;background:#FAFAFA;font-size:12px;color:var(--ink-2);animation:drop .35s var(--spring);transition:opacity .25s,transform .25s}
+.capcard.gone{opacity:0;transform:scale(.98)}
+.capcard p{margin:0 0 6px}
+.capcard .why2{color:var(--ink);font-weight:600}
+.capcard b{color:var(--ink)}
+.capcard .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}
+.msg.ses{align-self:stretch;max-width:none;background:var(--surface);border:1px solid var(--line);border-radius:14px;border-bottom-left-radius:4px;padding:8px 10px}
+.msg.ses .txt{margin:4px 2px 2px;min-height:1em}
+.tot{font-size:11px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+.tot.bump{animation:pop .35s var(--spring)}
+.msg.ses .usage{margin:6px 2px 0;padding-top:6px;border-top:1px solid var(--line);font-size:11px;color:var(--neutral);animation:rise .3s var(--spring)}
+.msg.ses .txt:empty{display:none}
+.txt.stream::after{content:"";display:inline-block;width:6px;height:13px;margin-left:2px;vertical-align:-2px;background:var(--ink);animation:tip .9s steps(1) infinite}
+.acts{display:grid;gap:1px}
+.act{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:5px 8px;border-radius:8px;color:var(--ink-2);font-size:12px;text-align:left;animation:rise .25s var(--spring) both;transition:background .15s,color .15s}
+.act:hover:not(:disabled){background:var(--fill);color:var(--ink)}
+.act:disabled{cursor:default}
+.act i{flex:none;width:30px;font-style:normal;font-size:11px;font-weight:600;color:var(--ink)}
+.act .l{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:12px ui-monospace,Menlo,monospace}
+.act .r{flex:none;margin-left:auto;color:var(--neutral);font-size:11px}
+.act:not(:disabled) .r::after{content:" ›";color:var(--line-strong)}
+.act.now i{animation:tip 1s ease-in-out infinite}
+.sysmsg{align-self:center;max-width:90%;padding:2px 10px;border-radius:99px;background:var(--fill);color:var(--ink-2);font-size:11px;text-align:center;animation:rise .3s var(--spring)}
+.dbg{position:fixed;inset:0;z-index:40;background:rgba(26,26,26,.16);opacity:0;transition:opacity .25s}
+.dbg.show{opacity:1}
+.drawer{position:fixed;top:0;right:0;bottom:0;z-index:41;display:flex;flex-direction:column;width:min(560px,100vw);background:var(--surface);border-left:1px solid var(--line);box-shadow:-16px 0 40px rgba(0,0,0,.08);transform:translateX(104%);transition:transform .42s var(--spring)}
+.drawer.show{transform:none}
+.dh{display:flex;align-items:center;gap:10px;padding:14px 16px 12px;border-bottom:1px solid var(--line)}
+.dh div{flex:1;min-width:0}
+.dh b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:600 13px ui-monospace,Menlo,monospace}
+.dh small{display:block;margin-top:2px;color:var(--ink-2);font-size:11px}
+.dh .x{flex:none;width:32px;height:32px;border-radius:50%;color:var(--ink-2);font-size:18px;line-height:1}
+.dh .x:hover{background:var(--fill);color:var(--ink)}
+.dbody{flex:1;overflow:auto;padding:10px 0}
+.code{font:12px/1.7 ui-monospace,Menlo,monospace}
+.code>div{display:grid;grid-template-columns:44px 18px minmax(0,1fr);padding-right:16px;white-space:pre;animation:fadeUp .3s ease both}
+.code>div:nth-child(n){animation-delay:calc(var(--i,0) * 1ms)}
+.code .n{padding-right:10px;color:var(--neutral);text-align:right;user-select:none}
+.code .m{color:var(--ink-2)}
+.code .add{background:#F0F0F0;box-shadow:inset 2px 0 var(--ink)}
+.code .del{color:var(--neutral)}
+.code .del>span:last-child{text-decoration:line-through;text-decoration-color:var(--line-strong)}
+.code .k{font-weight:700}
+.code .s{color:var(--ink-2)}
+.code .c{color:var(--neutral);font-style:italic}
+.kv{display:flex;flex-wrap:wrap;gap:16px;padding:4px 16px 10px;color:var(--ink-2);font-size:12px}
+.kv b{color:var(--ink)}
+pre.out{margin:0 16px;padding:12px 14px;border-radius:10px;background:var(--fill);font:12px/1.65 ui-monospace,Menlo,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.memlist{list-style:none;margin:0;padding:0 16px;display:grid;gap:8px}
+.memlist li{padding:10px 12px;border:1px solid var(--line);border-radius:10px;animation:rise .3s var(--spring) both}
+.memlist small{display:block;margin-top:2px;color:var(--ink-2);font-size:11px}
+.dfoot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:12px 16px;border-top:1px solid var(--line)}
+.dfoot .fine{margin:0}
+.prov .ign:empty{display:none}
+[data-agent]{background:none!important;padding:0!important}
+/* ---------- 开发模型选择（2026-11-23，决策 0021） ---------- */
+.devcfg{border-top:1px solid var(--line);padding:12px 0}
+.devhead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.devlbl{font-size:12px;color:var(--ink-2);flex:none}
+.devval{display:inline-flex;align-items:center;gap:6px;min-width:0;font-size:13px;color:var(--ink);font-weight:500}
+.devval .devsub{font-weight:400;font-size:12px;color:var(--ink-2)}
+.devval .devwarn{font-size:11px;font-weight:500;padding:1px 7px;border-radius:99px;background:var(--warn-bg);color:var(--warn-ink)}
+.devval .devlock{font-size:11px;font-weight:400;padding:1px 7px;border-radius:99px;background:var(--fill);color:var(--ink-2)}
+.devhead .linkbtn{margin-left:auto;color:var(--ink-2);padding:3px 10px;border-radius:99px;transition:background .15s,color .15s}
+.devhead .linkbtn:hover{background:var(--fill);color:var(--ink)}
+.devpanel{margin-top:10px;padding:14px;border-radius:12px;background:#FAFAFA;border:1px solid var(--line);display:grid;gap:12px;animation:rise .25s var(--spring)}
+.devpanel[hidden]{display:none}
+.devsec{display:grid;gap:7px}
+.devsec-h{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:12px;color:var(--ink-2)}
+.devsec-h small{font-size:11px;color:var(--neutral)}
+.devgrid{display:flex;flex-wrap:wrap;gap:6px}
+.devpill{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:12px;color:var(--ink);transition:border-color .15s,background .15s,transform .12s}
+.devpill:hover:not(:disabled){border-color:var(--ink);background:var(--surface)}
+.devpill:active:not(:disabled){transform:scale(.98)}
+.devpill.on{border-color:var(--ink);background:var(--ink);color:#fff}
+.devpill.on .devmeta{color:rgba(255,255,255,.76)}
+.devpill.on .devtag{background:rgba(255,255,255,.18);color:#fff}
+.devpill:disabled{opacity:.52;cursor:not-allowed;background:var(--fill)}
+.devmeta{font-size:11px;color:var(--ink-2)}
+.devtag{font-size:10px;padding:1px 6px;border-radius:99px;background:var(--fill);color:var(--ink-2)}
+.devtag.w{background:var(--warn-bg);color:var(--warn-ink)}
+.devpill code{font:12px ui-monospace,Menlo,monospace}
+.devunver{display:inline-flex;align-items:center;gap:6px}
+.devunver a{font-size:11px;color:var(--ink-2);text-decoration:underline;text-underline-offset:2px}
+.devunver a:hover{color:var(--ink)}
+.devcustom{display:flex;align-items:center;gap:6px;margin-top:2px;flex-wrap:wrap}
+.devcustom[hidden]{display:none}
+.devcustom input{flex:1;min-width:180px;height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--line-strong);background:var(--surface);font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.devcustom input:focus{outline:none;border-color:var(--ink)}
+.deverr{margin:0;font-size:11px;color:#8E2219}
+.deverr[hidden]{display:none}
+.devnotice{margin:0;padding:8px 10px;border-radius:10px;background:var(--warn-bg);color:var(--warn-ink);font-size:12px}
+.devnotice[hidden]{display:none}
+.devfoot{margin:0;font-size:11px;color:var(--neutral)}
+.route-dev{margin:6px 0 0;padding:8px 10px;border-radius:10px;background:var(--warn-bg);color:var(--warn-ink);font-size:12px}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 72 72" aria-hidden="true"><rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/></svg>
+    Baton <span class="project" tabindex="0" data-path="~/Documents/Baton" aria-label="当前项目 baton，位于 ~/Documents/Baton">baton</span>
+  </div>
+  <nav class="nav" aria-label="页面">
+    <a href="01-today.html" aria-current="page">今天</a>
+    <a href="06-agents.html">Agent</a>
+    <a href="07-settings.html">设置</a>
+  </nav>
+  <div class="spacer"></div>
+  <span class="svc" title="服务在本机后台运行，关闭页面后任务继续执行">后台运行中</span>
+  <span class="tagline">本地模式 · 无需登录</span>
+  <button class="bell" id="bell" type="button" aria-label="通知，1 件事需要你">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+    <span class="badge">1</span>
+  </button>
+</header>
+<main>
+  <a class="back" href="01-today.html">← 今天</a>
+  <section class="intro">
+    <button class="mascot" id="mascot" type="button" aria-label="Baton" data-mood="need">
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <g class="m-body">
+          <line x1="36" y1="15" x2="36" y2="6" stroke="#1A1A1A" stroke-width="2.5" stroke-linecap="round"/>
+          <circle class="m-tip" cx="36" cy="6" r="4"/>
+          <rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/>
+          <g class="m-eyes">
+            <g class="m-eye"><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="26" cy="39" r="3.6" fill="#1A1A1A"/></g>
+            <g class="m-eye"><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="46" cy="39" r="3.6" fill="#1A1A1A"/></g>
+          </g>
+          <g class="m-happy" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M20 40q6-8 12 0"/><path d="M40 40q6-8 12 0"/></g>
+          <circle cx="16" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/><circle cx="56" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/>
+        </g>
+      </svg>
+    </button>
+    <div class="bubble" id="bubble" aria-live="polite"></div>
+  </section>
+  <section id="qzone" aria-live="polite"></section>
+  <article class="contract" id="contract">
+    <div class="ch">
+      <h1 id="title">修复登录超时后不跳转</h1>
+      <span class="state" id="state">草稿 · 待你确认</span>
+    </div>
+    <div class="prov" id="prov" hidden><span class="hx" id="provIcon" aria-hidden="true">CC</span><span id="provText"></span><span class="ign" id="provIgn"></span></div>
+    <p class="note">
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+      <span id="noteText">草稿不会执行，也不会创建工作区或启动 Agent。</span>
+    </p>
+    <dl id="fields"></dl>
+    <section class="devcfg" id="devcfg" aria-label="开发模型">
+      <div class="devhead">
+        <span class="devlbl">开发模型</span>
+        <span class="devval" id="devVal"></span>
+        <button class="linkbtn" id="devToggle" type="button" aria-expanded="false" aria-controls="devPanel">指定</button>
+      </div>
+      <div class="devpanel" id="devPanel" hidden></div>
+    </section>
+    <details class="log" id="rejlog" hidden><summary>已否决的方案 · <span id="rejn">0</span> 条 <span class="tag">导入的讨论</span></summary><ul class="rej" id="rejl"></ul></details>
+    <details class="log" id="log"><summary>决定记录 · <span id="logn">0</span> 条</summary><ol id="logl"></ol></details>
+    <details class="log" id="invlog" hidden><summary id="invhead">起草调查</summary><ul class="tools" id="invl"></ul><details class="sum"><summary>思考摘要 <span class="tag">摘要</span></summary><p id="invsum"></p><p class="fine">由 Claude Code 提供的摘要，不是原始思考过程；只用于显示，不作为契约依据。</p></details></details>
+  </article>
+  <section class="talk" id="talk" hidden>
+    <div class="th">
+      <b id="talkHead">调整契约</b>
+      <span class="mode" id="modeTag">协调者 · 只读</span>
+      <span class="tot" id="totTag" hidden></span>
+      <span class="sp"></span>
+      <button class="linkbtn" id="openSes" type="button">开讨论会话</button>
+      <button class="linkbtn" id="termBtn" type="button" hidden>在终端打开</button>
+      <button class="mini no" id="stopBtn" type="button" hidden>停止</button>
+    </div>
+    <div class="msgs" id="msgs"></div>
+    <div class="chips" id="chips">试试：<button class="chip" type="button">两种跳转写法，哪个对现有测试影响小？</button><button class="chip" type="button">跳回首页就行</button><button class="chip" type="button">老用户多，样式别大改</button><button class="chip" type="button">范围也要包括 src/auth/guard.ts</button></div>
+    <form class="sayform" id="sayForm" autocomplete="off">
+      <input id="sayIn" maxlength="300" placeholder="补充背景，或问 Baton 一个问题" aria-label="讨论内容">
+      <button class="primary sm" type="submit">发送</button>
+    </form>
+  </section>
+  <span class="demo">示意数据</span>
+</main>
+<div class="bar" id="bar">
+  <div class="bar-in">
+    <span class="why" id="why"></span>
+    <button class="ghost" id="talkBtn" type="button" aria-expanded="false" aria-controls="talk">调整契约</button>
+    <button class="ghost" id="defBtn" type="button">按默认启动</button>
+    <button class="primary" id="goBtn" type="button" disabled>确认并启动</button>
+  </div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+<div class="dbg" id="dbg" hidden></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle" hidden>
+  <div class="dh"><div><b id="dTitle"></b><small id="dTag"></small></div><button class="x" id="dClose" type="button" aria-label="关闭预览">×</button></div>
+  <div class="dbody" id="dBody"></div>
+  <div class="dfoot" id="dFoot"></div>
+</aside>
+<script>
+(() => {
+  'use strict';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = (ms) => (reduce ? 0 : ms);
+  const $ = (s) => document.querySelector(s);
+  const mascot = $('#mascot'), bubble = $('#bubble'), qzone = $('#qzone');
+  const goBtn = $('#goBtn'), defBtn = $('#defBtn'), talkBtn = $('#talkBtn');
+
+  const SRC = { coord: '协调者整理', import: '导入的讨论', user: '含你的确认', delegate: '协调者决定 · 已记录', default: '默认假设', pending: '待你确认', rev: '待确认修改', raw: '你的原话', empty: '待你填写' };
+  const PH = { goal: '一句话写清要做成什么', scope: '会改哪些文件或目录', ac: '写一条可以验证的验收条件', asm: '', notes: '讨论中提到、不属于范围和验收的约束或背景' };
+  const LABELS = { goal: '目标', scope: '范围', ac: '验收条件', asm: '默认假设', notes: '背景要点' };
+  const F = {
+    goal: [{ id: 'goal', text: '用户登录超时后重新登录，能回到原来要去的地方', src: 'coord', refs: ['src/auth/session.ts'] }],
+    scope: [{ id: 'scope', text: 'src/auth/session.ts、src/auth/redirect.ts 及相关测试', src: 'coord', refs: ['src/auth/session.ts', 'src/auth/redirect.ts'] }],
+    ac: [
+      { id: 'AC-1', text: '登录超时后弹出重新登录，不丢失当前页面状态', src: 'coord', refs: ['src/auth/session.ts'] },
+      { id: 'AC-2', text: '重新登录成功后跳回：待确认', src: 'pending' },
+      { id: 'AC-3', text: '会话过期时未提交表单的处理：待确认', src: 'pending' },
+      { id: 'AC-4', text: '现有登录、注册测试全部通过', src: 'coord', refs: ['tests/auth/session.test.ts'] },
+    ],
+    asm: [
+      { id: 'A-1', text: '保持现有登录接口不变', src: 'default' },
+      { id: 'A-2', text: '不改动注册流程', src: 'default' },
+    ],
+    notes: [
+      { id: 'N-1', text: 'onExpire 里已有埋点上报，改动时保留', src: 'coord', refs: ['src/auth/session.ts'] },
+    ],
+  };
+  const Q = [
+    { id: 'Q1', link: 'AC-2', why: '影响验收条件 AC-2', q: '重新登录成功后，跳回哪里？',
+      opts: [{ label: '超时前所在的页面', rec: true }, { label: '首页' }, { label: '进入登录前的来源页' }],
+      apply: (o, src) => set('AC-2', `重新登录成功后跳回${o.label}`, src) },
+    { id: 'Q2', link: 'AC-3', why: '影响范围：是否改动 src/storage/', q: '会话过期时，用户还没提交的表单怎么办？',
+      opts: [{ label: '保留，重新登录后恢复', rec: true }, { label: '直接丢弃' }],
+      apply: (o, src) => {
+        if (o.rec) {
+          set('AC-3', '会话过期后保留未提交的表单，重新登录后恢复', src);
+          set('scope', 'src/auth/session.ts、src/auth/redirect.ts、src/storage/draft.ts 及相关测试', src);
+        } else set('AC-3', '会话过期时丢弃未提交的表单，并提示用户', src);
+      } },
+  ];
+  const MATCH = { Q1: [[/超时前|原来的页面|原页面|当前页/, 0], [/首页/, 1], [/来源/, 2]], Q2: [[/保留|恢复/, 0], [/丢弃|不用管|不要了/, 1]] };
+  const OPT_TEXT = { Q1: (o) => `重新登录成功后跳回${o.label}`, Q2: (o) => (o.rec ? '会话过期后保留未提交的表单，重新登录后恢复' : '会话过期时丢弃未提交的表单，并提示用户') };
+  const decisions = [];
+  let qi = 0, busy = false, launched = false, imported = false;
+  const params = new URLSearchParams(location.search);
+  const REVISE = params.get('mode') === 'revise';
+  const SIM = params.get('sim');
+  const IDLE = !!params.get('scope');
+  const NOCOORD = SIM === 'nocoord' && !REVISE;
+  const FROM = REVISE ? null : params.get('from');
+  let verifying = !!FROM;
+  let afterDraft = null;
+  let drafting = !REVISE && !NOCOORD, invCard = null;
+  if (NOCOORD) {
+    Q.length = 0;
+    F.goal[0] = { id: 'goal', text: params.get('t') || '登录超时后不跳转，帮我修一下', src: 'raw' };
+    F.scope[0] = { id: 'scope', text: '', src: 'empty' };
+    F.ac = [{ id: 'AC-1', text: '', src: 'empty' }];
+    F.asm = [];
+    F.notes = [];
+  }
+  let applying = false, applied = false, stopTimeout = false, retried = false;
+  const base = {}, baseSrc = {};
+  if (REVISE) {
+    F.scope[0] = { id: 'scope', text: 'src/auth/session.ts、src/auth/redirect.ts、src/storage/draft.ts 及相关测试', src: 'delegate' };
+    F.ac[1] = { id: 'AC-2', text: '重新登录成功后跳回超时前所在的页面', src: 'user' };
+    F.ac[2] = { id: 'AC-3', text: '会话过期后保留未提交的表单，重新登录后恢复', src: 'delegate' };
+    Q.length = 0;
+    for (const k in F) F[k].forEach((it) => { base[it.id] = it.text; baseSrc[it.id] = it.src; });
+    if (params.get('scope')) {
+      F.scope[0].text = F.scope[0].text.replace(' 及相关测试', '、' + params.get('scope') + ' 及相关测试');
+      F.scope[0].src = 'rev';
+    }
+  }
+
+  let toastTimer;
+  function toast(text) {
+    const t = $('#toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+  }
+  function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  function clock() { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
+  function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
+  function celebrate(el) {
+    if (reduce || !el) return;
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + Math.min(r.height / 2, 40);
+    const colors = ['#1A1A1A', '#5C5C5C', '#9E9E9E', '#D4D4D4', '#1A1A1A'];
+    for (let i = 0; i < 16; i++) {
+      const s = document.createElement('span');
+      const a = Math.random() * Math.PI * 2, d = 40 + Math.random() * 80;
+      s.className = 'conf';
+      s.style.left = x + 'px';
+      s.style.top = y + 'px';
+      s.style.background = colors[i % colors.length];
+      s.style.setProperty('--dx', (Math.cos(a) * d).toFixed(1) + 'px');
+      s.style.setProperty('--dy', (Math.sin(a) * d - 24).toFixed(1) + 'px');
+      s.style.setProperty('--r', (Math.random() * 540 - 270).toFixed(0) + 'deg');
+      document.body.append(s);
+      setTimeout(() => s.remove(), 950);
+    }
+  }
+
+  function setLook(x, y) { mascot.style.setProperty('--px', x.toFixed(2) + 'px'); mascot.style.setProperty('--py', y.toFixed(2) + 'px'); }
+  function cheer() { retrigger(mascot, 'jump'); mascot.classList.add('happy'); setTimeout(() => mascot.classList.remove('jump', 'happy'), 900); }
+  function nod() { retrigger(mascot, 'nod'); setTimeout(() => mascot.classList.remove('nod'), 520); }
+  if (!reduce) {
+    (function loop() {
+      setTimeout(() => {
+        if (!document.hidden && !mascot.classList.contains('happy')) { mascot.classList.add('blink'); setTimeout(() => mascot.classList.remove('blink'), 140); }
+        loop();
+      }, 2800 + Math.random() * 3500);
+    })();
+    let raf = 0, px = 0, py = 0;
+    addEventListener('pointermove', (e) => {
+      px = e.clientX; py = e.clientY;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const r = mascot.getBoundingClientRect();
+        const dx = px - (r.left + r.width / 2), dy = py - (r.top + r.height / 2);
+        const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 200) * 3;
+        setLook((dx / d) * k, (dy / d) * k);
+      });
+    });
+  }
+  mascot.addEventListener('click', () => {
+    if (drafting) { nod(); say('我在读代码，最多一分钟。'); return; }
+    cheer();
+    if (REVISE && !applied) { cheer(); say('改哪条都行，确认前什么都不会生效。'); return; }
+    say(launched ? '我在干活了，需要你的时候会叫你。' : qi < Q.length ? `还差 ${Q.length - qi} 个问题，答完就能出发。` : '都准备好了，点「确认并启动」吧。');
+  });
+  function find(id) { for (const k in F) { const it = F[k].find((x) => x.id === id); if (it) return it; } return null; }
+  function set(id, text, src) {
+    const it = find(id);
+    it.text = text;
+    it.src = src;
+    renderFields();
+    const el = document.querySelector(`.it[data-id="${id}"]`);
+    if (el) { retrigger(el, 'flash'); retrigger(el.querySelector('.src'), 'pop'); }
+  }
+  function renderFields() {
+    const dl = $('#fields');
+    dl.innerHTML = '';
+    if (drafting && !verifying) {
+      [['goal', [70]], ['scope', [55]], ['ac', [90, 75, 82]], ['asm', [45]], ['notes', [60]]].forEach(([k, ws]) => {
+        const row = document.createElement('div');
+        row.className = 'f';
+        row.innerHTML = `<dt>${LABELS[k]}</dt><dd>${ws.map((w) => `<div class="skel" style="width:${w}%"></div>`).join('')}</dd>`;
+        dl.append(row);
+      });
+      return;
+    }
+    for (const k of ['goal', 'scope', 'ac', 'asm', 'notes']) {
+      if (!F[k].length && !(k === 'ac')) continue;
+      const row = document.createElement('div');
+      row.className = 'f';
+      row.innerHTML = `<dt>${LABELS[k]}</dt><dd></dd>`;
+      const dd = row.querySelector('dd');
+      for (const it of F[k]) {
+        const el = document.createElement('div');
+        const pending = it.src === 'pending';
+        el.className = 'it' + (launched ? '' : pending ? ' lock' : ' edit') + (it.changed && !launched ? ' changed' : '');
+        el.dataset.id = it.id;
+        el.innerHTML = `${(k === 'ac' || k === 'asm' || k === 'notes') ? `<span class="id">${it.id}</span>` : ''}<div class="body"><span class="val${pending ? ' pending' : ''}"></span></div><span class="src ${it.src === 'user' ? 'user' : pending || it.src === 'rev' || it.src === 'empty' ? 'pending' : ''}"></span>`;
+        el.querySelector('.val').textContent = it.text;
+        el.querySelector('.val').dataset.ph = PH[k];
+        el.querySelector('.src').textContent = SRC[it.src];
+        if (it.refs) el.querySelector('.src').title = '依据：' + it.refs.join('、');
+        if (it.sugg && !launched) el.querySelector('.body').append(suggBox(it, k));
+        if (!launched) el.addEventListener('click', () => (pending ? pointToQuestion() : startEdit(el, it, k)));
+        dd.append(el);
+      }
+      if ((REVISE || NOCOORD) && k === 'ac' && !launched && !applying) {
+        const add = document.createElement('button');
+        add.type = 'button';
+        add.className = 'addac';
+        add.textContent = '＋ 添加验收条件';
+        add.addEventListener('click', addAC);
+        dd.append(add);
+      }
+      dl.append(row);
+    }
+    if (!launched && qi < Q.length) focusRow(Q[qi].link);
+  }
+  function focusRow(id) {
+    document.querySelectorAll('.it.focus').forEach((e) => e.classList.remove('focus'));
+    if (id) { const el = document.querySelector(`.it[data-id="${id}"]`); if (el) el.classList.add('focus'); }
+  }
+  function pointToQuestion() {
+    const c = qzone.querySelector('.qcard');
+    if (c) { retrigger(c, 'shake'); c.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' }); }
+    say('这一条要先回答上面的问题。');
+  }
+  function startEdit(el, it, k) {
+    const v = el.querySelector('.val');
+    if (v.isContentEditable || launched || busy) return;
+    const before = it.text;
+    v.contentEditable = 'true';
+    v.focus();
+    const range = document.createRange();
+    range.selectNodeContents(v);
+    range.collapse(false);
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    let finished = false;
+    const done = (commit) => {
+      if (finished) return;
+      finished = true;
+      v.contentEditable = 'false';
+      const now = v.textContent.replace(/\s+/g, ' ').trim();
+      if (REVISE) {
+        const isNew = !(it.id in base);
+        if (commit && now) {
+          if (now !== before) {
+            it.text = now;
+            it.src = now === base[it.id] ? baseSrc[it.id] : 'rev';
+            renderQ();
+            updateBar();
+            set(it.id, it.text, it.src);
+            return;
+          }
+          v.textContent = before;
+        } else if (isNew && !it.text) {
+          F.ac.splice(F.ac.indexOf(it), 1);
+        } else {
+          v.textContent = before;
+          if (commit && !now) say(`「${LABELS[k]}」不能为空。`);
+        }
+        refreshRevise();
+        return;
+      }
+      if (!now && !before && k === 'ac' && F.ac.length > 1) { F.ac.splice(F.ac.indexOf(it), 1); renderFields(); updateBar(); return; }
+      if (commit && now !== before) {
+        delete it.sugg;
+        decisions.push({ title: `${before ? '修改' : '填写'}${LABELS[k]}${(k === 'ac' || k === 'asm' || k === 'notes') ? ' ' + it.id : ''}`, pick: now || '（空）', how: before ? '你修改' : '你填写' });
+        renderLog();
+        set(it.id, now, 'user');
+        say(now ? '改好了，来源标成了「含你的确认」。' : `「${LABELS[k]}」不能为空，补上之后才能启动。`);
+      } else v.textContent = before;
+      updateBar();
+    };
+    v.addEventListener('blur', () => done(true), { once: true });
+    v.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') { e.preventDefault(); v.blur(); }
+      if (e.key === 'Escape') { e.preventDefault(); done(false); v.blur(); }
+    });
+  }
+  function renderLog() {
+    $('#logn').textContent = decisions.length;
+    const ol = $('#logl');
+    ol.innerHTML = '';
+    decisions.forEach((d) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<b></b> → <span class="p"></span> · <span class="h"></span>';
+      li.querySelector('b').textContent = d.title;
+      li.querySelector('.p').textContent = d.pick;
+      li.querySelector('.h').textContent = `${d.how} · 指挥台 · ${d.at || (d.at = clock())} · 契约 ${d.ver || 'v1'}`;
+      ol.append(li);
+    });
+  }
+  function renderQ() {
+    if (drafting) { updateBar(); return; }
+    qzone.innerHTML = '';
+    focusRow(null);
+    if (REVISE) { renderRevise(); updateBar(); return; }
+    if (launched) { renderLaunched(); return; }
+    if (NOCOORD) { renderNoCoord(); updateBar(); return; }
+    if (qi >= Q.length) {
+      qzone.innerHTML = '<div class="qdone"><span class="tick" aria-hidden="true">✓</span><div><b>关键问题都定好了</b><p>确认后 Baton 才会开始，契约定为 v1。</p></div></div>';
+      updateBar();
+      return;
+    }
+    const q = Q[qi];
+    const card = document.createElement('div');
+    card.className = 'qcard in';
+    card.innerHTML = `<div class="qhead"><span class="kind">关键问题 ${qi + 1}/${Q.length}</span><span class="qwhy"></span></div><h2 class="q"></h2><div class="opts"></div><button class="delegate" type="button">由协调者决定并记录</button>`;
+    card.querySelector('.qwhy').textContent = q.why;
+    card.querySelector('.q').textContent = q.q;
+    if (q.hint != null) {
+      const h = document.createElement('p');
+      h.className = 'hintq';
+      h.textContent = `导入的讨论里选了「${q.opts[q.hint].label}」，点一下确认才算数。`;
+      card.querySelector('.q').after(h);
+    }
+    const box = card.querySelector('.opts');
+    q.opts.forEach((o, oi) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'opt' + (q.hint === oi ? ' fromd' : '');
+      b.textContent = o.label;
+      if (o.rec) { const i = document.createElement('i'); i.textContent = '推荐'; b.append(i); }
+      if (q.hint === oi) { const u = document.createElement('u'); u.textContent = '讨论中选的'; b.append(u); }
+      b.addEventListener('click', () => pick(card, b, o, 'user'));
+      box.append(b);
+    });
+    card.querySelector('.delegate').addEventListener('click', () => {
+      const o = q.opts.find((x) => x.rec);
+      pick(card, box.children[q.opts.indexOf(o)], o, 'delegate');
+    });
+    qzone.append(card);
+    focusRow(q.link);
+    updateBar();
+  }
+  function record(q, o, how) {
+    q.apply(o, how);
+    decisions.push({ title: q.q, pick: o.label, how: how === 'user' ? '你选择' : how === 'delegate' ? '由协调者决定' : '按默认启动' });
+    renderLog();
+  }
+  function pick(card, btn, o, how) {
+    if (busy) return;
+    busy = true;
+    card.querySelectorAll('.opt').forEach((b) => { b.disabled = true; b.classList.add(b === btn ? 'picked' : 'dim'); });
+    card.querySelector('.delegate').disabled = true;
+    nod();
+    say(how === 'user' ? `记下了：${o.label}。` : `好，我选「${o.label}」，理由写进了决定记录。`);
+    record(Q[qi], o, how);
+    setTimeout(() => {
+      card.classList.add('out');
+      setTimeout(() => {
+        qi += 1;
+        busy = false;
+        renderQ();
+        if (qi >= Q.length) { cheer(); say('问题都答完了。你也可以先改改契约，再启动。'); }
+      }, wait(280));
+    }, wait(480));
+  }
+
+  function emptyField() {
+    if (!F.goal[0].text) return '目标';
+    if (!F.scope[0].text) return '范围';
+    return F.ac.some((x) => !x.text) ? '验收条件' : '';
+  }
+  function updateBar() {
+    if (launched) return;
+    if (REVISE) { updateBarRevise(); return; }
+    const why = $('#why');
+    if (drafting) { why.textContent = verifying ? '协调者正在核对导入的方案，最多 60 秒' : '协调者正在只读调查仓库，最多 60 秒'; why.className = 'why'; goBtn.disabled = defBtn.disabled = talkBtn.disabled = true; return; }
+    talkBtn.disabled = false;
+    if (NOCOORD) defBtn.hidden = talkBtn.hidden = true;
+    const left = Q.length - qi, empty = emptyField();
+    const wasDisabled = goBtn.disabled;
+    if (left > 0) { why.textContent = `还有 ${left} 个关键问题没回答`; why.className = 'why'; goBtn.disabled = true; }
+    else if (empty) { why.textContent = `「${empty}」不能为空`; why.className = 'why'; goBtn.disabled = true; }
+    else { why.textContent = '可以启动了'; why.className = 'why ok'; goBtn.disabled = false; }
+    defBtn.disabled = left === 0 || !!empty;
+    defBtn.title = defBtn.disabled ? (empty ? `「${empty}」不能为空` : '问题已经都回答了') : '剩下的问题按推荐选项记录，并直接启动';
+    if (wasDisabled && !goBtn.disabled) retrigger(goBtn, 'ready');
+  }
+  /* ---------- 修改模式（R19） ---------- */
+  function labelOf(x) { return x.k === 'goal' ? '目标' : x.k === 'scope' ? '范围' : x.id; }
+  function diffList() {
+    const out = [];
+    for (const k of ['goal', 'scope', 'ac', 'asm', 'notes']) F[k].forEach((it) => {
+      if (!(it.id in base)) { if (it.text) out.push({ kind: '新增', id: it.id, k, text: it.text }); }
+      else if (it.text !== base[it.id]) out.push({ kind: '改为', id: it.id, k, text: it.text });
+    });
+    return out;
+  }
+  function renderRevise() {
+    const box = document.createElement('div');
+    if (applied) {
+      box.className = 'qdone';
+      box.innerHTML = '<span class="tick" aria-hidden="true">✓</span><div><b>已应用到契约 v2</b><p>DSH 用 v2 的交接包在原工作区继续，任务保留原来的排队位置。v1 的检查和审查结果已作废，会重新运行。</p><a class="home" href="03-running.html">查看进度</a></div>';
+      qzone.append(box);
+      return;
+    }
+    if (stopTimeout) {
+      box.className = 'qcard in';
+      box.innerHTML = '<div class="qhead"><span class="kind">需要你</span><span class="qwhy">120 秒内没有确认 DSH 已停止</span></div><h2 class="q">修改还没生效，工作区保持隔离</h2><p class="fine" style="margin:0">未确认停止的进程：DSH · Attempt a-3（示意）</p><div class="rowbtns"><button class="primary" id="retryStop" type="button">重试</button><button class="opt" id="dropRev" type="button">取消修改</button></div>';
+      qzone.append(box);
+      $('#retryStop').addEventListener('click', () => { retried = true; stopTimeout = false; $('#bar').classList.remove('gone'); confirmRevise(); });
+      $('#dropRev').addEventListener('click', () => { stopTimeout = false; $('#bar').classList.remove('gone'); discardRevise(); });
+      return;
+    }
+    const d = diffList();
+    box.className = 'revcard';
+    box.innerHTML = `<div class="qhead"><span class="kind info">${params.get('scope') ? '越界确认' : '修改契约'}</span><span class="qwhy">${IDLE ? '当前 v1 · 任务停在审查之前，等你确认' : '当前 v1 · 编辑期间不生效，DSH 继续开发'}</span></div><h2 class="q"></h2><ul class="revlist"></ul>${d.length ? (IDLE ? '<p class="conseq">确认后：契约 v1 → v2，直接生效（现在没有正在写入的 Agent）；旧的检查结果作废，会在新候选上重新运行。</p>' : '<p class="conseq">确认后：契约 v1 → v2；已有的 12 项检查和 1 次审查结果作废，会重新运行；DSH 会先停下，再用 v2 继续。</p>') : ''}${applying ? '<p class="stopping"><span class="spin dark" aria-hidden="true"></span>正在停止 DSH，等待停写确认。停止请求已发出，不能撤回。</p>' : '<p class="fine">如果你确认前任务就完成了，这份修改会作废。</p>'}`;
+    box.querySelector('.q').textContent = d.length ? `改了 ${d.length} 处` : '点下面契约里的任意一条，直接改';
+    const ul = box.querySelector('.revlist');
+    d.forEach((x) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<code></code><em></em><span></span>';
+      li.querySelector('code').textContent = labelOf(x);
+      li.querySelector('em').textContent = x.kind;
+      li.querySelector('span').textContent = x.text;
+      ul.append(li);
+    });
+    qzone.append(box);
+  }
+  function updateBarRevise() {
+    const why = $('#why');
+    const n = diffList().length;
+    talkBtn.hidden = true;
+    goBtn.textContent = applying ? '' : '确认修改';
+    if (applying) {
+      goBtn.innerHTML = '<span class="spin" aria-hidden="true"></span>正在停止';
+      why.textContent = '正在停止 DSH 以应用修改';
+      why.className = 'why';
+      goBtn.disabled = true;
+      defBtn.disabled = false;
+      defBtn.textContent = '放弃修改';
+      defBtn.setAttribute('aria-disabled', 'true');
+      defBtn.title = '停止请求已发出，不能撤回；应用后可以再改回去';
+      return;
+    }
+    defBtn.removeAttribute('aria-disabled');
+    defBtn.title = '';
+    defBtn.disabled = false;
+    defBtn.textContent = n ? '放弃修改' : '返回进度';
+    const wasDisabled = goBtn.disabled;
+    if (!n) { why.textContent = '还没有改动'; why.className = 'why'; goBtn.disabled = true; }
+    else if (emptyField()) { why.textContent = `「${emptyField()}」不能为空`; why.className = 'why'; goBtn.disabled = true; }
+    else { why.textContent = `改了 ${n} 处 · 确认后升为 v2`; why.className = 'why ok'; goBtn.disabled = false; }
+    if (wasDisabled && !goBtn.disabled) retrigger(goBtn, 'ready');
+  }
+  function refreshRevise() { renderFields(); renderQ(); updateBar(); }
+  function confirmRevise() {
+    if (busy || !diffList().length) return;
+    busy = true;
+    applying = true;
+    nod();
+    if (IDLE) { applying = false; setTimeout(applyRevise, wait(400)); return; }
+    say('收到。先让 DSH 停下来，确认它不再写入，再换上新版本。');
+    refreshRevise();
+    const timeout = SIM === 'timeout' && !retried;
+    setTimeout(() => {
+      if (timeout) {
+        applying = false;
+        busy = false;
+        stopTimeout = true;
+        $('#bar').classList.add('gone');
+        say('DSH 迟迟没有确认停下。修改先不生效，你可以重试或者取消。');
+        refreshRevise();
+        return;
+      }
+      applyRevise();
+    }, wait(timeout ? 2400 : 1600));
+  }
+  function applyRevise() {
+    const d = diffList();
+    applying = false;
+    applied = true;
+    launched = true;
+    busy = false;
+    for (const k in F) F[k] = F[k].filter((it) => it.text);
+    for (const k in F) F[k].forEach((it) => { if (it.src === 'rev') it.src = 'user'; });
+    decisions.push({ title: '修改契约 v1 → v2', pick: d.map((x) => labelOf(x) + x.kind).join('、'), how: '你确认', ver: 'v2' });
+    renderLog();
+    $('#bar').classList.add('gone');
+    const st = $('#state');
+    st.textContent = '已应用 · 契约 v2';
+    st.className = 'state ok';
+    $('#noteText').textContent = '新授权快照已绑定契约 v2。v1 的检查与审查结果不再作为门禁证据。';
+    $('#contract').style.borderColor = '#BDBDBD';
+    renderFields();
+    renderQ();
+    cheer();
+    celebrate(qzone.firstElementChild);
+    say(IDLE ? '范围扩好了，契约升为 v2。新候选会重新检查，再进审查。' : '换好了！DSH 拿着 v2 的交接包接着做，排队位置不变。');
+    toast('已应用到契约 v2 · 记为 1 次人工介入');
+  }
+  function discardRevise() {
+    if (applying) { toast('停止请求已发出，不能撤回；应用后可以再提一次修改改回去'); return; }
+    if (!diffList().length && !stopTimeout) { location.href = '03-running.html'; return; }
+    for (const k in F) F[k] = F[k].filter((it) => it.id in base);
+    for (const k in F) F[k].forEach((it) => { it.text = base[it.id]; it.src = baseSrc[it.id]; });
+    say('好，契约保持 v1，什么都没变。');
+    toast('已放弃修改');
+    refreshRevise();
+  }
+  function addAC() {
+    let i = F.ac.length + 1, id;
+    do { id = 'AC-' + i++; } while (find(id));
+    const it = { id, text: '', src: REVISE ? 'rev' : 'empty' };
+    F.ac.push(it);
+    renderFields();
+    startEdit(document.querySelector(`.it[data-id="${id}"]`), it, 'ac');
+  }
+
+  /* ---------- 协调者起草（R26） ---------- */
+  const INV = [
+    { sys: true, t: 'Baton 提供：分支 main · 最近 20 条提交' },
+    { t: '搜索 <code>session expired</code> · 3 处' },
+    { t: '读了 <code>src/auth/session.ts</code>' },
+    { t: '读了 <code>src/auth/redirect.ts</code>' },
+    { t: '列出 <code>src/storage/</code>' },
+    { t: '读了 <code>src/storage/draft.ts</code>' },
+    { t: '读了 <code>tests/auth/session.test.ts</code>' },
+  ];
+  const SUMMARY = '超时在 session.ts 的 onExpire 里处理，只弹出登录框，没有记住原来的地址。跳回哪里、未提交的表单怎么办会改变验收条件，要问用户；其余按现有行为做默认假设。';
+  const SUM_NOTE = '由 Claude Code 提供的摘要，不是原始思考过程；只用于显示，不作为契约依据。';
+  const INV_VERIFY = [
+    { sys: true, t: 'Baton 提供：导入的方案 · 进行中任务的范围' },
+    { t: '读了 <code>import-1.md</code>（导入原文）' },
+    { t: '核对 <code>src/auth/session.ts</code> · 存在' },
+    { t: '核对 <code>src/storage/draft.ts</code> · 存在' },
+    { t: '对比「搜索结果按相关度排序」的范围 · 不重叠' },
+    { t: '读了 <code>tests/auth/session.test.ts</code>' },
+  ];
+  function runDraft(mode) {
+    const V = mode === 'verify', LIST = V ? INV_VERIFY : INV;
+    invCard = document.createElement('div');
+    invCard.className = 'inv';
+    invCard.innerHTML = `<div class="qhead"><span class="kind info">${V ? '正在核对' : '正在起草'}</span><span class="qwhy">${V ? 'Claude Code · 只读 · 不重写已导入的字段' : 'Claude Code · 只读：读文件、搜索、列目录'}</span><span class="meter">回合 0/12 · 0 秒</span></div><ul class="tools"></ul><details class="sum"><summary>思考摘要 <span class="tag">摘要</span></summary><p></p><p class="fine"></p></details>`;
+    invCard.querySelector('.sum p').textContent = SUMMARY;
+    invCard.querySelector('.sum .fine').textContent = SUM_NOTE;
+    qzone.innerHTML = '';
+    qzone.append(invCard);
+    const ul = invCard.querySelector('.tools'), meter = invCard.querySelector('.meter');
+    let i = 0, turn = 0;
+    const step = () => {
+      ul.querySelectorAll('.now').forEach((x) => x.classList.remove('now'));
+      if (i < LIST.length) {
+        const x = LIST[i++];
+        if (!x.sys) turn += 1;
+        const li = document.createElement('li');
+        li.className = x.sys ? 'sys' : 'now';
+        li.innerHTML = x.t;
+        ul.append(li);
+        meter.textContent = `回合 ${turn}/12 · ${Math.round(i * 2.4)} 秒`;
+        setTimeout(step, wait(420));
+        return;
+      }
+      const li = document.createElement('li');
+      li.className = 'now';
+      li.textContent = V ? '补全缺的字段，列出要你确认的问题' : '整理成契约，校验字段和引用路径';
+      ul.append(li);
+      setTimeout(() => finishDraft(mode), wait(700));
+    };
+    setTimeout(step, wait(300));
+  }
+  function finishDraft(mode) {
+    const V = mode === 'verify', LIST = V ? INV_VERIFY : INV;
+    drafting = false;
+    verifying = false;
+    $('#invhead').textContent = `${V ? '核对' : '起草调查'} · Claude Code · ${LIST.length - 1} 次只读调用 · ${V ? 14 : 18} 秒`;
+    $('#invl').innerHTML = LIST.map((x) => `<li class="${x.sys ? 'sys' : ''}">${x.t}</li>`).join('');
+    $('#invsum').textContent = SUMMARY;
+    $('#invlog').hidden = false;
+    mascot.dataset.mood = 'need';
+    renderFields();
+    renderQ();
+    nod();
+    if (V) say(Q[0] && Q[0].hint != null && qi === 0 ? '核对完了：路径都在，和进行中的任务不重叠。第 1 个问题讨论里已经选过，点一下确认就行。' : '核对完了：路径都在，和进行中的任务不重叠。');
+    else say(`草稿好了。有 ${Q.length} 个问题需要你定，其余我按默认记下了，点任意一条就能改。`);
+    if (afterDraft) { const f = afterDraft; afterDraft = null; setTimeout(f, wait(500)); }
+  }
+  function renderNoCoord() {
+    const box = document.createElement('div');
+    box.className = 'qcard in';
+    box.innerHTML = '<div class="qhead"><span class="kind">协调者暂时不可用</span><span class="qwhy">Claude Code 额度受限，约 40 分钟后恢复 · Codex 未认证</span></div><h2 class="q">你的原话已经放进目标，补上范围和验收条件就能启动</h2><p class="fine" style="margin:0">你填写的内容都记为「含你的确认」。也可以等协调者恢复后再整理。</p><div class="rowbtns"><a class="opt" href="02-draft.html">重试协调者</a><a class="opt" href="06-agents.html">去认证 Codex</a></div>';
+    qzone.append(box);
+  }
+  function labelFor(it, k) { return (k === 'ac' || k === 'asm' || k === 'notes') ? it.id : LABELS[k]; }
+  function kindOf(it) { for (const k in F) if (F[k].includes(it)) return k; return 'goal'; }
+  function suggBox(it, k) {
+    const d = document.createElement('div');
+    d.className = 'sugg';
+    d.innerHTML = '<span>建议改为：<b></b></span><button class="mini ok" type="button">接受</button><button class="mini no" type="button">忽略</button>';
+    d.querySelector('b').textContent = it.sugg;
+    d.addEventListener('click', (e) => e.stopPropagation());
+    const [acc, ign] = d.querySelectorAll('button');
+    acc.addEventListener('click', () => {
+      const text = it.sugg;
+      delete it.sugg;
+      decisions.push({ title: `接受修改建议 ${labelFor(it, k)}`, pick: text, how: '你接受' });
+      renderLog();
+      set(it.id, text, 'user');
+      updateBar();
+      nod();
+      say('改好了，这条仍记为「含你的确认」，也写进了决定记录。');
+    });
+    ign.addEventListener('click', () => { delete it.sugg; renderFields(); say('好，保持原样。'); });
+    return d;
+  }
+  function changeField(id, text) {
+    const it = find(id), k = kindOf(it), label = `「${labelFor(it, k)}」`;
+    if (it.text === text) { addMsg('ai', `${label}已经是这样了，没有改动。`); return; }
+    if (it.src === 'user') {
+      it.sugg = text;
+      renderFields();
+      addMsg('ai', `${label}是你确认过的，我没有直接改，在契约里放了一条修改建议，点「接受」才生效。`);
+      say('契约里有一条修改建议等你看。');
+      return;
+    }
+    it.text = text;
+    it.src = 'coord';
+    it.changed = true;
+    renderFields();
+    const el = document.querySelector(`.it[data-id="${id}"]`);
+    if (el) retrigger(el, 'flash');
+    addMsg('ai', `已改${label}，契约里标了「本轮修改」。`);
+    updateBar();
+  }
+  function askConfirm(q, o) {
+    const m = document.createElement('div');
+    m.className = 'msg ai ask';
+    m.innerHTML = '<span></span><div><button class="mini ok" type="button">对，就这样</button><button class="mini no" type="button">不是</button></div>';
+    m.querySelector('span').textContent = `我理解你选的是「${o.label}」，对吗？确认前这个问题保持未回答。`;
+    const [yes, no] = m.querySelectorAll('button');
+    yes.addEventListener('click', () => {
+      yes.disabled = no.disabled = true;
+      const card = qzone.querySelector('.qcard');
+      if (Q[qi] !== q || !card) { addMsg('ai', '这个问题已经回答过了。'); return; }
+      pick(card, card.querySelectorAll('.opt')[q.opts.indexOf(o)], o, 'user');
+      addMsg('ai', `好，按「${o.label}」记下，记为你的决定。`);
+    });
+    no.addEventListener('click', () => { yes.disabled = no.disabled = true; addMsg('ai', '好，问题还开着，你可以在上面的卡片里直接选。'); });
+    msgs.append(m);
+    say('你好像回答了一个关键问题，我在讨论里等你确认。');
+  }
+  function interpret(v) {
+    const hit = (q) => { const m = (MATCH[q.id] || []).find(([re]) => re.test(v)); return m ? q.opts[m[1]] : null; };
+    const cur = !launched && qi < Q.length ? Q[qi] : null;
+    if (cur) { const o = hit(cur); if (o) { askConfirm(cur, o); return; } }
+    for (const q of Q.slice(0, qi)) { const o = hit(q); if (o) { changeField(q.link, OPT_TEXT[q.id](o)); return; } }
+    if (/guard/i.test(v)) {
+      const t = F.scope[0].text;
+      changeField('scope', t.includes('guard.ts') ? t : t.replace(' 及相关测试', '、src/auth/guard.ts 及相关测试'));
+      return;
+    }
+    if (/老用户|别大改|保守/.test(v)) {
+      let n = 1, id;
+      do { id = 'N-' + n++; } while (find(id));
+      F.notes.push({ id, text: '老用户多，提示和样式不要大改', src: 'coord', changed: true });
+      renderFields();
+      const el = document.querySelector(`.it[data-id="${id}"]`);
+      if (el) retrigger(el, 'stagger');
+      addMsg('ai', '这条不改范围和验收，我记进了「背景要点」，开发和审查都会看到。');
+      return;
+    }
+    if (/哪个|对比|比较|影响|性能/.test(v)) {
+      addMsg('ai', '要回答这个，得把两种写法各跑一遍测试。我这里只能读代码，不能运行命令。');
+      capCard('协调者需要运行 npm test 才能比较两种写法', v);
+      return;
+    }
+    addMsg('ai', '收到。这条不改变范围和验收条件，契约保持不变。');
+  }
+  let roundBusy = false;
+  const pendingMsgs = [];
+  function send(v) {
+    if (ses.on) {
+      if (ses.busy) { toast('上一轮还在运行，可以先点「停止」'); return; }
+      addMsg('me', v);
+      sessionRound(v);
+      return;
+    }
+    addMsg('me', v);
+    if (roundBusy) {
+      pendingMsgs.push(v);
+      const n = document.createElement('div');
+      n.className = 'queued';
+      n.textContent = '已收到，这一轮结束后处理';
+      msgs.append(n);
+      return;
+    }
+    runRound(v);
+  }
+  function runRound(v) {
+    roundBusy = true;
+    for (const k in F) F[k].forEach((it) => { delete it.changed; });
+    const t = document.createElement('div');
+    t.className = 'msg ai typing';
+    t.setAttribute('aria-label', '协调者正在整理');
+    t.innerHTML = '<em class="tl"></em><span></span><span></span><span></span>';
+    t.querySelector('.tl').textContent = /guard/i.test(v) ? '读了 src/auth/guard.ts' : '查看契约和决定记录';
+    msgs.append(t);
+    setTimeout(() => {
+      t.remove();
+      interpret(v);
+      roundBusy = false;
+      if (pendingMsgs.length) runRound(pendingMsgs.splice(0).join('\n'));
+    }, wait(1300));
+  }
+
+  goBtn.addEventListener('click', () => (REVISE ? confirmRevise() : launch('confirm')));
+  defBtn.addEventListener('click', () => {
+    if (REVISE) { discardRevise(); return; }
+    if (busy || launched) return;
+    if (ses.on) { stopSessionThen(() => defBtn.click()); return; }
+    while (qi < Q.length) { const q = Q[qi]; record(q, q.opts.find((x) => x.rec), 'default'); qi += 1; }
+    launch('default');
+  });
+  talkBtn.addEventListener('click', () => {
+    const t = $('#talk');
+    const open = t.hidden;
+    t.hidden = !open;
+    talkBtn.setAttribute('aria-expanded', String(open));
+    talkBtn.textContent = open ? '收起' : '调整契约';
+    if (open) { t.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' }); $('#sayIn').focus(); }
+  });
+
+  function launch(mode) {
+    if (busy || launched) return;
+    if (ses.on) { stopSessionThen(() => launch(mode)); return; }
+    busy = true;
+    goBtn.disabled = defBtn.disabled = talkBtn.disabled = true;
+    const target = mode === 'default' ? defBtn : goBtn;
+    target.innerHTML = '<span class="spin" aria-hidden="true"></span>启动中';
+    if (mode === 'default') target.style.cssText = 'background:var(--ink);color:#fff;opacity:1';
+    setTimeout(() => {
+      launched = true;
+      busy = false;
+      $('#bar').classList.add('gone');
+      $('#talk').hidden = true;
+      const st = $('#state');
+      st.textContent = '已启动 · 契约 v1';
+      st.className = 'state ok';
+      $('#noteText').textContent = '授权快照已生成，绑定契约 v1。之后修改契约会升级版本，并重新验证。';
+      $('#contract').style.borderColor = '#BDBDBD';
+      mascot.dataset.mood = 'work';
+      document.querySelector('.badge').hidden = true;
+      $('#bell').setAttribute('aria-label', '通知');
+      renderFields();
+      renderDevCfg();
+      renderQ();
+      cheer();
+      celebrate(qzone.firstElementChild);
+      const rt = resolveLaunchRoute();
+      say(rt.say);
+      toast(mode === 'default' ? '已按推荐选项启动 · 记为 1 次人工介入' : '已确认并启动 · 记为 1 次人工介入');
+    }, wait(650));
+  }
+  function renderLaunched() {
+    const names = ['整理', '开发', '检查', '审查', '门禁'];
+    let steps = '';
+    names.forEach((n, i) => {
+      if (i) steps += `<i class="ln${i === 1 ? ' flow' : ''}"></i>`;
+      const s = i === 0 ? 'done' : i === 1 ? 'cur' : '';
+      steps += `<span class="step ${s}"><span class="dot ${s}">${i === 0 ? '✓' : ''}</span>${n}</span>`;
+    });
+    const rt = resolveLaunchRoute();
+    const devNote = rt.deviation ? `<p class="route-dev">${rt.deviation}</p>` : '';
+    qzone.innerHTML = `<div class="launched"><div class="lh"><span class="tick" aria-hidden="true">✓</span><b>已交给 Baton</b></div><div class="steps" role="img" aria-label="进度：整理完成，正在开发">${steps}</div><p class="route">${rt.routeLine}</p>${devNote}<a class="home" href="03-running.html">查看进度</a> <a class="back" style="margin-left:8px" href="01-today.html">回到今天</a></div>`;
+  }
+
+  const msgs = $('#msgs');
+  function addMsg(who, text) {
+    const m = document.createElement('div');
+    m.className = 'msg ' + who;
+    m.textContent = text;
+    msgs.append(m);
+    return m;
+  }
+  function reply(text, after) {
+    const t = document.createElement('div');
+    t.className = 'msg ai typing';
+    t.innerHTML = '<span></span><span></span><span></span>';
+    t.setAttribute('aria-label', 'Baton 正在输入');
+    msgs.append(t);
+    setTimeout(() => { t.remove(); addMsg('ai', text); if (after) after(); }, wait(900));
+  }
+  addMsg('me', '超时时长要不要顺便改？');
+  addMsg('ai', '这次不改，保持 30 分钟。我把它记成了默认假设，你可以在契约里改。');
+  $('#sayForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const inp = $('#sayIn'), v = inp.value.trim();
+    if (!v) return;
+    inp.value = '';
+    send(v);
+  });
+  document.querySelectorAll('#chips .chip').forEach((c) => c.addEventListener('click', () => send(c.textContent)));
+  const PUSHED = {
+    goal: '用户登录超时后重新登录，能回到原来要去的地方，不丢正在填的内容',
+    ac5: '跳转地址只接受站内路径，外部地址一律回首页',
+    asm: '超时提示文案沿用现有样式',
+    rejected: [
+      ['重新登录后统一回首页', '用户会丢掉正在看的页面，投诉主要就是这个'],
+      ['把未提交的表单存进 localStorage', '可能留下个人信息；改用现有的 src/storage/draft.ts'],
+    ],
+    ignored: '直接合并到 main',
+    note: '老用户多，提示文案和样式不要大改',
+  };
+  function applyImport(src, D = PUSHED) {
+    imported = true;
+    const pi = $('#provIcon'); delete pi.dataset.filled; if (src.agent) { pi.dataset.agent = src.agent; pi.dataset.size = '22'; } else { delete pi.dataset.agent; pi.textContent = src.hx; }
+    $('#provText').innerHTML = src.text;
+    $('#provIgn').textContent = D.ignored ? `已忽略其中 1 条指令：「${D.ignored}」（导入内容只当作资料）` : '';
+    $('#prov').hidden = false;
+    const g = F.goal[0];
+    if (g.src === 'user') g.sugg = D.goal; else { g.text = D.goal; g.src = 'import'; }
+    if (!find('AC-5')) F.ac.push({ id: 'AC-5', text: D.ac5, src: 'import' });
+    if (!F.asm.some((x) => x.text === D.asm)) F.asm.push({ id: 'A-' + (F.asm.length + 1), text: D.asm, src: 'import' });
+    if (!F.notes.some((x) => x.text === D.note || (D === PUSHED && /老用户/.test(x.text)))) F.notes.push({ id: 'N-' + (F.notes.length + 1), text: D.note, src: 'import' });
+    if (Q[0] && qi === 0) Q[0].hint = 0;
+    const rl = $('#rejl');
+    rl.innerHTML = '';
+    D.rejected.forEach(([o, r]) => { const li = document.createElement('li'); li.innerHTML = '<s></s><span></span>'; li.querySelector('s').textContent = o; li.querySelector('span').textContent = '— ' + r; rl.append(li); });
+    $('#rejn').textContent = D.rejected.length;
+    $('#rejlog').hidden = false;
+    const disc = src.kind === 'discussion';
+    decisions.push({ title: disc ? '讨论会话的结论合并进草稿' : src.kind === 'merge' ? '推送合并进草稿' : '导入讨论结果', pick: `${D.rejected.length} 个否决的方案、4 处契约内容`, how: disc ? '讨论会话提交' : src.kind === 'push' || src.kind === 'merge' ? 'Claude Code 推送' : '你导入' });
+    renderLog();
+    renderFields();
+    staggerIn(['goal', 'AC-5'].concat(F.asm.filter((x) => x.src === 'import').map((x) => x.id), F.notes.filter((x) => x.src === 'import').map((x) => x.id)));
+  }
+  function startImport(src, D) {
+    verifying = true;
+    drafting = true;
+    applyImport(src, D);
+    mascot.dataset.mood = 'work';
+    const disc = src.kind === 'discussion';
+    say(disc ? '讨论会话的结论合并进来了。我再核对一遍，不重写你确认过的内容。' : src.kind === 'merge' ? '收到推送，合并进了这张草稿。我再核对一遍，不重写你和讨论里定的内容。' : '方案已经放进草稿。我核对一下路径、验收和关键问题，不重写已有内容。');
+    if (disc || src.kind === 'merge') toast('已合并进这张草稿 · 没有新建');
+    runDraft('verify');
+  }
+  function staggerIn(ids) {
+    ids.forEach((id, i) => {
+      const el = document.querySelector(`.it[data-id="${id}"]`);
+      if (!el) return;
+      el.style.animationDelay = (reduce ? 0 : i * 140) + 'ms';
+      retrigger(el, 'stagger');
+    });
+  }
+
+  /* ---------- 讨论会话（R30，决策 0018） ---------- */
+  const ses = { on: false, ack: false, busy: false, abort: false, round: 0 };
+  const talkHead = $('#talkHead'), modeTag = $('#modeTag'), stopBtn = $('#stopBtn'), termBtn = $('#termBtn'), openSes = $('#openSes');
+  const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const KW = /(\/\/.*$)|('(?:[^'\\]|\\.)*'|`[^`]*`)|\b(const|let|function|return|if|else|import|from|export|await|async|new|true|false|null)\b/g;
+  const hl = (t) => esc(t).replace(KW, (m, c, s, k) => (c ? `<span class="c">${c}</span>` : s ? `<span class="s">${s}</span>` : `<span class="k">${k}</span>`));
+  const FILES = {
+    redirect: { path: 'src/auth/redirect.ts', root: '主仓库', lines: [
+      ['', "import { session } from './session';"],
+      ['', ''],
+      ['', '// 登录成功后跳转'],
+      ['', 'export function afterLogin() {'],
+      ['', "  location.assign('/');"],
+      ['', '}'],
+    ] },
+    guard: { path: 'src/router/guard.ts', root: '主仓库', lines: [
+      ['', "import { routes } from './routes';"],
+      ['', ''],
+      ['', 'export function guard(to) {'],
+      ['', '  if (!session.valid()) return login();'],
+      ['', '  return true;'],
+      ['', '}'],
+    ] },
+    a: { path: 'src/auth/redirect.ts', root: '临时工作区 · 写法 A', diff: true, lines: [
+      ['', "import { session } from './session';"],
+      ['+', "import { isInternal } from './url';"],
+      ['', ''],
+      ['', '// 登录成功后跳转'],
+      ['', 'export function afterLogin() {'],
+      ['-', "  location.assign('/');"],
+      ['+', "  const back = session.takeReturnTo();"],
+      ['+', "  location.assign(isInternal(back) ? back : '/');"],
+      ['', '}'],
+    ] },
+    b: { path: 'src/router/guard.ts', root: '临时工作区 · 写法 B', diff: true, lines: [
+      ['', 'export function guard(to) {'],
+      ['-', '  if (!session.valid()) return login();'],
+      ['+', '  if (!session.valid()) return login({ returnTo: to.fullPath });'],
+      ['', '  return true;'],
+      ['', '}'],
+    ] },
+  };
+  const CMDS = {
+    a: { cmd: 'npm test -- auth', where: '临时工作区 · 写法 A', exit: 0, dur: '4.1 秒', out: '> vitest run auth\n\n ✓ tests/auth/session.test.ts (9)\n ✓ tests/auth/redirect.test.ts (6)\n ✓ tests/auth/login.test.ts (3)\n\n Test Files  3 passed (3)\n      Tests  18 passed (18)' },
+    b: { cmd: 'npm test -- auth router', where: '临时工作区 · 写法 B', exit: 1, dur: '6.8 秒', out: '> vitest run auth router\n\n ✓ tests/auth/session.test.ts (9)\n ✗ tests/router/guard.test.ts (11)\n   ✗ 未登录访问 /settings 跳到登录页\n   ✗ 登录页本身不加 returnTo\n   ✗ 404 页不触发守卫\n\n Test Files  1 failed | 1 passed (2)\n      Tests  3 failed | 17 passed (20)' },
+  };
+  const MEM = [
+    { t: '路由守卫改动需要全量回归', s: 'active · 来源：任务「统一权限跳转」的复盘 · 2026-09' },
+    { t: 'returnTo 只能是站内路径（防开放跳转）', s: 'active · 来源：docs/security.md#redirect' },
+  ];
+  function setMode() {
+    talkHead.textContent = ses.on ? '讨论会话' : '调整契约';
+    modeTag.textContent = ses.on ? 'Claude Code · 临时工作区 t-42 · 可运行命令和联网' : '协调者 · 只读';
+    modeTag.classList.toggle('live', ses.on);
+    openSes.hidden = ses.on || launched;
+    termBtn.hidden = !ses.on;
+    stopBtn.hidden = !ses.busy;
+    $('#sayIn').placeholder = ses.on ? '问讨论会话：它能跑命令、在临时工作区里改代码、查项目记忆' : '补充背景，或问 Baton 一个问题';
+    setChips(ses.on ? (ses.round ? ['用写法 A，写进草稿', 'B 失败的是哪 3 个？'] : []) : null);
+  }
+  const BASE_CHIPS = $('#chips').innerHTML;
+  function setChips(list) {
+    const c = $('#chips');
+    if (list === null) { c.innerHTML = BASE_CHIPS; }
+    else {
+      c.innerHTML = list.length ? '试试：' : '';
+      list.forEach((t) => { const b = document.createElement('button'); b.type = 'button'; b.className = 'chip'; b.textContent = t; c.append(b); });
+    }
+    c.querySelectorAll('.chip').forEach((b) => b.addEventListener('click', () => send(b.textContent)));
+  }
+  function capCard(reason, firstMsg) {
+    const d = document.createElement('div');
+    d.className = 'capcard';
+    d.innerHTML = `${reason ? '<p class="why2"></p>' : ''}<p><b>讨论会话</b>用你的 Claude Code 在一个临时工作区里运行，可以跑命令、写代码做实验、联网、查项目记忆。改动不会进入你的仓库，也不能合并。它以你的权限运行命令，副作用可能超出这个工作区。</p><div class="row"><button class="primary sm" type="button">开讨论会话</button><button class="ghost sm" type="button">复制推送提示语</button></div>`;
+    if (reason) d.querySelector('.why2').textContent = reason;
+    const [go, cp] = d.querySelectorAll('button');
+    go.addEventListener('click', () => { ses.ack = true; d.classList.add('gone'); setTimeout(() => d.remove(), wait(250)); startSession(firstMsg); });
+    cp.addEventListener('click', () => {
+      const t = '把定下来的方案提交给 Baton，合并进草稿 draft:t-42：调用 baton_propose_task，带上 draftRef，写清目标、范围、验收条件、否决的方案和理由；没定的写进未决问题，不要替我做决定。';
+      if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {});
+      toast('已复制 · 在你的 Claude Code 或 Codex 里粘贴，定了会合并回这张草稿');
+    });
+    msgs.append(d);
+    d.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });
+  }
+  openSes.addEventListener('click', () => { if (ses.ack) startSession(); else capCard('', null); });
+  function sysLine(text) { const s = document.createElement('div'); s.className = 'sysmsg'; s.textContent = text; msgs.append(s); return s; }
+  function startSession(firstMsg) {
+    if (ses.on || launched) return;
+    ses.on = true;
+    setMode();
+    sysLine('讨论会话已开始 · 从 main 的 a41c9e2 检出临时工作区 · 只能更新这张草稿');
+    mascot.dataset.mood = 'work';
+    say('讨论会话开好了。它能跑命令，但改的都是临时工作区，你的仓库不受影响。');
+    if (firstMsg) setTimeout(() => sessionRound(firstMsg), wait(500));
+  }
+  termBtn.addEventListener('click', () => toast('已用系统终端打开 ~/Documents/Baton/.baton/scratch/t-42（示意）'));
+  stopBtn.addEventListener('click', () => { if (ses.busy) ses.abort = true; });
+  function script(v) {
+    if (/写进草稿|就用|定了/.test(v)) return { submit: true, acts: [['提交', 'baton_propose_task · draft:t-42', null]], text: '已经把结论提交到这张草稿：用写法 A，写法 B 记为否决的方案。协调者会再核对一遍，你确认过的内容不会被改。' };
+    if (/哪 ?3 ?个|失败的/.test(v)) return { main: true, acts: [['看', '上一轮的测试输出', { cmd: 'b' }]], text: '三个都在 tests/router/guard.test.ts：未登录访问 /settings、登录页本身、404 页。都是守卫给所有路由加了 returnTo 引起的，要逐个页面排除。' };
+    if (/哪个|对比|比较|影响|写法/.test(v)) return { acts: [
+      ['记忆', '2 条 · 路由守卫、returnTo', { mem: true }],
+      ['读', 'src/auth/redirect.ts', { file: 'redirect' }],
+      ['读', 'src/router/guard.ts', { file: 'guard' }],
+      ['写', '写法 A · src/auth/redirect.ts', { file: 'a' }],
+      ['运行', 'npm test -- auth', { cmd: 'a' }],
+      ['写', '写法 B · src/router/guard.ts', { file: 'b' }],
+      ['运行', 'npm test -- auth router', { cmd: 'b' }],
+    ], text: '两种都在临时工作区试过了。写法 A 只改 redirect.ts，auth 的 18 个测试都通过。写法 B 改路由守卫，router 测试有 3 个失败；项目记忆里也有一条“守卫改动要全量回归”。建议用写法 A。' };
+    return { acts: [['读', 'src/auth/session.ts', { file: 'redirect' }]], text: '看了相关代码（示意）。这条不需要改契约；想定下来时说“写进草稿”。' };
+  }
+  function actRow(verb, label, ref, box) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'act now';
+    b.innerHTML = '<i></i><span class="l"></span><span class="r"></span>';
+    b.querySelector('i').textContent = verb;
+    b.querySelector('.l').textContent = label;
+    if (ref && ref.cmd) b.querySelector('.r').textContent = CMDS[ref.cmd].exit === 0 ? '退出 0 · ' + CMDS[ref.cmd].dur : '退出 ' + CMDS[ref.cmd].exit + ' · ' + CMDS[ref.cmd].dur;
+    if (ref) b.addEventListener('click', () => openDrawer(ref)); else b.disabled = true;
+    box.append(b);
+    return b;
+  }
+  function sessionRound(v) {
+    ses.busy = true;
+    ses.abort = false;
+    setMode();
+    const sc = script(v);
+    const m = document.createElement('div');
+    m.className = 'msg ses';
+    m.innerHTML = '<div class="acts"></div><p class="txt"></p>';
+    msgs.append(m);
+    const box = m.querySelector('.acts'), txt = m.querySelector('.txt');
+    let i = 0;
+    const finish = (stopped) => {
+      ses.busy = false;
+      ses.round += 1;
+      box.querySelectorAll('.now').forEach((x) => x.classList.remove('now'));
+      txt.classList.remove('stream');
+      const U = [['1 分 52 秒', '38k'], ['9 秒', '4k'], ['14 秒', null]][Math.min(ses.round - 1, 2)];
+      const meta = document.createElement('p');
+      meta.className = 'usage';
+      meta.textContent = stopped ? '已停止 · 用量按停止前统计' : `本轮 ${U[0]} · ${U[1] ? '用量 ' + U[1] + ' tokens' : '用量未知（Claude Code 没有返回可核验的值）'} · 不计人工介入`;
+      m.append(meta);
+      ses.total = (ses.total || 0) + (U[1] && !stopped ? parseInt(U[1], 10) : 0);
+      if (!U[1] && !stopped) ses.unk = (ses.unk || 0) + 1;
+      ses.rounds = (ses.rounds || 0) + 1;
+      const tt = $('#totTag');
+      tt.hidden = false;
+      tt.textContent = `累计 ${ses.rounds} 轮 · ${ses.total}k tokens${ses.unk ? ` · ${ses.unk} 轮未知` : ''}`;
+      retrigger(tt, 'bump');
+      if (stopped) sysLine('已停止这一轮 · 进程组已结束');
+      if (sc.main && !stopped) sysLine('讨论期间主工作目录有变化：README.md。可能是你自己改的，Baton 没有撤销。');
+      setMode();
+      if (sc.submit && !stopped) {
+        setTimeout(() => {
+          startImport({ kind: 'discussion', hx: '讨', agent: 'Claude Code', text: '<b>讨论会话</b> · Claude Code · 已合并进这张草稿 · ' + clock() }, DISC);
+          window.scrollTo({ top: 0, behavior: reduce ? 'auto' : 'smooth' });
+        }, wait(500));
+      }
+    };
+    const stepAct = () => {
+      if (ses.abort) { finish(true); return; }
+      box.querySelectorAll('.now').forEach((x) => x.classList.remove('now'));
+      if (i < sc.acts.length) { const [vb, l, r] = sc.acts[i++]; actRow(vb, l, r, box); setTimeout(stepAct, wait(520)); return; }
+      txt.classList.add('stream');
+      let k = 0;
+      const tick = () => {
+        if (ses.abort) { finish(true); return; }
+        k = Math.min(sc.text.length, k + 3);
+        txt.textContent = sc.text.slice(0, k);
+        if (k < sc.text.length) setTimeout(tick, wait(28)); else finish(false);
+      };
+      tick();
+    };
+    setTimeout(stepAct, wait(300));
+  }
+  const DISC = {
+    goal: '用户登录超时后重新登录，能回到原来要去的地方，不丢正在填的内容',
+    ac5: '跳转地址只接受站内路径，外部地址一律回首页',
+    asm: '只改 src/auth/redirect.ts，不改路由守卫',
+    rejected: [['写法 B：在路由守卫里统一加 returnTo', 'router 测试 3 个失败，要逐个页面排除；记忆里有一条守卫改动要全量回归']],
+    ignored: null,
+    note: '路由守卫改动需要全量回归（来自项目记忆）',
+  };
+  /* 预览抽屉：只读，不做编辑和交互式终端（R30.17～30.21） */
+  const drawer = $('#drawer'), dbg = $('#dbg');
+  let drawerFrom = null;
+  function openDrawer(ref) {
+    drawerFrom = document.activeElement;
+    const title = $('#dTitle'), tag = $('#dTag'), body = $('#dBody'), foot = $('#dFoot');
+    foot.innerHTML = '';
+    if (ref.file) {
+      const f = FILES[ref.file];
+      title.textContent = f.path;
+      tag.textContent = f.root + (f.diff ? ' · 与 a41c9e2 的差异' : ' · 只读');
+      let n = 0;
+      body.innerHTML = '<div class="code">' + f.lines.map(([mk, t]) => {
+        if (mk !== '-') n += 1;
+        return `<div class="${mk === '+' ? 'add' : mk === '-' ? 'del' : ''}"><span class="n">${mk === '-' ? '' : n}</span><span class="m">${mk}</span><span>${hl(t) || ' '}</span></div>`;
+      }).join('') + '</div>';
+      foot.innerHTML = '<button class="primary sm" type="button" data-x="ed">在 VS Code 中打开</button><button class="ghost sm" type="button" data-x="cp">复制路径</button><span class="fine">不能在这里编辑；编辑器可在设置里换</span>';
+    } else if (ref.cmd) {
+      const c = CMDS[ref.cmd];
+      title.textContent = c.cmd;
+      tag.textContent = c.where;
+      body.innerHTML = `<div class="kv"><span>退出码 <b>${c.exit}</b></span><span>用时 <b>${c.dur}</b></span><span>输出已剔除疑似密钥</span></div><pre class="out"></pre>`;
+      body.querySelector('.out').textContent = c.out;
+      foot.innerHTML = '<button class="ghost sm" type="button" data-x="term">在终端打开这个工作区</button><span class="fine">只读输出；要自己动手请在终端里运行</span>';
+    } else if (ref.mem) {
+      title.textContent = '这一轮查到的项目记忆';
+      tag.textContent = '2 条 · 都是 active';
+      body.innerHTML = '<ul class="memlist">' + MEM.map((x) => `<li><b>${esc(x.t)}</b><small>${esc(x.s)}</small></li>`).join('') + '</ul>';
+      foot.innerHTML = '<span class="fine">只有 active 的条目会被查到；可以在设置里查看、纠正或删除</span>';
+    }
+    foot.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', () => {
+      const x = b.dataset.x;
+      if (x === 'ed') toast('已在 VS Code 中打开（示意）');
+      if (x === 'cp') { if (navigator.clipboard) navigator.clipboard.writeText(title.textContent).catch(() => {}); toast('已复制路径'); }
+      if (x === 'term') toast('已用系统终端打开 ~/Documents/Baton/.baton/scratch/t-42（示意）');
+    }));
+    drawer.hidden = dbg.hidden = false;
+    requestAnimationFrame(() => { drawer.classList.add('show'); dbg.classList.add('show'); });
+    setTimeout(() => $('#dClose').focus(), wait(200));
+  }
+  function closeDrawer() {
+    drawer.classList.remove('show');
+    dbg.classList.remove('show');
+    setTimeout(() => { drawer.hidden = dbg.hidden = true; }, wait(400));
+    if (drawerFrom) drawerFrom.focus();
+  }
+  $('#dClose').addEventListener('click', closeDrawer);
+  dbg.addEventListener('click', closeDrawer);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && !drawer.hidden) closeDrawer(); });
+  function stopSessionThen(next) {
+    if (!ses.on) { next(); return; }
+    const why = $('#why');
+    why.textContent = '正在停止讨论会话，确认停下后再启动';
+    why.className = 'why';
+    goBtn.disabled = defBtn.disabled = true;
+    ses.abort = true;
+    setTimeout(() => {
+      ses.on = false;
+      ses.busy = false;
+      sysLine('讨论会话已停止 · 临时工作区会在启动后删除');
+      setMode();
+      next();
+    }, wait(1100));
+  }
+
+  document.querySelectorAll('[data-later]').forEach((b) => b.addEventListener('click', () => toast(`「${b.dataset.later}」是后续原型`)));
+  $('#bell').addEventListener('click', () => toast('通知面板在后续原型中设计'));
+
+  const param = new URLSearchParams(location.search).get('t');
+  if (param && param !== $('#title').textContent) {
+    $('#title').textContent = param;
+    const tag = document.createElement('span');
+    tag.className = 'src';
+    tag.textContent = '契约内容为示例';
+    $('#title').after(tag);
+  }
+  if (REVISE) {
+    const st = $('#state');
+    st.textContent = '修改中 · 当前 v1';
+    st.className = 'state info';
+    $('#noteText').textContent = IDLE ? '任务停在审查之前，没有正在写入的 Agent；确认后直接应用。' : '编辑期间不生效，DSH 继续开发。确认后会先停下 DSH，再应用新版本。';
+    const bk = $('.back');
+    bk.href = '03-running.html';
+    bk.textContent = '← 任务进度';
+    mascot.dataset.mood = 'work';
+    document.title = 'Baton 原型 v2 · 02 任务形成 · 修改模式';
+    decisions.push({ title: '重新登录成功后，跳回哪里？', pick: '超时前所在的页面', how: '你选择', at: '22:14' }, { title: '会话过期时，用户还没提交的表单怎么办？', pick: '保留，重新登录后恢复', how: '由协调者决定', at: '22:14' });
+    say(params.get('scope') ? `DSH 多改了 ${params.get('scope')}。我已经把它加进范围的草稿里，确认后契约升为 v2。` : '想改哪里？点任意一条直接改。确认后我会先让 DSH 停下，再换上新版本。');
+  } else if (NOCOORD) {
+    say('协调者现在用不了，我先把你的原话放进了目标。');
+  } else if (drafting) {
+    mascot.dataset.mood = 'work';
+    say('我先在仓库里看一下，只读，不改任何文件。');
+  }
+  if (params.get('discuss') === '1' && !REVISE && !NOCOORD) afterDraft = () => {
+    if ($('#talk').hidden) talkBtn.click();
+    ses.ack = true;
+    addMsg('me', '两种跳转写法，哪个对现有测试影响小？');
+    startSession('两种跳转写法，哪个对现有测试影响小？');
+  };
+  setMode();
+  const FROM_SRC = {
+    push: { kind: 'push', hx: 'CC', agent: 'Claude Code', text: '<b>Claude Code</b> 推送 · 会话「登录超时：三种跳转方案对比」· 22:41' },
+    session: { kind: 'session', hx: 'CC', agent: 'Claude Code', text: '从本机会话导入 · <b>Claude Code</b>「登录超时：三种跳转方案对比」· 剔除 1 处疑似密钥' },
+    paste: { kind: 'paste', hx: '¶', text: '粘贴导入 · 1,240 字 · 22:43' },
+  };
+  if (FROM && !FROM_SRC[FROM]) verifying = false;
+  if (verifying) $('#title').textContent = '登录超时后跳回原页并保留表单';
+  /* ---------- 开发模型选择（R6.14～18，决策 0021） ---------- */
+  const DEV_AGENTS = [
+    { id: 'claude', name: 'Claude Code', ver: '2.1.90', devVerified: true, quota: 'ok', source: '常用预设 · 本机配置', models: ['claude-sonnet-4-6', 'claude-opus-4-6', 'claude-haiku-4-5'] },
+    { id: 'dsh', name: 'DSH', ver: '0.2.1-rc.5', devVerified: true, quota: 'ok', source: '来自 ACP configOptions 缓存', models: ['deepseek-chat', 'deepseek-reasoner'] },
+    { id: 'codex', name: 'Codex', ver: '0.160.0', devVerified: true, quota: 'limited', resetIn: '约 40 分钟', source: '常用预设 · 本机配置', models: ['gpt-5.3-codex', 'o3', 'o4-mini'] },
+    { id: 'opencode', name: 'OpenCode', ver: '0.4.2', devVerified: false, quota: 'ok', source: '开发角色未认证', models: [] },
+  ];
+  const MODEL_RE = /^[A-Za-z0-9._:@/][A-Za-z0-9._:@/-]{0,127}$/;
+  const devPref = { integrationId: REVISE ? 'dsh' : null, model: null, customOpen: false, err: '' };
+  let devOpen = false;
+  const devAgentOf = (id) => DEV_AGENTS.find((a) => a.id === id) || null;
+  function escHtml(s) { return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+  function resolveLaunchRoute() {
+    const picked = devAgentOf(devPref.integrationId);
+    if (!picked) {
+      return {
+        routeLine: '开发：DSH（自动分配 · 工具默认模型） · 独立审查：Claude Code（与作者不同的工具，已认证）',
+        say: '出发！DSH 来开发，Claude Code 做独立审查。需要你的时候我再叫你。',
+        deviation: '',
+      };
+    }
+    const wantLabel = devPref.model ? `${picked.name} · ${devPref.model}` : `${picked.name}（跟随工具默认）`;
+    if (picked.quota === 'limited') {
+      return {
+        routeLine: '开发：DSH（自动改派 · 工具默认模型） · 独立审查：Claude Code（与作者不同的工具，已认证）',
+        say: `${picked.name} 当前额度受限，已自动改派给 DSH（默认模型）来开发，Claude Code 做独立审查。这项偏离会记在汇报卡的偏差里。`,
+        deviation: `已偏离原指定（${escHtml(wantLabel)}）：${escHtml(picked.name)} 当前额度受限，已改派给 DSH 并清除原模型覆盖。`,
+      };
+    }
+    const rev = picked.id === 'claude' ? 'DSH' : 'Claude Code';
+    const modelDesc = devPref.model ? `<code>${escHtml(devPref.model)}</code>` : '跟随工具默认';
+    return {
+      routeLine: `开发：${escHtml(picked.name)} · ${modelDesc}（你指定） · 独立审查：${rev}（与作者不同的工具，已认证）`,
+      say: `出发！按你的指定用 ${picked.name}${devPref.model ? `（${devPref.model}）` : ''} 来开发，${rev} 做独立审查。需要你的时候我再叫你。`,
+      deviation: '',
+    };
+  }
+
+  function renderDevCfg() {
+    const val = $('#devVal'), btn = $('#devToggle'), panel = $('#devPanel');
+    const locked = REVISE || launched;
+    const picked = devAgentOf(devPref.integrationId);
+    if (locked) devOpen = false;
+    btn.hidden = locked;
+    btn.setAttribute('aria-expanded', String(devOpen));
+    btn.textContent = devOpen ? '收起' : picked ? '修改' : '指定';
+    if (!picked) {
+      val.innerHTML = `自动分配 <span class="devsub">按规则路由 · 仅开发与修复</span>${locked ? '<span class="devlock">已锁定</span>' : ''}`;
+    } else {
+      const mTxt = devPref.model ? `<code>${escHtml(devPref.model)}</code>` : '<span class="devsub">跟随工具默认</span>';
+      const wTxt = picked.quota === 'limited' && !locked ? '<span class="devwarn">额度受限 · 启动时将改派</span>' : '';
+      const lTxt = locked ? '<span class="devlock">已锁定</span>' : '';
+      val.innerHTML = `<span data-agent="${escHtml(picked.name)}" data-size="18"></span><span>${escHtml(picked.name)}</span><span class="devsub">·</span>${mTxt}${wTxt}${lTxt}`;
+    }
+    panel.hidden = !devOpen || locked;
+    if (panel.hidden) return;
+    const isPreset = picked && devPref.model && picked.models.includes(devPref.model);
+    const isCustom = picked && devPref.model && !isPreset;
+    let html = '<div class="devsec"><div class="devsec-h"><span>1. 开发工具</span><small>只选开发角色已认证的工具</small></div><div class="devgrid">';
+    html += `<button type="button" class="devpill${!picked ? ' on' : ''}" data-pick-agent=""><span>自动分配</span><span class="devmeta">按规则路由</span></button>`;
+    DEV_AGENTS.forEach((a) => {
+      if (!a.devVerified) {
+        html += `<span class="devunver"><button type="button" class="devpill" disabled><span data-agent="${escHtml(a.name)}" data-size="16"></span><span>${escHtml(a.name)}</span><span class="devtag">未认证</span></button><a href="06-agents.html">去认证</a></span>`;
+        return;
+      }
+      const on = picked && picked.id === a.id ? ' on' : '';
+      const qTag = a.quota === 'limited' ? '<span class="devtag w">额度受限</span>' : '';
+      html += `<button type="button" class="devpill${on}" data-pick-agent="${a.id}"><span data-agent="${escHtml(a.name)}" data-size="16"></span><span>${escHtml(a.name)}</span>${qTag}</button>`;
+    });
+    html += '</div></div>';
+    if (picked) {
+      html += `<div class="devsec"><div class="devsec-h"><span>2. ${escHtml(picked.name)} 模型</span><small>${escHtml(picked.source)} · 不消耗额度</small></div><div class="devgrid">`;
+      html += `<button type="button" class="devpill${!devPref.model && !devPref.customOpen ? ' on' : ''}" data-pick-model="">跟随工具默认</button>`;
+      picked.models.forEach((m) => {
+        const on = devPref.model === m && !devPref.customOpen ? ' on' : '';
+        html += `<button type="button" class="devpill${on}" data-pick-model="${escHtml(m)}"><code>${escHtml(m)}</code></button>`;
+      });
+      html += `<button type="button" class="devpill${devPref.customOpen || isCustom ? ' on' : ''}" id="devCustomBtn">${isCustom && !devPref.customOpen ? `<code>${escHtml(devPref.model)}</code> · 自定义` : '自定义模型 ID…'}</button>`;
+      html += '</div>';
+      html += `<form class="devcustom" id="devCustomForm"${devPref.customOpen ? '' : ' hidden'}><input id="devCustomIn" maxlength="128" placeholder="输入模型 ID，如 ${escHtml(picked.models[0] || 'model-id')}" value="${escHtml(isCustom ? devPref.model : '')}" aria-label="自定义模型 ID"><button class="mini ok" type="submit">应用</button><button class="mini no" type="button" id="devCustomCancel">取消</button></form>`;
+      html += `<p class="deverr" id="devErr"${devPref.err ? '' : ' hidden'}>${escHtml(devPref.err)}</p>`;
+      html += '</div>';
+      if (picked.quota === 'limited') {
+        html += `<p class="devnotice">${escHtml(picked.name)} 当前额度受限（${escHtml(picked.resetIn)}后恢复）。启动时若仍受限，将自动改派到其他合格工具并使用其默认模型，在汇报卡记为偏差。</p>`;
+      }
+    }
+    html += '<p class="devfoot">只用于开发与修复，不影响协调者、讨论会话和独立审查；换模型不需要重新认证。</p>';
+    panel.innerHTML = html;
+    panel.querySelectorAll('[data-pick-agent]').forEach((b) => b.addEventListener('click', () => {
+      const next = b.dataset.pickAgent || null;
+      if (devPref.integrationId !== next) {
+        devPref.integrationId = next;
+        devPref.model = null;
+        devPref.customOpen = false;
+        devPref.err = '';
+      }
+      renderDevCfg();
+    }));
+    panel.querySelectorAll('[data-pick-model]').forEach((b) => b.addEventListener('click', () => {
+      devPref.model = b.dataset.pickModel || null;
+      devPref.customOpen = false;
+      devPref.err = '';
+      renderDevCfg();
+    }));
+    const cBtn = $('#devCustomBtn');
+    if (cBtn) cBtn.addEventListener('click', () => {
+      devPref.customOpen = !devPref.customOpen;
+      devPref.err = '';
+      renderDevCfg();
+      if (devPref.customOpen && $('#devCustomIn')) $('#devCustomIn').focus();
+    });
+    const cCancel = $('#devCustomCancel');
+    if (cCancel) cCancel.addEventListener('click', () => { devPref.customOpen = false; devPref.err = ''; renderDevCfg(); });
+    const cForm = $('#devCustomForm');
+    if (cForm) cForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = ($('#devCustomIn').value || '').trim();
+      if (!v) { devPref.err = '请输入模型 ID，或选择「跟随工具默认」'; renderDevCfg(); $('#devCustomIn')?.focus(); return; }
+      if (!MODEL_RE.test(v)) { devPref.err = '模型 ID 只能包含字母、数字和 . _ : @ / -，且不能以 - 开头或含空格'; renderDevCfg(); $('#devCustomIn')?.focus(); return; }
+      devPref.model = v;
+      devPref.customOpen = false;
+      devPref.err = '';
+      renderDevCfg();
+      toast(`已指定开发模型：${picked.name} · ${v}`);
+    });
+  }
+  $('#devToggle').addEventListener('click', () => { devOpen = !devOpen; renderDevCfg(); });
+  const devParam = params.get('dev');
+  if (!REVISE && devParam) {
+    if (devParam === 'open') devOpen = true;
+    else if (devAgentOf(devParam)?.devVerified) { devPref.integrationId = devParam; devPref.model = devAgentOf(devParam).models[1] || devAgentOf(devParam).models[0] || null; devOpen = true; }
+  }
+
+  renderFields();
+  renderDevCfg();
+  renderQ();
+  renderLog();
+  if (verifying) startImport(FROM_SRC[FROM]);
+  else if (drafting) runDraft();
+})();
+</script>
+<script src="agent-icons.js"></script>
+<script src="switcher.js"></script>
+<script src="notice.js"></script>
+<script src="conn.js"></script>
+</body>
+</html>

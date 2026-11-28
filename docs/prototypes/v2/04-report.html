@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baton 原型 v2 · 04 完成汇报</title>
+<style>
+:root{
+  --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
+  --ink:#1A1A1A;--ink-2:#5C5C5C;--neutral:#9E9E9E;
+  --ok:#1A1A1A;--ok-bg:#EDEDED;--ok-ink:#1A1A1A;
+  --info:#1A1A1A;--info-bg:#EDEDED;--info-ink:#1A1A1A;
+  --warn:#B45309;--warn-bg:#FBEBD3;--warn-ink:#7A3A06;
+  --danger-bg:#FADDD9;--danger-ink:#8E2219;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;background:rgba(255,255,255,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
+.project{position:relative;padding:2px 8px;border-radius:99px;color:var(--ink-2);font-size:12px;font-weight:400;cursor:default}
+.project:hover,.project:focus-visible{background:var(--fill);color:var(--ink)}
+.project::after{content:attr(data-path);position:absolute;left:0;top:calc(100% + 8px);z-index:8;white-space:nowrap;padding:6px 10px;border-radius:8px;background:var(--ink);color:#fff;font:11px/1.4 ui-monospace,Menlo,monospace;opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .15s;pointer-events:none}
+.project:hover::after,.project:focus-visible::after{opacity:1;transform:none}
+.svc{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ok-ink);white-space:nowrap}
+.svc::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav{display:flex;gap:2px;background:var(--fill);border-radius:99px;padding:3px;margin-left:8px}
+.nav a,.nav button{padding:5px 14px;border-radius:99px;color:var(--ink-2);text-decoration:none}
+.nav [aria-current="page"]{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.spacer{flex:1}
+.tagline{font-size:11px;color:var(--ink-2);background:var(--fill);padding:3px 10px;border-radius:99px}
+.bell{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);background:var(--surface)}
+.badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--warn);color:#fff;font:600 11px/18px Inter,system-ui,sans-serif;text-align:center}
+.badge[hidden]{display:none}
+main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
+.back{display:inline-block;color:var(--ink-2);text-decoration:none;font-size:12px;padding:4px 10px;margin-left:-10px;border-radius:99px}
+.back:hover{background:var(--fill);color:var(--ink)}
+.m-body{transform-box:fill-box;transform-origin:50% 100%}
+.mascot.jump .m-body{animation:jump .65s var(--spring)}
+.mascot.nod .m-body{animation:nod .5s ease}
+.m-eye{transform-box:fill-box;transform-origin:center;transition:transform .08s}
+.mascot.blink .m-eye,.mascot.sleep .m-eye{transform:scaleY(.12)}
+.m-pupil{transform:translate(var(--px,0px),var(--py,0px));transition:transform .18s ease-out}
+.m-happy{opacity:0;transition:opacity .15s}
+.mascot.happy .m-eyes{opacity:0}
+.mascot.happy .m-happy{opacity:1}
+.m-tip{fill:var(--info);animation:tip 1.6s ease-in-out infinite;transition:fill .3s}
+.mascot[data-mood="idle"] .m-tip{fill:var(--ok);animation:none}
+.mascot[data-mood="need"] .m-tip{fill:var(--warn);animation:none}
+.st.need .dot{border-color:var(--warn);background:var(--warn-bg);color:var(--warn-ink);font-weight:700}
+.st.need b{color:var(--warn-ink)}
+.st.wait .dot{border-style:dashed;border-color:var(--neutral)}
+.needcard.info{border-color:#D4D4D4;box-shadow:0 8px 24px rgba(26,26,26,.07)}
+.needcard.info .nk .kind{background:var(--info-bg);color:var(--info-ink)}
+.spin2{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid var(--line-strong);border-top-color:var(--info);border-radius:50%;animation:rot .8s linear infinite}
+.needcard{margin-top:16px;background:var(--surface);border:1px solid #E9C48F;border-radius:16px;padding:16px 18px;box-shadow:0 8px 24px rgba(180,83,9,.08);animation:rise .4s var(--spring)}
+.needcard[hidden]{display:none}
+.needcard.out{animation:needOut .35s ease-in forwards}
+.nk{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nk .kind{font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--warn-bg);color:var(--warn-ink)}
+.nk b{font-weight:600}
+.needcard p{margin:6px 0 12px;color:var(--ink-2)}
+.needcard code{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.nbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ghost44{height:44px;padding:0 16px;border-radius:99px;border:1px solid var(--line-strong);color:var(--ink);transition:background .15s}
+.ghost44:hover{background:var(--fill)}
+.lnk{font-size:12px;color:var(--info);font-weight:600;margin-left:4px}
+.exm{font-size:11px;font-weight:400;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px;vertical-align:3px;margin-left:8px}
+@keyframes needOut{to{opacity:0;transform:translateY(-8px);max-height:0;padding:0;margin:0}}
+.mascot[data-mood="off"] .m-tip{fill:var(--neutral);animation:none}
+.conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.intro{display:flex;align-items:center;gap:12px;margin:16px 0}
+.mascot{flex:none;width:44px;height:44px}
+.mascot svg{width:100%;height:100%;overflow:visible}
+.bubble{position:relative;padding:10px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.bubble::before{content:"";position:absolute;left:-6px;top:50%;width:10px;height:10px;margin-top:-5px;background:var(--surface);border-left:1px solid var(--line);border-bottom:1px solid var(--line);transform:rotate(45deg)}
+.bubble.say{animation:say .35s var(--spring)}
+.primary{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;white-space:nowrap;text-decoration:none;transition:transform .15s,box-shadow .15s,background .2s}
+.primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 12px rgba(26,26,26,.2)}
+.primary:active:not(:disabled){transform:scale(.97)}
+.primary:disabled{cursor:default}
+.primary.done{background:var(--ok)}
+.ghost{height:44px;padding:0 16px;border-radius:99px;color:var(--ink-2);white-space:nowrap;transition:background .15s,color .15s}
+.ghost:hover:not(:disabled){background:var(--fill);color:var(--ink)}
+.ghost:disabled{opacity:.4;cursor:default}
+.ghost[aria-expanded="true"]{background:var(--fill);color:var(--ink)}
+.spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:rot .8s linear infinite}
+.spin.dark{border-color:var(--line-strong);border-top-color:var(--info)}
+.demo{display:inline-block;margin-top:20px;font-size:11px;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px}
+.report{background:var(--surface);border:1px solid #BDBDBD;border-radius:16px;padding:22px;box-shadow:0 10px 30px rgba(26,26,26,.08);animation:rise .5s var(--spring)}
+.rh{display:flex;align-items:center;gap:12px}
+.ricon{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:var(--ok-bg);color:var(--ok);font-size:18px;font-weight:700;animation:pop .5s var(--spring) .1s both}
+.rtitle{flex:1;min-width:0;font-weight:600;color:var(--ink-2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.verdict{font-size:20px;line-height:1.4;font-weight:600;margin:14px 0 4px;letter-spacing:-.01em}
+.need{color:var(--warn-ink);font-size:12px;display:flex;align-items:center;gap:6px}
+.need::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--warn)}
+.need.ok{color:var(--ok-ink)}
+.need.ok::before{background:var(--ok)}
+.acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:16px}
+.l1{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.sig{display:flex;flex-wrap:wrap;gap:8px}
+.chip{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:99px;background:var(--fill);color:var(--ink);font-size:12px;transition:transform .15s,box-shadow .15s;animation:pop .4s var(--spring) both}
+.chip:hover{transform:translateY(-1px);box-shadow:0 2px 8px rgba(0,0,0,.08)}
+.chip b{font-weight:600}
+.chip.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.chip.warn{background:var(--warn-bg);color:var(--warn-ink);box-shadow:0 0 0 1px #E9C48F inset}
+.dev{margin:12px 0 0;padding:10px 12px;border-radius:12px;background:var(--warn-bg);color:var(--warn-ink);font-size:12px}
+.sum{margin:10px 0 0;color:var(--ink-2);font-size:12px}
+.sum i{font-style:normal;font-size:11px;padding:1px 7px;border-radius:99px;background:var(--fill);margin-right:6px}
+.allok{display:flex;align-items:center;gap:8px;width:100%;margin-top:18px;padding:12px 0 0;border-top:1px solid var(--line);color:var(--ok-ink);font-size:12px;text-align:left}
+.allok::after{content:"展开";margin-left:auto;color:var(--neutral)}
+.rework{margin-top:14px;padding:14px;border-radius:12px;background:var(--fill);animation:rise .3s var(--spring)}
+.rework[hidden]{display:none}
+.rework p{margin:0 0 8px;font-size:12px;color:var(--ink-2)}
+.rw{display:flex;gap:8px;padding:4px 4px 4px 14px;border-radius:99px;background:var(--surface);border:1px solid var(--line)}
+.rw input{flex:1;min-width:0;border:0;outline:0;font:inherit;background:transparent}
+.rw .primary{height:36px;padding:0 16px}
+.queued{display:flex;align-items:center;gap:10px;margin-top:16px;padding:12px 14px;border-radius:12px;background:var(--ok-bg);color:var(--ok-ink);font-size:12px;animation:rise .35s var(--spring)}
+.queued span{flex:1}
+.queued a{font-weight:600;color:var(--ok-ink)}
+details.more{margin-top:12px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:14px 20px}
+details.more summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:8px;font-weight:600}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary::before{content:"▸";color:var(--neutral);transition:transform .2s}
+details.more[open] summary::before{transform:rotate(90deg)}
+details.more summary span{font-weight:400;color:var(--ink-2);font-size:12px}
+.acl{margin:12px 0 0;padding:0;list-style:none;display:grid;gap:6px}
+.acl li{display:flex;gap:10px;align-items:flex-start}
+.acl i{flex:none;width:16px;height:16px;margin-top:2px;border-radius:50%;background:var(--ok);color:#fff;font-size:9px;font-style:normal;display:grid;place-items:center}
+.acl code{flex:none;width:34px;font:11px/1.8 ui-monospace,Menlo,monospace;color:var(--neutral)}
+.tl{list-style:none;margin:14px 0 2px;padding:0 0 0 14px;border-left:2px solid var(--line)}
+.tl li{position:relative;display:grid;grid-template-columns:52px 96px 56px 1fr;gap:8px;padding:5px 0;font-size:12px;transition:background .3s}
+.tl li::before{content:"";position:absolute;left:-19px;top:11px;width:8px;height:8px;border-radius:50%;background:var(--ok)}
+.tl li.warn::before{background:var(--warn)}
+.tl li.warn .r{color:var(--warn-ink)}
+.tl li.hl{background:var(--warn-bg);border-radius:8px}
+.tl .s{font-weight:600}
+.tl .w,.tl .t{color:var(--ink-2)}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;margin-top:12px}
+.tab{height:32px;padding:0 14px;border-radius:99px;color:var(--ink-2);font-size:12px;transition:background .15s,color .15s}
+.tab:hover{background:var(--fill)}
+.tab[aria-selected="true"]{background:var(--ink);color:#fff}
+.pane{margin-top:10px;min-height:44px}
+.loading{display:flex;align-items:center;gap:8px;color:var(--ink-2);font-size:12px;padding:12px 0}
+.code{margin:0;padding:14px 16px;border-radius:12px;background:#1A1A1A;color:#E6E6E6;font:12px/1.7 ui-monospace,Menlo,monospace;overflow:auto;white-space:pre;animation:rise .3s var(--spring)}
+.code .a{color:#D4D4D4}
+.code .d{color:#F4A39A}
+.code .m{color:#8A8A8A}
+.err{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:12px 14px;border-radius:12px;background:var(--danger-bg);color:var(--danger-ink);font-size:12px;animation:rise .3s var(--spring)}
+.err span{flex:1}
+.err button{height:32px;padding:0 14px;border-radius:99px;background:var(--danger-ink);color:#fff;font-weight:600}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+@keyframes say{from{opacity:0;transform:translateX(-6px) scale(.98)}}
+@keyframes pop{from{transform:scale(0)}}
+@keyframes rot{to{transform:rotate(360deg)}}
+@keyframes tip{50%{opacity:.35}}
+@keyframes jump{0%{transform:none}30%{transform:translateY(-10px) scale(.95,1.06)}60%{transform:translateY(0) scale(1.07,.93)}100%{transform:none}}
+@keyframes nod{30%{transform:rotate(-8deg)}65%{transform:rotate(6deg)}100%{transform:none}}
+@keyframes burst{to{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--r))}}
+@media (max-width:560px){.tagline,.svc{display:none}.tl li{grid-template-columns:48px 1fr}.tl .t,.tl .w{display:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+.cmt{margin-top:14px;font-size:12px;color:var(--ink-2)}
+.cmt code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
+.cl{margin:0}
+.lnk2{margin-left:6px;font-size:12px;font-weight:600;color:var(--info)}
+#cmBox{margin-top:8px;animation:rise .3s var(--spring)}
+#cmTxt{width:100%;padding:12px 14px;border-radius:12px;border:1px solid var(--line-strong);background:#FAFAFA;font:12px/1.6 ui-monospace,Menlo,monospace;color:var(--ink);resize:vertical;outline:0}
+#cmTxt:focus{border-color:var(--info);background:#fff}
+#cmTxt[readonly]{color:var(--ink-2)}
+.cmhint{margin:6px 2px 0;font-size:11.5px}
+.cmhint.ok{color:var(--ok-ink)}
+.cmhint.bad{color:var(--danger-ink)}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 72 72" aria-hidden="true"><rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/></svg>
+    Baton <span class="project" tabindex="0" data-path="~/Documents/Baton" aria-label="当前项目 baton，位于 ~/Documents/Baton">baton</span>
+  </div>
+  <nav class="nav" aria-label="页面">
+    <a href="01-today.html" aria-current="page">今天</a>
+    <a href="06-agents.html">Agent</a>
+    <a href="07-settings.html">设置</a>
+  </nav>
+  <div class="spacer"></div>
+  <span class="svc" title="服务在本机后台运行，关闭页面后任务继续执行">后台运行中</span>
+  <span class="tagline">本地模式 · 无需登录</span>
+  <button class="bell" id="bell" type="button" aria-label="通知">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+    <span class="badge" id="badge" hidden>0</span>
+  </button>
+</header>
+<main>
+  <a class="back" href="03-running.html">← 任务进度</a>
+  <section class="intro">
+    <button class="mascot" id="mascot" type="button" aria-label="Baton" data-mood="need">
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <g class="m-body">
+          <line x1="36" y1="15" x2="36" y2="6" stroke="#1A1A1A" stroke-width="2.5" stroke-linecap="round"/>
+          <circle class="m-tip" cx="36" cy="6" r="4"/>
+          <rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/>
+          <g class="m-eyes">
+            <g class="m-eye"><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="26" cy="39" r="3.6" fill="#1A1A1A"/></g>
+            <g class="m-eye"><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="46" cy="39" r="3.6" fill="#1A1A1A"/></g>
+          </g>
+          <g class="m-happy" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M20 40q6-8 12 0"/><path d="M40 40q6-8 12 0"/></g>
+          <circle cx="16" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/><circle cx="56" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/>
+        </g>
+      </svg>
+    </button>
+    <div class="bubble" id="bubble" aria-live="polite"></div>
+  </section>
+  <article class="report" id="report" aria-labelledby="verdict">
+    <div class="rh"><span class="ricon" aria-hidden="true">✓</span><span class="rtitle">修复登录超时后不跳转 · 契约 v1</span></div>
+    <p class="verdict" id="verdict"></p>
+    <p class="need" id="needline">需要你：决定是否合并</p>
+    <div class="acts" id="acts">
+      <button class="primary" id="mergeBtn" type="button">加入合并队列</button>
+      <button class="ghost" id="reworkBtn" type="button" aria-expanded="false" aria-controls="rework">退回修复</button>
+      <button class="ghost" id="evBtn" type="button">查看证据</button>
+    </div>
+    <div class="rework" id="rework" hidden>
+      <p>说说哪里不对。修复轮已用 1/2，退回后是最后一次自动修复。</p>
+      <form class="rw" id="rwForm" autocomplete="off">
+        <input id="rwIn" maxlength="300" placeholder="例如：跳回后页面的滚动位置没恢复" aria-label="退回原因">
+        <button class="primary" type="submit">退回</button>
+      </form>
+    </div>
+    <div class="cmt" id="cmt">
+      <p class="cl">合并后：压缩成 <b>1 个签名提交</b>（作者是你），自动推送到 <code>origin/main</code>。<button class="lnk2" type="button" id="cmBtn" aria-expanded="false" aria-controls="cmBox">查看提交说明</button></p>
+      <div id="cmBox" hidden>
+        <textarea id="cmTxt" rows="11" spellcheck="false" aria-label="提交说明"></textarea>
+        <p class="cmhint" id="cmHint"></p>
+      </div>
+    </div>
+    <div id="queued"></div>
+    <div id="l1"></div>
+  </article>
+
+  <details class="more" id="proc">
+    <summary>过程 <span>验收 4/4 · 8 个阶段 · 用时 26 分钟</span></summary>
+    <ul class="acl">
+      <li><i>✓</i><code>AC-1</code>登录超时后弹出重新登录，不丢失当前页面状态</li>
+      <li><i>✓</i><code>AC-2</code>重新登录成功后跳回超时前所在的页面</li>
+      <li><i>✓</i><code>AC-3</code>会话过期后保留未提交的表单，重新登录后恢复</li>
+      <li><i>✓</i><code>AC-4</code>现有登录、注册测试全部通过</li>
+    </ul>
+    <ol class="tl" id="tl"></ol>
+  </details>
+
+  <details class="more" id="evid">
+    <summary>证据 <span>点开才加载</span></summary>
+    <div class="tabs" role="tablist" aria-label="证据类型">
+      <button class="tab" role="tab" type="button" data-k="diff" aria-selected="false">差异</button>
+      <button class="tab" role="tab" type="button" data-k="checks" aria-selected="false">检查日志</button>
+      <button class="tab" role="tab" type="button" data-k="review" aria-selected="false">审查意见</button>
+      <button class="tab" role="tab" type="button" data-k="turns" aria-selected="false">每回合</button>
+      <button class="tab" role="tab" type="button" data-k="events" aria-selected="false">事件</button>
+    </div>
+    <div class="pane" id="pane" role="tabpanel"></div>
+  </details>
+  <span class="demo">示意数据</span>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+(() => {
+  'use strict';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = (ms) => (reduce ? 0 : ms);
+  const $ = (s) => document.querySelector(s);
+  const mascot = $('#mascot'), bubble = $('#bubble');
+  const CLEAN = new URLSearchParams(location.search).get('clean') === '1';
+  const REROUTE = !CLEAN && new URLSearchParams(location.search).get('reroute') === '1';
+  const UNK = new URLSearchParams(location.search).get('unknown') === '1';
+
+  const SIG = [
+    { h: '检查 <b>12/12</b>', cls: 'ok', go: 'checks' },
+    { h: '独立审查 · Claude Code · <b>通过</b>', cls: 'ok', go: 'review' },
+    { h: '改动 <b>3</b> 个文件 +86 −12', cls: '', go: 'diff' },
+    CLEAN ? { h: '修复 <b>0</b> 轮', cls: '', go: 'tl' } : REROUTE ? { h: '偏差 · 改派 <b>1</b> 次', cls: 'warn', go: 'tl' } : { h: '偏差 · 修复 <b>1</b> 轮', cls: 'warn', go: 'tl' },
+    { h: '预演合并 · <b>干净</b>', cls: 'ok', go: 'preview' },
+  ];
+  if (UNK) SIG.splice(2, 1, { h: '改动 <b>未知</b> · 差异记录缺失', cls: 'warn', go: 'diff' }, { h: '用量 <b>未知</b>', cls: 'warn', go: 'tl' });
+  const TL = CLEAN ? [
+    ['整理', '协调者', '1 分钟', '契约 v1 已授权'], ['开发', 'DSH', '6 分钟', '候选 c-7f3a'], ['检查', '系统', '1 分钟', '12/12 通过'],
+    ['审查', 'Claude Code', '3 分钟', '通过'], ['门禁', '系统', '<1 分钟', '通过'],
+  ] : REROUTE ? [
+    ['整理', '协调者', '1 分钟', '契约 v1 已授权'], ['开发', 'Codex', '4 分钟', '额度用完（quota），已确认停写', 'warn'], ['改派', '系统', '<1 分钟', '交接包 → DSH，新会话，你没有操作'],
+    ['开发', 'DSH', '5 分钟', '候选 c-7f3a'], ['检查', '系统', '1 分钟', '12/12 通过'], ['审查', 'Claude Code', '3 分钟', '通过'], ['门禁', '系统', '<1 分钟', '通过'],
+  ] : [
+    ['整理', '协调者', '1 分钟', '契约 v1 已授权'], ['开发', 'DSH', '6 分钟', '候选 c-7f3a'], ['检查', '系统', '1 分钟', '12/12 通过'],
+    ['审查', 'Claude Code', '3 分钟', '需要修改：F-1 跳回时丢了查询参数', 'warn'], ['修复', 'DSH', '4 分钟', '候选 c-81b2'],
+    ['检查', '系统', '1 分钟', '12/12 通过'], ['复审', 'Claude Code', '2 分钟', '通过：F-1 已复验'], ['门禁', '系统', '<1 分钟', '通过'],
+  ];
+  const cand = CLEAN || REROUTE ? 'c-7f3a' : 'c-81b2';
+  const EV = {
+    diff: `<span class="m">src/auth/redirect.ts  +21 −6</span>\n<span class="d">-  location.assign('/home')</span>\n<span class="a">+  const back = session.returnTo ?? '/home'</span>\n<span class="a">+  location.assign(back)  // 保留查询参数</span>\n<span class="m">src/auth/session.ts  +38 −6</span>\n<span class="m">src/storage/draft.ts  +27 −0</span>`,
+    checks: `<span class="m">候选 ${cand} · 契约 v1 · 由系统运行，不采信 Agent 自述</span>\n<span class="a">✓</span> unit        48/48\n<span class="a">✓</span> typecheck   0 errors\n<span class="a">✓</span> lint        0 warnings\n<span class="m">  …其余 9 项</span>\n<span class="a">12/12 项必需检查通过</span>`,
+    review: `<span class="m">审查者：Claude Code（新会话，与作者不同的工具）</span>\ncandidate_id: ${cand}   spec_version: 1\nverdict: <span class="a">pass</span>\n${CLEAN ? 'findings: 无' : 'F-1  跳回时丢了查询参数   <span class="a">已在 c-81b2 复验通过</span>'}\nacceptance: AC-1 ✓  AC-2 ✓  AC-3 ✓  AC-4 ✓`,
+    turns: (CLEAN ? `<span class="m">#1  DSH · 回合 1   src/auth/redirect.ts  +21 −6</span>\n<span class="m">#2  DSH · 回合 2   src/auth/session.ts  +38 −6</span>\n<span class="m">#3  DSH · 回合 3   src/storage/draft.ts  +27 −0</span>` : REROUTE ? `<span class="m">#1  Codex · Attempt a-1   src/auth/redirect.ts  +9 −2</span>\n<span class="m">#2  Codex · Attempt a-1 结束（quota）</span>\n<span class="m">#3  DSH · Attempt a-2   src/auth/redirect.ts  +12 −4</span>\n<span class="m">#4  DSH · Attempt a-2   src/auth/session.ts  +38 −6</span>` : `<span class="m">#1  DSH · 回合 1   src/auth/redirect.ts  +21 −6</span>\n<span class="m">#2  DSH · 回合 2   src/auth/session.ts  +38 −6</span>\n<span class="m">#3  DSH · 修复 1   src/auth/redirect.ts  +4 −1   F-1</span>`) + '\n\n<span class="m">检查点只在本机，不推送、不参与合并，也不是门禁证据。到进行中页可以比较任意两个检查点。</span>',
+    events: `22:14:02  task.queued        契约 v1\n22:20:31  candidate.frozen   c-7f3a\n${CLEAN ? '' : '22:24:10  review.finding     F-1\n22:28:44  candidate.frozen   c-81b2\n'}22:35:37  gate.passed        ${cand}`,
+  };
+  const cache = {};
+  let eventsFailedOnce = false, l1Open = !CLEAN || UNK, busy = false;
+
+  let toastTimer;
+  function toast(text) {
+    const t = $('#toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+  }
+  function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
+  function cheer() { retrigger(mascot, 'jump'); mascot.classList.add('happy'); setTimeout(() => mascot.classList.remove('jump', 'happy'), 900); }
+  function nod() { retrigger(mascot, 'nod'); setTimeout(() => mascot.classList.remove('nod'), 520); }
+  function celebrate(el) {
+    if (reduce || !el) return;
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + Math.min(r.height / 2, 40);
+    const colors = ['#1A1A1A', '#5C5C5C', '#9E9E9E', '#D4D4D4', '#1A1A1A'];
+    for (let i = 0; i < 16; i++) {
+      const s = document.createElement('span');
+      const a = Math.random() * Math.PI * 2, d = 40 + Math.random() * 80;
+      s.className = 'conf';
+      s.style.left = x + 'px';
+      s.style.top = y + 'px';
+      s.style.background = colors[i % colors.length];
+      s.style.setProperty('--dx', (Math.cos(a) * d).toFixed(1) + 'px');
+      s.style.setProperty('--dy', (Math.sin(a) * d - 24).toFixed(1) + 'px');
+      s.style.setProperty('--r', (Math.random() * 540 - 270).toFixed(0) + 'deg');
+      document.body.append(s);
+      setTimeout(() => s.remove(), 950);
+    }
+  }
+
+  function renderL1() {
+    const box = $('#l1');
+    if (!l1Open) {
+      box.innerHTML = '<button class="allok" type="button" id="allok">✓ 全部正常：检查 12/12，独立审查通过，预演合并干净</button>';
+      $('#allok').addEventListener('click', () => { l1Open = true; renderL1(); });
+      return;
+    }
+    box.innerHTML = '<div class="l1"><div class="sig" id="sig"></div></div>';
+    const sig = $('#sig');
+    SIG.forEach((s, i) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'chip ' + s.cls;
+      b.innerHTML = s.h;
+      b.style.animationDelay = (i * 60) + 'ms';
+      b.addEventListener('click', () => jump(s.go));
+      sig.append(b);
+    });
+    const l1 = box.firstElementChild;
+    if (!CLEAN || UNK) {
+      const d = document.createElement('p');
+      d.className = 'dev';
+      d.textContent = UNK ? '偏差 · 2 项数字未知：差异的统计记录缺失，DSH 没有返回可核验的用量。这里不估算，也不当作 0。' : REROUTE ? '偏差 · 改派 1 次：Codex 在 22:18 额度用完（quota），确认停写后由 DSH 用交接包接手，没有用到你。' : '偏差 · 修复 1 轮：审查发现 F-1（跳回时丢了查询参数），已修复，并在新候选 c-81b2 上复验通过。';
+      l1.append(d);
+    }
+    const sum = document.createElement('p');
+    sum.className = 'sum';
+    sum.innerHTML = '<i>摘要</i>协调者整理：修好了超时后跳回原页面的问题，会话过期时保留未提交的表单。数字以上面的事实为准。';
+    l1.append(sum);
+  }
+  function renderTL() {
+    const ol = $('#tl');
+    ol.innerHTML = '';
+    TL.forEach((r, i) => {
+      const li = document.createElement('li');
+      if (r[4]) { li.className = r[4]; li.id = 'tl-f1'; }
+      li.innerHTML = '<span class="s"></span><span class="w"></span><span class="t"></span><span class="r"></span>';
+      li.querySelector('.s').textContent = r[0];
+      li.querySelector('.w').textContent = r[1];
+      li.querySelector('.t').textContent = r[2];
+      li.querySelector('.r').textContent = r[3];
+      ol.append(li);
+    });
+    $('#proc summary span').textContent = `验收 4/4 · ${TL.length} 个阶段 · 用时 ${CLEAN ? 14 : REROUTE ? 19 : 26} 分钟 · 用量 ${UNK ? '未知（DSH 没有返回可核验的用量，不估算）' : '41k tokens'}`;
+  }
+  function selectTab(k) {
+    document.querySelectorAll('.tab').forEach((t) => t.setAttribute('aria-selected', String(t.dataset.k === k)));
+    const pane = $('#pane');
+    if (cache[k]) { pane.innerHTML = `<pre class="code">${cache[k]}</pre>`; return; }
+    pane.innerHTML = '<div class="loading"><span class="spin dark" aria-hidden="true"></span>正在加载…</div>';
+    setTimeout(() => {
+      if (document.querySelector('.tab[aria-selected="true"]').dataset.k !== k) return;
+      if (k === 'events' && !eventsFailedOnce) {
+        eventsFailedOnce = true;
+        pane.innerHTML = '<div class="err"><span>事件流加载失败：本地服务没有及时响应（示意）。其他证据不受影响。</span><button type="button" id="retryEv">重试</button></div>';
+        $('#retryEv').addEventListener('click', () => selectTab('events'));
+        return;
+      }
+      cache[k] = EV[k];
+      pane.innerHTML = `<pre class="code">${cache[k]}</pre>`;
+    }, wait(650));
+  }
+  document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => selectTab(t.dataset.k)));
+  function openEvidence(k) {
+    const d = $('#evid');
+    d.open = true;
+    selectTab(k);
+    d.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  }
+  function jump(go) {
+    if (go === 'preview') { toast('预演合并：在当前主干上只读预演，结果干净，没有改动任何分支'); return; }
+    if (go === 'tl') {
+      const d = $('#proc');
+      d.open = true;
+      const row = $('#tl-f1');
+      d.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+      if (row) { retrigger(row, 'hl'); setTimeout(() => row.classList.remove('hl'), 2200); }
+      return;
+    }
+    openEvidence(go);
+  }
+  $('#evBtn').addEventListener('click', () => openEvidence('diff'));
+
+  const mergeBtn = $('#mergeBtn'), reworkBtn = $('#reworkBtn');
+  const MSG = [
+    'fix(auth): return to previous page after session timeout', '',
+    'Restore the pre-timeout page and keep unsaved form drafts after re-login.', '',
+    'Contract: v1 (AC-1..AC-4)', 'Checks: 12/12 passed', 'Review: Claude Code (independent), F-1 fixed', '',
+    'Baton-Task: t-7f3a', 'Baton-Agent: DSH', 'Reviewed-by: Claude Code',
+  ].join('\n');
+  const cmTxt = $('#cmTxt'), cmHint = $('#cmHint');
+  cmTxt.value = MSG;
+  function checkMsg() {
+    const first = cmTxt.value.split('\n')[0];
+    let bad = '';
+    if (!/^(feat|fix|docs|refactor|test|chore|perf|build|ci|style)(\([\w-]+\))?!?: [a-z]/.test(first)) bad = '标题要用 Conventional Commits，冒号后小写开头（来自 AGENTS.md）';
+    else if (first.length > 72) bad = `标题 ${first.length} 个字符，超过 72（来自 AGENTS.md）`;
+    cmHint.className = 'cmhint ' + (bad ? 'bad' : 'ok');
+    cmHint.textContent = bad || `✓ 符合 AGENTS.md 的提交规范 · 标题 ${first.length}/72${cmTxt.value === MSG ? ' · 不改就直接用' : ' · 已修改，合并时用你的版本'}`;
+    if (!mergeBtn.classList.contains('done')) mergeBtn.disabled = !!bad;
+    mergeBtn.title = bad ? '先修好提交说明' : '';
+  }
+  $('#cmBtn').addEventListener('click', () => {
+    const box = $('#cmBox'), b = $('#cmBtn');
+    box.hidden = !box.hidden;
+    b.setAttribute('aria-expanded', String(!box.hidden));
+    b.textContent = box.hidden ? '查看提交说明' : '收起';
+    if (!box.hidden) checkMsg();
+  });
+  cmTxt.addEventListener('input', checkMsg);
+  mergeBtn.addEventListener('click', () => {
+    if (busy) return;
+    busy = true;
+    reworkBtn.disabled = true;
+    mergeBtn.disabled = true;
+    mergeBtn.innerHTML = '<span class="spin" aria-hidden="true"></span>加入中';
+    setTimeout(() => {
+      mergeBtn.textContent = '✓ 已入队';
+      mergeBtn.classList.add('done');
+      cmTxt.readOnly = true;
+      $('#rework').hidden = true;
+      const n = $('#needline');
+      n.textContent = '已入队，等待合并';
+      n.className = 'need ok';
+      $('#queued').innerHTML = '<div class="queued"><span>已加入合并队列，排第 1 位。合并时会重放到最新主干并重跑检查；主干变了，旧证据就不能批准新候选。签名后自动推送到 origin/main。</span><a href="#" id="toQueue">看合并队列</a></div>';
+      $('#toQueue').href = '05-merge-queue.html';
+      $('#badge').hidden = true;
+      $('#bell').setAttribute('aria-label', '通知');
+      cheer();
+      celebrate(mergeBtn);
+      say('入队了！合并时我会再检查一遍，主干变了就重放。');
+    }, wait(550));
+  });
+  reworkBtn.addEventListener('click', () => {
+    const r = $('#rework');
+    r.hidden = !r.hidden;
+    reworkBtn.setAttribute('aria-expanded', String(!r.hidden));
+    if (!r.hidden) $('#rwIn').focus();
+  });
+  $('#rwForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = $('#rwIn').value.trim();
+    if (!v) { say('写一句原因，DSH 才知道该改哪里。'); $('#rwIn').focus(); return; }
+    busy = true;
+    mergeBtn.disabled = reworkBtn.disabled = true;
+    $('#rework').hidden = true;
+    reworkBtn.setAttribute('aria-expanded', 'false');
+    const n = $('#needline');
+    n.textContent = '已退回修复';
+    n.className = 'need';
+    const q = $('#queued');
+    q.innerHTML = '<div class="queued" style="background:var(--warn-bg);color:var(--warn-ink)"><span></span><a href="03-running.html" style="color:var(--warn-ink)">看进度</a></div>';
+    q.querySelector('span').textContent = `已退回：DSH 开始第 2 轮修复（最后一轮）。你的原话：“${v}”。新候选会重新检查和审查。`;
+    $('#badge').hidden = true;
+    nod();
+    say('收到，我把你的原话交给 DSH，不加工。');
+    toast('已退回 · 记为 1 次人工介入');
+  });
+
+  if (!reduce) {
+    (function loop() {
+      setTimeout(() => {
+        if (!document.hidden && !mascot.classList.contains('happy')) { mascot.classList.add('blink'); setTimeout(() => mascot.classList.remove('blink'), 140); }
+        loop();
+      }, 2800 + Math.random() * 3500);
+    })();
+    let raf = 0, px = 0, py = 0;
+    addEventListener('pointermove', (e) => {
+      px = e.clientX; py = e.clientY;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const r = mascot.getBoundingClientRect();
+        const dx = px - (r.left + r.width / 2), dy = py - (r.top + r.height / 2);
+        const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 200) * 3;
+        mascot.style.setProperty('--px', ((dx / d) * k).toFixed(2) + 'px');
+        mascot.style.setProperty('--py', ((dy / d) * k).toFixed(2) + 'px');
+      });
+    });
+  }
+  mascot.addEventListener('click', () => { cheer(); say(CLEAN ? '一路正常，放心合并。' : REROUTE ? '唯一的偏差是中途换了人：Codex 额度用完，DSH 接着做完了。' : '唯一的偏差是那 1 轮修复，点「偏差」标签能看到经过。'); });
+  document.querySelectorAll('[data-later]').forEach((b) => b.addEventListener('click', () => toast(`「${b.dataset.later}」是后续原型`)));
+  $('#bell').addEventListener('click', () => toast($('#badge').hidden ? '暂时没有需要你处理的事' : '需要你：决定是否合并（就是这一页）'));
+
+  $('#verdict').textContent = UNK ? '可以合并：检查全部通过，独立审查通过；有 2 项数字未知。' : CLEAN ? '可以合并：检查全部通过，独立审查通过，没有偏差。' : REROUTE ? '可以合并：检查全部通过，独立审查通过，中途改派 1 次。' : '可以合并：检查全部通过，独立审查通过，修过 1 轮。';
+  mascot.dataset.mood = 'need';
+  const b = $('#badge');
+  b.hidden = false;
+  b.textContent = '1';
+  $('#bell').setAttribute('aria-label', '通知，1 件事需要你');
+  say(CLEAN ? '做完了，一路正常。看一眼就能决定。' : REROUTE ? '做完了。Codex 中途额度用完，DSH 接着做完，没打扰你。' : '做完了。审查中途发现过 1 个问题，已经修好。看一眼就能决定。');
+  renderL1();
+  renderTL();
+})();
+</script>
+<script src="switcher.js"></script>
+<script src="notice.js"></script>
+<script src="conn.js"></script>
+</body>
+</html>

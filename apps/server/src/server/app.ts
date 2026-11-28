@@ -1,0 +1,1288 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { basename, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { Store } from '../store/store.js';
+import { Core } from '../core/core.js';
+import {
+  Conflict,
+  terminal,
+  type Task,
+  type Candidate,
+  type InputRequest,
+  type Policy,
+  type Pipeline,
+  type Review,
+  type Finding,
+} from '../domain/types.js';
+import { Registry } from '../agents/registry.js';
+import { CheckSets, checkSetState, checkSetGate } from '../checks/sets.js';
+import { CheckTrials } from '../checks/trial.js';
+import { DependencyCaches } from '../checks/deps.js';
+import type { Integration } from '../domain/types.js';
+import { checkHandlers } from './check-handlers.js';
+import { hash } from '../domain/hash.js';
+import { Workspaces, git } from '../workspace/workspace.js';
+import { Contexts } from '../knowledge/context.js';
+import { Workflow } from '../workflow/workflow.js';
+import type { DriverFactory } from '../agents/types.js';
+import {
+  ApiError,
+  type Principal,
+  type Project,
+  type Message,
+  type Relation,
+  type ToolGrant,
+  type MemoryJob,
+  type TodayView,
+  type Via,
+} from './types.js';
+import {
+  hasProjectAccess,
+  projectAccess,
+  manage,
+  owner,
+  revokeProjectCredentials,
+} from './auth.js';
+import { resetLocalCredential, type KeychainBackend } from './access.js';
+import { handleNeedsYouList } from './needs-you.js';
+import {
+  ProjectBusyError,
+  checkRepoAvailability,
+  finalizeRemovingProject,
+  isProjectSchedulable,
+  listProjects,
+  previewProjectRemove,
+  readProjectRow,
+  removeProject,
+  selectProject,
+  type GitProbeRunner,
+} from '../projects/projects.js';
+import {
+  ANSWER_METHODS,
+  MEMORY_READER_ALLOWED,
+  channelOf,
+  defaultVia,
+  identityOf,
+  isLocal,
+  requireAnswerer,
+  requireHighRisk,
+  requireMemoryReader,
+} from './permissions.js';
+import { decodeFeedEvent } from './schemas.js';
+import { MemoryAdmin, retention } from './memory.js';
+import { parseStatsRange, statsExport } from '../workflow/metrics.js';
+import {
+  effectiveSameSourceSetting,
+  setReviewSetting,
+  type LocalReviewVia,
+} from '../workflow/review-settings.js';
+import { prepareMigrationRollback } from '../store/rollback.js';
+import {
+  createPurgeJob,
+  retentionDue,
+  retentionState,
+  runPurge,
+  runRetention,
+  setRetention,
+  type PurgeJob,
+  type RetentionCategory,
+} from '../store/retention.js';
+
+const text = (value: unknown, label: string, max = 100000) => {
+  if (typeof value !== 'string' || !value.trim() || value.length > max)
+    throw new ApiError(400, label + ' required');
+  return value;
+};
+export const mcpMethods = [
+  'projects_list',
+  'agents_list',
+  'tasks_submit',
+  'tasks_list',
+  'tasks_get',
+  'tasks_events',
+  'tasks_cancel',
+  'tasks_answer',
+  'messages_send',
+  'messages_list',
+  'messages_route',
+  'context_bind',
+  'context_get',
+  'memory_search',
+  'memory_get',
+  'decisions_search',
+  'tasks_history',
+  'memory_propose',
+  'external_tools_list',
+  'external_tools_call',
+] as const;
+
+export interface RpcContext {
+  principal: Principal;
+  via: Via;
+  method: string;
+}
+export type RpcHandler = (ctx: RpcContext, args: Record<string, any>) => unknown;
+export type RpcHandlerMap = Record<string, RpcHandler>;
+
+export interface AppOptions {
+  /** Optional keychain adapter for local credential reset (injectable in tests). */
+  keychain?: KeychainBackend;
+  /** Optional read-only git probe runner for repo availability and removal previews (injectable in tests). */
+  gitRunner?: GitProbeRunner;
+}
+
+export class App {
+  readonly flow: Workflow;
+  readonly memories: MemoryAdmin;
+  readonly checks: CheckSets;
+  readonly trials: CheckTrials;
+  readonly caches: DependencyCaches;
+  private nextManifestCheck = Date.now() + 60_000;
+  private watching: Promise<void> | null = null;
+  private readonly handlers = new Map<string, RpcHandler>();
+  private readonly credentialResetListeners = new Set<(principalId: string) => void>();
+  private readonly stopListeners = new Set<() => void>();
+  private readonly keychain?: KeychainBackend;
+  private readonly gitRunner?: GitProbeRunner;
+  /** While draining, the scheduler only advances runs that already exist; nothing new is launched. */
+  draining = false;
+  constructor(
+    readonly store: Store,
+    readonly directory: string,
+    readonly drivers: DriverFactory,
+    options: AppOptions = {},
+  ) {
+    this.keychain = options.keychain;
+    this.gitRunner = options.gitRunner;
+    this.flow = new Workflow(store, drivers, resolve(directory, 'artifacts'));
+    this.memories = new MemoryAdmin(store, directory, drivers);
+    this.checks = new CheckSets(store, {
+      harnessExecutables: () =>
+        store
+          .all<Integration>('integrations')
+          .flatMap((i) => [i.command[0], basename(i.command[0])]),
+    });
+    this.trials = new CheckTrials(store);
+    this.caches = new DependencyCaches(store, directory);
+    this.caches.onReady(({ projectId, lockfileHash, jobId }) =>
+      this.withCore(projectId, (core) =>
+        core.resolveDependencyRequests(projectId, lockfileHash, jobId),
+      ),
+    );
+    this.registerAll(checkHandlers(this));
+    this.registerAll(this.systemHandlers());
+    this.registerAll(this.projectHandlers());
+    this.registerAll(this.taskHandlers());
+    this.registerAll(this.messageHandlers());
+    this.registerAll(this.contextHandlers());
+    this.registerAll(this.memoryHandlers());
+    this.registerAll(this.externalToolHandlers());
+  }
+  /** Registers one RPC handler; duplicate names throw to surface domain registration conflicts early. */
+  register(method: string, handler: RpcHandler) {
+    if (this.handlers.has(method)) throw new Error(`duplicate RPC handler: ${method}`);
+    this.handlers.set(method, handler);
+    return this;
+  }
+  /** Registers a domain map of RPC handlers. */
+  registerAll(handlers: RpcHandlerMap) {
+    for (const [method, handler] of Object.entries(handlers)) this.register(method, handler);
+    return this;
+  }
+  /** Registered RPC method names. */
+  registeredMethods(): string[] {
+    return [...this.handlers.keys()];
+  }
+  /** Subscribes to credential resets so HTTP sessions and open codes are cleared immediately (R15.5). */
+  onCredentialReset(listener: (principalId: string) => void): () => void {
+    this.credentialResetListeners.add(listener);
+    return () => this.credentialResetListeners.delete(listener);
+  }
+  /** Subscribes to in-band stop requests (e.g. `migration_rollback_prepare` after issuing a ticket). */
+  onStopRequested(listener: () => void): () => void {
+    this.stopListeners.add(listener);
+    return () => this.stopListeners.delete(listener);
+  }
+  task(p: Principal, id: string) {
+    const t = this.store.get<Task>('tasks', id);
+    if (!t || !hasProjectAccess(p, t.projectId) || (p.taskIds && !p.taskIds.includes(id)))
+      throw new ApiError(403, 'task access denied');
+    return t;
+  }
+  project(p: Principal, id: string) {
+    projectAccess(p, id);
+    const row = readProjectRow(this.store, id);
+    if (!row || row.lifecycle === 'removed') throw new ApiError(404, 'project missing');
+    return this.store.get<Project>('projects', id)!;
+  }
+  /** Tasks and background project jobs whose execution has not been confirmed stopped. */
+  private activeTaskExecutions() {
+    const owned = new Set(
+      (this.store.db.prepare('SELECT task_id FROM ownership').all() as { task_id: string }[]).map(
+        (r) => r.task_id,
+      ),
+    );
+    return this.store
+      .all<Task>('tasks')
+      .filter((t) => t.activeRun || owned.has(t.id))
+      .map((t) => ({ id: t.id, projectId: t.projectId, runId: t.activeRun }));
+  }
+  activeExecutions() {
+    return [
+      ...this.activeTaskExecutions(),
+      ...this.trials.activeJobs().map((j) => ({
+        id: 'trial:' + j.id,
+        projectId: j.projectId,
+        runId: null,
+      })),
+      ...this.caches.activeBuilds().map((b) => ({
+        id: 'deps:' + b.jobId,
+        projectId: b.projectId,
+        runId: null,
+      })),
+    ];
+  }
+  /** Requests cancellation of every active execution; failures leave the execution counted as active. */
+  cancelActiveExecutions() {
+    const failures: { taskId: string; reason: string }[] = [];
+    for (const e of this.activeTaskExecutions())
+      try {
+        this.withCore(e.projectId, (c) => {
+          c.cancel(e.id);
+          c.step();
+        });
+      } catch (error) {
+        failures.push({
+          taskId: e.id,
+          reason: error instanceof Error ? error.message : 'cancel failed',
+        });
+      }
+    failures.push(...this.trials.cancelAll(), ...this.caches.cancelAll());
+    return failures;
+  }
+  /** Counts for `baton status`, limited to the principal's projects. */
+  summary(p: Principal) {
+    const tasks = this.store
+      .all<Task>('tasks')
+      .filter((t) => hasProjectAccess(p, t.projectId) && !terminal.has(t.status));
+    const open = new Set(tasks.map((t) => t.id));
+    return {
+      projects: this.store.all<Project>('projects').filter((r) => hasProjectAccess(p, r.id)).length,
+      openTasks: tasks.length,
+      waitingQuestions: this.store
+        .all<InputRequest>('requests')
+        .filter((r) => open.has(r.taskId) && r.status === 'open').length,
+      activeExecutions: this.activeExecutions().filter((e) => hasProjectAccess(p, e.projectId))
+        .length,
+    };
+  }
+  withCore<T>(projectId: string, fn: (c: Core) => T) {
+    const project = this.store.get<Project>('projects', projectId);
+    if (!project) throw new ApiError(404, 'project missing');
+    const d = this.drivers(project.workflow.developer);
+    try {
+      return fn(new Core(this.store, d));
+    } finally {
+      d.close();
+    }
+  }
+  emit(
+    projectId: string,
+    kind: string,
+    data: unknown,
+    taskId: string | null = null,
+    source: string = randomUUID(),
+  ) {
+    this.store.sql(
+      'INSERT OR IGNORE INTO feed(source,project_id,task_id,kind,doc) VALUES (?,?,?,?,?)',
+      source,
+      projectId,
+      taskId,
+      kind,
+      JSON.stringify(data),
+    );
+  }
+  syncEvents() {
+    const prior = this.store.get<{ cursor: number }>('service_meta', 'events')?.cursor ?? 0;
+    const rows = this.store.db
+      .prepare('SELECT * FROM events WHERE cursor>? ORDER BY cursor LIMIT 1000')
+      .all(prior);
+    this.store.tx(() => {
+      for (const e of rows) {
+        const t = this.store.get<Task>('tasks', String(e.task_id));
+        if (t)
+          this.emit(
+            t.projectId,
+            String(e.kind),
+            { taskId: t.id, coreCursor: Number(e.cursor), status: t.status },
+            t.id,
+            'core:' + e.cursor,
+          );
+      }
+      if (rows.length)
+        this.store.put('service_meta', 'events', { cursor: Number(rows.at(-1)!.cursor) });
+    });
+  }
+  events(p: Principal, projectId: string, after = 0, options: { strictCursor?: boolean } = {}) {
+    projectAccess(p, projectId);
+    if (!Number.isSafeInteger(after) || after < 0) throw new ApiError(400, 'invalid cursor');
+    this.syncEvents();
+    if (options.strictCursor && after > 0) {
+      const row = this.store.db
+        .prepare('SELECT MIN(cursor) AS minCursor, MAX(cursor) AS maxCursor FROM feed')
+        .get() as { minCursor: number | null; maxCursor: number | null };
+      const seqRow = this.store.db
+        .prepare("SELECT seq FROM sqlite_sequence WHERE name='feed'")
+        .get() as { seq?: number } | undefined;
+      const metaFloor =
+        this.store.get<{ cursor: number }>('service_meta', 'feed_floor')?.cursor ?? 0;
+      const seq = Number(seqRow?.seq ?? 0);
+      const maxCursor = row.maxCursor != null ? Number(row.maxCursor) : 0;
+      const currentCursor = Math.max(maxCursor, seq, metaFloor);
+      const floor = Math.max(metaFloor, row.minCursor != null ? Number(row.minCursor) - 1 : seq);
+      if (after < floor || after > currentCursor)
+        throw new ApiError(410, 'event cursor out of retention range', 'cursor_expired', {
+          cursor: currentCursor,
+        });
+    }
+    return this.store.db
+      .prepare(
+        'SELECT * FROM feed WHERE project_id=? AND cursor>?' +
+          (p.taskIds ? ' AND task_id IN (' + p.taskIds.map(() => '?').join(',') + ')' : '') +
+          ' ORDER BY cursor LIMIT 500',
+      )
+      .all(projectId, after, ...(p.taskIds ?? []))
+      .map((e) => {
+        const decoded = decodeFeedEvent(String(e.source), String(e.kind), String(e.doc));
+        const payload = decoded.ok ? decoded.payload : JSON.parse(String(e.doc));
+        return {
+          cursor: Number(e.cursor),
+          kind: String(e.kind),
+          ...payload,
+        };
+      });
+  }
+  /**
+   * Creates a DRAFT task. Only a local channel may also start it (`start: true`); from other
+   * channels `start` is ignored and a field warning returned (C-1, R12.5). Submitting never widens
+   * the project's workspace authorization; that happens when the local user starts the task (C-3).
+   */
+  submit(p: Principal, a: Record<string, any>, parent?: Task, via: Via = defaultVia(p)) {
+    manage(p);
+    const startRequested = a.start === true;
+    const start = startRequested && isLocal(via) && !parent;
+    const project = this.project(p, text(a.projectId, 'projectId'));
+    const goal = text(a.goal, 'goal'),
+      scope = text(a.scope, 'scope');
+    if (
+      !Array.isArray(a.acceptance) ||
+      !a.acceptance.length ||
+      a.acceptance.some((s: unknown) => typeof s !== 'string' || !s.trim())
+    )
+      throw new ApiError(400, 'acceptance required');
+    const inputId = text(a.inputId, 'inputId', 200),
+      key = hash(p.id + ':' + project.id + ':' + inputId),
+      payloadHash = hash(
+        JSON.stringify({
+          goal,
+          scope,
+          acceptance: a.acceptance,
+          start: startRequested,
+          parent: parent?.id ?? null,
+        }),
+      );
+    const old = this.store.get<{ taskId?: string; hash: string; workspace: string }>(
+      'submissions',
+      key,
+    );
+    if (old && old.hash !== payloadHash)
+      throw new ApiError(409, 'submission identity reused with different content');
+    const warn = <T extends object>(t: T) =>
+      startRequested && !start && !parent
+        ? {
+            ...t,
+            warnings: [
+              {
+                field: 'start',
+                message: 'ignored: only the local user can start a task; it stays DRAFT',
+              },
+            ],
+          }
+        : t;
+    if (old?.taskId) return warn(this.task(p, old.taskId));
+    return this.withCore(project.id, (core) => {
+      const workspace = resolve(this.directory, 'workspaces', project.id, key);
+      // Keep the reservation durable before git changes the filesystem. The second gate and
+      // workspace creation share the binding transaction, so a new proposal cannot interleave.
+      this.store.tx(() => {
+        const reservation = this.store.get<{ hash: string }>('submissions', key);
+        if (reservation && reservation.hash !== payloadHash)
+          throw new ApiError(409, 'submission identity reused with different content');
+        if (!reservation) {
+          if (start) this.requiredVersion(project.id);
+          this.store.put('submissions', key, { hash: payloadHash, workspace });
+        }
+      });
+      return this.store.tx(() => {
+        const existing = this.store.get<{ taskId?: string }>('submissions', key);
+        if (existing?.taskId) return warn(core.task(existing.taskId));
+        const version = start ? this.requiredVersion(project.id) : null;
+        mkdirSync(resolve(workspace, '..'), { recursive: true });
+        if (!existsSync(workspace))
+          new Workspaces(core, resolve(this.directory, 'artifacts')).create(
+            project.repo,
+            workspace,
+          );
+        const common = (cwd: string) =>
+          realpathSync(resolve(cwd, git(cwd, ['rev-parse', '--git-common-dir'])));
+        if (common(workspace) !== common(project.repo))
+          throw new ApiError(409, 'workspace is not the reserved project worktree');
+        if (start) this.authorizeWorkspaces(core, project.id, workspace, p);
+        const t = core.create({
+          projectId: project.id,
+          goal,
+          scope,
+          acceptance: a.acceptance,
+          workspace,
+        });
+        this.store.put('submissions', key, { hash: payloadHash, workspace, taskId: t.id });
+        if (parent)
+          this.store.put('relations', t.id, {
+            id: t.id,
+            parentId: parent.id,
+            needsDefinition: true,
+          } satisfies Relation);
+        if (version !== null) {
+          this.store.sql('UPDATE tasks SET check_set_version=? WHERE id=?', version, t.id);
+          this.flow.configure(t.id, project.workflow);
+        }
+        this.emit(
+          project.id,
+          'task.submitted',
+          { taskId: t.id, parentId: parent?.id ?? null },
+          t.id,
+        );
+        return warn(core.task(t.id));
+      });
+    });
+  }
+  /**
+   * Grants the project's Baton-managed workspace directory to launches. Called only on the local
+   * start path (after `requireHighRisk` for `tasks_start`) and by `ui init`.
+   */
+  private requiredVersion(projectId: string): number {
+    const state = checkSetState(this.store, projectId);
+    const gate = checkSetGate(state);
+    if (!gate.ok)
+      throw new ApiError(409, 'check_set_unconfirmed', 'check_set_unconfirmed', {
+        reason: gate.reason,
+        ...('proposalId' in gate ? { proposalId: gate.proposalId } : {}),
+        settingsLink: '/?project=' + encodeURIComponent(projectId) + '&panel=checks',
+      });
+    return state.currentVersion!;
+  }
+  private authorizeWorkspaces(core: Core, projectId: string, workspace: string, p: Principal) {
+    const policy = core.store.get<Policy>('policies', projectId),
+      base = realpathSync(resolve(workspace, '..'));
+    if (!policy?.workspaceRoots?.includes(base))
+      core.policy(
+        projectId,
+        'registered project execution authorized by ' + p.id,
+        policy?.workspaces ?? [],
+        ['launch', 'deliver'],
+        [...(policy?.workspaceRoots ?? []), base],
+      );
+  }
+  private deliver(p: Principal, m: Message, taskId: string) {
+    const t = this.task(p, taskId);
+    if (t.projectId !== m.projectId) throw new ApiError(403, 'message project mismatch');
+    if (terminal.has(t.status)) {
+      const follow = this.submit(
+        p,
+        {
+          projectId: t.projectId,
+          inputId: 'followup:' + m.id,
+          goal: m.text,
+          scope: '待确认新工作的范围',
+          acceptance: ['用户确认新任务验收条件'],
+          start: false,
+        },
+        t,
+      );
+      m.taskId = follow.id;
+      m.status = 'followup';
+      m.reason = '已创建关联草稿，请定义范围与验收后启动';
+    } else {
+      return this.store.tx(() => {
+        this.withCore(t.projectId, (core) =>
+          core.input(t.id, 'principal:' + m.principalId, m.inputId, m.text),
+        );
+        m.taskId = t.id;
+        m.status = 'delivered';
+        m.reason = null;
+        this.store.put('messages', m.id, m);
+        this.emit(
+          m.projectId,
+          'message.routed',
+          { messageId: m.id, taskId: m.taskId, status: m.status },
+          m.taskId,
+        );
+        return m;
+      });
+    }
+    this.store.tx(() => {
+      this.store.put('messages', m.id, m);
+      this.emit(
+        m.projectId,
+        'message.routed',
+        { messageId: m.id, taskId: m.taskId, status: m.status },
+        m.taskId,
+      );
+    });
+    return m;
+  }
+  message(p: Principal, a: Record<string, any>) {
+    manage(p);
+    const projectId = text(a.projectId, 'projectId');
+    this.project(p, projectId);
+    const inputId = text(a.inputId, 'inputId', 200),
+      body = text(a.text, 'text');
+    const id = hash(p.id + ':' + projectId + ':' + inputId),
+      payloadHash = hash(
+        JSON.stringify({
+          body,
+          taskId: a.taskId ?? null,
+          contextId: a.contextId ?? null,
+          reference: a.reference ?? null,
+        }),
+      );
+    const old = this.store.get<Message>('messages', id);
+    if (old) {
+      if (old.hash !== payloadHash) throw new ApiError(409, 'message identity reused');
+      return old;
+    }
+    const targets: string[] = [];
+    if (a.taskId) {
+      this.task(p, a.taskId);
+      targets.push(a.taskId);
+    }
+    if (a.contextId) {
+      const b = this.store.get<{ taskId: string; projectId: string }>(
+        'bindings',
+        p.id + ':' + a.contextId,
+      );
+      if (b && b.projectId === projectId) targets.push(b.taskId);
+    }
+    if (a.reference) {
+      const ref = this.store.get<Message>('messages', a.reference);
+      if (ref?.projectId === projectId && ref.taskId) {
+        this.task(p, ref.taskId);
+        targets.push(ref.taskId);
+      }
+    }
+    const m: Message = {
+      id,
+      projectId,
+      principalId: p.id,
+      inputId,
+      text: body,
+      hash: payloadHash,
+      taskId: null,
+      status: 'pending',
+      reason: '请选择归属任务；不按语义相似度自动分配',
+      reference: a.reference,
+      createdAt: Date.now(),
+    };
+    if (new Set(targets).size === 1) return this.deliver(p, m, targets[0]);
+    if (new Set(targets).size > 1) m.reason = '显式任务、当前上下文或引用发生冲突，请明确归属';
+    this.store.tx(() => {
+      this.store.put('messages', id, m);
+      this.emit(projectId, 'message.pending', { messageId: id, status: 'pending' });
+    });
+    return m;
+  }
+  allowedMethods(p: Principal) {
+    if (identityOf(p) === 'memory_reader')
+      return MEMORY_READER_ALLOWED.filter(
+        (m): m is Exclude<(typeof MEMORY_READER_ALLOWED)[number], 'identity' | 'capabilities'> =>
+          m !== 'identity' && m !== 'capabilities',
+      );
+    const restricted = new Set([
+      'tasks_submit',
+      'tasks_cancel',
+      'tasks_answer',
+      'messages_send',
+      'messages_list',
+      'messages_route',
+      'context_bind',
+    ]);
+    return mcpMethods.filter(
+      (m) => ['owner', 'coordinator'].includes(p.role) || !restricted.has(m),
+    );
+  }
+  dispatch(
+    p: Principal,
+    method: string,
+    a: Record<string, any> = {},
+    via: Via = defaultVia(p),
+  ): any {
+    if (
+      !a ||
+      typeof a !== 'object' ||
+      Array.isArray(a) ||
+      'role' in a ||
+      'principalId' in a ||
+      'via' in a ||
+      'identity' in a
+    )
+      throw new ApiError(400, 'identity is resolved from credentials');
+    const ctx = { principal: p, via };
+    let relaxation = false;
+    if (method === 'checks_confirm' && hasProjectAccess(p, a.projectId) && !isLocal(via)) {
+      try {
+        relaxation = this.checks.preview(a.projectId, a.baseVersion, a.items).relaxation;
+      } catch {
+        /* Invalid or stale previews still require local confirmation. */
+      }
+    }
+    requireHighRisk(this.store, ctx, method, a, relaxation);
+    if ((ANSWER_METHODS as readonly string[]).includes(method))
+      requireAnswerer(this.store, ctx, method, a);
+    requireMemoryReader(this.store, ctx, method, a);
+    if (
+      (mcpMethods as readonly string[]).includes(method) &&
+      !this.allowedMethods(p).includes(method as any)
+    )
+      throw new ApiError(403, 'method not permitted for this role');
+    const handler = this.handlers.get(method);
+    if (!handler) throw new ApiError(404, 'unknown operation');
+    return handler({ principal: p, via, method }, a);
+  }
+  private systemHandlers(): RpcHandlerMap {
+    return {
+      identity: ({ principal: p, via }) => ({
+        id: p.id,
+        role: p.role,
+        projects: p.projects,
+        identity: identityOf(p),
+        channelClass: channelOf(p),
+        via,
+        retention,
+      }),
+      capabilities: ({ principal: p }) => this.allowedMethods(p),
+      credential_reset: ({ principal: p }) => {
+        // Resets the caller's own local credential; requireHighRisk already limited it to the user.
+        const result = resetLocalCredential(this.directory, p.id, {
+          keychain: this.keychain,
+          onReset: (id) => {
+            for (const listener of this.credentialResetListeners) listener(id);
+          },
+        });
+        this.store.tx(() =>
+          this.emit('', 'credential.reset', {
+            principalId: result.id,
+            generation: result.generation,
+          }),
+        );
+        return result;
+      },
+      migration_rollback_prepare: (_ctx, a) => {
+        if (this.activeExecutions().length)
+          throw new ApiError(409, 'active executions must stop before rollback');
+        const backupPath = text(a.backupPath ?? a.backup, 'backupPath', 2000);
+        const confirm = typeof a.confirm === 'string' ? a.confirm : undefined;
+        try {
+          return prepareMigrationRollback(this.store, resolve(this.directory, 'control.sqlite'), {
+            backupPath,
+            confirm,
+            onStop: () => {
+              this.draining = true;
+              for (const listener of this.stopListeners) listener();
+            },
+          });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+    };
+  }
+  private projectHandlers(): RpcHandlerMap {
+    return {
+      review_settings_get: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.project(p, projectId);
+        const taskId = typeof a.taskId === 'string' && a.taskId.trim() ? a.taskId.trim() : null;
+        if (taskId) {
+          const t = this.task(p, taskId);
+          if (t.projectId !== projectId) throw new ApiError(403, 'task project mismatch');
+        }
+        return effectiveSameSourceSetting(this.store, projectId, taskId);
+      },
+      review_settings_set: ({ principal: p, via }, a) => {
+        if (a.scope !== 'project' && a.scope !== 'task')
+          throw new ApiError(400, 'scope must be project or task');
+        if (typeof a.allowed !== 'boolean') throw new ApiError(400, 'allowed must be boolean');
+        const scopeId = text(a.scopeId, 'scopeId', 200);
+        let projectId: string;
+        if (a.scope === 'project') {
+          projectId = scopeId;
+          this.project(p, projectId);
+        } else {
+          const t = this.task(p, scopeId);
+          projectId = t.projectId;
+        }
+        try {
+          return setReviewSetting(this.store, {
+            scope: a.scope,
+            scopeId,
+            projectId,
+            allowed: a.allowed,
+            updatedBy: p.id,
+            via: via as LocalReviewVia,
+          });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+      projects_list: ({ principal: p }) =>
+        listProjects(this.store, (id) => hasProjectAccess(p, id)),
+      project_select: ({ principal: p, via }, a) => {
+        if (identityOf(p) !== 'user' || !isLocal(via))
+          throw new ApiError(403, 'local user required');
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.project(p, projectId);
+        return selectProject(this.store, projectId);
+      },
+      needs_you_list: ({ principal: p }, a) => handleNeedsYouList(this.store, p, a),
+      project_remove_preview: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.project(p, projectId);
+        try {
+          return previewProjectRemove(this.store, this.directory, projectId, {
+            gitRunner: this.gitRunner,
+          });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(404, e.message);
+          throw e;
+        }
+      },
+      project_remove: ({ principal: p, via }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        const previewDigest = text(a.previewDigest, 'previewDigest', 200);
+        const idempotencyKey = text(a.idempotencyKey, 'idempotencyKey', 200);
+        this.project(p, projectId);
+        try {
+          return removeProject(
+            this.store,
+            this.directory,
+            {
+              projectId,
+              previewDigest,
+              idempotencyKey,
+              by: p.id,
+              via: via as 'command_center' | 'cli',
+            },
+            {
+              gitRunner: this.gitRunner,
+              revokeCredentials: (id) => revokeProjectCredentials(this.directory, id),
+            },
+          );
+        } catch (e) {
+          if (e instanceof ProjectBusyError)
+            throw new ApiError(409, 'project_busy', 'project_busy', {
+              nonTerminalTasks: e.nonTerminalTasks,
+              activeMergeEntries: e.activeMergeEntries,
+            });
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+      agents_list: ({ principal: p }) => {
+        const allowed = new Set(
+          this.store
+            .all<Project>('projects')
+            .filter((r) => hasProjectAccess(p, r.id))
+            .flatMap((r) => [r.workflow.developer, ...r.workflow.reviewers]),
+        );
+        return this.store
+          .all<{ id: string; kind: string; version: string }>('integrations')
+          .filter((r) => allowed.has(r.id))
+          .map((r) => ({
+            id: r.id,
+            kind: r.kind,
+            version: r.version,
+            developer: new Registry(this.store).eligible(r.id, 'developer'),
+            reviewer: new Registry(this.store).eligible(r.id, 'reviewer'),
+          }));
+      },
+      project_purge: ({ principal: p }, a) => {
+        owner(p);
+        const projectId = text(a.projectId, 'projectId', 200);
+        projectAccess(p, projectId);
+        if (!this.store.get<Project>('projects', projectId))
+          throw new ApiError(404, 'projectId missing');
+        const job = createPurgeJob(this.store, projectId, Date.now());
+        this.drainPurges();
+        return this.store.get<PurgeJob>('purge_jobs', job.id);
+      },
+      retention_run: ({ principal: p }) => {
+        owner(p);
+        return {
+          runs: runRetention(this.store, {
+            now: Date.now(),
+            reason: 'manual',
+            directory: this.directory,
+          }),
+          state: retentionState(this.store),
+        };
+      },
+      retention_set: ({ principal: p }, a) => {
+        owner(p);
+        try {
+          setRetention(this.store, a.category as RetentionCategory, a.days ?? null);
+        } catch (e) {
+          throw new ApiError(400, e instanceof Error ? e.message : 'invalid retention');
+        }
+        return retentionState(this.store);
+      },
+      stats_export: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        projectAccess(p, projectId);
+        if (!this.store.get<Project>('projects', projectId))
+          throw new ApiError(404, 'projectId missing');
+        const range = parseStatsRange(a.from, a.to);
+        if ('error' in range) throw new ApiError(400, range.error);
+        return statsExport(this.store, projectId, range.from, range.to);
+      },
+    };
+  }
+  private taskHandlers(): RpcHandlerMap {
+    const denyDone: RpcHandler = ({ principal: p, via, method }, a) => {
+      // Only the workflow's gate can finish a task; a request to mark it DONE is recorded and refused.
+      const t = this.task(p, text(a.taskId, 'taskId', 200));
+      this.emit(t.projectId, 'task.done_denied', { taskId: t.id, via, method }, t.id);
+      throw new ApiError(403, 'tasks reach DONE only through the evidence gate');
+    };
+    return {
+      tasks_submit: ({ principal: p, via }, a) => this.submit(p, a, undefined, via),
+      today_get: ({ principal: p, via }, a) => {
+        const tasks: Task[] = this.dispatch(p, 'tasks_list', a, via);
+        const active = tasks.filter((t) => !terminal.has(t.status));
+        const ids = new Set(active.map((t) => t.id));
+        const visible = new Set(tasks.map((t) => t.id));
+        const midnight = new Date();
+        midnight.setHours(0, 0, 0, 0);
+        const since = midnight.getTime();
+        const delivered = this.store
+          .all<{ id: string; status: string; finishedAt: number }>('task_metrics')
+          .filter((m) => visible.has(m.id) && m.status === 'DONE' && m.finishedAt >= since).length;
+        const interventions = this.store.db
+          .prepare('SELECT task_id FROM interventions WHERE project_id=? AND at>=?')
+          .all(a.projectId, since)
+          .filter((r) => visible.has(String(r.task_id))).length;
+        const mergeQueue = this.store.db
+          .prepare(
+            "SELECT task_id,state FROM merge_entries WHERE project_id=? AND state NOT IN ('merged','reverted','cancelled','failed') ORDER BY position,id",
+          )
+          .all(a.projectId)
+          .filter((r) => visible.has(String(r.task_id)))
+          .map((r) => ({ taskId: String(r.task_id), state: String(r.state) }));
+        const view: TodayView = {
+          summary: { delivered, interventions },
+          mergeQueue,
+          tasks: active.map(({ id, goal, phase, status, spentMs, error }) => ({
+            id,
+            goal,
+            phase,
+            status,
+            spentMs,
+            error,
+          })),
+          requests: this.store
+            .all<InputRequest>('requests')
+            .filter((r) => ids.has(r.taskId) && r.status === 'open')
+            .map(({ id, taskId, question }) => ({ id, taskId, question })),
+        };
+        return view;
+      },
+      tasks_list: ({ principal: p }, a) => {
+        projectAccess(p, a.projectId);
+        return this.store
+          .all<Task>('tasks')
+          .filter((t) => t.projectId === a.projectId && (!p.taskIds || p.taskIds.includes(t.id)));
+      },
+      tasks_get: ({ principal: p }, a) => {
+        const t = this.task(p, a.taskId);
+        return this.withCore(t.projectId, (c) => {
+          const f = c.facts(t.id);
+          return {
+            task: t,
+            requests: f.requests,
+            attempts: f.attempts.map((x) => ({
+              runId: x.runId,
+              phase: x.phase,
+              status: x.status,
+              driver: x.driver,
+            })),
+            notices: f.notices,
+            // Events repeated while the task waited in RECOVERING are counted, not repeated in the feed.
+            repeatedEvents: (
+              this.store.db
+                .prepare(
+                  'SELECT cursor, kind, repeat_count, last_seen_at FROM events WHERE task_id=? AND repeat_count>0 ORDER BY cursor',
+                )
+                .all(t.id) as {
+                cursor: number;
+                kind: string;
+                repeat_count: number;
+                last_seen_at: number | null;
+              }[]
+            ).map((e) => ({
+              cursor: e.cursor,
+              kind: e.kind,
+              repeatCount: e.repeat_count,
+              lastSeenAt: e.last_seen_at,
+            })),
+            candidates: this.store
+              .all<Candidate>('candidates')
+              .filter((candidate) => candidate.taskId === t.id)
+              .map(({ id, excluded_generated }) => ({ id, excluded_generated })),
+            relation: this.store.get<Relation>('relations', t.id) ?? null,
+            reviews: this.store.all<Review>('reviews').filter((r) => r.taskId === t.id),
+            findings: this.store.all<Finding>('findings').filter((r) => r.taskId === t.id),
+          };
+        });
+      },
+      tasks_events: ({ principal: p }, a) => this.events(p, a.projectId, a.after ?? 0),
+      tasks_cancel: ({ principal: p }, a) => {
+        manage(p);
+        const t = this.task(p, a.taskId);
+        return this.withCore(t.projectId, (c) => {
+          c.cancel(t.id);
+          c.step();
+          return c.task(t.id);
+        });
+      },
+      tasks_answer: ({ principal: p }, a) => {
+        const t = this.task(p, a.taskId);
+        return this.withCore(t.projectId, (c) => {
+          if (!c.facts(t.id).requests.some((r) => r.id === a.requestId))
+            throw new ApiError(403, 'request access denied');
+          c.answer(a.requestId, text(a.text, 'text'));
+          return { answered: true };
+        });
+      },
+      tasks_start: ({ principal: p }, a) => {
+        manage(p);
+        const t = this.task(p, a.taskId);
+        return this.store.tx(() => {
+          const version = this.requiredVersion(t.projectId);
+          if (this.store.get<Relation>('relations', t.id)?.needsDefinition)
+            throw new ApiError(409, 'define follow-up acceptance first');
+          const project = this.project(p, t.projectId);
+          this.store.sql('UPDATE tasks SET check_set_version=? WHERE id=?', version, t.id);
+          this.withCore(t.projectId, (c) =>
+            this.authorizeWorkspaces(c, t.projectId, t.workspace, p),
+          );
+          return this.flow.configure(t.id, project.workflow);
+        });
+      },
+      tasks_define: ({ principal: p }, a) => {
+        manage(p);
+        const t = this.task(p, a.taskId);
+        if (t.status !== 'DRAFT' || this.store.get('pipelines', t.id))
+          throw new ApiError(409, 'only unstarted drafts can be defined');
+        text(a.scope, 'scope');
+        if (
+          !Array.isArray(a.acceptance) ||
+          !a.acceptance.length ||
+          a.acceptance.some((x: unknown) => !text(x, 'acceptance'))
+        )
+          throw new ApiError(400, 'acceptance required');
+        return this.withCore(t.projectId, (c) =>
+          this.store.tx(() => {
+            t.scope = a.scope;
+            t.acceptance = a.acceptance;
+            this.store.put('tasks', t.id, t);
+            c.revise(t.id, t.goal);
+            const relation = this.store.get<Relation>('relations', t.id);
+            if (relation)
+              this.store.put('relations', t.id, { ...relation, needsDefinition: false });
+            return c.task(t.id);
+          }),
+        );
+      },
+      tasks_resume: ({ principal: p }, a) => {
+        manage(p);
+        this.task(p, a.taskId);
+        this.flow.resume(a.taskId);
+        return { resumed: true };
+      },
+      tasks_approve: ({ principal: p }, a) => {
+        owner(p);
+        this.task(p, a.taskId);
+        this.flow.approve(a.taskId, a.candidateId, text(a.source, 'source'));
+        return { approved: true };
+      },
+      finish: denyDone,
+      tasks_finish: denyDone,
+      tasks_complete: denyDone,
+      tasks_done: denyDone,
+    };
+  }
+  private messageHandlers(): RpcHandlerMap {
+    return {
+      messages_send: ({ principal: p }, a) => this.message(p, a),
+      messages_list: ({ principal: p }, a) => {
+        manage(p);
+        projectAccess(p, a.projectId);
+        return this.store.all<Message>('messages').filter((m) => m.projectId === a.projectId);
+      },
+      messages_route: ({ principal: p }, a) => {
+        manage(p);
+        const m = this.store.get<Message>('messages', a.messageId);
+        if (!m) throw new ApiError(404, 'message missing');
+        projectAccess(p, m.projectId);
+        if (m.status !== 'pending') throw new ApiError(409, 'message already routed');
+        return this.deliver(p, m, a.taskId);
+      },
+    };
+  }
+  private contextHandlers(): RpcHandlerMap {
+    return {
+      context_bind: ({ principal: p }, a) => {
+        manage(p);
+        const t = this.task(p, a.taskId),
+          key = p.id + ':' + text(a.contextId, 'contextId', 200);
+        this.store.tx(() =>
+          this.store.put('bindings', key, { taskId: t.id, projectId: t.projectId }),
+        );
+        return { bound: t.id };
+      },
+      context_get: ({ principal: p }, a) => {
+        const t = this.task(p, a.taskId);
+        return this.withCore(t.projectId, (c) => {
+          const ctx = new Contexts(c),
+            access = {
+              projectId: t.projectId,
+              taskId: t.id,
+              role:
+                p.role === 'owner' || p.role === 'memory_reader'
+                  ? ('coordinator' as const)
+                  : p.role,
+            };
+          if (a.snapshotId) return ctx.readPage(access, a.snapshotId, Number(a.page ?? 0));
+          const { pages, ...s } = ctx.assemble(access);
+          return { ...s, pageCount: pages.length };
+        });
+      },
+    };
+  }
+  private memoryHandlers(): RpcHandlerMap {
+    return {
+      memory_search: ({ principal: p }, a) => {
+        const t = this.task(p, a.taskId);
+        return this.memories.search(p, t, String(a.query ?? ''));
+      },
+      memory_get: ({ principal: p }, a) => this.memories.get(p, a.id),
+      memory_list: ({ principal: p }, a) => this.memories.list(p, a.projectId),
+      memory_create: ({ principal: p }, a) =>
+        this.memories.create(
+          p,
+          a.projectId,
+          a.content,
+          a.roles ?? ['coordinator', 'developer'],
+          false,
+          { validDays: a.validDays },
+        ),
+      memory_propose: ({ principal: p }, a) =>
+        this.memories.create(p, a.projectId, a.content, ['coordinator'], true, {
+          sourceRefs: a.sourceRefs,
+        }),
+      memory_verify: ({ principal: p }, a) => this.memories.change(p, a.id, 'verify'),
+      memory_retire: ({ principal: p }, a) => this.memories.change(p, a.id, 'retire'),
+      memory_change: ({ principal: p }, a) => this.memories.change(p, a.id, a.operation, a.content),
+    };
+  }
+  private externalToolHandlers(): RpcHandlerMap {
+    return {
+      external_tools_list: ({ principal: p }, a) => {
+        projectAccess(p, a.projectId);
+        return this.store
+          .all<ToolGrant>('tool_grants')
+          .filter((g) => g.projectId === a.projectId && g.roles.includes(p.role))
+          .map((g) => ({ id: g.id, tools: g.tools }));
+      },
+      external_tools_call: ({ principal: p }, a) => {
+        const g = this.store.get<ToolGrant>('tool_grants', a.id);
+        if (
+          !g ||
+          !hasProjectAccess(p, g.projectId) ||
+          !g.roles.includes(p.role) ||
+          !g.tools.includes(a.tool)
+        )
+          throw new ApiError(403, 'external tool not granted');
+        if (p.taskIds) {
+          const t = this.task(p, a.taskId);
+          if (t.projectId !== g.projectId) throw new ApiError(403, 'tool task mismatch');
+        }
+        const r = spawnSync(
+          process.env.BATON_PYTHON ?? resolve('work/p0/venv/bin/python'),
+          [resolve('packages/harness/runtime/mcp_client.py')],
+          {
+            input: JSON.stringify({
+              grant: g,
+              tool: a.tool,
+              arguments: a.arguments ?? {},
+              cwd: resolve(this.directory),
+            }),
+            encoding: 'utf8',
+            timeout: g.timeoutMs + 10000,
+            maxBuffer: 2000000,
+          },
+        );
+        let result;
+        try {
+          result = JSON.parse(r.stdout);
+        } catch {
+          throw new ApiError(502, 'external tool protocol failure');
+        }
+        if (!result.cleanup?.quiescent || result.error)
+          throw new ApiError(502, 'external tool failed or stop unconfirmed');
+        this.emit(
+          g.projectId,
+          'external_tool.called',
+          { id: g.id, tool: a.tool },
+          a.taskId ?? null,
+        );
+        return result.result;
+      },
+    };
+  }
+  /** Pauses a purged project's executions; once all are confirmed stopped, runs the purge parts. */
+  drainPurges() {
+    for (const j of this.store.all<PurgeJob>('purge_jobs').filter((j) => j.status !== 'done')) {
+      const live = this.store
+        .all<Task>('tasks')
+        .filter((t) => t.projectId === j.projectId && t.activeRun);
+      if (live.length) {
+        this.withCore(j.projectId, (c) => {
+          for (const t of live) if (c.task(t.id).status === 'RUNNING') c.pause(t.id);
+          c.step();
+        });
+        if (this.store.all<Task>('tasks').some((t) => t.projectId === j.projectId && t.activeRun))
+          continue;
+      }
+      const finished = runPurge(this.store, this.directory, j.id, Date.now());
+      if (finished.status === 'done') {
+        const pending = this.store.get<{ jobId: string; by: string; via: string }>(
+          'service_meta',
+          `project_remove_pending:${j.projectId}`,
+        );
+        if (pending?.jobId === finished.id) {
+          finalizeRemovingProject(this.store, this.directory, j.projectId, {
+            by: pending.by,
+            via: pending.via,
+            counts: finished.counts,
+            revokeCredentials: (id) => revokeProjectCredentials(this.directory, id),
+          });
+          this.store.tx(() => {
+            this.store.db
+              .prepare('DELETE FROM service_meta WHERE id = ?')
+              .run(`project_remove_pending:${j.projectId}`);
+          });
+        }
+      }
+    }
+  }
+  async recoverChecks() {
+    this.trials.recover();
+    await this.caches.recover();
+    for (const row of this.store.db
+      .prepare(
+        "SELECT DISTINCT p.id AS projectId, d.lockfile_hash AS lockfileHash,d.job_id AS jobId FROM requests r JOIN tasks t ON t.id=json_extract(r.doc,'$.taskId') JOIN projects p ON p.id=json_extract(t.doc,'$.projectId') JOIN dependency_caches d ON d.project_id=p.id AND d.lockfile_hash=json_extract(r.doc,'$.lockfileHash') WHERE json_extract(r.doc,'$.status')='open' AND json_extract(r.doc,'$.kind')='dependency_cache_missing' AND d.state='ready'",
+      )
+      .all()) {
+      this.withCore(String(row.projectId), (core) =>
+        core.resolveDependencyRequests(
+          String(row.projectId),
+          String(row.lockfileHash),
+          String(row.jobId),
+        ),
+      );
+    }
+  }
+  async finishManifestWatch() {
+    await this.watching;
+  }
+  async finishBackgroundWork() {
+    await Promise.allSettled([this.watching, this.trials.drain(), this.caches.drain()]);
+  }
+  tick() {
+    if (!this.draining) {
+      if (!this.watching && Date.now() >= this.nextManifestCheck) {
+        this.nextManifestCheck = Date.now() + 60_000;
+        const projects = this.store.db
+          .prepare("SELECT id FROM projects WHERE lifecycle='active' AND target_branch IS NOT NULL")
+          .all();
+        this.watching = (async () => {
+          for (const { id } of projects) {
+            if (this.draining) break;
+            try {
+              await this.checks.watch(String(id));
+            } catch (error) {
+              this.store.put('service_meta', 'manifest_watch_error:' + id, {
+                at: Date.now(),
+                reason: error instanceof Error ? error.message : 'manifest_unavailable',
+              });
+            }
+          }
+        })().finally(() => {
+          this.watching = null;
+        });
+      }
+      checkRepoAvailability(this.store, { gitRunner: this.gitRunner });
+      this.memories.drain();
+      this.drainPurges();
+      if (retentionDue(this.store, Date.now()))
+        runRetention(this.store, {
+          now: Date.now(),
+          reason: 'scheduled',
+          directory: this.directory,
+        });
+    }
+    const blocked = new Set(
+      [
+        ...this.store.all<MemoryJob>('memory_jobs').filter((j) => j.status === 'pending'),
+        ...this.store.all<PurgeJob>('purge_jobs').filter((j) => j.status !== 'done'),
+      ].map((j) => j.projectId),
+    );
+    for (const p of this.store.all<Pipeline>('pipelines')) {
+      const t = this.store.get<Task>('tasks', p.id)!;
+      if (blocked.has(t.projectId)) continue;
+      if (this.draining && !t.activeRun) continue;
+      if (!t.activeRun && !isProjectSchedulable(this.store, t.projectId)) continue;
+      if (!terminal.has(t.status) || t.activeRun) {
+        try {
+          this.flow.tick(t.id);
+        } catch {
+          this.withCore(t.projectId, (c) => {
+            if (
+              !terminal.has(c.task(t.id).status) &&
+              !c.facts(t.id).requests.some((r) => r.status === 'open')
+            )
+              c.ask(
+                t.id,
+                'Background workflow requires attention; inspect candidate and integration evidence.',
+                'blocker',
+              );
+          });
+        }
+      }
+    }
+    this.syncEvents();
+  }
+}

@@ -1,0 +1,53 @@
+
+> tiko@0.1.0 test
+> npm run build && node --test dist/tests/*.test.js
+
+
+> tiko@0.1.0 build
+> tsc
+
+✔ P1-05 CLI persists task, input, execution and cancellation across separate processes (2746.478185ms)
+✔ P1-01 actual process crash: before_commit (555.197362ms)
+✔ P1-01 actual process crash: after_commit (451.629252ms)
+✔ P1-01 actual process crash: after_claim (427.104165ms)
+✔ P1-01 actual process crash: after_external (508.276838ms)
+✔ P1-01 transaction rollback has no partial task/event/effect/owner (26.42233ms)
+✔ P1-01 single controller and workspace ownership survive expired lease (39.991782ms)
+✔ P1-01 unknown launch outcome holds ownership and never blindly replays (37.805463ms)
+✔ P1-02 durable dedup, attribution conflict and sequential delivery (44.042299ms)
+✔ P1-02 receipt lost after delivery is reconciled without replay (41.13227ms)
+✔ P1-02 delivered is not consumed; later durable consumed evidence is accepted (42.525249ms)
+✔ P1-02 unsupported consumed ack blocks following input; reconciliation preserves unknown (35.388624ms)
+✔ P1-03 duplicate and old-run completion never advances current attempt (34.016331ms)
+✔ P1-03 old generation callback cannot overwrite new cancel intent (29.898538ms)
+✔ P1-03 revised spec invalidates completion and stops before replacement (33.961564ms)
+✔ P1-04 cancellation is durable, has priority, and waits for stop evidence (41.51922ms)
+✔ P1-04 time and phase budgets survive restart; FAILED retains writer until stopped (64.719359ms)
+✔ P1-04 usage is cumulative and duplicate reports cannot double-charge (74.697615ms)
+✔ P1-04 retry count and backoff survive restart and exhaust finitely (44.920439ms)
+✔ P1-04 pause, input waiting, answers and excluded waiting time survive restart (55.295187ms)
+✔ P1-05 facts reconstruct goal, phase, input and pending decision without summaries (39.030521ms)
+✔ P1-05 current tightened policy supersedes historical authorization (41.899982ms)
+✔ P1-06 final gate rejects stale/new input; completion creates exactly one local notice (115.639754ms)
+✔ P1-06 lost notify receipt reconciles to one inbox item and stable notice id (63.652937ms)
+✔ P1-06 notify retries are bounded and unknown receipt is never sent (104.587127ms)
+✔ P1-03 finalization requires current checks, review and acceptance evidence (54.139794ms)
+✔ P1-03 illegal status and phase transitions fail without mutation (24.505375ms)
+✔ P1-04 duplicate cancellation does not reset generation, retry count or deadline (41.565849ms)
+✔ P1-04 cumulative task budget does not reset on a new attempt (38.22656ms)
+✔ P1-04 allocated but not launched cancellation never creates an external writer (38.864847ms)
+✔ P1-01 process killed after external deliver before receipt commit (213.664563ms)
+✔ P1-01 process killed after external notify before receipt commit (235.186014ms)
+✔ P1-03 old run receipt cannot change a new run after reconciliation (42.704929ms)
+✔ P1-02 unknown consumption blocks DONE even after writer stops (73.228032ms)
+✔ P1-04 repair rounds remain bounded across restart (62.049491ms)
+✔ P1-03 revised requirement supersedes old questions without inventing answers (32.909584ms)
+✔ P1-01 stopped execution without completion evidence requires recovery, not phase success (43.217072ms)
+ℹ tests 37
+ℹ suites 0
+ℹ pass 37
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4143.651275

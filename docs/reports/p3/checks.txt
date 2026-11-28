@@ -1,0 +1,13 @@
+
+> tiko@0.1.0 check
+> tsc --noEmit && prettier --check src tests package.json tsconfig.json .prettierrc.json
+
+Checking formatting...
+All matched files use Prettier code style!
+
+Python py_compile: scripts/p2/worker.py scripts/p2/check.py scripts/p2/cli_smoke.py -> exit 0
+
+PASS: separate-process workflow show/run/show preserves DONE, candidate, reviews and attempt count; no new model invocation.
+
+Final-source gate/review audit: {"directory": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811", "finalGatesRevalidated": 3, "reviewContractsRevalidated": 5, "readonlyProofs": 5, "unchangedSnapshots": 5, "passed": true}
+Selected native runs: 13; remaining owned process identities (including supervisors): 0

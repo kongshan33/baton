@@ -1,0 +1,24 @@
+# packages/harness
+
+Python 写的 harness 监管代码：启动 Claude Code、Codex、DSH 和 ACP Agent，负责原生中断、后代进程清理与停止确认。
+环境准备（venv、psutil、DSH）见 [SETUP.md](SETUP.md)。
+
+| 位置 | 内容 | 谁使用 |
+| --- | --- | --- |
+| `supervisor.py`、`adapters.py`、`errors.py`、`probe.py` | 共享模块：进程树监管与 JSON-RPC、各 harness 适配、错误分类、P0 实验夹具 | `runtime/` 与 `lab/` |
+| `runtime/` | `worker.py`（执行监管进程）、`check.py`（受限检查运行）、`mcp_client.py`（MCP 工具调用） | Baton 运行时（`apps/server/src/` 按路径启动） |
+| `lab/` | P0 能力探测与真实实验入口：边界、取消、故障注入、整轮验收 | 开发者手动运行，只在 `work/p0/` 隔离仓库中 |
+| `tests/` | 共享模块与 worker 的单元测试 | `npm run test:harness` |
+| `requirements.txt`、`tools/` | venv 依赖（psutil）与 DSH 的 npm 锁文件 | 见 [SETUP.md](SETUP.md) |
+
+## 修改约束
+
+- Integration 指纹包含 `runtime/worker.py`、`supervisor.py`、`adapters.py` 的内容哈希（`apps/server/src/domain/integration.ts`）。
+  2026-11-21 修改了 `worker.py`：审查会话每轮后等待纠正或关闭命令（最多 120 秒），`answer` 只含最后一轮；失败写 `failureKind`；DSH 审查者在 macOS 写拒绝配置下运行并做金丝雀写入探测。修改后必须重新认证。
+  修改这三个文件会让已注册 Integration 失去角色资格，需要按 P2、P3 的流程重新实测认证。
+- 共享模块的文件名和相对位置是导入约定：`runtime/`、`lab/`、`tests/` 下的文件把上一级目录加入 `sys.path`，
+  `probe.py` 以上两级目录作为仓库根。重命名或移动它们同样需要重新认证。
+- 2026-11-22 目录重组（决策 0017）：`harness/` 移到 `packages/harness/`，去掉 `p0_` 前缀（`p0_runtime.py` → `supervisor.py`、
+  `p0_acceptance.py` → `adapters.py`、`p0_errors.py` → `errors.py`、`p0_probe.py` → `probe.py`），内容只改了导入名与路径。
+  指纹按新路径与新内容计算，已注册的 Integration 全部变为 pending，需要运行 `npm run live:certify` 重新认证。
+- `lab/` 中的脚本会调用真实模型并产生用量，不属于普通测试，真实用例保持串行。

@@ -1,0 +1,199 @@
+TAP version 13
+# Subtest: outer suite
+    # Subtest: passes
+    ok 1 - passes
+      ---
+      duration_ms: 1.142372
+      type: 'test'
+      ...
+    # Subtest: fails with \# hash
+    not ok 2 - fails with \# hash
+      ---
+      duration_ms: 2.228371
+      type: 'test'
+      location: '/private/tmp/baton-tap/sample.test.mjs:5:3'
+      failureType: 'testCodeFailure'
+      error: |-
+        Expected values to be strictly equal:
+        
+        1 !== 2
+        
+      code: 'ERR_ASSERTION'
+      name: 'AssertionError'
+      expected: 2
+      actual: 1
+      operator: 'strictEqual'
+      stack: |-
+        TestContext.<anonymous> (file:///private/tmp/baton-tap/sample.test.mjs:5:42)
+        Test.runInAsyncScope (node:async_hooks:227:14)
+        Test.run (node:internal/test_runner/test:1201:25)
+        Suite.processPendingSubtests (node:internal/test_runner/test:831:18)
+        Test.postRun (node:internal/test_runner/test:1330:19)
+        Test.run (node:internal/test_runner/test:1258:12)
+        async Promise.all (index 0)
+        async Suite.run (node:internal/test_runner/test:1619:7)
+        async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3)
+      ...
+    # Subtest: inner > group
+        # Subtest: deep "quoted" 名前
+        not ok 1 - deep "quoted" 名前
+          ---
+          duration_ms: 0.267861
+          type: 'test'
+          location: '/private/tmp/baton-tap/sample.test.mjs:7:5'
+          failureType: 'testCodeFailure'
+          error: 'boom'
+          code: 'ERR_TEST_FAILURE'
+          stack: |-
+            TestContext.<anonymous> (file:///private/tmp/baton-tap/sample.test.mjs:7:42)
+            Test.runInAsyncScope (node:async_hooks:227:14)
+            Test.run (node:internal/test_runner/test:1201:25)
+            Test.start (node:internal/test_runner/test:1096:17)
+            node:internal/test_runner/test:1617:71
+            node:internal/per_context/primordials:466:82
+            new Promise (<anonymous>)
+            new SafePromise (node:internal/per_context/primordials:435:3)
+            node:internal/per_context/primordials:466:9
+            Array.map (<anonymous>)
+          ...
+        # Subtest: skipped one
+        ok 2 - skipped one # SKIP
+          ---
+          duration_ms: 1.623572
+          type: 'test'
+          ...
+        1..2
+    not ok 3 - inner > group
+      ---
+      duration_ms: 2.249191
+      type: 'suite'
+      location: '/private/tmp/baton-tap/sample.test.mjs:6:3'
+      failureType: 'subtestsFailed'
+      error: '1 subtest failed'
+      code: 'ERR_TEST_FAILURE'
+      ...
+    1..3
+not ok 1 - outer suite
+  ---
+  duration_ms: 7.316322
+  type: 'suite'
+  location: '/private/tmp/baton-tap/sample.test.mjs:3:1'
+  failureType: 'subtestsFailed'
+  error: '2 subtests failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: top level fail
+not ok 2 - top level fail
+  ---
+  duration_ms: 14.763596
+  type: 'test'
+  location: '/private/tmp/baton-tap/sample.test.mjs:11:1'
+  failureType: 'testCodeFailure'
+  error: |-
+    The expression evaluated to a falsy value:
+    
+      assert.ok(false)
+    
+  code: 'ERR_ASSERTION'
+  name: 'AssertionError'
+  expected: true
+  actual: false
+  operator: '=='
+  stack: |-
+    TestContext.<anonymous> (file:///private/tmp/baton-tap/sample.test.mjs:11:39)
+    Test.runInAsyncScope (node:async_hooks:227:14)
+    Test.run (node:internal/test_runner/test:1201:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+    Suite.postRun (node:internal/test_runner/test:1330:19)
+    Suite.run (node:internal/test_runner/test:1634:10)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3)
+  ...
+# Subtest: top level pass
+ok 3 - top level pass
+  ---
+  duration_ms: 0.178015
+  type: 'test'
+  ...
+# Subtest: parent via t.test
+    # Subtest: child back\\slash \# and > arrow
+    not ok 1 - child back\\slash \# and > arrow
+      ---
+      duration_ms: 1.048865
+      type: 'test'
+      location: '/private/tmp/baton-tap/second.test.mjs:3:11'
+      failureType: 'testCodeFailure'
+      error: 'x'
+      code: 'ERR_TEST_FAILURE'
+      stack: |-
+        TestContext.<anonymous> (file:///private/tmp/baton-tap/second.test.mjs:3:65)
+        Test.runInAsyncScope (node:async_hooks:227:14)
+        Test.run (node:internal/test_runner/test:1201:25)
+        Test.start (node:internal/test_runner/test:1096:17)
+        TestContext.test (node:internal/test_runner/test:377:20)
+        TestContext.<anonymous> (file:///private/tmp/baton-tap/second.test.mjs:3:11)
+        Test.runInAsyncScope (node:async_hooks:227:14)
+        Test.run (node:internal/test_runner/test:1201:25)
+        Test.start (node:internal/test_runner/test:1096:17)
+        startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17)
+      ...
+    # Subtest: child ok
+    ok 2 - child ok
+      ---
+      duration_ms: 0.289934
+      type: 'test'
+      ...
+    1..2
+not ok 4 - parent via t.test
+  ---
+  duration_ms: 2.855323
+  type: 'test'
+  location: '/private/tmp/baton-tap/second.test.mjs:2:1'
+  failureType: 'subtestsFailed'
+  error: '1 subtest failed'
+  code: 'ERR_TEST_FAILURE'
+  ...
+# Subtest: todo failing
+not ok 5 - todo failing # TODO
+  ---
+  duration_ms: 0.17158
+  type: 'test'
+  location: '/private/tmp/baton-tap/second.test.mjs:6:1'
+  failureType: 'testCodeFailure'
+  error: 'todo'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    TestContext.<anonymous> (file:///private/tmp/baton-tap/second.test.mjs:6:52)
+    Test.runInAsyncScope (node:async_hooks:227:14)
+    Test.run (node:internal/test_runner/test:1201:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+    Test.postRun (node:internal/test_runner/test:1330:19)
+    Test.run (node:internal/test_runner/test:1258:12)
+    async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3)
+  ...
+# Subtest: top level fail
+not ok 6 - top level fail
+  ---
+  duration_ms: 0.305352
+  type: 'test'
+  location: '/private/tmp/baton-tap/second.test.mjs:7:1'
+  failureType: 'testCodeFailure'
+  error: 'same name other file'
+  code: 'ERR_TEST_FAILURE'
+  stack: |-
+    TestContext.<anonymous> (file:///private/tmp/baton-tap/second.test.mjs:7:38)
+    Test.runInAsyncScope (node:async_hooks:227:14)
+    Test.run (node:internal/test_runner/test:1201:25)
+    Test.processPendingSubtests (node:internal/test_runner/test:831:18)
+    Test.postRun (node:internal/test_runner/test:1330:19)
+    Test.run (node:internal/test_runner/test:1258:12)
+    async Test.processPendingSubtests (node:internal/test_runner/test:831:7)
+  ...
+1..6
+# tests 11
+# suites 2
+# pass 3
+# fail 6
+# cancelled 0
+# skipped 1
+# todo 1
+# duration_ms 196.616397

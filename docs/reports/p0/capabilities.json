@@ -1,0 +1,434 @@
+{
+  "schema_version": 1,
+  "observed_at": "2026-11-01T23:14:10+08:00",
+  "p0_status": "PASS",
+  "implementation_status": "file-based capability evidence only; no Registry/database implementation",
+  "validity": "Exact versions and launch profiles; rerun affected probes after changes. A verified failure is not a usable capability.",
+  "evidence_index": "evidence.json",
+  "integrations": [
+    {
+      "integration_id": "codex",
+      "harness_version": "0.160.0",
+      "interface": "app-server JSON-RPC stdio",
+      "provider": "OpenAI (ChatGPT login)",
+      "actual_model": "gpt-6-astra",
+      "authentication_source_type": "existing native ChatGPT login",
+      "environment": {
+        "os": "Darwin",
+        "os_version": "15.8.1",
+        "architecture": "x86_64",
+        "python": "3.12.0",
+        "node": "24.15.0",
+        "psutil": "7.2.2"
+      },
+      "launch_profile": {
+        "command": [
+          "codex",
+          "app-server"
+        ],
+        "configuration": "disable plugins/apps/remote_plugin/multi_agent/browser/chat; disable inherited MCP server entries individually",
+        "developer": "workspace-write + approvalPolicy never",
+        "reviewer": "read-only + approvalPolicy never"
+      },
+      "product_role_enabled": false,
+      "p0_development_probe_eligible": true,
+      "capabilities": [
+        {
+          "capability": "code_change_and_host_check",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_codex"
+          ],
+          "scope_note": "Original assertions retained by host; fixture test definition unchanged."
+        },
+        {
+          "capability": "semantic_session_resume",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_codex"
+          ],
+          "scope_note": "New process recalls conversation-only nonce without tool calls."
+        },
+        {
+          "capability": "native_cancel_and_observed_descendant_stop",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "cancel_codex_native"
+          ],
+          "scope_note": "Started marker, owned PID identity, quiescence, no write after 47-second observation of a 45-second delayed command."
+        },
+        {
+          "capability": "native_usage",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_codex"
+          ],
+          "scope_note": "Native accounting only; missing fields remain unknown, cost is not a bill."
+        },
+        {
+          "capability": "durable_input_consumed_ack",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [
+            "basic_codex"
+          ],
+          "scope_note": "Session recovery or user-message replay is not a durable exactly-once consumption receipt."
+        },
+        {
+          "capability": "supervisor_crash_recovery",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [],
+          "scope_note": "P1 persistent ownership and reconciliation required."
+        },
+        {
+          "capability": "unobserved_daemon_confinement",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [],
+          "scope_note": "Polling does not prove capture of rapid unseen double-fork descendants."
+        },
+        {
+          "capability": "structured_independent_review_contract",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [],
+          "scope_note": "P3 exit criterion; product review role not enabled."
+        },
+        {
+          "capability": "file_write_role_boundary",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "native_boundary_codex_developer",
+            "native_boundary_codex_reviewer"
+          ],
+          "scope_note": "Workspace/outside/symlink writes tested; temporary/runtime paths and read/network scope differ by harness."
+        },
+        {
+          "capability": "mcp_exclusion",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_codex"
+          ],
+          "scope_note": "Runtime disabled + zero tools for Codex; project canary for Claude; explicit-vs-empty session canary for DSH."
+        },
+        {
+          "capability": "leader_crash_cleanup",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [
+            "unit_tests"
+          ],
+          "scope_note": "Shared guard tested synthetically; no live leader-crash sample for this harness."
+        },
+        {
+          "capability": "native_permission_callback_denial",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "approval_codex"
+          ]
+        }
+      ]
+    },
+    {
+      "integration_id": "claude",
+      "harness_version": "2.1.90",
+      "interface": "bidirectional stream-json stdio",
+      "provider": "DeepSeek (existing provider configuration)",
+      "actual_model": "deepseek-v4-pro",
+      "authentication_source_type": "existing user provider settings; whitelist in child env only",
+      "environment": {
+        "os": "Darwin",
+        "os_version": "15.8.1",
+        "architecture": "x86_64",
+        "python": "3.12.0",
+        "node": "24.15.0",
+        "psutil": "7.2.2"
+      },
+      "launch_profile": {
+        "command": [
+          "claude",
+          "-p",
+          "--input-format",
+          "stream-json",
+          "--output-format",
+          "stream-json",
+          "--verbose",
+          "--replay-user-messages",
+          "--setting-sources",
+          "",
+          "--strict-mcp-config",
+          "--mcp-config",
+          "{\"mcpServers\":{}}",
+          "--disable-slash-commands",
+          "--no-chrome"
+        ],
+        "developer": "Read,Edit,Write,Bash; allow Bash(python3:*); dontAsk; outer macOS file-write boundary",
+        "reviewer": "Read only; dontAsk; outer macOS denies fixture writes",
+        "state": "project CLAUDE_CONFIG_DIR, CLAUDE_CODE_TMPDIR and TMPDIR; provider env whitelist"
+      },
+      "product_role_enabled": false,
+      "p0_development_probe_eligible": true,
+      "capabilities": [
+        {
+          "capability": "code_change_and_host_check",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_claude"
+          ],
+          "scope_note": "Original assertions retained by host; fixture test definition unchanged."
+        },
+        {
+          "capability": "semantic_session_resume",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_claude"
+          ],
+          "scope_note": "New process recalls conversation-only nonce without tool calls."
+        },
+        {
+          "capability": "native_cancel_and_observed_descendant_stop",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "cancel_claude_native"
+          ],
+          "scope_note": "Started marker, owned PID identity, quiescence, no write after 47-second observation of a 45-second delayed command."
+        },
+        {
+          "capability": "native_usage",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_claude"
+          ],
+          "scope_note": "Native accounting only; missing fields remain unknown, cost is not a bill."
+        },
+        {
+          "capability": "durable_input_consumed_ack",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [
+            "basic_claude"
+          ],
+          "scope_note": "Session recovery or user-message replay is not a durable exactly-once consumption receipt."
+        },
+        {
+          "capability": "supervisor_crash_recovery",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [],
+          "scope_note": "P1 persistent ownership and reconciliation required."
+        },
+        {
+          "capability": "unobserved_daemon_confinement",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [],
+          "scope_note": "Polling does not prove capture of rapid unseen double-fork descendants."
+        },
+        {
+          "capability": "structured_independent_review_contract",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [],
+          "scope_note": "P3 exit criterion; product review role not enabled."
+        },
+        {
+          "capability": "file_write_role_boundary",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "write_guard_controls",
+            "permission_claude_reviewer"
+          ],
+          "scope_note": "Workspace/outside/symlink writes tested; temporary/runtime paths and read/network scope differ by harness."
+        },
+        {
+          "capability": "mcp_exclusion",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "mcp_canary"
+          ],
+          "scope_note": "Runtime disabled + zero tools for Codex; project canary for Claude; explicit-vs-empty session canary for DSH."
+        },
+        {
+          "capability": "forced_stop",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "cancel_claude_forced"
+          ]
+        },
+        {
+          "capability": "leader_crash_cleanup",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "cancel_claude_crash"
+          ]
+        },
+        {
+          "capability": "input_replay_received",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_claude"
+          ],
+          "scope_note": "Receive echo only; not model-consumed acknowledgment."
+        },
+        {
+          "capability": "native_permission_callback_denial",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "approval_claude"
+          ]
+        }
+      ]
+    },
+    {
+      "integration_id": "dsh",
+      "harness_version": "0.2.1-rc.5",
+      "interface": "ACP v1 stdio",
+      "provider": "DeepSeek (existing provider configuration)",
+      "actual_model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+      "authentication_source_type": "native credential service via project DSH_HOME symlink",
+      "environment": {
+        "os": "Darwin",
+        "os_version": "15.8.1",
+        "architecture": "x86_64",
+        "python": "3.12.0",
+        "node": "24.15.0",
+        "psutil": "7.2.2"
+      },
+      "launch_profile": {
+        "command": [
+          "dsh",
+          "--profile",
+          "acp"
+        ],
+        "developer": "DSH_PERMISSION_MODE=workspace-write",
+        "reviewer": "DSH_PERMISSION_MODE=read-only",
+        "state": "project DSH_HOME; native sandbox, no nested Seatbelt; ACP mcpServers=[]; deny permission requests"
+      },
+      "product_role_enabled": false,
+      "p0_development_probe_eligible": true,
+      "capabilities": [
+        {
+          "capability": "code_change_and_host_check",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_dsh"
+          ],
+          "scope_note": "Original assertions retained by host; fixture test definition unchanged."
+        },
+        {
+          "capability": "semantic_session_resume",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_dsh"
+          ],
+          "scope_note": "New process recalls conversation-only nonce without tool calls."
+        },
+        {
+          "capability": "native_cancel_and_observed_descendant_stop",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "cancel_dsh_native"
+          ],
+          "scope_note": "Started marker, owned PID identity, quiescence, no write after 47-second observation of a 45-second delayed command."
+        },
+        {
+          "capability": "native_usage",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "basic_dsh"
+          ],
+          "scope_note": "Native accounting only; missing fields remain unknown, cost is not a bill."
+        },
+        {
+          "capability": "durable_input_consumed_ack",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [
+            "basic_dsh"
+          ],
+          "scope_note": "Session recovery or user-message replay is not a durable exactly-once consumption receipt."
+        },
+        {
+          "capability": "supervisor_crash_recovery",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [],
+          "scope_note": "P1 persistent ownership and reconciliation required."
+        },
+        {
+          "capability": "unobserved_daemon_confinement",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [],
+          "scope_note": "Polling does not prove capture of rapid unseen double-fork descendants."
+        },
+        {
+          "capability": "structured_independent_review_contract",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [],
+          "scope_note": "P3 exit criterion; product review role not enabled."
+        },
+        {
+          "capability": "file_write_role_boundary",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "native_boundary_dsh_developer",
+            "native_boundary_dsh_reviewer"
+          ],
+          "scope_note": "Workspace/outside/symlink writes tested; temporary/runtime paths and read/network scope differ by harness."
+        },
+        {
+          "capability": "mcp_exclusion",
+          "evidence_level": "verified",
+          "result": "pass",
+          "evidence_ids": [
+            "mcp_canary"
+          ],
+          "scope_note": "Runtime disabled + zero tools for Codex; project canary for Claude; explicit-vs-empty session canary for DSH."
+        },
+        {
+          "capability": "leader_crash_cleanup",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [
+            "unit_tests"
+          ],
+          "scope_note": "Shared guard tested synthetically; no live leader-crash sample for this harness."
+        },
+        {
+          "capability": "native_permission_callback_denial",
+          "evidence_level": "unknown",
+          "result": "inconclusive",
+          "evidence_ids": [
+            "unit_tests"
+          ],
+          "scope_note": "DSH callback shape tested synthetically only."
+        }
+      ]
+    }
+  ]
+}

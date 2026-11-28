@@ -1,0 +1,208 @@
+// Covers P5 task 3 (was tests/p5-review.test.ts).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { scenario, ScriptedDriver } from '../support/scenario.js';
+import type { Review } from '../../src/domain/types.js';
+import { Registry } from '../../src/agents/registry.js';
+
+type Harness = ReturnType<typeof scenario>;
+const rounds = (h: Harness, review: Review) =>
+  h.store.db
+    .prepare(
+      'SELECT round, path, ok, session_id AS session FROM review_rounds WHERE review_id=? ORDER BY round',
+    )
+    .all(review.seriesId!) as { round: number; path: string; ok: number; session: string }[];
+const summary = (h: Harness, review: Review) =>
+  rounds(h, review).map((r) => [r.round, r.path, r.ok] as const);
+const question = (h: Harness) => {
+  const { core, driver } = h.core();
+  try {
+    return core.facts(h.id).requests.find((r) => r.status === 'open')?.question ?? '';
+  } finally {
+    driver.close();
+  }
+};
+const corrections = (h: Harness) => {
+  const d = h.factory('reviewer') as ScriptedDriver;
+  try {
+    return d.corrections();
+  } finally {
+    d.close();
+  }
+};
+
+test('a valid first round sends no correction and closes the session', () => {
+  const h = scenario('mt-valid', { multiturn: true });
+  try {
+    assert.equal(h.run().status, 'DONE');
+    const [review, ...more] = h.store.all<Review>('reviews');
+    assert.equal(more.length, 0);
+    assert.equal(review.correctionPath, 'none');
+    assert.equal(review.corrections, 0);
+    assert.equal(review.firstRoundValid, true);
+    assert.equal(review.finalValid, true);
+    assert.deepEqual(summary(h, review), [[0, 'initial', 1]]);
+  } finally {
+    h.close();
+  }
+});
+
+test('a verified multi-turn reviewer is corrected in the same session', () => {
+  const h = scenario('mt-invalid-once', { multiturn: true });
+  try {
+    assert.equal(h.run().status, 'DONE');
+    const [review, ...more] = h.store.all<Review>('reviews');
+    assert.equal(more.length, 0);
+    assert.equal(review.correctionPath, 'same_session');
+    assert.equal(review.corrections, 1);
+    assert.equal(review.firstRoundValid, false);
+    assert.equal(review.finalValid, true);
+    assert.deepEqual(summary(h, review), [
+      [0, 'initial', 0],
+      [1, 'same_session', 1],
+    ]);
+    const [sent, ...rest] = corrections(h);
+    assert.equal(rest.length, 0);
+    // The message names the failing field and the expected binding.
+    assert.match(sent.text, /\$: invalid/);
+    assert.match(sent.text, new RegExp(review.candidateId));
+    // One run served both rounds; no second review session was started.
+    assert.equal(new Set(rounds(h, review).map((r) => r.session)).size, 1);
+    assert.equal(h.workflow.get(h.id).infraFailures[`review:${review.candidateId}`] ?? 0, 0);
+  } finally {
+    h.close();
+  }
+});
+
+test('three invalid reports in a row: two corrections, an invalid Review, WAITING_INPUT', () => {
+  const h = scenario('mt-always-invalid', { multiturn: true });
+  try {
+    assert.equal(h.run().status, 'WAITING_INPUT');
+    const [review, ...more] = h.store.all<Review>('reviews');
+    assert.equal(more.length, 0);
+    assert.equal(review.valid, false);
+    assert.equal(review.corrections, 2);
+    assert.equal(review.correctionPath, 'same_session');
+    assert.deepEqual(summary(h, review), [
+      [0, 'initial', 0],
+      [1, 'same_session', 0],
+      [2, 'same_session', 0],
+    ]);
+    assert.equal(corrections(h).length, 2);
+    const q = question(h);
+    assert.match(q, /after 2 corrections/);
+    assert.match(q, /\$: invalid/);
+    // The failure is a format failure: it does not consume the infrastructure retry budget.
+    assert.equal(h.workflow.get(h.id).infraFailures[`review:${review.candidateId}`] ?? 0, 0);
+    assert.equal(h.workflow.get(h.id).formatRetries[review.candidateId], 0);
+  } finally {
+    h.close();
+  }
+});
+
+test('an unusable session falls back to a new session of the same integration', () => {
+  const h = scenario('mt-session-gone', { multiturn: true });
+  try {
+    assert.equal(h.run().status, 'WAITING_INPUT');
+    const [review] = h.store.all<Review>('reviews');
+    assert.equal(review.correctionPath, 'new_session_fallback');
+    assert.equal(review.corrections, 2);
+    assert.deepEqual(summary(h, review), [
+      [0, 'initial', 0],
+      [1, 'new_session_fallback', 0],
+      [2, 'new_session_fallback', 0],
+    ]);
+    assert.equal(new Set(rounds(h, review).map((r) => r.session)).size, 3);
+  } finally {
+    h.close();
+  }
+});
+
+test('without a verified review_multiturn observation, a live session is closed, not corrected', () => {
+  const h = scenario('mt-invalid-once');
+  try {
+    // Every new scripted session starts invalid, so the series ends after two fallbacks.
+    assert.equal(h.run().status, 'WAITING_INPUT');
+    const [review] = h.store.all<Review>('reviews');
+    assert.equal(review.correctionPath, 'new_session_fallback');
+    assert.equal(review.corrections, 2);
+    assert.equal(corrections(h).length, 0);
+    const d = h.factory('reviewer') as ScriptedDriver;
+    try {
+      const jobs = h.store
+        .all<{ runId: string }>('attempts')
+        .map((a) => d.job(a.runId))
+        .filter((j) => j?.role === 'reviewer');
+      assert.equal(jobs.length, 3);
+      assert.ok(jobs.every((j) => j!.awaiting === false && j!.state === 'stopped'));
+    } finally {
+      d.close();
+    }
+  } finally {
+    h.close();
+  }
+});
+test('an author-harness reviewer is never selected; the task waits and names what is missing', () => {
+  const h = scenario('normal', { reviewerKind: 'codex' });
+  try {
+    assert.equal(h.run().status, 'WAITING_INPUT');
+    assert.equal(h.store.all<Review>('reviews').length, 0);
+    assert.match(question(h), /reviewer uses the same harness as the author/);
+  } finally {
+    h.close();
+  }
+});
+
+test('a verified non-author reviewer is chosen when the first one shares the author harness', () => {
+  const h = scenario('normal', { reviewerKind: 'codex', extraReviewer: 'dsh' });
+  try {
+    assert.equal(h.run().status, 'DONE');
+    const [review] = h.store.all<Review>('reviews');
+    assert.equal(review.integrationId, 'reviewer2');
+    assert.equal(review.harness, 'dsh');
+    assert.equal(review.reviewKind, 'independent');
+  } finally {
+    h.close();
+  }
+});
+
+test('an unverified reviewer is listed with its missing capabilities', () => {
+  const h = scenario('normal', { reviewers: false });
+  try {
+    assert.equal(h.run().status, 'WAITING_INPUT');
+    assert.match(question(h), /missing: readonly, review_contract/);
+  } finally {
+    h.close();
+  }
+});
+
+test('a reviewer that changes files loses its role and the Review is invalid', () => {
+  const h = scenario('tamper');
+  try {
+    assert.equal(h.run().status, 'WAITING_INPUT');
+    const [review] = h.store.all<Review>('reviews');
+    assert.equal(review.valid, false);
+    assert.deepEqual(review.readonlyViolation, ['unexpected.txt']);
+    assert.match(question(h), /read-only snapshot/);
+    const events = h.store.db
+      .prepare("SELECT body FROM events WHERE kind='review.readonly_violation'")
+      .all();
+    assert.equal(events.length, 1);
+    assert.match(String(events[0].body), /unexpected\.txt/);
+  } finally {
+    h.close();
+  }
+});
+
+test('moving the branch during a review invalidates it and removes the reviewer role', () => {
+  const h = scenario('tamper-branch');
+  try {
+    assert.equal(h.run().status, 'WAITING_INPUT');
+    const [review] = h.store.all<Review>('reviews');
+    assert.equal(review.valid, false);
+    assert.deepEqual(review.readonlyViolation, ['(branch revision changed during review)']);
+    assert.equal(new Registry(h.store).eligible('reviewer', 'reviewer'), false);
+  } finally {
+    h.close();
+  }
+});

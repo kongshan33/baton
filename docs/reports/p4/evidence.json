@@ -1,0 +1,357 @@
+{
+  "phase": "P4",
+  "status": "PASS",
+  "acceptanceDate": "2026-11-03",
+  "timezone": "Asia/Shanghai",
+  "recordedAt": "2026-11-03T11:37:55.696234+00:00",
+  "environment": {
+    "os": "macOS",
+    "node": "24.15.0",
+    "psutil": "7.2.2",
+    "mcpProtocol": "2025-11-25 stdio",
+    "scope": "loopback service; authenticated local principals; fixed verified native profiles"
+  },
+  "tests": {
+    "passed": 74,
+    "failed": 0,
+    "skipped": 0,
+    "historicalRegression": 60,
+    "p4": 14,
+    "names": [
+      "P1-05 CLI persists task, input, execution and cancellation across separate processes",
+      "P1-01 actual process crash: before_commit",
+      "P1-01 actual process crash: after_commit",
+      "P1-01 actual process crash: after_claim",
+      "P1-01 actual process crash: after_external",
+      "P1-01 transaction rollback has no partial task/event/effect/owner",
+      "P1-01 single controller and workspace ownership survive expired lease",
+      "P1-01 unknown launch outcome holds ownership and never blindly replays",
+      "P1-02 durable dedup, attribution conflict and sequential delivery",
+      "P1-02 receipt lost after delivery is reconciled without replay",
+      "P1-02 delivered is not consumed; later durable consumed evidence is accepted",
+      "P1-02 unsupported consumed ack blocks following input; reconciliation preserves unknown",
+      "P1-03 duplicate and old-run completion never advances current attempt",
+      "P1-03 old generation callback cannot overwrite new cancel intent",
+      "P1-03 revised spec invalidates completion and stops before replacement",
+      "P1-04 cancellation is durable, has priority, and waits for stop evidence",
+      "P1-04 time and phase budgets survive restart; FAILED retains writer until stopped",
+      "P1-04 usage is cumulative and duplicate reports cannot double-charge",
+      "P1-04 retry count and backoff survive restart and exhaust finitely",
+      "P1-04 pause, input waiting, answers and excluded waiting time survive restart",
+      "P1-05 facts reconstruct goal, phase, input and pending decision without summaries",
+      "P1-05 current tightened policy supersedes historical authorization",
+      "P1-06 final gate rejects stale/new input; completion creates exactly one local notice",
+      "P1-06 lost notify receipt reconciles to one inbox item and stable notice id",
+      "P1-06 notify retries are bounded and unknown receipt is never sent",
+      "P1-03 finalization requires current checks, review and acceptance evidence",
+      "P1-03 illegal status and phase transitions fail without mutation",
+      "P1-04 duplicate cancellation does not reset generation, retry count or deadline",
+      "P1-04 cumulative task budget does not reset on a new attempt",
+      "P1-04 allocated but not launched cancellation never creates an external writer",
+      "P1-01 process killed after external deliver before receipt commit",
+      "P1-01 process killed after external notify before receipt commit",
+      "P1-03 old run receipt cannot change a new run after reconciliation",
+      "P1-02 unknown consumption blocks DONE even after writer stops",
+      "P1-04 repair rounds remain bounded across restart",
+      "P1-03 revised requirement supersedes old questions without inventing answers",
+      "P1-01 stopped execution without completion evidence requires recovery, not phase success",
+      "P2-01 actual configured ACP, canary-denied outside write, false readonly declaration rejected",
+      "P2-01 controller SIGKILL leaves supervisor alive; restart cancels child before delayed write",
+      "P2-02 queued context and selected integration survive a fresh driver before dispatch",
+      "P2-01 worktree isolation, stop-before-freeze, candidate-bound independent check and tamper detection",
+      "P2-01 user declarations cannot enable roles; changed executable invalidates observations",
+      "P2-02 fresh coordinator reconstructs source-backed task card without a native session",
+      "P2-03 handoff requires stopped ownership and preserves unresolved checks and acceptance",
+      "P2-04 spec, policy, candidate and later inputs invalidate snapshots",
+      "P2-05 project/role isolation, deprecation and dependency invalidation precede retrieval",
+      "P2-06 mandatory context is paginated without loss; advisory omissions and index rebuilding are explicit",
+      "P2-06 long checker logs are cited and paged from full immutable sources",
+      "P3-01 persistent complete loop: normal",
+      "P3-01 persistent complete loop: test-failure",
+      "P3-01 persistent complete loop: missing-requirement",
+      "P3-01 no qualified independent reviewer blocks rather than using the author",
+      "P3-02 one malformed review gets a fresh-session format correction; persistent invalid output cannot pass",
+      "P3-02 current candidate, strict acceptance, previous findings and read-only integrity are enforced",
+      "P3-02 human approval is candidate-bound; forged Gate booleans and stale review ids are rejected",
+      "P3-03 review context omits author claims and developer memory; preserves source contract, checks and all findings",
+      "P3-04 experience requires failed-to-passed check and independent review; scoped replacement retains failure history",
+      "P3-05 repair and infrastructure budgets stop bounded loops with evidence",
+      "P3-05 late input, changed policy and active writers prevent final delivery",
+      "P3-05 elapsed checker time is charged and cannot exceed task budget",
+      "P4 message attribution, conflicts, references and idempotency",
+      "P4 terminal messages become linked drafts with a new contract",
+      "P4 credentials constrain project, task and privileged operations",
+      "P4 bilingual, path and version search filters before retrieval",
+      "P4 memory correction, invalidation, deprecation and deletion purge copies",
+      "P4 stale files cannot bypass retrieval through memory_get",
+      "P4 submit idempotency and new workspace policy do not interrupt existing task",
+      "P4 HTTP, CLI and MCP share state; authentication, SSE and background loop",
+      "P4 external tools deny role, project and undeclared names before process launch",
+      "P4 memory edits survive service reconstruction",
+      "P4 external MCP protocol executes allowed tools and bounds timeouts",
+      "P4 memory removal waits for stop proof and purges durable launch contexts",
+      "P4 deletion removes native ledger copies while preserving imported repository files",
+      "P4 task-scoped event cursor is not starved by other tasks"
+    ]
+  },
+  "checks": {
+    "typescriptAndPrettier": "PASS",
+    "pythonCompile": "PASS",
+    "browserVisualInspection": "PASS"
+  },
+  "gates": {
+    "P4-01": "PASS",
+    "P4-02": "PASS",
+    "P4-03": "PASS",
+    "P4-04": "PASS",
+    "P4-05": "PASS"
+  },
+  "retrieval": {
+    "positiveQueries": [
+      "取消子进程",
+      "lifecycle",
+      "src/core.ts",
+      "v1.2.3",
+      "lifecycle v1.2.3"
+    ],
+    "hits": 5,
+    "misses": 0,
+    "unknownQueryResults": 0,
+    "reviewerForbiddenQueryResults": 0
+  },
+  "live": {
+    "date": "2026-11-03",
+    "realTask": {
+      "id": "08dda956-7b7d-45e3-8b49-f45f54c30b46",
+      "status": "DONE",
+      "phase": "FINALIZE",
+      "attempts": [
+        {
+          "runId": "d4727fa2-3ebe-40e0-8d2c-e71bf58419b6",
+          "phase": "IMPLEMENT",
+          "status": "stopped",
+          "driver": {
+            "name": "codex",
+            "version": "0.160.0",
+            "provider": "OpenAI",
+            "model": "gpt-6-astra"
+          }
+        },
+        {
+          "runId": "f1cef5ac-570b-43bd-bf23-d213d9bd0b1b",
+          "phase": "REVIEW",
+          "status": "stopped",
+          "driver": {
+            "name": "claude",
+            "version": "2.1.90",
+            "provider": "native configured provider",
+            "model": "deepseek-v4-pro"
+          }
+        }
+      ],
+      "reviews": [
+        {
+          "id": "review:f1cef5ac-570b-43bd-bf23-d213d9bd0b1b",
+          "valid": true,
+          "independent": true,
+          "verdict": "pass",
+          "acceptance": [
+            {
+              "id": "add(2,3)==5 and add(-2,1)==-1",
+              "status": "pass",
+              "evidence": "calc.py line 2: `return a+b` — add(2,3)=5 and add(-2,1)=-1 both hold."
+            },
+            {
+              "id": "multiply(2,3)==6 and multiply(-2,3)==-6",
+              "status": "pass",
+              "evidence": "calc.py line 4: `return a*b` — multiply(2,3)=6 and multiply(-2,3)=-6 both hold."
+            }
+          ]
+        }
+      ],
+      "jobs": [
+        {
+          "runId": "d4727fa2-3ebe-40e0-8d2c-e71bf58419b6",
+          "state": "stopped",
+          "success": true,
+          "model": "gpt-6-astra",
+          "role": "developer",
+          "quiescent": true
+        },
+        {
+          "runId": "f1cef5ac-570b-43bd-bf23-d213d9bd0b1b",
+          "state": "stopped",
+          "success": true,
+          "model": "deepseek-v4-pro",
+          "role": "reviewer",
+          "quiescent": true
+        }
+      ]
+    },
+    "crossEntry": {
+      "taskId": "2a4121ab-c574-4d1b-8494-34a2d67922ef",
+      "cliSubmit": true,
+      "webAnswered": "answered",
+      "mcpIdempotentSubmit": true,
+      "mcpRealTaskStatus": "DONE",
+      "serviceRestartPreserved": true
+    },
+    "events": {
+      "count": 62,
+      "lastCursor": 62,
+      "completion": [
+        57
+      ]
+    },
+    "browser": {
+      "leftPageDuring": "IMPLEMENT",
+      "returnedAfter": "DONE",
+      "replayedCompletionCursor": 57
+    },
+    "memory": {
+      "webCreate": true,
+      "webCorrect": true,
+      "webDeprecate": true,
+      "webDelete": true,
+      "deletedStatus": "deleted",
+      "sourceRemoved": true,
+      "nativeLedgerCopiesWithdrawn": 2
+    },
+    "cleanup": {
+      "activeExecutions": 0,
+      "probeTaskCancelled": true,
+      "serviceShutdown": true
+    }
+  },
+  "artifacts": [
+    {
+      "path": "docs/p4/acceptance.json",
+      "sha256": "844fe0ec82df81192e5902c9f536732a7e7cbada99e08d02fb60756a10f7f6c4"
+    },
+    {
+      "path": "docs/p4/test-results.txt",
+      "sha256": "cfa7921c225003e4a0e97161ed6dc6b2f800ad0fd3115d520c9aeb6bb46d05e4"
+    },
+    {
+      "path": "docs/p4/check-results.txt",
+      "sha256": "3e2e5a40b81e1d7da113daef697ebae0327598abea9ca5b7c766923e94265a58"
+    },
+    {
+      "path": "docs/p4/workspace.png",
+      "sha256": "c85c825ca6f5bfc72691a8e60acbb7296e24994d206122e0a79a382b203c7b73"
+    },
+    {
+      "path": "docs/p4/REPORT.md",
+      "sha256": "26680dda0abc19779bcd983869d957d6382639ed1e901c49faf10c3a749a4241"
+    },
+    {
+      "path": "docs/p4/README.md",
+      "sha256": "3db4ed06a55da630d0115bcf726036d0beb01ce88941720118436981e49bc77a"
+    }
+  ],
+  "sources": [
+    {
+      "path": "package.json",
+      "sha256": "4712ae1c37fb6c68431ca61b3bc8623da56599388b572e9a66986b0dd321e2dc"
+    },
+    {
+      "path": "scripts/p4/mcp_client.py",
+      "sha256": "e609ade3c32804413ef82c6433dfc2b611874192ba117cf4ec4397a8a0230bc0"
+    },
+    {
+      "path": "src/core.ts",
+      "sha256": "9c4510c5da0de600c1f0adc4e5a0015cc32355edbfdcff922528dd7e7ec10752"
+    },
+    {
+      "path": "src/p2/context.ts",
+      "sha256": "9ec8deb4095946d402a52209b034a12120c026af0bc87ab10824f8e0f69f0f19"
+    },
+    {
+      "path": "src/p3/experience.ts",
+      "sha256": "da687cbe676d081a4de0f4872ae4a6fc4907b38bfb7ee2885b8da040d9f832ec"
+    },
+    {
+      "path": "src/p3/gate.ts",
+      "sha256": "c4a57a5fb7c91c22fdc4051bd54f33501ab09f333d46fe0e5c7f6523d604886c"
+    },
+    {
+      "path": "src/p4/app.ts",
+      "sha256": "65d2829490ce6c35f43bd00294ce563f9fa43070fe1ce689d552249fab4ae5c6"
+    },
+    {
+      "path": "src/p4/auth.ts",
+      "sha256": "65a49fc562e1fd41504b390b78bfa3e990a29d24689507482568bc60e5ddc54e"
+    },
+    {
+      "path": "src/p4/cli.ts",
+      "sha256": "435cef85280dd75bf1f8e4a1c2f48c15ad3d2e20ef570896a6658264c068c578"
+    },
+    {
+      "path": "src/p4/client.ts",
+      "sha256": "170b79ea74713c89b9ff19e2a871bc87d54d0022667dbf32ecd68891952c5b7e"
+    },
+    {
+      "path": "src/p4/mcp.ts",
+      "sha256": "1e4322936fa99bc6a3a861be5c983297ee12b2d2fde2fd19f110fb6cb8fb687f"
+    },
+    {
+      "path": "src/p4/memory.ts",
+      "sha256": "1bb229c6e31fb7157aad96615db698ce1e8f33975a9da657c0026fb65c1e07ee"
+    },
+    {
+      "path": "src/p4/schemas.ts",
+      "sha256": "70764ca78644d397db01cabcbf5013551681d96a573727c3d5d98b9d0be60b48"
+    },
+    {
+      "path": "src/p4/server.ts",
+      "sha256": "9fae5b56398aad2da78d83e81896e1347151b3dcccbe89853ec4c44266f20588"
+    },
+    {
+      "path": "src/p4/service.ts",
+      "sha256": "5480b5fc3ce45e122773af3af47a0d3eea6a502e037beecaac126eb0a9c43bde"
+    },
+    {
+      "path": "src/p4/types.ts",
+      "sha256": "8020d76feeaff069937b59adb55a69bbd5f4fb78d8c260dffae5d3a5d23502b2"
+    },
+    {
+      "path": "src/p4/web/app.js",
+      "sha256": "cf7eb444778648e1dd7af265e1dcbdd7faf42452d4302f8864393b5e73eeab7d"
+    },
+    {
+      "path": "src/p4/web/index.html",
+      "sha256": "d691a4496d7d7f7d4b4acdf4dbb986c1620fb11cc175948de1fb072f7e7bc667"
+    },
+    {
+      "path": "src/p4/web/style.css",
+      "sha256": "fc073b2fad94bde7e3efe95b8ac5cd5308d7f0b36ef242fca980d9ed28eb1730"
+    },
+    {
+      "path": "src/policy.ts",
+      "sha256": "3d04aed9e5473f8e538aee1c26a69412b1c8335f4e1b46fafa47f766bbf7998e"
+    },
+    {
+      "path": "src/store.ts",
+      "sha256": "d81a94ebf3e131eb998fda05b899f0940aed4a41ce7c187b6d38bf3f673d8017"
+    },
+    {
+      "path": "src/types.ts",
+      "sha256": "2e930b35f5328dda954ebe923ab29226b135519538241f0d11490bcd775acfbb"
+    },
+    {
+      "path": "tests/mcp-fixture.py",
+      "sha256": "cc441769ac261189c5969c52697b22c65e1afa278842f8e2e54102c7433e0edb"
+    },
+    {
+      "path": "tests/p4.test.ts",
+      "sha256": "447552a2f5be002403404af08e444a47c65ee39bd4fee30445dab2ae35cbd84d"
+    }
+  ],
+  "limits": [
+    "No remote OAuth or Streamable HTTP MCP",
+    "No new DSH model run; P2/P3 capability evidence retained",
+    "No automatic MCP injection into native harness profiles",
+    "Deletion excludes original repository, native/provider histories, independent historical evidence, external backups and physical remnants",
+    "No startup daemon or production-project effectiveness claim"
+  ]
+}

@@ -1,0 +1,104 @@
+{
+  "date": "2026-11-03",
+  "realTask": {
+    "id": "08dda956-7b7d-45e3-8b49-f45f54c30b46",
+    "status": "DONE",
+    "phase": "FINALIZE",
+    "attempts": [
+      {
+        "runId": "d4727fa2-3ebe-40e0-8d2c-e71bf58419b6",
+        "phase": "IMPLEMENT",
+        "status": "stopped",
+        "driver": {
+          "name": "codex",
+          "version": "0.160.0",
+          "provider": "OpenAI",
+          "model": "gpt-6-astra"
+        }
+      },
+      {
+        "runId": "f1cef5ac-570b-43bd-bf23-d213d9bd0b1b",
+        "phase": "REVIEW",
+        "status": "stopped",
+        "driver": {
+          "name": "claude",
+          "version": "2.1.90",
+          "provider": "native configured provider",
+          "model": "deepseek-v4-pro"
+        }
+      }
+    ],
+    "reviews": [
+      {
+        "id": "review:f1cef5ac-570b-43bd-bf23-d213d9bd0b1b",
+        "valid": true,
+        "independent": true,
+        "verdict": "pass",
+        "acceptance": [
+          {
+            "id": "add(2,3)==5 and add(-2,1)==-1",
+            "status": "pass",
+            "evidence": "calc.py line 2: `return a+b` — add(2,3)=5 and add(-2,1)=-1 both hold."
+          },
+          {
+            "id": "multiply(2,3)==6 and multiply(-2,3)==-6",
+            "status": "pass",
+            "evidence": "calc.py line 4: `return a*b` — multiply(2,3)=6 and multiply(-2,3)=-6 both hold."
+          }
+        ]
+      }
+    ],
+    "jobs": [
+      {
+        "runId": "d4727fa2-3ebe-40e0-8d2c-e71bf58419b6",
+        "state": "stopped",
+        "success": true,
+        "model": "gpt-6-astra",
+        "role": "developer",
+        "quiescent": true
+      },
+      {
+        "runId": "f1cef5ac-570b-43bd-bf23-d213d9bd0b1b",
+        "state": "stopped",
+        "success": true,
+        "model": "deepseek-v4-pro",
+        "role": "reviewer",
+        "quiescent": true
+      }
+    ]
+  },
+  "crossEntry": {
+    "taskId": "2a4121ab-c574-4d1b-8494-34a2d67922ef",
+    "cliSubmit": true,
+    "webAnswered": "answered",
+    "mcpIdempotentSubmit": true,
+    "mcpRealTaskStatus": "DONE",
+    "serviceRestartPreserved": true
+  },
+  "events": {
+    "count": 62,
+    "lastCursor": 62,
+    "completion": [
+      57
+    ]
+  },
+  "browser": {
+    "leftPageDuring": "IMPLEMENT",
+    "returnedAfter": "DONE",
+    "replayedCompletionCursor": 57
+  },
+  "memory": {
+    "webCreate": true,
+    "webCorrect": true,
+    "webDeprecate": true,
+    "webDelete": true,
+    "deletedStatus": "deleted",
+    "sourceRemoved": true,
+    "nativeLedgerCopiesWithdrawn": 2
+  },
+  "cleanup": {
+    "activeExecutions": 0,
+    "probeTaskCancelled": true,
+    "serviceShutdown": true
+  }
+}

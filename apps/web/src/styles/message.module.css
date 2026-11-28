@@ -1,0 +1,17 @@
+/* Live regions that stay in the DOM and collapse when empty. */
+.error {
+  overflow-wrap: anywhere;
+}
+.error:not(:empty) {
+  color: var(--warn-ink);
+  background: var(--warn-bg);
+  padding: 10px;
+  border-radius: 8px;
+}
+.result {
+  color: var(--ok-ink);
+}
+.error:empty,
+.result:empty {
+  display: none;
+}

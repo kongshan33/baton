@@ -1,0 +1,76 @@
+
+> tiko@0.1.0 test
+> npm run build && node --test dist/tests/*.test.js
+
+
+> tiko@0.1.0 build
+> tsc
+
+✔ P1-05 CLI persists task, input, execution and cancellation across separate processes (8671.222235ms)
+✔ P1-01 actual process crash: before_commit (1564.680101ms)
+✔ P1-01 actual process crash: after_commit (1541.441527ms)
+✔ P1-01 actual process crash: after_claim (1615.921759ms)
+✔ P1-01 actual process crash: after_external (1107.197464ms)
+✔ P1-01 transaction rollback has no partial task/event/effect/owner (44.669784ms)
+✔ P1-01 single controller and workspace ownership survive expired lease (65.148713ms)
+✔ P1-01 unknown launch outcome holds ownership and never blindly replays (131.50939ms)
+✔ P1-02 durable dedup, attribution conflict and sequential delivery (386.385607ms)
+✔ P1-02 receipt lost after delivery is reconciled without replay (232.760868ms)
+✔ P1-02 delivered is not consumed; later durable consumed evidence is accepted (394.877152ms)
+✔ P1-02 unsupported consumed ack blocks following input; reconciliation preserves unknown (214.969961ms)
+✔ P1-03 duplicate and old-run completion never advances current attempt (296.914048ms)
+✔ P1-03 old generation callback cannot overwrite new cancel intent (127.78452ms)
+✔ P1-03 revised spec invalidates completion and stops before replacement (136.746006ms)
+✔ P1-04 cancellation is durable, has priority, and waits for stop evidence (94.9417ms)
+✔ P1-04 time and phase budgets survive restart; FAILED retains writer until stopped (139.82877ms)
+✔ P1-04 usage is cumulative and duplicate reports cannot double-charge (227.191147ms)
+✔ P1-04 retry count and backoff survive restart and exhaust finitely (123.718226ms)
+✔ P1-04 pause, input waiting, answers and excluded waiting time survive restart (194.859892ms)
+✔ P1-05 facts reconstruct goal, phase, input and pending decision without summaries (97.41754ms)
+✔ P1-05 current tightened policy supersedes historical authorization (203.581476ms)
+✔ P1-06 final gate rejects stale/new input; completion creates exactly one local notice (345.259566ms)
+✔ P1-06 lost notify receipt reconciles to one inbox item and stable notice id (266.822941ms)
+✔ P1-06 notify retries are bounded and unknown receipt is never sent (430.223716ms)
+✔ P1-03 finalization requires current checks, review and acceptance evidence (267.950679ms)
+✔ P1-03 illegal status and phase transitions fail without mutation (98.011986ms)
+✔ P1-04 duplicate cancellation does not reset generation, retry count or deadline (116.445495ms)
+✔ P1-04 cumulative task budget does not reset on a new attempt (162.242039ms)
+✔ P1-04 allocated but not launched cancellation never creates an external writer (57.068216ms)
+✔ P1-01 process killed after external deliver before receipt commit (329.454093ms)
+✔ P1-01 process killed after external notify before receipt commit (404.599807ms)
+✔ P1-03 old run receipt cannot change a new run after reconciliation (59.120933ms)
+✔ P1-02 unknown consumption blocks DONE even after writer stops (112.285027ms)
+✔ P1-04 repair rounds remain bounded across restart (138.269052ms)
+✔ P1-03 revised requirement supersedes old questions without inventing answers (55.344408ms)
+✔ P1-01 stopped execution without completion evidence requires recovery, not phase success (64.646844ms)
+✔ P2-01 actual configured ACP, canary-denied outside write, false readonly declaration rejected (1369.420315ms)
+✔ P2-01 controller SIGKILL leaves supervisor alive; restart cancels child before delayed write (7802.119571ms)
+✔ P2-02 queued context and selected integration survive a fresh driver before dispatch (1032.104374ms)
+✔ P2-01 worktree isolation, stop-before-freeze, candidate-bound independent check and tamper detection (3346.532478ms)
+✔ P2-01 user declarations cannot enable roles; changed executable invalidates observations (46.674267ms)
+✔ P2-02 fresh coordinator reconstructs source-backed task card without a native session (212.466247ms)
+✔ P2-03 handoff requires stopped ownership and preserves unresolved checks and acceptance (2026.504653ms)
+✔ P2-04 spec, policy, candidate and later inputs invalidate snapshots (1343.230834ms)
+✔ P2-05 project/role isolation, deprecation and dependency invalidation precede retrieval (63.021325ms)
+✔ P2-06 mandatory context is paginated without loss; advisory omissions and index rebuilding are explicit (1433.069966ms)
+✔ P2-06 long checker logs are cited and paged from full immutable sources (2025.762474ms)
+✔ P3-01 persistent complete loop: normal (4418.308394ms)
+✔ P3-01 persistent complete loop: test-failure (5389.703602ms)
+✔ P3-01 persistent complete loop: missing-requirement (4494.540482ms)
+✔ P3-01 no qualified independent reviewer blocks rather than using the author (2283.8585ms)
+✔ P3-02 one malformed review gets a fresh-session format correction; persistent invalid output cannot pass (5342.14673ms)
+✔ P3-02 current candidate, strict acceptance, previous findings and read-only integrity are enforced (6186.494966ms)
+✔ P3-02 human approval is candidate-bound; forged Gate booleans and stale review ids are rejected (2224.841405ms)
+✔ P3-03 review context omits author claims and developer memory; preserves source contract, checks and all findings (3153.431639ms)
+✔ P3-04 experience requires failed-to-passed check and independent review; scoped replacement retains failure history (2923.209559ms)
+✔ P3-05 repair and infrastructure budgets stop bounded loops with evidence (3700.033965ms)
+✔ P3-05 late input, changed policy and active writers prevent final delivery (9151.535057ms)
+✔ P3-05 elapsed checker time is charged and cannot exceed task budget (1180.652055ms)
+ℹ tests 60
+ℹ suites 0
+ℹ pass 60
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 50942.324053

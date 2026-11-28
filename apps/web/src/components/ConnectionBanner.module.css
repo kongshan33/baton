@@ -1,0 +1,65 @@
+.bar {
+  position: sticky;
+  top: 56px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 0;
+  overflow: hidden;
+  padding: 0 12px;
+  background: var(--ink);
+  color: #fff;
+  font-size: 12px;
+  line-height: 1.3;
+  text-align: center;
+  transition: height 0.3s var(--spring);
+}
+.show {
+  height: 32px;
+}
+.warn {
+  background: var(--warn-bg);
+  color: var(--warn-bar-ink);
+}
+.dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.blink {
+  animation: blink 1s ease-in-out infinite;
+}
+.bar button {
+  margin-left: 6px;
+  padding: 3px 10px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  font-weight: 600;
+}
+.warn button {
+  background: var(--surface);
+}
+@keyframes blink {
+  50% {
+    opacity: 0.3;
+  }
+}
+@media (max-width: 560px) {
+  .bar {
+    position: static;
+  }
+  .show {
+    height: auto;
+    min-height: 32px;
+    padding: 6px 12px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .blink {
+    animation: none;
+  }
+}

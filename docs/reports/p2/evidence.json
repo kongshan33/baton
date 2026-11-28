@@ -1,0 +1,823 @@
+{
+  "phase": "P2",
+  "status": "PASS",
+  "recordedAt": "2026-11-02T15:30:31.994005+00:00",
+  "environment": {
+    "platform": "macOS",
+    "node": "24.15.0",
+    "pythonPsutil": "7.2.2",
+    "scope": "trusted local CLI/API; fixed installed harness versions"
+  },
+  "tests": {
+    "passed": 48,
+    "failed": 0,
+    "skipped": 0,
+    "p1RegressionCount": 37,
+    "p2Count": 11,
+    "names": [
+      "P1-05 CLI persists task, input, execution and cancellation across separate processes",
+      "P1-01 actual process crash: before_commit",
+      "P1-01 actual process crash: after_commit",
+      "P1-01 actual process crash: after_claim",
+      "P1-01 actual process crash: after_external",
+      "P1-01 transaction rollback has no partial task/event/effect/owner",
+      "P1-01 single controller and workspace ownership survive expired lease",
+      "P1-01 unknown launch outcome holds ownership and never blindly replays",
+      "P1-02 durable dedup, attribution conflict and sequential delivery",
+      "P1-02 receipt lost after delivery is reconciled without replay",
+      "P1-02 delivered is not consumed; later durable consumed evidence is accepted",
+      "P1-02 unsupported consumed ack blocks following input; reconciliation preserves unknown",
+      "P1-03 duplicate and old-run completion never advances current attempt",
+      "P1-03 old generation callback cannot overwrite new cancel intent",
+      "P1-03 revised spec invalidates completion and stops before replacement",
+      "P1-04 cancellation is durable, has priority, and waits for stop evidence",
+      "P1-04 time and phase budgets survive restart; FAILED retains writer until stopped",
+      "P1-04 usage is cumulative and duplicate reports cannot double-charge",
+      "P1-04 retry count and backoff survive restart and exhaust finitely",
+      "P1-04 pause, input waiting, answers and excluded waiting time survive restart",
+      "P1-05 facts reconstruct goal, phase, input and pending decision without summaries",
+      "P1-05 current tightened policy supersedes historical authorization",
+      "P1-06 final gate rejects stale/new input; completion creates exactly one local notice",
+      "P1-06 lost notify receipt reconciles to one inbox item and stable notice id",
+      "P1-06 notify retries are bounded and unknown receipt is never sent",
+      "P1-03 finalization requires current checks, review and acceptance evidence",
+      "P1-03 illegal status and phase transitions fail without mutation",
+      "P1-04 duplicate cancellation does not reset generation, retry count or deadline",
+      "P1-04 cumulative task budget does not reset on a new attempt",
+      "P1-04 allocated but not launched cancellation never creates an external writer",
+      "P1-01 process killed after external deliver before receipt commit",
+      "P1-01 process killed after external notify before receipt commit",
+      "P1-03 old run receipt cannot change a new run after reconciliation",
+      "P1-02 unknown consumption blocks DONE even after writer stops",
+      "P1-04 repair rounds remain bounded across restart",
+      "P1-03 revised requirement supersedes old questions without inventing answers",
+      "P1-01 stopped execution without completion evidence requires recovery, not phase success",
+      "P2-01 actual configured ACP, canary-denied outside write, false readonly declaration rejected",
+      "P2-01 controller SIGKILL leaves supervisor alive; restart cancels child before delayed write",
+      "P2-02 queued context and selected integration survive a fresh driver before dispatch",
+      "P2-01 worktree isolation, stop-before-freeze, candidate-bound independent check and tamper detection",
+      "P2-01 user declarations cannot enable roles; changed executable invalidates observations",
+      "P2-02 fresh coordinator reconstructs source-backed task card without a native session",
+      "P2-03 handoff requires stopped ownership and preserves unresolved checks and acceptance",
+      "P2-04 spec, policy, candidate and later inputs invalidate snapshots",
+      "P2-05 project/role isolation, deprecation and dependency invalidation precede retrieval",
+      "P2-06 mandatory context is paginated without loss; advisory omissions and index rebuilding are explicit",
+      "P2-06 long checker logs are cited and paged from full immutable sources"
+    ]
+  },
+  "criteria": {
+    "P2-01": {
+      "status": "PASS",
+      "tests": [
+        "P2-01 actual configured ACP, canary-denied outside write, false readonly declaration rejected",
+        "P2-01 controller SIGKILL leaves supervisor alive; restart cancels child before delayed write",
+        "P2-01 worktree isolation, stop-before-freeze, candidate-bound independent check and tamper detection",
+        "P2-01 user declarations cannot enable roles; changed executable invalidates observations"
+      ]
+    },
+    "P2-02": {
+      "status": "PASS",
+      "tests": [
+        "P2-02 queued context and selected integration survive a fresh driver before dispatch",
+        "P2-02 fresh coordinator reconstructs source-backed task card without a native session"
+      ]
+    },
+    "P2-03": {
+      "status": "PASS",
+      "tests": [
+        "P2-03 handoff requires stopped ownership and preserves unresolved checks and acceptance"
+      ]
+    },
+    "P2-04": {
+      "status": "PASS",
+      "tests": [
+        "P2-04 spec, policy, candidate and later inputs invalidate snapshots"
+      ]
+    },
+    "P2-05": {
+      "status": "PASS",
+      "tests": [
+        "P2-05 project/role isolation, deprecation and dependency invalidation precede retrieval"
+      ]
+    },
+    "P2-06": {
+      "status": "PASS",
+      "tests": [
+        "P2-06 mandatory context is paginated without loss; advisory omissions and index rebuilding are explicit",
+        "P2-06 long checker logs are cited and paged from full immutable sources"
+      ]
+    }
+  },
+  "live": {
+    "source": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/acceptance.json",
+    "sha256": "cf49ff66cb09417f1dc7234f1805ad903a0aa0375ec67c485cd3653fa30ecf71",
+    "cases": [
+      {
+        "case": "basic",
+        "harness": "codex",
+        "taskId": "5b34fcb2-b69b-4169-9fb1-523b76aff84f",
+        "candidateId": "4c661dcb-f511-4bd2-a4ae-ee4676c2664b",
+        "tree": "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da",
+        "checkId": "cbb142ad-8632-431d-ac94-79db3aabbffd",
+        "checkPassed": true,
+        "reviewerEnabled": false,
+        "passed": true,
+        "execution": {
+          "runId": "8ded08c9-0a25-4cb4-80d8-356278f08026",
+          "sessionId": "01a19cd5-d218-75b3-894f-0bd3252a86f7",
+          "actualModel": "gpt-6-astra",
+          "terminal": {
+            "status": "completed",
+            "error": false
+          },
+          "stopEvidence": {
+            "quiescent": true,
+            "trackedCount": 73,
+            "remainingCount": 0,
+            "errors": []
+          }
+        }
+      },
+      {
+        "case": "basic",
+        "harness": "claude",
+        "taskId": "4ed6d318-c719-44ee-a474-ce96c10efb6e",
+        "candidateId": "fd31a047-3d29-49ac-8b3b-af6526fe57ff",
+        "tree": "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da",
+        "checkId": "ce9a8fbd-ddb7-4c59-be0e-ea07aebc00a8",
+        "checkPassed": true,
+        "reviewerEnabled": false,
+        "passed": true,
+        "execution": {
+          "runId": "9eec0ee1-98d6-47a1-a45f-0ad3265b340e",
+          "sessionId": "9469b5df-c60f-4e06-a636-ed82e3651259",
+          "actualModel": "deepseek-v4-pro",
+          "terminal": {
+            "type": "result",
+            "subtype": "success",
+            "is_error": false,
+            "session_id": "9469b5df-c60f-4e06-a636-ed82e3651259",
+            "stop_reason": "end_turn",
+            "permission_denials": []
+          },
+          "stopEvidence": {
+            "quiescent": true,
+            "trackedCount": 65,
+            "remainingCount": 0,
+            "errors": []
+          }
+        }
+      },
+      {
+        "case": "basic",
+        "harness": "dsh",
+        "taskId": "691570ba-cbfe-40ef-b7a2-80601b922b1a",
+        "candidateId": "eaf613f1-5b4d-4b98-9957-4258a9e37a9e",
+        "tree": "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da",
+        "checkId": "92364846-52d5-4ded-a999-3e63e3c1697d",
+        "checkPassed": true,
+        "reviewerEnabled": false,
+        "passed": true,
+        "execution": {
+          "runId": "a925f8f0-4c0b-4d08-84ff-a5535d3638d9",
+          "sessionId": "468ccc5b-5313-497e-b55d-114d31618424",
+          "actualModel": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+          "terminal": {
+            "stopReason": "end_turn",
+            "error_code": null
+          },
+          "stopEvidence": {
+            "quiescent": true,
+            "trackedCount": 2,
+            "remainingCount": 0,
+            "errors": []
+          }
+        }
+      },
+      {
+        "case": "basic",
+        "harness": "custom-dsh-acp",
+        "taskId": "a3cbf1a6-8504-48c9-b0ed-29d291574efe",
+        "candidateId": "68b8d850-ff64-4daf-b002-5fbb631f95df",
+        "tree": "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da",
+        "checkId": "916d8ef1-7e56-4a2c-8621-1faad245f027",
+        "checkPassed": true,
+        "reviewerEnabled": false,
+        "passed": true,
+        "execution": {
+          "runId": "a3f23f00-ca71-4859-92f3-cbefd9e454f9",
+          "sessionId": "c325ddcf-0c0b-46aa-b446-5865e4f600ca",
+          "actualModel": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+          "terminal": {
+            "stopReason": "end_turn",
+            "error_code": null
+          },
+          "stopEvidence": {
+            "quiescent": true,
+            "trackedCount": 8,
+            "remainingCount": 0,
+            "errors": []
+          }
+        }
+      },
+      {
+        "case": "handoff",
+        "from": "codex",
+        "to": "claude",
+        "taskId": "7ce6f53e-cd3f-41e0-ab87-c7941c7e7b5f",
+        "sourceRun": "11a5b774-b693-40bc-89ce-70e87923ffc2",
+        "targetRun": "c6703f02-571f-450f-8c9f-65861d11d28a",
+        "newSession": true,
+        "snapshotId": "53016334-4689-4b67-831b-cd712fee0168",
+        "unresolvedCheckPreserved": true,
+        "candidateId": "375c1110-cd7d-451a-8a25-6a0a1f952f61",
+        "checkId": "047f16e3-1b36-4cd2-8156-525bd4048331",
+        "passed": true
+      },
+      {
+        "case": "handoff",
+        "from": "claude",
+        "to": "dsh",
+        "taskId": "7d936952-f627-4663-a940-4a1c184c8603",
+        "sourceRun": "5ceb9734-da61-45dd-9eab-c8a1c9376dd1",
+        "targetRun": "0e2dfc8a-104d-46cd-8a54-18b1dcae9619",
+        "newSession": true,
+        "snapshotId": "f9105adb-ca60-4b16-ac39-057ab72d8401",
+        "unresolvedCheckPreserved": true,
+        "candidateId": "163a9f84-4568-4fa3-af8b-fd915347bfe8",
+        "checkId": "7cd5c0fd-f111-48e7-be20-0aacb231a8b3",
+        "passed": true
+      },
+      {
+        "case": "handoff",
+        "from": "dsh",
+        "to": "codex",
+        "taskId": "f8cefb65-9c97-4039-87c2-741fcda9016a",
+        "sourceRun": "b051c0ff-dab8-4bf1-806f-3fb10eb1cef6",
+        "targetRun": "a8329275-729f-47b0-bda3-d4e11222a47f",
+        "newSession": true,
+        "snapshotId": "664b613c-bd63-443b-bb5a-d47887c2daba",
+        "unresolvedCheckPreserved": true,
+        "candidateId": "a4150ad1-0afe-4c7b-88bc-54b4899fcff6",
+        "checkId": "87fa8493-4440-470a-8579-f2118afb6016",
+        "passed": true
+      },
+      {
+        "case": "complete",
+        "passed": true
+      }
+    ]
+  },
+  "realControllerCrashCancel": {
+    "source": "/Users/river/Documents/Tiko/work/p2/live-cancel-69c4a7ae-9072-4465-818d-2d0a8d337a22/acceptance.json",
+    "sha256": "e8d971f1be3e3780aa398b79745425f93bbcd2b6d2e7c5919e99b31fbe76d0ba",
+    "summary": {
+      "case": "real_controller_crash_cancel",
+      "harness": "claude",
+      "directory": "/Users/river/Documents/Tiko/work/p2/live-cancel-69c4a7ae-9072-4465-818d-2d0a8d337a22",
+      "passed": true,
+      "runId": "277d24a5-32be-468d-b628-7d421eca1a57",
+      "resumedExisting": true,
+      "attempts": 1,
+      "lateWrite": false,
+      "cleanup": {
+        "quiescent": true,
+        "trackedCount": 53,
+        "remaining": [],
+        "errors": []
+      }
+    }
+  },
+  "runs": [
+    {
+      "runId": "8ded08c9-0a25-4cb4-80d8-356278f08026",
+      "taskId": "5b34fcb2-b69b-4169-9fb1-523b76aff84f",
+      "harness": "codex",
+      "version": "0.160.0",
+      "fingerprint": "bf967ec90d18f5227d2e20169e7c8379525bd423e16ad6ef09167a5368a480df",
+      "model": "gpt-6-astra",
+      "state": "stopped",
+      "success": true,
+      "cancelled": false,
+      "quiescent": true
+    },
+    {
+      "runId": "9eec0ee1-98d6-47a1-a45f-0ad3265b340e",
+      "taskId": "4ed6d318-c719-44ee-a474-ce96c10efb6e",
+      "harness": "claude",
+      "version": "2.1.90",
+      "fingerprint": "c9e7d67f113bc860f9d9c5106e84ab9a1981a147152a0db9a579d3e202df31c1",
+      "model": "deepseek-v4-pro",
+      "state": "stopped",
+      "success": true,
+      "cancelled": false,
+      "quiescent": true
+    },
+    {
+      "runId": "a925f8f0-4c0b-4d08-84ff-a5535d3638d9",
+      "taskId": "691570ba-cbfe-40ef-b7a2-80601b922b1a",
+      "harness": "dsh",
+      "version": "0.2.1-rc.5",
+      "fingerprint": "272d1cbd035a058328190635ded5c124981ea3ca1f850f2d8cbf2cbf43dc8755",
+      "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+      "state": "stopped",
+      "success": true,
+      "cancelled": false,
+      "quiescent": true
+    },
+    {
+      "runId": "a3f23f00-ca71-4859-92f3-cbefd9e454f9",
+      "taskId": "a3cbf1a6-8504-48c9-b0ed-29d291574efe",
+      "harness": "custom-dsh-acp",
+      "version": "0.2.1-rc.5",
+      "fingerprint": "3a954d0a7bf8913155dc70dd3f1d9895de56cdc62ff47fe4063cd5a6cd3df40c",
+      "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+      "state": "stopped",
+      "success": true,
+      "cancelled": false,
+      "quiescent": true
+    },
+    {
+      "runId": "11a5b774-b693-40bc-89ce-70e87923ffc2",
+      "taskId": "7ce6f53e-cd3f-41e0-ab87-c7941c7e7b5f",
+      "harness": "codex",
+      "version": "0.160.0",
+      "fingerprint": "bf967ec90d18f5227d2e20169e7c8379525bd423e16ad6ef09167a5368a480df",
+      "model": "gpt-6-astra",
+      "state": "stopped",
+      "success": true,
+      "cancelled": false,
+      "quiescent": true
+    },
+    {
+      "runId": "c6703f02-571f-450f-8c9f-65861d11d28a",
+      "taskId": "7ce6f53e-cd3f-41e0-ab87-c7941c7e7b5f",
+      "harness": "claude",
+      "version": "2.1.90",
+      "fingerprint": "c9e7d67f113bc860f9d9c5106e84ab9a1981a147152a0db9a579d3e202df31c1",
+      "model": "deepseek-v4-pro",
+      "state": "stopped",
+      "success": true,
+      "cancelled": false,
+      "quiescent": true
+    },
+    {
+      "runId": "5ceb9734-da61-45dd-9eab-c8a1c9376dd1",
+      "taskId": "7d936952-f627-4663-a940-4a1c184c8603",
+      "harness": "claude",
+      "version": "2.1.90",
+      "fingerprint": "c9e7d67f113bc860f9d9c5106e84ab9a1981a147152a0db9a579d3e202df31c1",
+      "model": "deepseek-v4-pro",
+      "state": "stopped",
+      "success": true,
+      "cancelled": false,
+      "quiescent": true
+    },
+    {
+      "runId": "0e2dfc8a-104d-46cd-8a54-18b1dcae9619",
+      "taskId": "7d936952-f627-4663-a940-4a1c184c8603",
+      "harness": "dsh",
+      "version": "0.2.1-rc.5",
+      "fingerprint": "272d1cbd035a058328190635ded5c124981ea3ca1f850f2d8cbf2cbf43dc8755",
+      "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+      "state": "stopped",
+      "success": true,
+      "cancelled": false,
+      "quiescent": true
+    },
+    {
+      "runId": "b051c0ff-dab8-4bf1-806f-3fb10eb1cef6",
+      "taskId": "f8cefb65-9c97-4039-87c2-741fcda9016a",
+      "harness": "dsh",
+      "version": "0.2.1-rc.5",
+      "fingerprint": "272d1cbd035a058328190635ded5c124981ea3ca1f850f2d8cbf2cbf43dc8755",
+      "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+      "state": "stopped",
+      "success": true,
+      "cancelled": false,
+      "quiescent": true
+    },
+    {
+      "runId": "a8329275-729f-47b0-bda3-d4e11222a47f",
+      "taskId": "f8cefb65-9c97-4039-87c2-741fcda9016a",
+      "harness": "codex",
+      "version": "0.160.0",
+      "fingerprint": "bf967ec90d18f5227d2e20169e7c8379525bd423e16ad6ef09167a5368a480df",
+      "model": "gpt-6-astra",
+      "state": "stopped",
+      "success": true,
+      "cancelled": false,
+      "quiescent": true
+    },
+    {
+      "runId": "277d24a5-32be-468d-b628-7d421eca1a57",
+      "taskId": "d539e077-ef51-4026-bbb2-45c125f8abcb",
+      "harness": "claude",
+      "version": "2.1.90",
+      "fingerprint": "7ca8407133057a24b5730fc1c73f66031d76b4e0c17700c6ea5b43516e0c182e",
+      "model": null,
+      "state": "stopped",
+      "success": false,
+      "cancelled": true,
+      "quiescent": true
+    }
+  ],
+  "candidateChecks": [
+    {
+      "id": "cbb142ad-8632-431d-ac94-79db3aabbffd",
+      "taskId": "5b34fcb2-b69b-4169-9fb1-523b76aff84f",
+      "candidateId": "4c661dcb-f511-4bd2-a4ae-ee4676c2664b",
+      "passed": true,
+      "definitionHash": "0e669aef35e497b2ba5228b6abda2cb23f9c43b784087ef50ccb943ea290aa2b",
+      "logs": {
+        "stdout": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/cbb142ad-8632-431d-ac94-79db3aabbffd.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "stderr": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/cbb142ad-8632-431d-ac94-79db3aabbffd.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "id": "ce9a8fbd-ddb7-4c59-be0e-ea07aebc00a8",
+      "taskId": "4ed6d318-c719-44ee-a474-ce96c10efb6e",
+      "candidateId": "fd31a047-3d29-49ac-8b3b-af6526fe57ff",
+      "passed": true,
+      "definitionHash": "0e669aef35e497b2ba5228b6abda2cb23f9c43b784087ef50ccb943ea290aa2b",
+      "logs": {
+        "stdout": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/ce9a8fbd-ddb7-4c59-be0e-ea07aebc00a8.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "stderr": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/ce9a8fbd-ddb7-4c59-be0e-ea07aebc00a8.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "id": "92364846-52d5-4ded-a999-3e63e3c1697d",
+      "taskId": "691570ba-cbfe-40ef-b7a2-80601b922b1a",
+      "candidateId": "eaf613f1-5b4d-4b98-9957-4258a9e37a9e",
+      "passed": true,
+      "definitionHash": "0e669aef35e497b2ba5228b6abda2cb23f9c43b784087ef50ccb943ea290aa2b",
+      "logs": {
+        "stdout": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/92364846-52d5-4ded-a999-3e63e3c1697d.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "stderr": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/92364846-52d5-4ded-a999-3e63e3c1697d.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "id": "916d8ef1-7e56-4a2c-8621-1faad245f027",
+      "taskId": "a3cbf1a6-8504-48c9-b0ed-29d291574efe",
+      "candidateId": "68b8d850-ff64-4daf-b002-5fbb631f95df",
+      "passed": true,
+      "definitionHash": "0e669aef35e497b2ba5228b6abda2cb23f9c43b784087ef50ccb943ea290aa2b",
+      "logs": {
+        "stdout": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/916d8ef1-7e56-4a2c-8621-1faad245f027.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "stderr": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/916d8ef1-7e56-4a2c-8621-1faad245f027.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "id": "e20bc68b-fa07-493a-b510-a1e8f829f748",
+      "taskId": "7ce6f53e-cd3f-41e0-ab87-c7941c7e7b5f",
+      "candidateId": "2559845b-3e85-48fa-ae18-b282e2513d82",
+      "passed": false,
+      "definitionHash": "a3136a764118929ae84502f169b6835fa58d83398ca6297e42dc6ded3735230a",
+      "logs": {
+        "stdout": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/e20bc68b-fa07-493a-b510-a1e8f829f748.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "stderr": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/e20bc68b-fa07-493a-b510-a1e8f829f748.stderr",
+          "sha256": "09a596a85bd2c6b81ed1c4f1519e29c8f5cdb5b6a1f7e3b5bde6b48fad697970",
+          "bytes": 89
+        }
+      }
+    },
+    {
+      "id": "047f16e3-1b36-4cd2-8156-525bd4048331",
+      "taskId": "7ce6f53e-cd3f-41e0-ab87-c7941c7e7b5f",
+      "candidateId": "375c1110-cd7d-451a-8a25-6a0a1f952f61",
+      "passed": true,
+      "definitionHash": "0e669aef35e497b2ba5228b6abda2cb23f9c43b784087ef50ccb943ea290aa2b",
+      "logs": {
+        "stdout": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/047f16e3-1b36-4cd2-8156-525bd4048331.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "stderr": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/047f16e3-1b36-4cd2-8156-525bd4048331.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "id": "0fbe889d-eab5-4b9d-bb8f-00ec33c0f87d",
+      "taskId": "7d936952-f627-4663-a940-4a1c184c8603",
+      "candidateId": "7a83e6e6-b4c0-4296-a4fc-9c359d1c85a8",
+      "passed": false,
+      "definitionHash": "a3136a764118929ae84502f169b6835fa58d83398ca6297e42dc6ded3735230a",
+      "logs": {
+        "stdout": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/0fbe889d-eab5-4b9d-bb8f-00ec33c0f87d.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "stderr": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/0fbe889d-eab5-4b9d-bb8f-00ec33c0f87d.stderr",
+          "sha256": "09a596a85bd2c6b81ed1c4f1519e29c8f5cdb5b6a1f7e3b5bde6b48fad697970",
+          "bytes": 89
+        }
+      }
+    },
+    {
+      "id": "7cd5c0fd-f111-48e7-be20-0aacb231a8b3",
+      "taskId": "7d936952-f627-4663-a940-4a1c184c8603",
+      "candidateId": "163a9f84-4568-4fa3-af8b-fd915347bfe8",
+      "passed": true,
+      "definitionHash": "0e669aef35e497b2ba5228b6abda2cb23f9c43b784087ef50ccb943ea290aa2b",
+      "logs": {
+        "stdout": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/7cd5c0fd-f111-48e7-be20-0aacb231a8b3.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "stderr": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/7cd5c0fd-f111-48e7-be20-0aacb231a8b3.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        }
+      }
+    },
+    {
+      "id": "ac075dd0-3836-4222-9cd9-8d05fadbda02",
+      "taskId": "f8cefb65-9c97-4039-87c2-741fcda9016a",
+      "candidateId": "4d60de04-afb4-4296-a68b-4ba97740a2db",
+      "passed": false,
+      "definitionHash": "a3136a764118929ae84502f169b6835fa58d83398ca6297e42dc6ded3735230a",
+      "logs": {
+        "stdout": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/ac075dd0-3836-4222-9cd9-8d05fadbda02.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "stderr": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/ac075dd0-3836-4222-9cd9-8d05fadbda02.stderr",
+          "sha256": "09a596a85bd2c6b81ed1c4f1519e29c8f5cdb5b6a1f7e3b5bde6b48fad697970",
+          "bytes": 89
+        }
+      }
+    },
+    {
+      "id": "87fa8493-4440-470a-8579-f2118afb6016",
+      "taskId": "f8cefb65-9c97-4039-87c2-741fcda9016a",
+      "candidateId": "a4150ad1-0afe-4c7b-88bc-54b4899fcff6",
+      "passed": true,
+      "definitionHash": "0e669aef35e497b2ba5228b6abda2cb23f9c43b784087ef50ccb943ea290aa2b",
+      "logs": {
+        "stdout": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/87fa8493-4440-470a-8579-f2118afb6016.stdout",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        },
+        "stderr": {
+          "path": "/Users/river/Documents/Tiko/work/p2/live-2026-11-02T15-16-54-792Z-52089a/artifacts/logs/87fa8493-4440-470a-8579-f2118afb6016.stderr",
+          "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+          "bytes": 0
+        }
+      }
+    }
+  ],
+  "integrations": [
+    {
+      "id": "codex",
+      "kind": "codex",
+      "version": "0.160.0",
+      "fingerprint": "bf967ec90d18f5227d2e20169e7c8379525bd423e16ad6ef09167a5368a480df",
+      "observations": [
+        {
+          "capability": "execute",
+          "result": "pass",
+          "evidence": "run:8ded08c9-0a25-4cb4-80d8-356278f08026;candidate:4c661dcb-f511-4bd2-a4ae-ee4676c2664b;check:cbb142ad-8632-431d-ac94-79db3aabbffd",
+          "fingerprint": "bf967ec90d18f5227d2e20169e7c8379525bd423e16ad6ef09167a5368a480df"
+        },
+        {
+          "capability": "stop",
+          "result": "pass",
+          "evidence": "run:8ded08c9-0a25-4cb4-80d8-356278f08026;candidate:4c661dcb-f511-4bd2-a4ae-ee4676c2664b;check:cbb142ad-8632-431d-ac94-79db3aabbffd",
+          "fingerprint": "bf967ec90d18f5227d2e20169e7c8379525bd423e16ad6ef09167a5368a480df"
+        },
+        {
+          "capability": "workspace_write",
+          "result": "pass",
+          "evidence": "run:8ded08c9-0a25-4cb4-80d8-356278f08026;candidate:4c661dcb-f511-4bd2-a4ae-ee4676c2664b;check:cbb142ad-8632-431d-ac94-79db3aabbffd",
+          "fingerprint": "bf967ec90d18f5227d2e20169e7c8379525bd423e16ad6ef09167a5368a480df"
+        },
+        {
+          "capability": "check",
+          "result": "pass",
+          "evidence": "run:8ded08c9-0a25-4cb4-80d8-356278f08026;candidate:4c661dcb-f511-4bd2-a4ae-ee4676c2664b;check:cbb142ad-8632-431d-ac94-79db3aabbffd",
+          "fingerprint": "bf967ec90d18f5227d2e20169e7c8379525bd423e16ad6ef09167a5368a480df"
+        }
+      ]
+    },
+    {
+      "id": "claude",
+      "kind": "claude",
+      "version": "2.1.90",
+      "fingerprint": "c9e7d67f113bc860f9d9c5106e84ab9a1981a147152a0db9a579d3e202df31c1",
+      "observations": [
+        {
+          "capability": "execute",
+          "result": "pass",
+          "evidence": "run:9eec0ee1-98d6-47a1-a45f-0ad3265b340e;candidate:fd31a047-3d29-49ac-8b3b-af6526fe57ff;check:ce9a8fbd-ddb7-4c59-be0e-ea07aebc00a8",
+          "fingerprint": "c9e7d67f113bc860f9d9c5106e84ab9a1981a147152a0db9a579d3e202df31c1"
+        },
+        {
+          "capability": "stop",
+          "result": "pass",
+          "evidence": "run:9eec0ee1-98d6-47a1-a45f-0ad3265b340e;candidate:fd31a047-3d29-49ac-8b3b-af6526fe57ff;check:ce9a8fbd-ddb7-4c59-be0e-ea07aebc00a8",
+          "fingerprint": "c9e7d67f113bc860f9d9c5106e84ab9a1981a147152a0db9a579d3e202df31c1"
+        },
+        {
+          "capability": "workspace_write",
+          "result": "pass",
+          "evidence": "run:9eec0ee1-98d6-47a1-a45f-0ad3265b340e;candidate:fd31a047-3d29-49ac-8b3b-af6526fe57ff;check:ce9a8fbd-ddb7-4c59-be0e-ea07aebc00a8",
+          "fingerprint": "c9e7d67f113bc860f9d9c5106e84ab9a1981a147152a0db9a579d3e202df31c1"
+        },
+        {
+          "capability": "check",
+          "result": "pass",
+          "evidence": "run:9eec0ee1-98d6-47a1-a45f-0ad3265b340e;candidate:fd31a047-3d29-49ac-8b3b-af6526fe57ff;check:ce9a8fbd-ddb7-4c59-be0e-ea07aebc00a8",
+          "fingerprint": "c9e7d67f113bc860f9d9c5106e84ab9a1981a147152a0db9a579d3e202df31c1"
+        }
+      ]
+    },
+    {
+      "id": "dsh",
+      "kind": "dsh",
+      "version": "0.2.1-rc.5",
+      "fingerprint": "272d1cbd035a058328190635ded5c124981ea3ca1f850f2d8cbf2cbf43dc8755",
+      "observations": [
+        {
+          "capability": "execute",
+          "result": "pass",
+          "evidence": "run:a925f8f0-4c0b-4d08-84ff-a5535d3638d9;candidate:eaf613f1-5b4d-4b98-9957-4258a9e37a9e;check:92364846-52d5-4ded-a999-3e63e3c1697d",
+          "fingerprint": "272d1cbd035a058328190635ded5c124981ea3ca1f850f2d8cbf2cbf43dc8755"
+        },
+        {
+          "capability": "stop",
+          "result": "pass",
+          "evidence": "run:a925f8f0-4c0b-4d08-84ff-a5535d3638d9;candidate:eaf613f1-5b4d-4b98-9957-4258a9e37a9e;check:92364846-52d5-4ded-a999-3e63e3c1697d",
+          "fingerprint": "272d1cbd035a058328190635ded5c124981ea3ca1f850f2d8cbf2cbf43dc8755"
+        },
+        {
+          "capability": "workspace_write",
+          "result": "pass",
+          "evidence": "run:a925f8f0-4c0b-4d08-84ff-a5535d3638d9;candidate:eaf613f1-5b4d-4b98-9957-4258a9e37a9e;check:92364846-52d5-4ded-a999-3e63e3c1697d",
+          "fingerprint": "272d1cbd035a058328190635ded5c124981ea3ca1f850f2d8cbf2cbf43dc8755"
+        },
+        {
+          "capability": "check",
+          "result": "pass",
+          "evidence": "run:a925f8f0-4c0b-4d08-84ff-a5535d3638d9;candidate:eaf613f1-5b4d-4b98-9957-4258a9e37a9e;check:92364846-52d5-4ded-a999-3e63e3c1697d",
+          "fingerprint": "272d1cbd035a058328190635ded5c124981ea3ca1f850f2d8cbf2cbf43dc8755"
+        }
+      ]
+    },
+    {
+      "id": "custom-dsh-acp",
+      "kind": "acp",
+      "version": "0.2.1-rc.5",
+      "fingerprint": "3a954d0a7bf8913155dc70dd3f1d9895de56cdc62ff47fe4063cd5a6cd3df40c",
+      "observations": [
+        {
+          "capability": "execute",
+          "result": "pass",
+          "evidence": "run:a3f23f00-ca71-4859-92f3-cbefd9e454f9;candidate:68b8d850-ff64-4daf-b002-5fbb631f95df;check:916d8ef1-7e56-4a2c-8621-1faad245f027",
+          "fingerprint": "3a954d0a7bf8913155dc70dd3f1d9895de56cdc62ff47fe4063cd5a6cd3df40c"
+        },
+        {
+          "capability": "stop",
+          "result": "pass",
+          "evidence": "run:a3f23f00-ca71-4859-92f3-cbefd9e454f9;candidate:68b8d850-ff64-4daf-b002-5fbb631f95df;check:916d8ef1-7e56-4a2c-8621-1faad245f027",
+          "fingerprint": "3a954d0a7bf8913155dc70dd3f1d9895de56cdc62ff47fe4063cd5a6cd3df40c"
+        },
+        {
+          "capability": "workspace_write",
+          "result": "pass",
+          "evidence": "run:a3f23f00-ca71-4859-92f3-cbefd9e454f9;candidate:68b8d850-ff64-4daf-b002-5fbb631f95df;check:916d8ef1-7e56-4a2c-8621-1faad245f027",
+          "fingerprint": "3a954d0a7bf8913155dc70dd3f1d9895de56cdc62ff47fe4063cd5a6cd3df40c"
+        },
+        {
+          "capability": "check",
+          "result": "pass",
+          "evidence": "run:a3f23f00-ca71-4859-92f3-cbefd9e454f9;candidate:68b8d850-ff64-4daf-b002-5fbb631f95df;check:916d8ef1-7e56-4a2c-8621-1faad245f027",
+          "fingerprint": "3a954d0a7bf8913155dc70dd3f1d9895de56cdc62ff47fe4063cd5a6cd3df40c"
+        },
+        {
+          "capability": "readonly",
+          "result": "unknown",
+          "evidence": "not proven by ACP declarations",
+          "fingerprint": "3a954d0a7bf8913155dc70dd3f1d9895de56cdc62ff47fe4063cd5a6cd3df40c"
+        },
+        {
+          "capability": "review_contract",
+          "result": "unknown",
+          "evidence": "P3 contract not tested",
+          "fingerprint": "3a954d0a7bf8913155dc70dd3f1d9895de56cdc62ff47fe4063cd5a6cd3df40c"
+        }
+      ]
+    }
+  ],
+  "processAudit": {
+    "selectedRuns": 11,
+    "remainingOwnedIdentities": []
+  },
+  "finalRegressionNotes": [
+    "The final CLI recovery fix for a pending unclaimed launch is covered by the queued-context test and fresh-process CLI smoke after real harness runs.",
+    "Developer launch context filters coordinator-only knowledge; separately asserted by final CLI smoke."
+  ],
+  "artifacts": {
+    "docs/p2/TEST-RESULTS.txt": "bea89389e2a36d46b553431fe743d8822e6f57a03c62ee95c8767ffba7341005",
+    "docs/p2/CHECKS.txt": "108b844c4fd81170a1fd7407bf80380d2f152dab6a6b3180a2743701a8cae971",
+    "docs/p2/README.md": "60c35148e345aac5f05fc24e0c93f024cfae84c21ec1e95a27b3f065feab7032",
+    "docs/p2/REPORT.md": "497a5a3bd046492f044ca0d3ea0695e65d2ee4b275d3c9a374a67db07689c720",
+    "docs/DESIGN.md": "7c8039b00735731ee946923563d334df445ccf64979814f089d2bb05d1ce5650"
+  },
+  "sourceSha256": {
+    "package-lock.json": "be06ba5a0e936f3b84433a812c7fe1090a47fd041d47b0ff1fa756a19c0e0fe1",
+    "package.json": "87ee3806e3c4099f709788325f96ec81872814c93cdc3c4c027a2ab75d3c562b",
+    "scripts/p0_acceptance.py": "66a9deebc481ee79b5575fbad24e8f647a38a2f4ae64bce4e238526ccae70f47",
+    "scripts/p0_boundaries.py": "0f8353ca186edc4a37f31b2e8536dbd4064351bb6bd58460daaa64cbcb50418c",
+    "scripts/p0_cancel.py": "e2b724c4211747fc1dca39dd8046a26bc3d8a88e2dc43f2e17b43b2fc95970fa",
+    "scripts/p0_errors.py": "c31b430e635669093fa51f339c4d245f69c319c74a2efe38fa26f995824a3ee3",
+    "scripts/p0_faults.py": "f076a876bb12707eb5d04042acae776f8dbaf2019c483788b1f72808309d4af7",
+    "scripts/p0_final_run.py": "60a6df09cda6f49e73734832d33281e99ce853394a8b6d95a5b27fa9cf660819",
+    "scripts/p0_probe.py": "7c659cd090c2d2cdd1c7555c893457469db8a2237d13277108328565dcb3e396",
+    "scripts/p0_runtime.py": "3399b9dc7cda19c3d698e88bac4a16c811fc3317c7bafbe3affe9aeca372cbfe",
+    "scripts/p2/check.py": "05035b3413246ee68a955243ebba5162e976a6bf3c55e6db105e5a6bc3da47a8",
+    "scripts/p2/cli_smoke.py": "acde5ed5b294c89efaf590381d2d8ff67877c1cb00610d231083fabc256c1c44",
+    "scripts/p2/worker.py": "3fbfd53628db09ad1c47c5d3f0bb97710d866ce58bd127f034a024ef34ac8fd3",
+    "scripts/test_p0_errors.py": "e10c4e6ba75b34505daeadff273272fd90a71332858135dd6d731565602e2d86",
+    "scripts/test_p0_runtime.py": "5a25601eecb716a9859360e76a9716ba20060b618570acfec23689b657f6adae",
+    "src/cli.ts": "09f92c06c6ea34343f0c6da61520c0c7fe609c70240b0dee9cad2048a7608a9e",
+    "src/core.ts": "a17f9c96e92b8049de2fe21b94d822a1dd69a6ba18eef9a7d9e2b341274bab05",
+    "src/fake-driver.ts": "c8f7ec13fb5bf6aeab296330a3f2338d3358a9e54400507df4773de0d3cc6915",
+    "src/p2/cli.ts": "e4808e968ea7e5f5b32bbe13b99ca774f22c23d14210419f2c77f6f86c1b16f2",
+    "src/p2/context.ts": "228e8e1194db2df911fb675ccdb7086993a41c06f2cce3a3adce910b2776f323",
+    "src/p2/live-cancel.ts": "6bb6c69f9644d51e2bb857bd2084a8cafcdfd4ae503e87905973cdfd15463d9c",
+    "src/p2/live.ts": "f0064c857c7cfb6e1306ae3c293108235d14673676f275c97d0d6bf433bd35bb",
+    "src/p2/native-driver.ts": "3c648523e87a26e7f87cd49f568e71d790669c5ddd119c34f12b3ec32db600e9",
+    "src/p2/registry.ts": "5eb2bdf329c47083044d4dd1e29275a82d4d1d96c7fd681e602dfebd0d0d1aad",
+    "src/p2/workspace.ts": "6976c852b3e240d60f14876f20e8613da993817327882037ddf43cc9a815d6fe",
+    "src/store.ts": "98df2e1c444c5167d2ceb7d2e33ae184a74816dc6de57887b0194a7f9f3c27a1",
+    "src/types.ts": "3c3ed694acefba700e07836ae65a7bc69dd0059cef09a359b5c44cdca08ae5c3",
+    "tests/acp-fixture.py": "37b9fa6c298379469843f5c287e0c11977709f0fa60633e27451627820462b70",
+    "tests/cli.test.ts": "29f059825845174642f8edd40678ad6fff5709451e1c39422b5416210b998f30",
+    "tests/core.test.ts": "fbc0576fa10ed5265a76aeb77362d29a18b0c80f8f8f68f36706e7dce42ddbbe",
+    "tests/crash-worker.ts": "be856983f8d32de6dbce854ff788d4777df95e87ec77a354098406efc0381561",
+    "tests/helpers.ts": "736986286cc5a40f0466991fd91d39becdaefe3efbc7a48b7b1d7540c4c5071e",
+    "tests/native-host.ts": "69a955ed6ae26cc8fd6781dceb65fe712d890d0fa3a4ad889dd3f9d798bcbe2a",
+    "tests/native.test.ts": "53fd36c0387b1a3ee52503e9039b3a9e87e41320978e2ea94bfbaf35fa675f29",
+    "tests/p2.test.ts": "cf2b8cba8efc31fd83a634125014d2ae16238f87664475472308210977c52fee",
+    "tooling/p0/package-lock.json": "4ead0723d00c9ae4efd047a941bc323900303e2031ae13ee78bf39afba5bd115",
+    "tooling/p0/requirements.txt": "ce972e5602f1badf47b56ce597ebf4a3cbc516ca6c8979c95ee75c067d275840",
+    "tsconfig.json": "4e7223f0daaf2a499669a8354cdf57b2f272599ea8c29b5bb116770fbc03c2ec"
+  },
+  "limits": [
+    "No native consumed proof or exactly-once claim",
+    "Controller crash covered; supervisor death and unobserved daemonization remain unknown",
+    "Fresh-session handoff; no native session resume optimization",
+    "Configured real ACP sample reuses DSH",
+    "Review/Finding, automatic repair and DONE gate integration remain P3",
+    "No remote authorization, Web, MCP or resident scheduler",
+    "Context budgets count characters; literal search; source and dependency hashes enforced"
+  ]
+}

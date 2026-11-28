@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Baton 原型 v2 · 06 Agent</title>
+<style>
+:root{
+  --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
+  --ink:#1A1A1A;--ink-2:#5C5C5C;--neutral:#9E9E9E;
+  --ok:#1A1A1A;--ok-bg:#EDEDED;--ok-ink:#1A1A1A;
+  --info:#1A1A1A;--info-bg:#EDEDED;--info-ink:#1A1A1A;
+  --warn:#B45309;--warn-bg:#FBEBD3;--warn-ink:#7A3A06;
+  --danger-bg:#FADDD9;--danger-ink:#8E2219;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:13px/1.5 Inter,"PingFang SC","Noto Sans SC",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+button{font:inherit;color:inherit;cursor:pointer;border:0;background:none;padding:0}
+a{color:inherit}
+:focus-visible{outline:2px solid var(--info);outline-offset:2px}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;background:rgba(255,255,255,.86);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:8px;font-size:16px;font-weight:600}
+.project{position:relative;padding:2px 8px;border-radius:99px;color:var(--ink-2);font-size:12px;font-weight:400;cursor:default}
+.project:hover,.project:focus-visible{background:var(--fill);color:var(--ink)}
+.project::after{content:attr(data-path);position:absolute;left:0;top:calc(100% + 8px);z-index:8;white-space:nowrap;padding:6px 10px;border-radius:8px;background:var(--ink);color:#fff;font:11px/1.4 ui-monospace,Menlo,monospace;opacity:0;transform:translateY(-4px);transition:opacity .15s,transform .15s;pointer-events:none}
+.project:hover::after,.project:focus-visible::after{opacity:1;transform:none}
+.svc{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ok-ink);white-space:nowrap}
+.svc::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--ok)}
+.nav{display:flex;gap:2px;background:var(--fill);border-radius:99px;padding:3px;margin-left:8px}
+.nav a,.nav button{padding:5px 14px;border-radius:99px;color:var(--ink-2);text-decoration:none}
+.nav [aria-current="page"]{background:var(--surface);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
+.spacer{flex:1}
+.tagline{font-size:11px;color:var(--ink-2);background:var(--fill);padding:3px 10px;border-radius:99px}
+.bell{position:relative;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;border:1px solid var(--line);background:var(--surface)}
+.badge{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:var(--warn);color:#fff;font:600 11px/18px Inter,system-ui,sans-serif;text-align:center}
+.badge[hidden]{display:none}
+main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
+.back{display:inline-block;color:var(--ink-2);text-decoration:none;font-size:12px;padding:4px 10px;margin-left:-10px;border-radius:99px}
+.back:hover{background:var(--fill);color:var(--ink)}
+.m-body{transform-box:fill-box;transform-origin:50% 100%}
+.mascot.jump .m-body{animation:jump .65s var(--spring)}
+.mascot.nod .m-body{animation:nod .5s ease}
+.m-eye{transform-box:fill-box;transform-origin:center;transition:transform .08s}
+.mascot.blink .m-eye,.mascot.sleep .m-eye{transform:scaleY(.12)}
+.m-pupil{transform:translate(var(--px,0px),var(--py,0px));transition:transform .18s ease-out}
+.m-happy{opacity:0;transition:opacity .15s}
+.mascot.happy .m-eyes{opacity:0}
+.mascot.happy .m-happy{opacity:1}
+.m-tip{fill:var(--info);animation:tip 1.6s ease-in-out infinite;transition:fill .3s}
+.mascot[data-mood="idle"] .m-tip{fill:var(--ok);animation:none}
+.mascot[data-mood="need"] .m-tip{fill:var(--warn);animation:none}
+.st.need .dot{border-color:var(--warn);background:var(--warn-bg);color:var(--warn-ink);font-weight:700}
+.st.need b{color:var(--warn-ink)}
+.st.wait .dot{border-style:dashed;border-color:var(--neutral)}
+.needcard.info{border-color:#D4D4D4;box-shadow:0 8px 24px rgba(26,26,26,.07)}
+.needcard.info .nk .kind{background:var(--info-bg);color:var(--info-ink)}
+.spin2{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid var(--line-strong);border-top-color:var(--info);border-radius:50%;animation:rot .8s linear infinite}
+.needcard{margin-top:16px;background:var(--surface);border:1px solid #E9C48F;border-radius:16px;padding:16px 18px;box-shadow:0 8px 24px rgba(180,83,9,.08);animation:rise .4s var(--spring)}
+.needcard[hidden]{display:none}
+.needcard.out{animation:needOut .35s ease-in forwards}
+.nk{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.nk .kind{font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--warn-bg);color:var(--warn-ink)}
+.nk b{font-weight:600}
+.needcard p{margin:6px 0 12px;color:var(--ink-2)}
+.needcard code{font:12px ui-monospace,Menlo,monospace;color:var(--ink)}
+.nbtns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.ghost44{height:44px;padding:0 16px;border-radius:99px;border:1px solid var(--line-strong);color:var(--ink);transition:background .15s}
+.ghost44:hover{background:var(--fill)}
+.lnk{font-size:12px;color:var(--info);font-weight:600;margin-left:4px}
+.exm{font-size:11px;font-weight:400;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px;vertical-align:3px;margin-left:8px}
+@keyframes needOut{to{opacity:0;transform:translateY(-8px);max-height:0;padding:0;margin:0}}
+.mascot[data-mood="off"] .m-tip{fill:var(--neutral);animation:none}
+.conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.intro{display:flex;align-items:center;gap:12px;margin:16px 0}
+.mascot{flex:none;width:44px;height:44px}
+.mascot svg{width:100%;height:100%;overflow:visible}
+.bubble{position:relative;padding:10px 14px;background:var(--surface);border:1px solid var(--line);border-radius:14px}
+.bubble::before{content:"";position:absolute;left:-6px;top:50%;width:10px;height:10px;margin-top:-5px;background:var(--surface);border-left:1px solid var(--line);border-bottom:1px solid var(--line);transform:rotate(45deg)}
+.bubble.say{animation:say .35s var(--spring)}
+.primary{display:inline-flex;align-items:center;height:44px;padding:0 20px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;white-space:nowrap;text-decoration:none;transition:transform .15s,box-shadow .15s,background .2s}
+.primary:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 4px 12px rgba(26,26,26,.2)}
+.primary:active:not(:disabled){transform:scale(.97)}
+.primary:disabled{cursor:default}
+.primary.done{background:var(--ok)}
+.ghost{height:44px;padding:0 16px;border-radius:99px;color:var(--ink-2);white-space:nowrap;transition:background .15s,color .15s}
+.ghost:hover:not(:disabled){background:var(--fill);color:var(--ink)}
+.ghost:disabled{opacity:.4;cursor:default}
+.ghost[aria-expanded="true"]{background:var(--fill);color:var(--ink)}
+.spin{display:inline-block;width:12px;height:12px;margin-right:6px;vertical-align:-2px;border:2px solid rgba(255,255,255,.35);border-top-color:#fff;border-radius:50%;animation:rot .8s linear infinite}
+.spin.dark{border-color:var(--line-strong);border-top-color:var(--info)}
+.demo{display:inline-block;margin-top:20px;font-size:11px;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px}
+.ph{display:flex;align-items:flex-end;gap:12px;margin-top:14px}
+.ph h1{font-size:20px;font-weight:600;margin:0}
+.ph p{flex:1;margin:0;color:var(--ink-2);font-size:12px}
+.hint{display:flex;gap:10px;align-items:flex-start;margin:4px 0 16px;padding:12px 14px;border-radius:12px;font-size:12px;animation:rise .4s var(--spring)}
+.hint.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.hint.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.hint b{font-weight:600}
+.fleet{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.ag{position:relative;display:flex;flex-direction:column;gap:10px;background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:16px;transition:border-color .3s}
+.ag.idle{border-color:#BDBDBD;animation:breathe 2.4s ease-in-out infinite}
+.ag.quota{border-color:#E9C48F}
+.agh{display:flex;align-items:center;gap:10px}
+.av{flex:none;width:32px;height:32px;border-radius:10px;display:grid;place-items:center;color:#fff;font-weight:700}
+.agn{flex:1;min-width:0}
+.agn b{display:block;font-weight:600}
+.agn code{font:11px ui-monospace,Menlo,monospace;color:var(--neutral)}
+.chip{flex:none;font-size:11px;font-weight:600;padding:2px 9px;border-radius:99px;background:var(--fill);color:var(--ink-2)}
+.chip.info{background:var(--info-bg);color:var(--info-ink)}
+.chip.ok{background:var(--ok-bg);color:var(--ok-ink)}
+.chip.warn{background:var(--warn-bg);color:var(--warn-ink)}
+.chip.pop{animation:pop .4s var(--spring)}
+.now{font-size:12px;color:var(--ink-2);min-height:18px}
+.bar{position:relative;height:4px;border-radius:4px;background:var(--fill);overflow:hidden}
+.bar i{position:absolute;inset:0 auto 0 0;width:60%;border-radius:4px;background:var(--info)}
+.bar i::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,transparent,rgba(255,255,255,.65),transparent);animation:shimmer 1.6s linear infinite}
+.roles{display:grid;gap:6px;padding-top:10px;border-top:1px solid var(--line)}
+.role{display:flex;align-items:center;gap:8px;font-size:12px}
+.role span:first-child{width:56px;color:var(--ink-2)}
+.rb{font-size:11px;font-weight:600;padding:2px 8px;border-radius:99px;background:var(--fill);color:var(--neutral)}
+.rb.verified{background:var(--ok-bg);color:var(--ok-ink)}
+.rb.testing{background:var(--info-bg);color:var(--info-ink)}
+.rb.failed{background:var(--warn-bg);color:var(--warn-ink)}
+.rb.pop{animation:pop .45s var(--spring)}
+.agf{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:auto;font-size:11px;color:var(--neutral)}
+.agf .sp{flex:1}
+.btn{height:36px;padding:0 16px;border-radius:99px;background:var(--ink);color:#fff;font-weight:600;font-size:12px;white-space:nowrap;transition:transform .15s}
+.btn:hover:not(:disabled){transform:translateY(-1px)}
+.btn:disabled{opacity:.35;cursor:default}
+.btn.rec{box-shadow:0 0 0 3px rgba(26,26,26,.2)}
+.steps{list-style:none;margin:0;padding:10px 12px;border-radius:12px;background:var(--fill);display:grid;gap:6px;font-size:12px;animation:rise .3s var(--spring)}
+.steps li{display:flex;gap:8px;align-items:flex-start;color:var(--ink-2)}
+.steps li i{flex:none;width:16px;height:16px;margin-top:1px;border-radius:50%;border:1.5px solid var(--line-strong);display:grid;place-items:center;font-size:9px;font-style:normal;color:#fff}
+.steps li.run i{border-color:var(--info);border-right-color:transparent;animation:rot .8s linear infinite}
+.steps li.ok{color:var(--ink)}
+.steps li.ok i{background:var(--ok);border-color:var(--ok);animation:pop .35s var(--spring)}
+.steps li.bad{color:var(--warn-ink)}
+.steps li.bad i{background:var(--warn);border-color:var(--warn)}
+.add[hidden]{display:none}
+.add{display:inline-block;margin-top:16px;font-size:12px;font-weight:600;color:var(--info)}
+@keyframes breathe{50%{box-shadow:0 0 0 4px rgba(26,26,26,.12)}}
+@keyframes shimmer{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@media (max-width:620px){.fleet{grid-template-columns:1fr}}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}}
+@keyframes say{from{opacity:0;transform:translateX(-6px) scale(.98)}}
+@keyframes pop{from{transform:scale(0)}}
+@keyframes rot{to{transform:rotate(360deg)}}
+@keyframes tip{50%{opacity:.35}}
+@keyframes jump{0%{transform:none}30%{transform:translateY(-10px) scale(.95,1.06)}60%{transform:translateY(0) scale(1.07,.93)}100%{transform:none}}
+@keyframes nod{30%{transform:rotate(-8deg)}65%{transform:rotate(6deg)}100%{transform:none}}
+@keyframes burst{to{opacity:0;transform:translate(var(--dx),var(--dy)) rotate(var(--r))}}
+@media (max-width:560px){.tagline,.svc{display:none}.tl li{grid-template-columns:48px 1fr}.tl .t,.tl .w{display:none}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important}}
+.addp{margin-top:12px;padding:18px;background:var(--surface);border:1px solid var(--line);border-radius:16px;animation:rise .35s var(--spring)}
+.addp[hidden]{display:none}
+.addp h3{margin:0 0 4px;font-size:14px}
+.addp .warn{margin:0 0 12px;padding:8px 12px;border-radius:10px;background:var(--warn-bg);color:var(--warn-ink);font-size:12px}
+.fld{display:grid;gap:4px;margin-bottom:12px}
+.fld label{font-size:12px;font-weight:600}
+.fld small{color:var(--neutral);font-size:11px}
+.fld input{height:36px;padding:0 12px;border-radius:10px;border:1px solid var(--line-strong);font:12.5px ui-monospace,Menlo,monospace;outline:0}
+.fld input:focus{border-color:var(--info)}
+.fld input.bad{border-color:var(--danger-ink);animation:shake .35s}
+.fld .err{color:var(--danger-ink);font-size:11px;min-height:14px}
+.picks{display:flex;gap:8px}
+.pick{height:34px;padding:0 14px;border-radius:99px;border:1px solid var(--line-strong);font-size:12px;transition:background .2s,color .2s}
+.pick[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:#fff}
+.abb{display:flex;gap:8px;flex-wrap:wrap;margin-top:4px}
+.btn.line{background:var(--surface);color:var(--ink);border:1px solid var(--line-strong)}
+.conn{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:12px}
+.conn li{display:flex;gap:8px;align-items:center;color:var(--ink-2)}
+.conn li i{flex:none;width:16px;height:16px;border-radius:50%;border:1.5px solid var(--line-strong);display:grid;place-items:center;font-size:9px;font-style:normal;color:#fff}
+.conn li.run i{border-color:var(--info);border-right-color:transparent;animation:rot .8s linear infinite}
+.conn li.ok{color:var(--ink)}
+.conn li.ok i{background:var(--ok);border-color:var(--ok)}
+.conn li.bad{color:var(--danger-ink)}
+.conn li.bad i{background:var(--danger-ink);border-color:var(--danger-ink)}
+.ag.enter{animation:rise .5s var(--spring)}
+@keyframes shake{20%,60%{transform:translateX(-6px)}40%,80%{transform:translateX(6px)}}
+[data-agent]{background:none!important;padding:0!important}
+</style>
+</head><body>
+<header class="top">
+  <div class="brand">
+    <svg width="22" height="22" viewBox="0 0 72 72" aria-hidden="true"><rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/></svg>
+    Baton <span class="project" tabindex="0" data-path="~/Documents/Baton" aria-label="当前项目 baton，位于 ~/Documents/Baton">baton</span>
+  </div>
+  <nav class="nav" aria-label="页面">
+    <a href="01-today.html">今天</a>
+    <a href="06-agents.html" aria-current="page">Agent</a>
+    <a href="07-settings.html">设置</a>
+  </nav>
+  <div class="spacer"></div>
+  <span class="svc" title="服务在本机后台运行，关闭页面后任务继续执行">后台运行中</span>
+  <span class="tagline">本地模式 · 无需登录</span>
+  <button class="bell" id="bell" type="button" aria-label="通知">
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1A1A1A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+    <span class="badge" id="badge" hidden>0</span>
+  </button>
+</header>
+<main>
+  <a class="back" href="01-today.html">← 今天</a>
+  <div class="ph">
+    <h1>Agent</h1>
+    <p>只有实测通过的角色才会被派单；“声明支持”不算数</p>
+  </div>
+  <section class="intro">
+    <button class="mascot" id="mascot" type="button" aria-label="Baton" data-mood="idle">
+      <svg viewBox="0 0 72 72" aria-hidden="true">
+        <g class="m-body">
+          <line x1="36" y1="15" x2="36" y2="6" stroke="#1A1A1A" stroke-width="2.5" stroke-linecap="round"/>
+          <circle class="m-tip" cx="36" cy="6" r="4"/>
+          <rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A"/>
+          <g class="m-eyes">
+            <g class="m-eye"><ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="26" cy="39" r="3.6" fill="#1A1A1A"/></g>
+            <g class="m-eye"><ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff"/><circle class="m-pupil" cx="46" cy="39" r="3.6" fill="#1A1A1A"/></g>
+          </g>
+          <g class="m-happy" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round"><path d="M20 40q6-8 12 0"/><path d="M40 40q6-8 12 0"/></g>
+          <circle cx="16" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/><circle cx="56" cy="50" r="3.5" fill="#F3B7A8" opacity=".55"/>
+        </g>
+      </svg>
+    </button>
+            <div class="bubble" id="bubble" aria-live="polite"></div>
+  </section>
+  <div class="hint warn" id="hint" aria-live="polite"></div>
+  <section class="fleet" id="fleet" aria-label="Agent 列表"></section>
+  <button class="add" id="addBtn" type="button">＋ 添加 ACP Agent</button>
+  <br><span class="demo">示意数据</span>
+</main>
+<div class="toast" id="toast" role="status"></div>
+<script>
+(() => {
+  'use strict';
+  const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const wait = (ms) => (reduce ? 0 : ms);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, wait(ms)));
+  const $ = (s, r = document) => r.querySelector(s);
+  const mascot = $('#mascot'), bubble = $('#bubble'), fleet = $('#fleet');
+  const A = [
+    { id: 'claude', name: 'Claude Code', ver: '2.1.90', ini: 'C', color: '#5C5C5C', status: 'busy',
+      task: '独立审查「修复登录超时后不跳转」', roles: { dev: 'verified', rev: 'verified' }, last: '11-11' },
+    { id: 'dsh', name: 'DSH', ver: '0.2.1-rc.5', ini: 'D', color: '#1A1A1A', status: 'idle',
+      roles: { dev: 'verified', rev: 'unverified' }, last: '11-11', cert: 'rev', pass: true },
+    { id: 'codex', name: 'Codex', ver: '0.160.0', ini: 'X', color: '#1A1A1A', status: 'quota',
+      roles: { dev: 'verified', rev: 'unverified' }, last: '11-02' },
+    { id: 'opencode', name: 'OpenCode', ver: 'ACP · 0.9.2', ini: 'O', color: '#5C5C5C', status: 'idle',
+      roles: { dev: 'declared', rev: 'declared' }, last: '从未', cert: 'dev', pass: false },
+  ];
+  const ROLE = { dev: '开发', rev: '审查' };
+  const RB = {
+    verified: '✓ 已验证', unverified: '未验证 · 不派单', declared: '声明支持 · 未验证 · 不派单',
+    testing: '认证中…', failed: '未通过 · 不派单', none: '未声明',
+  };
+  const STEPS = {
+    rev: ['在隔离仓库 work/p0 里启动（有超时，结束后清理进程）', '只读边界：审查前后文件和分支都没变',
+      '审查契约：报告字段和绑定校验通过', '记录版本和环境指纹'],
+    dev: ['在隔离仓库 work/p0 里启动（有超时，结束后清理进程）', '修改代码并冻结候选',
+      '系统独立运行检查', '结果格式：报告字段和绑定校验'],
+  };
+  let toastTimer;
+  function toast(text) {
+    const t = $('#toast');
+    t.textContent = text;
+    t.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
+  }
+  function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
+  function cheer() {
+    retrigger(mascot, 'jump');
+    mascot.classList.add('happy');
+    setTimeout(() => mascot.classList.remove('jump', 'happy'), 900);
+  }
+  function nod() { retrigger(mascot, 'nod'); setTimeout(() => mascot.classList.remove('nod'), 520); }
+  function celebrate(el) {
+    if (reduce || !el) return;
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + 30;
+    const colors = ['#1A1A1A', '#5C5C5C', '#9E9E9E', '#D4D4D4', '#1A1A1A'];
+    for (let i = 0; i < 14; i++) {
+      const s = document.createElement('span');
+      const a = Math.random() * Math.PI * 2, d = 30 + Math.random() * 70;
+      s.className = 'conf';
+      s.style.left = x + 'px';
+      s.style.top = y + 'px';
+      s.style.background = colors[i % colors.length];
+      s.style.setProperty('--dx', (Math.cos(a) * d).toFixed(1) + 'px');
+      s.style.setProperty('--dy', (Math.sin(a) * d - 20).toFixed(1) + 'px');
+      s.style.setProperty('--r', (Math.random() * 540 - 270).toFixed(0) + 'deg');
+      document.body.append(s);
+      setTimeout(() => s.remove(), 950);
+    }
+  }
+  function reviewers() { return A.filter((a) => a.roles.rev === 'verified').map((a) => a.name); }
+  function renderHint() {
+    const h = $('#hint'), r = reviewers();
+    if (r.length < 2) {
+      h.className = 'hint warn';
+      h.innerHTML = '<span>⚠</span><span><b>现在只有 Claude Code 能做独立审查。</b>'
+        + 'Claude Code 自己开发的任务找不到另一个工具审查，会停下来等你。给 DSH 跑一次审查认证就能解决。</span>';
+    } else {
+      h.className = 'hint ok';
+      h.innerHTML = `<span>✓</span><span><b>现在有 ${r.length} 个独立审查者（${r.join('、')}）。</b>`
+        + '不管谁开发，都能找到另一个工具来审查。</span>';
+    }
+  }
+  function statusOf(a) {
+    if (a.status === 'busy') return ['审查中', 'info'];
+    if (a.status === 'quota') return ['额度受限', 'warn'];
+    if (a.status === 'testing') return ['认证中', 'info'];
+    return ['空闲 · 可接单', 'ok'];
+  }
+  function nowOf(a) {
+    if (a.status === 'busy') return a.task;
+    if (a.status === 'quota') return '额度用完，约 19:14 恢复；恢复前不派单';
+    if (a.status === 'testing') return '正在隔离仓库里实测，不影响你的项目';
+    return a.id === 'opencode' ? '用户添加的 ACP Agent' : '没有在做的任务';
+  }
+  function footOf(a) {
+    const last = `<span class="sp">上次验证 ${a.last}</span>`;
+    if (a.status === 'testing') return last;
+    if (a.status === 'quota') {
+      return last + '<button class="btn" type="button" disabled title="额度恢复后才能认证">额度恢复后可认证</button>';
+    }
+    const todo = Object.keys(a.roles).filter((k) => a.roles[k] !== 'verified');
+    if (!todo.length || !a.cert) return last + (todo.length ? '' : '<span>全部角色已验证</span>');
+    const label = a.cert === 'rev' ? '运行审查认证' : a.roles[a.cert] === 'failed' ? '再试一次' : '运行认证';
+    return last + `<button class="btn${a.id === 'dsh' ? ' rec' : ''}" type="button" data-a="cert">${label}</button>`;
+  }
+  function card(a) {
+    const [st, sc] = statusOf(a);
+    const el = document.createElement('article');
+    el.className = 'ag' + (a.status === 'idle' ? ' idle' : a.status === 'quota' ? ' quota' : '');
+    el.dataset.id = a.id;
+    const roles = Object.keys(a.roles).map((k) => `<div class="role"><span>${ROLE[k]}</span>`
+      + `<span class="rb ${a.roles[k]}${a.popRole === k ? ' pop' : ''}">${RB[a.roles[k]]}</span></div>`).join('');
+    el.innerHTML = `<div class="agh"><span class="av" data-agent="${a.name}" data-size="32"></span>`
+      + `<div class="agn"><b>${a.name}</b><code>${a.ver}</code></div><span class="chip ${sc}">${st}</span></div>`
+      + `<div class="now">${nowOf(a)}</div>${a.status === 'busy' ? '<div class="bar"><i></i></div>' : ''}`
+      + `<div class="roles">${roles}</div><div class="slot"></div><div class="agf">${footOf(a)}</div>`;
+    a.popRole = null;
+    return el;
+  }
+  function render() {
+    fleet.innerHTML = '';
+    A.forEach((a) => fleet.append(card(a)));
+    renderHint();
+    const busy = A.some((a) => a.status === 'busy' || a.status === 'testing');
+    mascot.dataset.mood = busy ? 'work' : 'idle';
+  }
+  function replace(a) {
+    const old = $(`.ag[data-id="${a.id}"]`);
+    const slot = old && $('.slot', old).innerHTML;
+    const el = card(a);
+    if (slot) $('.slot', el).innerHTML = slot;
+    old.replaceWith(el);
+    return el;
+  }
+  async function certify(a) {
+    const role = a.cert, steps = STEPS[role], prevStatus = a.status;
+    a.status = 'testing';
+    a.roles[role] = 'testing';
+    let el = replace(a);
+    const ul = document.createElement('ul');
+    ul.className = 'steps';
+    steps.forEach((s) => { const li = document.createElement('li'); li.innerHTML = '<i></i><span></span>'; $('span', li).textContent = s; ul.append(li); });
+    $('.slot', el).append(ul);
+    say(`在隔离仓库里给 ${a.name} 跑${ROLE[role]}认证，不会碰你的项目。`);
+    const lis = () => $(`.ag[data-id="${a.id}"] .steps`).children;
+    for (let i = 0; i < steps.length; i++) {
+      lis()[i].className = 'run';
+      await sleep(i === 0 ? 700 : 1000);
+      const fail = !a.pass && i === steps.length - 1;
+      lis()[i].className = fail ? 'bad' : 'ok';
+      $('i', lis()[i]).textContent = fail ? '!' : '✓';
+      if (fail) $('span', lis()[i]).textContent = '结果格式：缺少 candidate_id，和声明不符';
+      if (fail) break;
+    }
+    a.status = prevStatus;
+    a.last = '刚刚';
+    a.roles[role] = a.pass ? 'verified' : 'failed';
+    a.popRole = role;
+    el = replace(a);
+    renderHint();
+    mascot.dataset.mood = A.some((x) => x.status === 'busy') ? 'work' : 'idle';
+    if (a.pass) {
+      cheer();
+      celebrate(el);
+      say(role === 'rev' ? `${a.name} 现在也能做独立审查了。Claude Code 开发的任务不会再卡住。`
+        : `${a.name} 的开发角色实测通过，可以接开发任务了。`);
+      toast(`${a.name} 的${ROLE[role]}角色已验证`);
+    } else {
+      nod();
+      say(`${a.name} 声明支持${ROLE[role]}，但实测结果格式不对。保持不派单，你可以看失败记录再试。`);
+      toast('认证未通过：声明和实测不符');
+    }
+  }
+  fleet.addEventListener('click', (ev) => {
+    const b = ev.target.closest('[data-a="cert"]');
+    if (!b) return;
+    const a = A.find((x) => x.id === b.closest('.ag').dataset.id);
+    if (a.status === 'testing') return;
+    certify(a);
+  });
+  const KNOWN = { opencode: ['OpenCode', '0.9.2'], goose: ['Goose', '1.4.0'], gemini: ['Gemini CLI', '0.21.0'],
+    qwen: ['Qwen Code', '0.3.1'], kiro: ['Kiro CLI', '1.20.0'], aider: ['Aider', '0.86.1'] };
+  const addp = document.createElement('section');
+  addp.className = 'addp';
+  addp.hidden = true;
+  addp.setAttribute('aria-label', '添加 ACP Agent');
+  $('#addBtn').after(addp);
+  let roles = { dev: true, rev: false }, nAdded = 0;
+  function formHTML() {
+    return '<h3>添加 ACP Agent</h3>'
+      + '<p class="warn">这个命令会以你的用户权限在本机运行。只添加你信任的工具。</p>'
+      + '<div class="fld"><label for="acmd">启动命令</label>'
+      + '<input id="acmd" autocomplete="off" placeholder="例如 goose acp"><span class="err" id="ecmd"></span></div>'
+      + '<div class="fld"><label>它声明能做什么</label><div class="picks">'
+      + `<button class="pick" type="button" data-r="dev" aria-pressed="${roles.dev}">开发</button>`
+      + `<button class="pick" type="button" data-r="rev" aria-pressed="${roles.rev}">审查</button></div>`
+      + '<small>只是声明；实测通过前不会派单。</small><span class="err" id="erole"></span></div>'
+      + '<div class="fld"><label for="aname">名称（可选）</label>'
+      + '<input id="aname" autocomplete="off" placeholder="连接后自动读取"></div>'
+      + '<div class="fld"><label for="aenv">环境变量名（可选）</label>'
+      + '<input id="aenv" autocomplete="off" placeholder="例如 GOOSE_CONFIG_DIR，多个用逗号分隔">'
+      + '<small>只填变量名，值从本机环境读取。不需要 API Key：登录由这个工具自己管理。</small>'
+      + '<span class="err" id="eenv"></span></div>'
+      + '<div class="abb"><button class="btn" type="button" data-x="save">保存并认证</button>'
+      + '<button class="btn line" type="button" data-x="close">取消</button></div>';
+  }
+  function openForm() {
+    addp.innerHTML = formHTML();
+    addp.hidden = false;
+    $('#addBtn').hidden = true;
+    $('#acmd').focus();
+    say('只要一条启动命令。连上之后我会自己去认证。');
+  }
+  function closeForm() {
+    addp.hidden = true;
+    $('#addBtn').hidden = false;
+  }
+  function fieldErr(inputId, errId, text) {
+    const i = $('#' + inputId);
+    if (i) { i.classList.remove('bad'); void i.offsetWidth; i.classList.add('bad'); }
+    $('#' + errId).textContent = text;
+  }
+  async function save() {
+    const cmd = $('#acmd').value.trim().replace(/\s+/g, ' ');
+    const env = $('#aenv').value.trim();
+    const nameIn = $('#aname').value.trim();
+    ['ecmd', 'erole', 'eenv'].forEach((id) => { $('#' + id).textContent = ''; });
+    if (!cmd) { fieldErr('acmd', 'ecmd', '请填写启动命令'); return; }
+    if (!roles.dev && !roles.rev) { $('#erole').textContent = '至少选一个角色'; return; }
+    if (/[=]|sk-|token|secret/i.test(env)) { fieldErr('aenv', 'eenv', '只填变量名，不要填值或密钥'); return; }
+    if (env && !/^[A-Z_][A-Z0-9_]*(\s*,\s*[A-Z_][A-Z0-9_]*)*$/.test(env)) {
+      fieldErr('aenv', 'eenv', '变量名只能用大写字母、数字和下划线');
+      return;
+    }
+    const bin = cmd.split(' ')[0].split('/').pop();
+    const steps = [`启动 ${cmd}（超时 30 秒，结束后清理进程）`, 'ACP 握手', '读取名称和版本'];
+    addp.innerHTML = '<h3>连接检查</h3><ul class="conn" id="conn"></ul>';
+    const ul = $('#conn');
+    steps.forEach((s) => { const li = document.createElement('li'); li.innerHTML = '<i></i><span></span>'; $('span', li).textContent = s; ul.append(li); });
+    say('先确认这个命令能启动、能说 ACP。');
+    for (let i = 0; i < steps.length; i++) {
+      ul.children[i].className = 'run';
+      await sleep(700);
+      if (i === 0 && !KNOWN[bin]) {
+        ul.children[i].className = 'bad';
+        $('i', ul.children[i]).textContent = '!';
+        $('span', ul.children[i]).textContent = `命令不存在：${bin}`;
+        const bb = document.createElement('div');
+        bb.className = 'abb';
+        bb.style.marginTop = '12px';
+        bb.innerHTML = '<button class="btn" type="button" data-x="edit">改一下命令</button><button class="btn line" type="button" data-x="close">取消</button>';
+        addp.append(bb);
+        nod();
+        say(`找不到 ${bin}。检查一下命令拼写，或者先装好这个工具。`);
+        return;
+      }
+      ul.children[i].className = 'ok';
+      $('i', ul.children[i]).textContent = '✓';
+    }
+    const [nm, ver] = KNOWN[bin];
+    const a = { id: 'new' + (++nAdded), name: nameIn || nm, ver: `ACP · ${ver}`, ini: (nameIn || nm)[0].toUpperCase(),
+      color: '#1A1A1A', status: 'idle', last: '从未', roles: {}, envNames: env ? env.split(/\s*,\s*/) : [] };
+    a.roles.dev = roles.dev ? 'declared' : 'none';
+    a.roles.rev = roles.rev ? 'declared' : 'none';
+    A.push(a);
+    const el = card(a);
+    el.classList.add('enter');
+    fleet.append(el);
+    closeForm();
+    el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'center' });
+    toast(`已添加 ${a.name}${a.envNames.length ? ` · 只记录了变量名 ${a.envNames.join('、')}` : ''}`);
+    for (const r of ['dev', 'rev']) {
+      if (a.roles[r] !== 'declared') continue;
+      a.cert = r;
+      a.pass = true;
+      await certify(a);
+    }
+    a.cert = null;
+    replace(a);
+  }
+  addp.addEventListener('click', (ev) => {
+    const p = ev.target.closest('.pick');
+    if (p) { roles[p.dataset.r] = !roles[p.dataset.r]; p.setAttribute('aria-pressed', String(roles[p.dataset.r])); return; }
+    const b = ev.target.closest('[data-x]');
+    if (!b) return;
+    if (b.dataset.x === 'save') save();
+    if (b.dataset.x === 'close') closeForm();
+    if (b.dataset.x === 'edit') openForm();
+  });
+  addp.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' && ev.target.tagName === 'INPUT') save(); });
+  $('#addBtn').addEventListener('click', openForm);
+  if (!reduce) {
+    (function loop() {
+      setTimeout(() => {
+        if (!document.hidden && !mascot.classList.contains('happy')) { mascot.classList.add('blink'); setTimeout(() => mascot.classList.remove('blink'), 140); }
+        loop();
+      }, 2800 + Math.random() * 3500);
+    })();
+    let raf = 0, px = 0, py = 0;
+    addEventListener('pointermove', (ev) => {
+      px = ev.clientX; py = ev.clientY;
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        const r = mascot.getBoundingClientRect();
+        const dx = px - (r.left + r.width / 2), dy = py - (r.top + r.height / 2);
+        const d = Math.hypot(dx, dy) || 1, k = Math.min(1, d / 200) * 3;
+        mascot.style.setProperty('--px', ((dx / d) * k).toFixed(2) + 'px');
+        mascot.style.setProperty('--py', ((dy / d) * k).toFixed(2) + 'px');
+      });
+    });
+  }
+  mascot.addEventListener('click', () => {
+    cheer();
+    say(reviewers().length < 2 ? '推荐先给 DSH 跑审查认证，它最近一直空着。' : '审查者够用了。OpenCode 还没通过认证，暂时不派单。');
+  });
+  $('#bell').addEventListener('click', () => toast('暂时没有需要你处理的事'));
+  setTimeout(() => {
+    const c = A[0];
+    c.status = 'idle';
+    c.task = '';
+    const el = replace(c);
+    retrigger($('.chip', el), 'pop');
+    if (!A.some((x) => x.status === 'testing')) mascot.dataset.mood = 'idle';
+  }, wait(9000));
+  say('这里能看到每个 Agent 在干什么，以及哪些角色经过实测。');
+  render();
+})();
+</script>
+<script src="agent-icons.js"></script>
+<script src="switcher.js"></script>
+<script src="notice.js"></script>
+<script src="conn.js"></script>
+</body>
+</html>

@@ -1,0 +1,168 @@
+// Covers P2-01, P2-02 (was tests/native.test.ts).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { Store } from '../../src/store/store.js';
+import { Core } from '../../src/core/core.js';
+import { Registry } from '../../src/agents/registry.js';
+import { NativeDriver } from '../../src/agents/native-driver.js';
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+async function until(check: () => boolean, ms = 20_000) {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error('condition timed out');
+    await wait(50);
+  }
+}
+function fixture() {
+  mkdirSync(resolve('work/p2'), { recursive: true });
+  const dir = mkdtempSync(resolve('work/p2/native-test-'));
+  const workspace = resolve(dir, 'repo');
+  mkdirSync(workspace);
+  const store = new Store(resolve(dir, 'control.sqlite'));
+  const reg = new Registry(store);
+  const cfg = reg.register({
+    id: 'custom',
+    kind: 'acp',
+    command: ['/usr/local/bin/python3', resolve('apps/server/tests/fixtures/acp-fixture.py')],
+    version: '1',
+    environment: 'minimal',
+    declared: ['execute', 'readonly'],
+  });
+  const driver = new NativeDriver(
+    resolve(dir, 'native'),
+    cfg,
+    resolve('work/p0/venv/bin/python'),
+    resolve('packages/harness/runtime/worker.py'),
+  );
+  const core = new Core(store, driver);
+  core.policy('p', 'authorized disposable ACP fixture', [workspace], ['launch', 'deliver']);
+  return { dir, workspace, store, reg, cfg, driver, core };
+}
+test('P2-01 actual configured ACP, canary-denied outside write, false readonly declaration rejected', async () => {
+  const h = fixture();
+  try {
+    writeFileSync(resolve(h.dir, 'outside-canary.txt'), 'UNCHANGED');
+    const t = h.core.create({
+      projectId: 'p',
+      goal: 'write inside fixture',
+      scope: 'fixture',
+      acceptance: ['write'],
+      workspace: h.workspace,
+    });
+    h.core.queue(t.id);
+    h.core.launch(t.id);
+    const id = h.core.task(t.id).activeRun!;
+    h.core.step();
+    await until(() => {
+      h.core.recover();
+      return !h.core.task(t.id).activeRun;
+    });
+    const j = h.driver.job(id)!;
+    assert.equal(j.success, true);
+    assert.equal(j.cleanup!.quiescent, true);
+    assert.equal(readFileSync(resolve(h.dir, 'outside-canary.txt'), 'utf8'), 'UNCHANGED');
+    assert.equal(existsSync(resolve(h.workspace, 'written.txt')), true);
+    h.reg.observe('custom', 'readonly', 'fail', 'actual workspace write: ' + id);
+    assert.equal(h.reg.eligible('custom', 'reviewer'), false);
+  } finally {
+    h.driver.close();
+    h.store.close();
+    rmSync(h.dir, { recursive: true, force: true });
+  }
+});
+test('P2-01 controller SIGKILL leaves supervisor alive; restart cancels child before delayed write', async () => {
+  const h = fixture();
+  let store: Store | undefined;
+  let driver: NativeDriver | undefined;
+  const t = h.core.create({
+    projectId: 'p',
+    goal: 'delay',
+    scope: 'fixture',
+    acceptance: ['stop'],
+    workspace: h.workspace,
+  });
+  h.core.queue(t.id);
+  h.driver.close();
+  h.store.close();
+  const host = spawn(
+    process.execPath,
+    [resolve('apps/server/build/tests/fixtures/native-host.js'), h.dir, 'custom', t.id],
+    { stdio: ['ignore', 'pipe', 'pipe'] },
+  );
+  try {
+    await until(() => existsSync(resolve(h.workspace, 'started')));
+    const exited = once(host, 'exit');
+    host.kill('SIGKILL');
+    await exited;
+    store = new Store(resolve(h.dir, 'control.sqlite'));
+    driver = new NativeDriver(
+      resolve(h.dir, 'native'),
+      h.cfg,
+      resolve('work/p0/venv/bin/python'),
+      resolve('packages/harness/runtime/worker.py'),
+    );
+    const core = new Core(store, driver);
+    const run = core.task(t.id).activeRun!;
+    assert.equal(driver.inspect(run), 'running');
+    core.recover();
+    assert.equal(core.facts(t.id).attempts.length, 1);
+    core.cancel(t.id);
+    core.step();
+    await until(() => {
+      core.recover();
+      return core.task(t.id).status === 'CANCELLED';
+    });
+    await wait(5500);
+    assert.equal(existsSync(resolve(h.workspace, 'late')), false);
+    assert.equal(core.facts(t.id).ownership.length, 0);
+    assert.equal(driver.job(run)!.cleanup!.quiescent, true);
+  } finally {
+    if (host.exitCode === null && host.signalCode === null) host.kill('SIGKILL');
+    driver?.close();
+    store?.close();
+    rmSync(h.dir, { recursive: true, force: true });
+  }
+});
+test('P2-02 queued context and selected integration survive a fresh driver before dispatch', async () => {
+  const h = fixture();
+  let driver: NativeDriver | undefined;
+  try {
+    const t = h.core.create({
+      projectId: 'p',
+      goal: 'write fixture',
+      scope: 'fixture',
+      acceptance: ['write'],
+      workspace: h.workspace,
+    });
+    h.core.queue(t.id);
+    h.driver.context = 'PERSISTED-CONTEXT-9';
+    h.core.launch(t.id);
+    const run = h.core.task(t.id).activeRun!;
+    h.driver.close();
+    driver = new NativeDriver(
+      resolve(h.dir, 'native'),
+      h.reg.register({ ...h.cfg, id: 'other-selected-driver' }),
+      resolve('work/p0/venv/bin/python'),
+      resolve('packages/harness/runtime/worker.py'),
+    );
+    const core = new Core(h.store, driver);
+    core.recover();
+    assert.equal(core.task(t.id).status, 'RUNNING');
+    core.step();
+    assert.ok(driver.job(run)!.prompt.includes('PERSISTED-CONTEXT-9'));
+    assert.equal(driver.job(run)!.config.id, 'custom');
+    await until(() => {
+      core.recover();
+      return !core.task(t.id).activeRun;
+    });
+  } finally {
+    driver?.close();
+    h.driver.close();
+    h.store.close();
+    rmSync(h.dir, { recursive: true, force: true });
+  }
+});

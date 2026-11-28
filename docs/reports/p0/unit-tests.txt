@@ -1,0 +1,18 @@
+test_cancellation_requires_quiescence (test_p0_errors.FailureTests.test_cancellation_requires_quiescence) ... ok
+test_false_success (test_p0_errors.FailureTests.test_false_success) ... ok
+test_ids_and_ports_are_not_http_errors (test_p0_errors.FailureTests.test_ids_and_ports_are_not_http_errors) ... ok
+test_status_codes (test_p0_errors.FailureTests.test_status_codes) ... ok
+test_success_text_is_not_error (test_p0_errors.FailureTests.test_success_text_is_not_error) ... ok
+test_unknown_is_not_success (test_p0_errors.FailureTests.test_unknown_is_not_success) ... ok
+test_acp_permission_denied_with_native_outcome (test_p0_runtime.ProcessTests.test_acp_permission_denied_with_native_outcome) ... ok
+test_crashed_parent_keeps_tracked_child (test_p0_runtime.ProcessTests.test_crashed_parent_keeps_tracked_child) ... ok
+test_detached_child_ignores_term (test_p0_runtime.ProcessTests.test_detached_child_ignores_term) ... ok
+test_invalid_envelope_fails (test_p0_runtime.ProcessTests.test_invalid_envelope_fails) ... ok
+test_malformed_event_fails (test_p0_runtime.ProcessTests.test_malformed_event_fails) ... ok
+test_no_response_has_deadline (test_p0_runtime.ProcessTests.test_no_response_has_deadline) ... ok
+test_unmatched_response_is_not_lost (test_p0_runtime.ProcessTests.test_unmatched_response_is_not_lost) ... ok
+
+----------------------------------------------------------------------
+Ran 13 tests in 23.131s
+
+OK

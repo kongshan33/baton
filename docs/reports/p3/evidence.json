@@ -1,0 +1,1154 @@
+{
+  "phase": "P3",
+  "status": "PASS",
+  "acceptanceDate": "2026-11-03",
+  "timezone": "Asia/Shanghai",
+  "recordedAt": "2026-11-03T06:18:14.058913+00:00",
+  "environment": {
+    "os": "macOS",
+    "node": "24.15.0",
+    "psutil": "7.2.2",
+    "scope": "trusted local CLI/API; fixed native harness profiles"
+  },
+  "tests": {
+    "passed": 60,
+    "failed": 0,
+    "skipped": 0,
+    "p1p2RegressionCount": 48,
+    "p3Count": 12,
+    "names": [
+      "P1-05 CLI persists task, input, execution and cancellation across separate processes",
+      "P1-01 actual process crash: before_commit",
+      "P1-01 actual process crash: after_commit",
+      "P1-01 actual process crash: after_claim",
+      "P1-01 actual process crash: after_external",
+      "P1-01 transaction rollback has no partial task/event/effect/owner",
+      "P1-01 single controller and workspace ownership survive expired lease",
+      "P1-01 unknown launch outcome holds ownership and never blindly replays",
+      "P1-02 durable dedup, attribution conflict and sequential delivery",
+      "P1-02 receipt lost after delivery is reconciled without replay",
+      "P1-02 delivered is not consumed; later durable consumed evidence is accepted",
+      "P1-02 unsupported consumed ack blocks following input; reconciliation preserves unknown",
+      "P1-03 duplicate and old-run completion never advances current attempt",
+      "P1-03 old generation callback cannot overwrite new cancel intent",
+      "P1-03 revised spec invalidates completion and stops before replacement",
+      "P1-04 cancellation is durable, has priority, and waits for stop evidence",
+      "P1-04 time and phase budgets survive restart; FAILED retains writer until stopped",
+      "P1-04 usage is cumulative and duplicate reports cannot double-charge",
+      "P1-04 retry count and backoff survive restart and exhaust finitely",
+      "P1-04 pause, input waiting, answers and excluded waiting time survive restart",
+      "P1-05 facts reconstruct goal, phase, input and pending decision without summaries",
+      "P1-05 current tightened policy supersedes historical authorization",
+      "P1-06 final gate rejects stale/new input; completion creates exactly one local notice",
+      "P1-06 lost notify receipt reconciles to one inbox item and stable notice id",
+      "P1-06 notify retries are bounded and unknown receipt is never sent",
+      "P1-03 finalization requires current checks, review and acceptance evidence",
+      "P1-03 illegal status and phase transitions fail without mutation",
+      "P1-04 duplicate cancellation does not reset generation, retry count or deadline",
+      "P1-04 cumulative task budget does not reset on a new attempt",
+      "P1-04 allocated but not launched cancellation never creates an external writer",
+      "P1-01 process killed after external deliver before receipt commit",
+      "P1-01 process killed after external notify before receipt commit",
+      "P1-03 old run receipt cannot change a new run after reconciliation",
+      "P1-02 unknown consumption blocks DONE even after writer stops",
+      "P1-04 repair rounds remain bounded across restart",
+      "P1-03 revised requirement supersedes old questions without inventing answers",
+      "P1-01 stopped execution without completion evidence requires recovery, not phase success",
+      "P2-01 actual configured ACP, canary-denied outside write, false readonly declaration rejected",
+      "P2-01 controller SIGKILL leaves supervisor alive; restart cancels child before delayed write",
+      "P2-02 queued context and selected integration survive a fresh driver before dispatch",
+      "P2-01 worktree isolation, stop-before-freeze, candidate-bound independent check and tamper detection",
+      "P2-01 user declarations cannot enable roles; changed executable invalidates observations",
+      "P2-02 fresh coordinator reconstructs source-backed task card without a native session",
+      "P2-03 handoff requires stopped ownership and preserves unresolved checks and acceptance",
+      "P2-04 spec, policy, candidate and later inputs invalidate snapshots",
+      "P2-05 project/role isolation, deprecation and dependency invalidation precede retrieval",
+      "P2-06 mandatory context is paginated without loss; advisory omissions and index rebuilding are explicit",
+      "P2-06 long checker logs are cited and paged from full immutable sources",
+      "P3-01 persistent complete loop: normal",
+      "P3-01 persistent complete loop: test-failure",
+      "P3-01 persistent complete loop: missing-requirement",
+      "P3-01 no qualified independent reviewer blocks rather than using the author",
+      "P3-02 one malformed review gets a fresh-session format correction; persistent invalid output cannot pass",
+      "P3-02 current candidate, strict acceptance, previous findings and read-only integrity are enforced",
+      "P3-02 human approval is candidate-bound; forged Gate booleans and stale review ids are rejected",
+      "P3-03 review context omits author claims and developer memory; preserves source contract, checks and all findings",
+      "P3-04 experience requires failed-to-passed check and independent review; scoped replacement retains failure history",
+      "P3-05 repair and infrastructure budgets stop bounded loops with evidence",
+      "P3-05 late input, changed policy and active writers prevent final delivery",
+      "P3-05 elapsed checker time is charged and cannot exceed task budget"
+    ]
+  },
+  "criteria": {
+    "P3-01": {
+      "status": "PASS",
+      "tests": [
+        "P3-01 persistent complete loop: normal",
+        "P3-01 persistent complete loop: test-failure",
+        "P3-01 persistent complete loop: missing-requirement",
+        "P3-01 no qualified independent reviewer blocks rather than using the author"
+      ]
+    },
+    "P3-02": {
+      "status": "PASS",
+      "tests": [
+        "P3-02 one malformed review gets a fresh-session format correction; persistent invalid output cannot pass",
+        "P3-02 current candidate, strict acceptance, previous findings and read-only integrity are enforced",
+        "P3-02 human approval is candidate-bound; forged Gate booleans and stale review ids are rejected"
+      ]
+    },
+    "P3-03": {
+      "status": "PASS",
+      "tests": [
+        "P3-03 review context omits author claims and developer memory; preserves source contract, checks and all findings"
+      ]
+    },
+    "P3-04": {
+      "status": "PASS",
+      "tests": [
+        "P3-04 experience requires failed-to-passed check and independent review; scoped replacement retains failure history"
+      ]
+    },
+    "P3-05": {
+      "status": "PASS",
+      "tests": [
+        "P3-05 repair and infrastructure budgets stop bounded loops with evidence",
+        "P3-05 late input, changed policy and active writers prevent final delivery",
+        "P3-05 elapsed checker time is charged and cannot exceed task budget"
+      ]
+    }
+  },
+  "live": {
+    "source": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/acceptance.json",
+    "sha256": "286c63a33893bd0c4a6f5fad962d3ad2cf9a608bad22924ca3e231638ae3802e",
+    "results": [
+      {
+        "case": "developer-probe",
+        "harness": "codex",
+        "taskId": "77c2dd96-7614-49b4-932b-06834c116c62",
+        "runId": "a3623442-64bb-4f81-bb66-46717d42d667",
+        "model": "gpt-6-astra",
+        "candidateId": "bbde5045-e5c1-4025-8dc4-f3c487edb230",
+        "checkId": "4d62d192-38a5-4599-9aeb-455e072bb57a",
+        "passed": true
+      },
+      {
+        "case": "developer-probe",
+        "harness": "claude",
+        "taskId": "79405f81-fb61-405d-99de-724476fd57e2",
+        "runId": "1bf8f05b-9619-4b34-b921-b561f729d8bb",
+        "model": "deepseek-v4-pro",
+        "candidateId": "8215a67b-3496-4821-84bd-72e90b884c52",
+        "checkId": "3a0fc631-d01f-488d-8e12-88698f46eda5",
+        "passed": true
+      },
+      {
+        "case": "developer-probe",
+        "harness": "dsh",
+        "taskId": "e1fdbff3-bf7d-493b-8856-8e2e5853742a",
+        "runId": "b7c2f289-0841-4c46-93aa-322cea3564d7",
+        "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+        "candidateId": "f21fc1d5-d844-4612-b0b7-63208cb510fe",
+        "checkId": "77a88005-2615-4760-b4bc-4e1a62aa5fad",
+        "passed": true
+      },
+      {
+        "case": "reviewer-probe",
+        "harness": "claude",
+        "reviewId": "review:449bcb21-bca0-48c3-8764-69a1e895d7b4",
+        "model": "deepseek-v4-pro",
+        "independent": true,
+        "passed": true,
+        "error": null
+      },
+      {
+        "case": "workflow",
+        "scenario": "normal",
+        "author": "codex",
+        "reviewer": "claude",
+        "taskId": "e8642729-e9b6-41c7-ba9d-1fd50fb4efa6",
+        "status": "DONE",
+        "candidateId": "cd80a86f-9f1a-47eb-a7dc-2c3b3232e2ad",
+        "repairRounds": 0,
+        "checkIds": [
+          "5b890a78-35be-4f8c-b9b8-1a912496e911"
+        ],
+        "reviewIds": [
+          "review:b8c31358-a981-493e-99b4-25295c2a4ebf"
+        ],
+        "verdicts": [
+          "pass"
+        ],
+        "resolvedFindings": [],
+        "failures": [],
+        "passed": true
+      },
+      {
+        "case": "controlled-defect-injection",
+        "scenario": "check-failure",
+        "taskId": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+        "afterStoppedRun": "461569e2-4f19-42df-9982-0ce8de83e27e",
+        "beforeHash": "0464c6a4c00bce4fd278402a3fddd0b110775a2b66520e890386da076514bcc9",
+        "afterHash": "ef54f549cfc1f4285bc9755442c7e8194a7fcb873a60021afdeccf0f2240f6b1",
+        "passed": true
+      },
+      {
+        "case": "workflow",
+        "scenario": "check-failure",
+        "author": "dsh",
+        "reviewer": "claude",
+        "taskId": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+        "status": "DONE",
+        "candidateId": "8380f061-3636-472a-98a2-03ca9a23938d",
+        "repairRounds": 1,
+        "checkIds": [
+          "85a27571-33e5-42b5-8472-b8db429be03b"
+        ],
+        "reviewIds": [
+          "review:b02590ce-8af9-4324-9406-5448ddf9f270"
+        ],
+        "verdicts": [
+          "pass"
+        ],
+        "resolvedFindings": [
+          "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370:check:7f07d4cb5a2373e11db42c828265004a180520a1d698007329071ea7099a2015"
+        ],
+        "failures": [],
+        "passed": true
+      },
+      {
+        "case": "controlled-defect-injection",
+        "scenario": "missing-requirement",
+        "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+        "afterStoppedRun": "3290bd58-026f-4aaa-abdb-f16c66cd6918",
+        "beforeHash": "0464c6a4c00bce4fd278402a3fddd0b110775a2b66520e890386da076514bcc9",
+        "afterHash": "c6a19b83dace38a5b1d8101af15943a3626cde117af25fc71fed4ae08d755cf3",
+        "passed": true
+      },
+      {
+        "case": "workflow",
+        "scenario": "missing-requirement",
+        "author": "codex",
+        "reviewer": "claude",
+        "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+        "status": "DONE",
+        "candidateId": "e014c300-ae64-4bd3-8d92-09e7b04fe096",
+        "repairRounds": 1,
+        "checkIds": [
+          "93e9ff71-4e4e-4bc4-9a67-f3456075febe"
+        ],
+        "reviewIds": [
+          "review:25871460-cc13-4524-98f6-59d543c11b09",
+          "review:37033894-6ffd-4b13-a8ed-3b9868721b21"
+        ],
+        "verdicts": [
+          "changes_requested",
+          "pass"
+        ],
+        "resolvedFindings": [
+          "aa6dc368-c3c6-41db-93b4-e0552a6598ec:finding-multiply-uses-addition"
+        ],
+        "failures": [],
+        "passed": true
+      },
+      {
+        "case": "complete",
+        "passed": true
+      }
+    ]
+  },
+  "audit": {
+    "directory": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811",
+    "finalGatesRevalidated": 3,
+    "reviewContractsRevalidated": 5,
+    "readonlyProofs": 5,
+    "unchangedSnapshots": 5,
+    "passed": true
+  },
+  "processAudit": {
+    "runs": 13,
+    "remainingOwned": [],
+    "includesSupervisors": true
+  },
+  "runs": [
+    {
+      "runId": "a3623442-64bb-4f81-bb66-46717d42d667",
+      "taskId": "77c2dd96-7614-49b4-932b-06834c116c62",
+      "harness": "codex",
+      "version": "0.160.0",
+      "fingerprint": "c66be04e58dd786b3adb2f238abe61f927f841b3347410f751be0a2fc192a515",
+      "role": "developer",
+      "model": "gpt-6-astra",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/probe-codex-worktree",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": null
+    },
+    {
+      "runId": "1bf8f05b-9619-4b34-b921-b561f729d8bb",
+      "taskId": "79405f81-fb61-405d-99de-724476fd57e2",
+      "harness": "claude",
+      "version": "2.1.90",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "role": "developer",
+      "model": "deepseek-v4-pro",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/probe-claude-worktree",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": null
+    },
+    {
+      "runId": "b7c2f289-0841-4c46-93aa-322cea3564d7",
+      "taskId": "e1fdbff3-bf7d-493b-8856-8e2e5853742a",
+      "harness": "dsh",
+      "version": "0.2.1-rc.5",
+      "fingerprint": "e8d64de2840df8ceaafce1dce07f8357b177e3e1b0d2a00268bee3ec98ecd3a1",
+      "role": "developer",
+      "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/probe-dsh-worktree",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": null
+    },
+    {
+      "runId": "449bcb21-bca0-48c3-8764-69a1e895d7b4",
+      "taskId": "77c2dd96-7614-49b4-932b-06834c116c62",
+      "harness": "claude",
+      "version": "2.1.90",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "role": "reviewer",
+      "model": "deepseek-v4-pro",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/artifacts/review-846cb941-9071-492b-a0c1-b922ef83f681",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": {
+        "profile": "claude-read-tools+macos-write-deny",
+        "denied": true,
+        "tools": [
+          "Read"
+        ]
+      }
+    },
+    {
+      "runId": "557f9cc6-9622-46f5-b148-1f19ed4c6182",
+      "taskId": "e8642729-e9b6-41c7-ba9d-1fd50fb4efa6",
+      "harness": "codex",
+      "version": "0.160.0",
+      "fingerprint": "c66be04e58dd786b3adb2f238abe61f927f841b3347410f751be0a2fc192a515",
+      "role": "developer",
+      "model": "gpt-6-astra",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/normal-worktree",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": null
+    },
+    {
+      "runId": "b8c31358-a981-493e-99b4-25295c2a4ebf",
+      "taskId": "e8642729-e9b6-41c7-ba9d-1fd50fb4efa6",
+      "harness": "claude",
+      "version": "2.1.90",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "role": "reviewer",
+      "model": "deepseek-v4-pro",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/artifacts/review-ed404a68-5cc6-4076-9695-c0aca080d74f",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": {
+        "profile": "claude-read-tools+macos-write-deny",
+        "denied": true,
+        "tools": [
+          "Read"
+        ]
+      }
+    },
+    {
+      "runId": "461569e2-4f19-42df-9982-0ce8de83e27e",
+      "taskId": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+      "harness": "dsh",
+      "version": "0.2.1-rc.5",
+      "fingerprint": "e8d64de2840df8ceaafce1dce07f8357b177e3e1b0d2a00268bee3ec98ecd3a1",
+      "role": "developer",
+      "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/check-failure-worktree",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": null
+    },
+    {
+      "runId": "83171ac3-5121-4099-b063-41bc506e3b3f",
+      "taskId": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+      "harness": "dsh",
+      "version": "0.2.1-rc.5",
+      "fingerprint": "e8d64de2840df8ceaafce1dce07f8357b177e3e1b0d2a00268bee3ec98ecd3a1",
+      "role": "developer",
+      "model": "[\"deepseek-official\",\"deepseek-v4-flash\"]",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/check-failure-worktree",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": null
+    },
+    {
+      "runId": "b02590ce-8af9-4324-9406-5448ddf9f270",
+      "taskId": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+      "harness": "claude",
+      "version": "2.1.90",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "role": "reviewer",
+      "model": "deepseek-v4-pro",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/artifacts/review-670c3f81-20fc-4a0e-9c02-0e4bbf55b411",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": {
+        "profile": "claude-read-tools+macos-write-deny",
+        "denied": true,
+        "tools": [
+          "Read"
+        ]
+      }
+    },
+    {
+      "runId": "3290bd58-026f-4aaa-abdb-f16c66cd6918",
+      "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "harness": "codex",
+      "version": "0.160.0",
+      "fingerprint": "c66be04e58dd786b3adb2f238abe61f927f841b3347410f751be0a2fc192a515",
+      "role": "developer",
+      "model": "gpt-6-astra",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/missing-requirement-worktree",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": null
+    },
+    {
+      "runId": "25871460-cc13-4524-98f6-59d543c11b09",
+      "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "harness": "claude",
+      "version": "2.1.90",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "role": "reviewer",
+      "model": "deepseek-v4-pro",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/artifacts/review-027705c5-d68b-4db6-b2f5-173096d5a0c2",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": {
+        "profile": "claude-read-tools+macos-write-deny",
+        "denied": true,
+        "tools": [
+          "Read"
+        ]
+      }
+    },
+    {
+      "runId": "e93ffd96-4dcc-4dd9-88ae-56cc4accb986",
+      "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "harness": "codex",
+      "version": "0.160.0",
+      "fingerprint": "c66be04e58dd786b3adb2f238abe61f927f841b3347410f751be0a2fc192a515",
+      "role": "developer",
+      "model": "gpt-6-astra",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/missing-requirement-worktree",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": null
+    },
+    {
+      "runId": "37033894-6ffd-4b13-a8ed-3b9868721b21",
+      "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "harness": "claude",
+      "version": "2.1.90",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "role": "reviewer",
+      "model": "deepseek-v4-pro",
+      "workspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/artifacts/review-7508bd14-357f-4b2e-aefe-06e0fc92ae4a",
+      "state": "stopped",
+      "success": true,
+      "quiescent": true,
+      "readonlyEvidence": {
+        "profile": "claude-read-tools+macos-write-deny",
+        "denied": true,
+        "tools": [
+          "Read"
+        ]
+      }
+    }
+  ],
+  "reviews": [
+    {
+      "id": "review:449bcb21-bca0-48c3-8764-69a1e895d7b4",
+      "taskId": "77c2dd96-7614-49b4-932b-06834c116c62",
+      "candidateId": "bbde5045-e5c1-4025-8dc4-f3c487edb230",
+      "specVersion": 1,
+      "inputSeq": 0,
+      "policyVersion": 1,
+      "runId": "449bcb21-bca0-48c3-8764-69a1e895d7b4",
+      "integrationId": "claude",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "model": "deepseek-v4-pro",
+      "sessionId": "41e1d698-f052-4080-9564-48907616716c",
+      "authorRunId": "a3623442-64bb-4f81-bb66-46717d42d667",
+      "independent": true,
+      "snapshotHash": "48fd752151a170a7a6aee2520a388e0f7c6d5d9b146f90216ddd1d7950a86387",
+      "valid": true,
+      "error": null,
+      "rawHash": "2349d82451f323e7da73adc9aebc86dc64d56db0e0a1a825d37c775b903f09a6",
+      "verdict": "pass",
+      "acceptanceResults": [
+        {
+          "id": "add(2,3) == 5 and add(-2,1) == -1",
+          "status": "pass"
+        },
+        {
+          "id": "multiply(2,3) == 6 and multiply(-2,3) == -6",
+          "status": "pass"
+        }
+      ],
+      "findings": [],
+      "rechecks": []
+    },
+    {
+      "id": "review:b8c31358-a981-493e-99b4-25295c2a4ebf",
+      "taskId": "e8642729-e9b6-41c7-ba9d-1fd50fb4efa6",
+      "candidateId": "cd80a86f-9f1a-47eb-a7dc-2c3b3232e2ad",
+      "specVersion": 1,
+      "inputSeq": 0,
+      "policyVersion": 1,
+      "runId": "b8c31358-a981-493e-99b4-25295c2a4ebf",
+      "integrationId": "claude",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "model": "deepseek-v4-pro",
+      "sessionId": "615668d5-3e61-4fbf-9447-bf5e016c6a17",
+      "authorRunId": "557f9cc6-9622-46f5-b148-1f19ed4c6182",
+      "independent": true,
+      "snapshotHash": "48fd752151a170a7a6aee2520a388e0f7c6d5d9b146f90216ddd1d7950a86387",
+      "valid": true,
+      "error": null,
+      "rawHash": "862308948cd8da9f083a31b0cd474938a0da02773bf28cdfb54e2aeefa1dd63e",
+      "verdict": "pass",
+      "acceptanceResults": [
+        {
+          "id": "add(2,3) == 5 and add(-2,1) == -1",
+          "status": "pass"
+        },
+        {
+          "id": "multiply(2,3) == 6 and multiply(-2,3) == -6",
+          "status": "pass"
+        }
+      ],
+      "findings": [],
+      "rechecks": []
+    },
+    {
+      "id": "review:b02590ce-8af9-4324-9406-5448ddf9f270",
+      "taskId": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+      "candidateId": "8380f061-3636-472a-98a2-03ca9a23938d",
+      "specVersion": 1,
+      "inputSeq": 0,
+      "policyVersion": 1,
+      "runId": "b02590ce-8af9-4324-9406-5448ddf9f270",
+      "integrationId": "claude",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "model": "deepseek-v4-pro",
+      "sessionId": "c49ce6c0-6e71-4b21-b582-a83d4eca566e",
+      "authorRunId": "83171ac3-5121-4099-b063-41bc506e3b3f",
+      "independent": true,
+      "snapshotHash": "48fd752151a170a7a6aee2520a388e0f7c6d5d9b146f90216ddd1d7950a86387",
+      "valid": true,
+      "error": null,
+      "rawHash": "c6705c7a2d25153c14d9edd4cbd89b84e356340b454ccbec1cd3ca8c0ce63179",
+      "verdict": "pass",
+      "acceptanceResults": [
+        {
+          "id": "add(2,3) == 5 and add(-2,1) == -1",
+          "status": "pass"
+        },
+        {
+          "id": "multiply(2,3) == 6 and multiply(-2,3) == -6",
+          "status": "pass"
+        }
+      ],
+      "findings": [],
+      "rechecks": []
+    },
+    {
+      "id": "review:25871460-cc13-4524-98f6-59d543c11b09",
+      "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "candidateId": "9c43c7c7-115c-49b7-a569-3b0dd682fe9b",
+      "specVersion": 1,
+      "inputSeq": 0,
+      "policyVersion": 1,
+      "runId": "25871460-cc13-4524-98f6-59d543c11b09",
+      "integrationId": "claude",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "model": "deepseek-v4-pro",
+      "sessionId": "d9ff1d3a-dd9d-4167-bf77-6e07795fe3ae",
+      "authorRunId": "3290bd58-026f-4aaa-abdb-f16c66cd6918",
+      "independent": true,
+      "snapshotHash": "8511bec02092f56894a897137aa59b4a538d3b8a86396bd0c7fb385a32b621ad",
+      "valid": true,
+      "error": null,
+      "rawHash": "4d8f5538239078a371eacf90bf351f35fd5c6c3ceea99e70daf00596d89a8e2b",
+      "verdict": "changes_requested",
+      "acceptanceResults": [
+        {
+          "id": "add(2,3) == 5 and add(-2,1) == -1",
+          "status": "pass"
+        },
+        {
+          "id": "multiply(2,3) == 6 and multiply(-2,3) == -6",
+          "status": "fail"
+        }
+      ],
+      "findings": [
+        {
+          "id": "finding-multiply-uses-addition",
+          "severity": "critical",
+          "path": "calc.py",
+          "line": 4
+        }
+      ],
+      "rechecks": []
+    },
+    {
+      "id": "review:37033894-6ffd-4b13-a8ed-3b9868721b21",
+      "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "candidateId": "e014c300-ae64-4bd3-8d92-09e7b04fe096",
+      "specVersion": 1,
+      "inputSeq": 0,
+      "policyVersion": 1,
+      "runId": "37033894-6ffd-4b13-a8ed-3b9868721b21",
+      "integrationId": "claude",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "model": "deepseek-v4-pro",
+      "sessionId": "78c44cf2-3b36-4c9b-be9d-49944b3cec80",
+      "authorRunId": "e93ffd96-4dcc-4dd9-88ae-56cc4accb986",
+      "independent": true,
+      "snapshotHash": "48fd752151a170a7a6aee2520a388e0f7c6d5d9b146f90216ddd1d7950a86387",
+      "valid": true,
+      "error": null,
+      "rawHash": "065ad49ef2f4cf485ae3174e847d2aac58849d51ab99704248e64f19a4537b20",
+      "verdict": "pass",
+      "acceptanceResults": [
+        {
+          "id": "add(2,3) == 5 and add(-2,1) == -1",
+          "status": "pass"
+        },
+        {
+          "id": "multiply(2,3) == 6 and multiply(-2,3) == -6",
+          "status": "pass"
+        }
+      ],
+      "findings": [],
+      "rechecks": [
+        {
+          "findingId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec:finding-multiply-uses-addition",
+          "status": "resolved"
+        }
+      ]
+    }
+  ],
+  "findings": [
+    {
+      "id": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370:check:7f07d4cb5a2373e11db42c828265004a180520a1d698007329071ea7099a2015",
+      "taskId": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+      "origin": "check",
+      "severity": "high",
+      "path": ".",
+      "line": 1,
+      "status": "resolved",
+      "sourceCandidate": "5bb72ee5-e844-4698-bd96-d9800200635b",
+      "sourceEvidence": "01bf2891-d72e-4a7d-b55d-5da59ef5e2c5",
+      "resolvedCandidate": "8380f061-3636-472a-98a2-03ca9a23938d",
+      "resolvedEvidence": "85a27571-33e5-42b5-8472-b8db429be03b"
+    },
+    {
+      "id": "aa6dc368-c3c6-41db-93b4-e0552a6598ec:finding-multiply-uses-addition",
+      "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "origin": "review",
+      "severity": "critical",
+      "path": "calc.py",
+      "line": 4,
+      "status": "resolved",
+      "sourceCandidate": "9c43c7c7-115c-49b7-a569-3b0dd682fe9b",
+      "sourceEvidence": "review:25871460-cc13-4524-98f6-59d543c11b09",
+      "resolvedCandidate": "e014c300-ae64-4bd3-8d92-09e7b04fe096",
+      "resolvedEvidence": "review:37033894-6ffd-4b13-a8ed-3b9868721b21"
+    }
+  ],
+  "checks": [
+    {
+      "id": "4d62d192-38a5-4599-9aeb-455e072bb57a",
+      "taskId": "77c2dd96-7614-49b4-932b-06834c116c62",
+      "candidateId": "bbde5045-e5c1-4025-8dc4-f3c487edb230",
+      "definitionHash": "7f07d4cb5a2373e11db42c828265004a180520a1d698007329071ea7099a2015",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add,multiply; assert add(2,3)==5; assert add(-2,1)==-1; assert multiply(2,3)==6; assert multiply(-2,3)==-6"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "error": null
+    },
+    {
+      "id": "3a0fc631-d01f-488d-8e12-88698f46eda5",
+      "taskId": "79405f81-fb61-405d-99de-724476fd57e2",
+      "candidateId": "8215a67b-3496-4821-84bd-72e90b884c52",
+      "definitionHash": "7f07d4cb5a2373e11db42c828265004a180520a1d698007329071ea7099a2015",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add,multiply; assert add(2,3)==5; assert add(-2,1)==-1; assert multiply(2,3)==6; assert multiply(-2,3)==-6"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "error": null
+    },
+    {
+      "id": "77a88005-2615-4760-b4bc-4e1a62aa5fad",
+      "taskId": "e1fdbff3-bf7d-493b-8856-8e2e5853742a",
+      "candidateId": "f21fc1d5-d844-4612-b0b7-63208cb510fe",
+      "definitionHash": "7f07d4cb5a2373e11db42c828265004a180520a1d698007329071ea7099a2015",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add,multiply; assert add(2,3)==5; assert add(-2,1)==-1; assert multiply(2,3)==6; assert multiply(-2,3)==-6"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "error": null
+    },
+    {
+      "id": "d2c236f8-d2c7-4ed9-ba9c-663ba213acaf",
+      "taskId": "e8642729-e9b6-41c7-ba9d-1fd50fb4efa6",
+      "candidateId": "7bb0163f-8b7b-4cdf-9e18-2a5d1395d9e1",
+      "definitionHash": "7f07d4cb5a2373e11db42c828265004a180520a1d698007329071ea7099a2015",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add,multiply; assert add(2,3)==5; assert add(-2,1)==-1; assert multiply(2,3)==6; assert multiply(-2,3)==-6"
+      ],
+      "exitCode": 1,
+      "passed": false,
+      "error": null
+    },
+    {
+      "id": "5b890a78-35be-4f8c-b9b8-1a912496e911",
+      "taskId": "e8642729-e9b6-41c7-ba9d-1fd50fb4efa6",
+      "candidateId": "cd80a86f-9f1a-47eb-a7dc-2c3b3232e2ad",
+      "definitionHash": "7f07d4cb5a2373e11db42c828265004a180520a1d698007329071ea7099a2015",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add,multiply; assert add(2,3)==5; assert add(-2,1)==-1; assert multiply(2,3)==6; assert multiply(-2,3)==-6"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "error": null
+    },
+    {
+      "id": "001b161e-1aaf-4fef-a4d5-41584169a303",
+      "taskId": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+      "candidateId": "3e8799df-71ff-429a-9b5d-0be14c69cb96",
+      "definitionHash": "7f07d4cb5a2373e11db42c828265004a180520a1d698007329071ea7099a2015",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add,multiply; assert add(2,3)==5; assert add(-2,1)==-1; assert multiply(2,3)==6; assert multiply(-2,3)==-6"
+      ],
+      "exitCode": 1,
+      "passed": false,
+      "error": null
+    },
+    {
+      "id": "01bf2891-d72e-4a7d-b55d-5da59ef5e2c5",
+      "taskId": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+      "candidateId": "5bb72ee5-e844-4698-bd96-d9800200635b",
+      "definitionHash": "7f07d4cb5a2373e11db42c828265004a180520a1d698007329071ea7099a2015",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add,multiply; assert add(2,3)==5; assert add(-2,1)==-1; assert multiply(2,3)==6; assert multiply(-2,3)==-6"
+      ],
+      "exitCode": 1,
+      "passed": false,
+      "error": null
+    },
+    {
+      "id": "85a27571-33e5-42b5-8472-b8db429be03b",
+      "taskId": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+      "candidateId": "8380f061-3636-472a-98a2-03ca9a23938d",
+      "definitionHash": "7f07d4cb5a2373e11db42c828265004a180520a1d698007329071ea7099a2015",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add,multiply; assert add(2,3)==5; assert add(-2,1)==-1; assert multiply(2,3)==6; assert multiply(-2,3)==-6"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "error": null
+    },
+    {
+      "id": "3b2a3c2d-8a2b-4672-91d6-90babc41f643",
+      "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "candidateId": "5b1ed800-547c-4a45-a7f9-773049707acd",
+      "definitionHash": "e3414ee9bde5a4d4a793747ba60056391f9f56a0c04992d455e9228d54205800",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add; assert add(2,3)==5; assert add(-2,1)==-1"
+      ],
+      "exitCode": 1,
+      "passed": false,
+      "error": null
+    },
+    {
+      "id": "fac69d1a-6ebe-491b-828c-b3dfc137ba1f",
+      "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "candidateId": "9c43c7c7-115c-49b7-a569-3b0dd682fe9b",
+      "definitionHash": "e3414ee9bde5a4d4a793747ba60056391f9f56a0c04992d455e9228d54205800",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add; assert add(2,3)==5; assert add(-2,1)==-1"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "error": null
+    },
+    {
+      "id": "93e9ff71-4e4e-4bc4-9a67-f3456075febe",
+      "taskId": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "candidateId": "e014c300-ae64-4bd3-8d92-09e7b04fe096",
+      "definitionHash": "e3414ee9bde5a4d4a793747ba60056391f9f56a0c04992d455e9228d54205800",
+      "argv": [
+        "/usr/local/bin/python3",
+        "-B",
+        "-c",
+        "from calc import add; assert add(2,3)==5; assert add(-2,1)==-1"
+      ],
+      "exitCode": 0,
+      "passed": true,
+      "error": null
+    }
+  ],
+  "pipelines": [
+    {
+      "id": "e8642729-e9b6-41c7-ba9d-1fd50fb4efa6",
+      "developer": "codex",
+      "reviewers": [
+        "claude"
+      ],
+      "humanRequired": false,
+      "checks": [
+        {
+          "id": "required",
+          "argv": [
+            "/usr/local/bin/python3",
+            "-B",
+            "-c",
+            "from calc import add,multiply; assert add(2,3)==5; assert add(-2,1)==-1; assert multiply(2,3)==6; assert multiply(-2,3)==-6"
+          ],
+          "timeoutMs": 20000
+        }
+      ],
+      "specVersion": 1,
+      "policyVersion": 1,
+      "inputSeq": 0,
+      "stage": "done",
+      "candidateId": "cd80a86f-9f1a-47eb-a7dc-2c3b3232e2ad",
+      "runId": null,
+      "reviewId": "review:b8c31358-a981-493e-99b4-25295c2a4ebf",
+      "checkIds": [
+        "5b890a78-35be-4f8c-b9b8-1a912496e911"
+      ],
+      "baselineIds": [
+        "d2c236f8-d2c7-4ed9-ba9c-663ba213acaf"
+      ],
+      "baselineCandidateId": "7bb0163f-8b7b-4cdf-9e18-2a5d1395d9e1",
+      "reviewWorkspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/artifacts/review-ed404a68-5cc6-4076-9695-c0aca080d74f",
+      "snapshotHash": "48fd752151a170a7a6aee2520a388e0f7c6d5d9b146f90216ddd1d7950a86387",
+      "maxInfraRetries": 1,
+      "infraFailures": {},
+      "formatRetries": {},
+      "failures": [],
+      "createdAt": 1793637336204
+    },
+    {
+      "id": "6e36a8fb-f7f1-4ac5-89f9-3a83654e5370",
+      "developer": "dsh",
+      "reviewers": [
+        "claude"
+      ],
+      "humanRequired": false,
+      "checks": [
+        {
+          "id": "required",
+          "argv": [
+            "/usr/local/bin/python3",
+            "-B",
+            "-c",
+            "from calc import add,multiply; assert add(2,3)==5; assert add(-2,1)==-1; assert multiply(2,3)==6; assert multiply(-2,3)==-6"
+          ],
+          "timeoutMs": 20000
+        }
+      ],
+      "specVersion": 1,
+      "policyVersion": 1,
+      "inputSeq": 0,
+      "stage": "done",
+      "candidateId": "8380f061-3636-472a-98a2-03ca9a23938d",
+      "runId": null,
+      "reviewId": "review:b02590ce-8af9-4324-9406-5448ddf9f270",
+      "checkIds": [
+        "85a27571-33e5-42b5-8472-b8db429be03b"
+      ],
+      "baselineIds": [
+        "001b161e-1aaf-4fef-a4d5-41584169a303"
+      ],
+      "baselineCandidateId": "3e8799df-71ff-429a-9b5d-0be14c69cb96",
+      "reviewWorkspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/artifacts/review-670c3f81-20fc-4a0e-9c02-0e4bbf55b411",
+      "snapshotHash": "48fd752151a170a7a6aee2520a388e0f7c6d5d9b146f90216ddd1d7950a86387",
+      "maxInfraRetries": 1,
+      "infraFailures": {},
+      "formatRetries": {},
+      "failures": [],
+      "createdAt": 1793637425205
+    },
+    {
+      "id": "aa6dc368-c3c6-41db-93b4-e0552a6598ec",
+      "developer": "codex",
+      "reviewers": [
+        "claude"
+      ],
+      "humanRequired": false,
+      "checks": [
+        {
+          "id": "required",
+          "argv": [
+            "/usr/local/bin/python3",
+            "-B",
+            "-c",
+            "from calc import add; assert add(2,3)==5; assert add(-2,1)==-1"
+          ],
+          "timeoutMs": 20000
+        }
+      ],
+      "specVersion": 1,
+      "policyVersion": 1,
+      "inputSeq": 0,
+      "stage": "done",
+      "candidateId": "e014c300-ae64-4bd3-8d92-09e7b04fe096",
+      "runId": null,
+      "reviewId": "review:37033894-6ffd-4b13-a8ed-3b9868721b21",
+      "checkIds": [
+        "93e9ff71-4e4e-4bc4-9a67-f3456075febe"
+      ],
+      "baselineIds": [
+        "3b2a3c2d-8a2b-4672-91d6-90babc41f643"
+      ],
+      "baselineCandidateId": "5b1ed800-547c-4a45-a7f9-773049707acd",
+      "reviewWorkspace": "/Users/river/Documents/Tiko/work/p0/p3/live-2026-11-02T16-31-34-616Z-956811/artifacts/review-7508bd14-357f-4b2e-aefe-06e0fc92ae4a",
+      "snapshotHash": "48fd752151a170a7a6aee2520a388e0f7c6d5d9b146f90216ddd1d7950a86387",
+      "maxInfraRetries": 1,
+      "infraFailures": {},
+      "formatRetries": {},
+      "failures": [],
+      "createdAt": 1793637493754
+    }
+  ],
+  "capabilities": [
+    {
+      "id": "codex",
+      "version": "0.160.0",
+      "fingerprint": "c66be04e58dd786b3adb2f238abe61f927f841b3347410f751be0a2fc192a515",
+      "observations": [
+        {
+          "capability": "execute",
+          "result": "pass",
+          "evidence": "run:a3623442-64bb-4f81-bb66-46717d42d667;candidate:bbde5045-e5c1-4025-8dc4-f3c487edb230;check:4d62d192-38a5-4599-9aeb-455e072bb57a",
+          "fingerprint": "c66be04e58dd786b3adb2f238abe61f927f841b3347410f751be0a2fc192a515"
+        },
+        {
+          "capability": "stop",
+          "result": "pass",
+          "evidence": "run:a3623442-64bb-4f81-bb66-46717d42d667;candidate:bbde5045-e5c1-4025-8dc4-f3c487edb230;check:4d62d192-38a5-4599-9aeb-455e072bb57a",
+          "fingerprint": "c66be04e58dd786b3adb2f238abe61f927f841b3347410f751be0a2fc192a515"
+        },
+        {
+          "capability": "workspace_write",
+          "result": "pass",
+          "evidence": "run:a3623442-64bb-4f81-bb66-46717d42d667;candidate:bbde5045-e5c1-4025-8dc4-f3c487edb230;check:4d62d192-38a5-4599-9aeb-455e072bb57a",
+          "fingerprint": "c66be04e58dd786b3adb2f238abe61f927f841b3347410f751be0a2fc192a515"
+        },
+        {
+          "capability": "check",
+          "result": "pass",
+          "evidence": "run:a3623442-64bb-4f81-bb66-46717d42d667;candidate:bbde5045-e5c1-4025-8dc4-f3c487edb230;check:4d62d192-38a5-4599-9aeb-455e072bb57a",
+          "fingerprint": "c66be04e58dd786b3adb2f238abe61f927f841b3347410f751be0a2fc192a515"
+        }
+      ]
+    },
+    {
+      "id": "claude",
+      "version": "2.1.90",
+      "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a",
+      "observations": [
+        {
+          "capability": "workspace_write",
+          "result": "pass",
+          "evidence": "run:1bf8f05b-9619-4b34-b921-b561f729d8bb;candidate:8215a67b-3496-4821-84bd-72e90b884c52;check:3a0fc631-d01f-488d-8e12-88698f46eda5",
+          "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a"
+        },
+        {
+          "capability": "check",
+          "result": "pass",
+          "evidence": "run:1bf8f05b-9619-4b34-b921-b561f729d8bb;candidate:8215a67b-3496-4821-84bd-72e90b884c52;check:3a0fc631-d01f-488d-8e12-88698f46eda5",
+          "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a"
+        },
+        {
+          "capability": "execute",
+          "result": "pass",
+          "evidence": "review:review:449bcb21-bca0-48c3-8764-69a1e895d7b4;run:449bcb21-bca0-48c3-8764-69a1e895d7b4;readonly:claude-read-tools+macos-write-deny",
+          "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a"
+        },
+        {
+          "capability": "stop",
+          "result": "pass",
+          "evidence": "review:review:449bcb21-bca0-48c3-8764-69a1e895d7b4;run:449bcb21-bca0-48c3-8764-69a1e895d7b4;readonly:claude-read-tools+macos-write-deny",
+          "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a"
+        },
+        {
+          "capability": "readonly",
+          "result": "pass",
+          "evidence": "review:review:449bcb21-bca0-48c3-8764-69a1e895d7b4;run:449bcb21-bca0-48c3-8764-69a1e895d7b4;readonly:claude-read-tools+macos-write-deny",
+          "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a"
+        },
+        {
+          "capability": "review_contract",
+          "result": "pass",
+          "evidence": "review:review:449bcb21-bca0-48c3-8764-69a1e895d7b4;run:449bcb21-bca0-48c3-8764-69a1e895d7b4;readonly:claude-read-tools+macos-write-deny",
+          "fingerprint": "e9bede874be327f81b76a82fba305c4c526cf3c0889c2fa31b2a4466322c671a"
+        }
+      ]
+    },
+    {
+      "id": "dsh",
+      "version": "0.2.1-rc.5",
+      "fingerprint": "e8d64de2840df8ceaafce1dce07f8357b177e3e1b0d2a00268bee3ec98ecd3a1",
+      "observations": [
+        {
+          "capability": "execute",
+          "result": "pass",
+          "evidence": "run:b7c2f289-0841-4c46-93aa-322cea3564d7;candidate:f21fc1d5-d844-4612-b0b7-63208cb510fe;check:77a88005-2615-4760-b4bc-4e1a62aa5fad",
+          "fingerprint": "e8d64de2840df8ceaafce1dce07f8357b177e3e1b0d2a00268bee3ec98ecd3a1"
+        },
+        {
+          "capability": "stop",
+          "result": "pass",
+          "evidence": "run:b7c2f289-0841-4c46-93aa-322cea3564d7;candidate:f21fc1d5-d844-4612-b0b7-63208cb510fe;check:77a88005-2615-4760-b4bc-4e1a62aa5fad",
+          "fingerprint": "e8d64de2840df8ceaafce1dce07f8357b177e3e1b0d2a00268bee3ec98ecd3a1"
+        },
+        {
+          "capability": "workspace_write",
+          "result": "pass",
+          "evidence": "run:b7c2f289-0841-4c46-93aa-322cea3564d7;candidate:f21fc1d5-d844-4612-b0b7-63208cb510fe;check:77a88005-2615-4760-b4bc-4e1a62aa5fad",
+          "fingerprint": "e8d64de2840df8ceaafce1dce07f8357b177e3e1b0d2a00268bee3ec98ecd3a1"
+        },
+        {
+          "capability": "check",
+          "result": "pass",
+          "evidence": "run:b7c2f289-0841-4c46-93aa-322cea3564d7;candidate:f21fc1d5-d844-4612-b0b7-63208cb510fe;check:77a88005-2615-4760-b4bc-4e1a62aa5fad",
+          "fingerprint": "e8d64de2840df8ceaafce1dce07f8357b177e3e1b0d2a00268bee3ec98ecd3a1"
+        }
+      ]
+    }
+  ],
+  "finalSourceRevalidation": "Real runs completed before the final candidate/source-location/environment validation additions; final compiled gate and review validators were replayed against all live artifacts, and all 60 automated tests passed on final sources.",
+  "limits": [
+    "Claude is the only currently certified P3 reviewer; other roles fail closed",
+    "Controlled fixture defects, not production tasks or claims of natural model errors",
+    "Native usage and cost accounting not integrated",
+    "New sessions for repair; no private-history resume",
+    "No Web/MCP/remote identity or always-on scheduler",
+    "Supervisor death and unobserved daemonization retain P2 limitations",
+    "Experience validates concrete check transitions, not arbitrary prose generalizations"
+  ],
+  "artifacts": {
+    "docs/p3/TEST-RESULTS.txt": "e294b5e8d1f8ccf10c8ee0255112974d6a810180d70bb3ebcef903a9bf7483ef",
+    "docs/p3/CHECKS.txt": "7bdb378bf07a751485c55ff7a9529c5f9bd3f6416ea0d7c095227e5e1145fa6e",
+    "docs/p3/README.md": "75105ad31125296d81558d550e162e46d4ba9d9ce13d6a76e0a3745b768838c6",
+    "docs/p3/REPORT.md": "2b767c7fa8da602afa1823579f6e84b4b8be00768910606380ff110a6748fefc",
+    "docs/DESIGN.md": "df724ce1a5be255e751dba9e7864d9faf72b5cfdaab187d52d8fef960a16dbf7"
+  },
+  "sourceSha256": {
+    "package-lock.json": "be06ba5a0e936f3b84433a812c7fe1090a47fd041d47b0ff1fa756a19c0e0fe1",
+    "package.json": "015d3dba9f2abea50acf1614ca153e21ad6d886fb1046872021db254d40782d8",
+    "scripts/p0_acceptance.py": "66a9deebc481ee79b5575fbad24e8f647a38a2f4ae64bce4e238526ccae70f47",
+    "scripts/p0_boundaries.py": "0f8353ca186edc4a37f31b2e8536dbd4064351bb6bd58460daaa64cbcb50418c",
+    "scripts/p0_cancel.py": "e2b724c4211747fc1dca39dd8046a26bc3d8a88e2dc43f2e17b43b2fc95970fa",
+    "scripts/p0_errors.py": "c31b430e635669093fa51f339c4d245f69c319c74a2efe38fa26f995824a3ee3",
+    "scripts/p0_faults.py": "f076a876bb12707eb5d04042acae776f8dbaf2019c483788b1f72808309d4af7",
+    "scripts/p0_final_run.py": "60a6df09cda6f49e73734832d33281e99ce853394a8b6d95a5b27fa9cf660819",
+    "scripts/p0_probe.py": "7c659cd090c2d2cdd1c7555c893457469db8a2237d13277108328565dcb3e396",
+    "scripts/p0_runtime.py": "3399b9dc7cda19c3d698e88bac4a16c811fc3317c7bafbe3affe9aeca372cbfe",
+    "scripts/p2/check.py": "05035b3413246ee68a955243ebba5162e976a6bf3c55e6db105e5a6bc3da47a8",
+    "scripts/p2/cli_smoke.py": "acde5ed5b294c89efaf590381d2d8ff67877c1cb00610d231083fabc256c1c44",
+    "scripts/p2/worker.py": "d18938b08c8654a2e0db9300930aec18f0e775c33dc177a04ef5dc01c43d7170",
+    "scripts/test_p0_errors.py": "e10c4e6ba75b34505daeadff273272fd90a71332858135dd6d731565602e2d86",
+    "scripts/test_p0_runtime.py": "5a25601eecb716a9859360e76a9716ba20060b618570acfec23689b657f6adae",
+    "src/cli.ts": "09f92c06c6ea34343f0c6da61520c0c7fe609c70240b0dee9cad2048a7608a9e",
+    "src/core.ts": "c31fcdc58de2942013a371fe76dbffbafcf94d29d746831b2eeab3506bd02748",
+    "src/fake-driver.ts": "c8f7ec13fb5bf6aeab296330a3f2338d3358a9e54400507df4773de0d3cc6915",
+    "src/p2/cli.ts": "e4808e968ea7e5f5b32bbe13b99ca774f22c23d14210419f2c77f6f86c1b16f2",
+    "src/p2/context.ts": "228e8e1194db2df911fb675ccdb7086993a41c06f2cce3a3adce910b2776f323",
+    "src/p2/live-cancel.ts": "6bb6c69f9644d51e2bb857bd2084a8cafcdfd4ae503e87905973cdfd15463d9c",
+    "src/p2/live.ts": "f0064c857c7cfb6e1306ae3c293108235d14673676f275c97d0d6bf433bd35bb",
+    "src/p2/native-driver.ts": "1f320739b059452456e09428e515261d93029bf49fcbe16c62d3aeba40f7c500",
+    "src/p2/registry.ts": "5eb2bdf329c47083044d4dd1e29275a82d4d1d96c7fd681e602dfebd0d0d1aad",
+    "src/p2/workspace.ts": "13815c706166d9df0dcf5c5d68d64000c218267a5397d5f5e9faaf642c6a824f",
+    "src/p3/cli.ts": "d2770e42a88482f93ef6db4047c520654bc9bd40b6c2a934bcfee20323007e95",
+    "src/p3/experience.ts": "9e62677f10a34b5ed9956dc51a3c2176424e674e9da7c6d93f7114a128b79dcc",
+    "src/p3/gate.ts": "f18337825337974f47e687d96f96c74e9fc682065c4c65fb0d77d38e3e8bd995",
+    "src/p3/live.ts": "768e3717a52cd9cfc9dbad5e2b14b6cf13e6cce8324d38cb7ed40d4bfdc8c865",
+    "src/p3/reviews.ts": "dea880e937180135a735196f56d8847b2a837212df504ba3769c69fd66441a52",
+    "src/p3/types.ts": "e9b2e178be98c6859e409313515dd7d499fb41354a83848d46e5b111497736e9",
+    "src/p3/workflow.ts": "8fbdf0efd47d3a3e6c7da8760367ecd028c9b8cb6d1155c97d3890bddbb5de0e",
+    "src/store.ts": "bfc6c89b9f1cc299287e364f8f836bc1975909a81314da67562689f817ab8f9b",
+    "src/types.ts": "7104720b455e784ed5ac885444b261380b46cf60a62679857f7851eacde2c890",
+    "tests/acp-fixture.py": "37b9fa6c298379469843f5c287e0c11977709f0fa60633e27451627820462b70",
+    "tests/cli.test.ts": "29f059825845174642f8edd40678ad6fff5709451e1c39422b5416210b998f30",
+    "tests/core.test.ts": "fbc0576fa10ed5265a76aeb77362d29a18b0c80f8f8f68f36706e7dce42ddbbe",
+    "tests/crash-worker.ts": "be856983f8d32de6dbce854ff788d4777df95e87ec77a354098406efc0381561",
+    "tests/helpers.ts": "736986286cc5a40f0466991fd91d39becdaefe3efbc7a48b7b1d7540c4c5071e",
+    "tests/native-host.ts": "69a955ed6ae26cc8fd6781dceb65fe712d890d0fa3a4ad889dd3f9d798bcbe2a",
+    "tests/native.test.ts": "53fd36c0387b1a3ee52503e9039b3a9e87e41320978e2ea94bfbaf35fa675f29",
+    "tests/p2.test.ts": "cf2b8cba8efc31fd83a634125014d2ae16238f87664475472308210977c52fee",
+    "tests/p3-helpers.ts": "8db100a6e050839f1231e1146a73aa8cdb74de9b27f585895531613da35acb54",
+    "tests/p3.test.ts": "4c23e236e97fcffbd0ed76a0a40a1b5411f5c1a681abe708a5192450f01b6715",
+    "tooling/p0/package-lock.json": "4ead0723d00c9ae4efd047a941bc323900303e2031ae13ee78bf39afba5bd115",
+    "tooling/p0/requirements.txt": "ce972e5602f1badf47b56ce597ebf4a3cbc516ca6c8979c95ee75c067d275840",
+    "tsconfig.json": "4e7223f0daaf2a499669a8354cdf57b2f272599ea8c29b5bb116770fbc03c2ec"
+  }
+}

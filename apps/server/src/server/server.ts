@@ -1,0 +1,296 @@
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { randomBytes, createHash } from 'node:crypto';
+import { Auth, owner } from './auth.js';
+import { DEFAULT_OPEN_CODE_TTL_MS, OpenCodeStore, isAllowedHostOrigin, redact } from './access.js';
+import { ApiError, type Principal } from './types.js';
+import { App } from './app.js';
+import { identityOf, viaOf } from './permissions.js';
+import { PROTOCOL_VERSION, type Lifecycle } from './discovery.js';
+import { serveStatic } from './static.js';
+async function body(req: IncomingMessage) {
+  let data = '';
+  for await (const chunk of req) {
+    data += chunk.toString();
+    if (Buffer.byteLength(data) > 262144) throw new ApiError(413, 'request too large');
+  }
+  try {
+    return JSON.parse(data);
+  } catch {
+    throw new ApiError(400, 'invalid JSON');
+  }
+}
+export interface ServeOptions {
+  /** Listen on a random port if the requested one is in use. */
+  fallbackToRandomPort?: boolean;
+  /** Lifetime of one-time browser links. */
+  openLinkTtlMs?: number;
+  /** Lifecycle notes (stop requested, refused, drained); defaults to no logging. */
+  log?: (line: string) => void;
+  /** Clock for open-code and session expiry (injectable in tests). */
+  now?: () => number;
+}
+export type StopResult =
+  | { status: 'refused'; activeExecutions: number }
+  | { status: 'stopping'; activeExecutions: number; cancelFailures: number };
+export async function serve(app: App, port = 0, options: ServeOptions = {}) {
+  const auth = new Auth(app.directory),
+    now = options.now ?? Date.now,
+    sessions = new Map<string, { principal: Principal; expires: number }>(),
+    openLinkTtlMs = options.openLinkTtlMs ?? DEFAULT_OPEN_CODE_TTL_MS,
+    openCodes = new OpenCodeStore(openLinkTtlMs, now),
+    streams = new Set<ServerResponse>();
+  let origin = '',
+    stopped = false,
+    lifecycle: Lifecycle = 'running';
+  const log = (line: string) => options.log?.(redact(line));
+  const unsubReset = app.onCredentialReset((principalId) => {
+    openCodes.clear(principalId);
+    for (const [key, entry] of sessions)
+      if (entry.principal.id === principalId) sessions.delete(key);
+  });
+  const unsubStop = app.onStopRequested(() => {
+    requestStop(false);
+  });
+  /**
+   * Single stop path for `/stop`, `/shutdown` and signals. Without `cancelRunning`, active executions
+   * refuse the stop and the service keeps scheduling. Otherwise the service drains: no new work is
+   * launched, cancellation is requested, and it closes only once every execution confirms it stopped.
+   */
+  function requestStop(cancelRunning: boolean): StopResult {
+    const active = app.activeExecutions().length;
+    if (active && !cancelRunning && lifecycle === 'running') {
+      log('stop refused: ' + active + ' active execution(s)');
+      return { status: 'refused', activeExecutions: active };
+    }
+    if (lifecycle === 'running') log('stop requested; draining');
+    lifecycle = 'draining';
+    app.draining = true;
+    const failures = cancelRunning ? app.cancelActiveExecutions() : [];
+    for (const f of failures) log('cancel not confirmed for task ' + f.taskId + ': ' + f.reason);
+    return { status: 'stopping', activeExecutions: active, cancelFailures: failures.length };
+  }
+  const sessionKey = (value: string) => createHash('sha256').update(value).digest('hex');
+  /** The request's channel, from credential and transport only (design 1.2). */
+  function via(req: IncomingMessage, p: Principal) {
+    const header = req.headers['x-baton-channel'];
+    return viaOf(
+      p,
+      req.headers.authorization?.startsWith('Bearer ') ? 'bearer' : 'cookie',
+      typeof header === 'string' ? header : undefined,
+    );
+  }
+  function principal(req: IncomingMessage) {
+    const header = req.headers.authorization;
+    if (header?.startsWith('Bearer ')) return auth.principal(header.slice(7));
+    const cookie = (req.headers.cookie ?? '')
+      .split(';')
+      .map((s) => s.trim())
+      .find((s) => s.startsWith('baton_session='))
+      ?.slice('baton_session='.length);
+    const session = cookie ? sessions.get(sessionKey(cookie)) : undefined;
+    if (!session || session.expires < now()) throw new ApiError(401, 'login required');
+    if (req.method === 'POST' && !origins().includes(req.headers.origin ?? ''))
+      throw new ApiError(403, 'origin required for cookie mutations');
+    return auth.current(session.principal);
+  }
+  function startSession(res: ServerResponse, p: Principal) {
+    const cookie = randomBytes(32).toString('base64url');
+    sessions.set(sessionKey(cookie), { principal: p, expires: now() + 8 * 3600000 });
+    res.setHeader(
+      'Set-Cookie',
+      'baton_session=' + cookie + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800',
+    );
+  }
+  /** Single-use, short-lived link that signs the browser in without showing a token. */
+  function createOpenLink(p: Principal) {
+    owner(p);
+    const { code, expiresAt } = openCodes.issue(p);
+    return { url: origin + '/open?code=' + code, expiresAt };
+  }
+  /** The service answers as 127.0.0.1 and as localhost on the same port (R15.8). */
+  const origins = () => {
+    const port = new URL(origin).port;
+    return [origin, 'http://localhost:' + port];
+  };
+  function json(res: ServerResponse, status: number, value: unknown) {
+    res.writeHead(status, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    res.end(JSON.stringify(value));
+  }
+  const server = createServer(async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    );
+    try {
+      if (!isAllowedHostOrigin(req.headers.host, req.headers.origin, origins()))
+        throw new ApiError(403, 'untrusted host or origin');
+      const url = new URL(req.url ?? '/', origin);
+      if (req.method === 'GET' && url.pathname === '/health') {
+        json(res, 200, {
+          ok: true,
+          pid: process.pid,
+          protocolVersion: PROTOCOL_VERSION,
+          lifecycle,
+        });
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/open') {
+        const redeemed = openCodes.redeem(url.searchParams.get('code') ?? '');
+        if (!redeemed) throw new ApiError(401, 'open link expired or already used');
+        startSession(res, auth.current(redeemed));
+        res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' });
+        res.end();
+        return;
+      }
+      if (req.method === 'GET' && serveStatic(url.pathname, res)) return;
+      if (req.method === 'POST' && url.pathname === '/login') {
+        if (!origins().includes(req.headers.origin ?? ''))
+          throw new ApiError(403, 'same-origin login required');
+        const data = await body(req),
+          p = auth.principal(data.token);
+        startSession(res, p);
+        json(res, 200, { id: p.id, role: p.role });
+        return;
+      }
+      const p = principal(req);
+      if (req.method === 'POST' && url.pathname === '/logout') {
+        const cookie = (req.headers.cookie ?? '')
+          .split(';')
+          .map((s) => s.trim())
+          .find((s) => s.startsWith('baton_session='))
+          ?.slice('baton_session='.length);
+        if (cookie) sessions.delete(sessionKey(cookie));
+        res.setHeader('Set-Cookie', 'baton_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
+        json(res, 200, { loggedOut: true });
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/exchange') {
+        // Only the local user's credential over the CLI channel may mint links; a browser session,
+        // an MCP bridge or an agent cannot (R15.3).
+        if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
+          throw new ApiError(403, 'local credential required');
+        json(res, 200, createOpenLink(p));
+        return;
+      }
+      if (req.method === 'POST' && (url.pathname === '/shutdown' || url.pathname === '/stop')) {
+        owner(p);
+        const b = url.pathname === '/stop' ? await body(req) : {};
+        const result = requestStop(b.cancelRunning === true);
+        json(res, result.status === 'refused' ? 409 : 202, result);
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/status') {
+        owner(p);
+        json(res, 200, { lifecycle, ...app.summary(p) });
+        return;
+      }
+      if (req.method === 'POST' && url.pathname === '/api') {
+        const b = await body(req);
+        const result = await app.dispatch(p, b.method, b.params ?? {}, via(req, p));
+        app.syncEvents();
+        json(res, 200, result);
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/events') {
+        const projectId = url.searchParams.get('projectId') ?? '';
+        let cursor = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0);
+        app.events(p, projectId, cursor, { strictCursor: true });
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        res.write(': connected\n\n');
+        streams.add(res);
+        const timer = setInterval(() => {
+          try {
+            const current = principal(req);
+            for (const e of app.events(current, projectId, cursor)) {
+              res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
+              cursor = e.cursor;
+            }
+            res.write(': heartbeat\n\n');
+          } catch {
+            res.end();
+          }
+        }, 500);
+        res.on('close', () => {
+          clearInterval(timer);
+          streams.delete(res);
+        });
+        return;
+      }
+      throw new ApiError(404, 'not found');
+    } catch (error) {
+      if (!res.headersSent)
+        json(res, error instanceof ApiError ? error.status : 409, {
+          error: error instanceof Error ? error.message : 'operation failed',
+          ...(error instanceof ApiError && error.code ? { code: error.code } : {}),
+          ...(error instanceof ApiError && error.details ? error.details : {}),
+        });
+      else res.end();
+    }
+  });
+  server.requestTimeout = 30000;
+  server.headersTimeout = 10000;
+  const listen = (p: number) =>
+    new Promise<void>((ok, fail) => {
+      server.once('error', fail);
+      server.listen(p, '127.0.0.1', () => {
+        server.off('error', fail);
+        ok();
+      });
+    });
+  try {
+    await listen(port);
+  } catch (e) {
+    if (!options.fallbackToRandomPort || (e as NodeJS.ErrnoException).code !== 'EADDRINUSE')
+      throw e;
+    await listen(0);
+  }
+  const address = server.address();
+  if (!address || typeof address === 'string') throw new Error('no address');
+  origin = 'http://127.0.0.1:' + address.port;
+  const timer = setInterval(() => {
+    try {
+      app.tick();
+      if (lifecycle === 'draining' && !app.activeExecutions().length) {
+        log('all executions stopped; closing');
+        void close();
+      }
+    } catch {
+      app.store.tx(() =>
+        app.store.put('service_meta', 'scheduler_error', {
+          at: Date.now(),
+          reason: 'scheduler blocked; inspect pending memory changes or process stop evidence',
+        }),
+      );
+    }
+  }, 250);
+  async function close() {
+    if (stopped) return;
+    stopped = true;
+    unsubReset();
+    unsubStop();
+    clearInterval(timer);
+    app.draining = true;
+    await app.finishBackgroundWork();
+    for (const r of streams) r.end();
+    await new Promise<void>((ok) => server.close(() => ok()));
+  }
+  return {
+    url: origin,
+    close,
+    server,
+    createOpenLink,
+    requestStop,
+    lifecycle: () => lifecycle,
+    openCodeHashes: () => openCodes.storedHashes(),
+    sessionCount: () => sessions.size,
+  };
+}
