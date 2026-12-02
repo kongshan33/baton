@@ -103,3 +103,19 @@ P5-04 的界面保留提示属于 P6-f，P5 只有 CLI 固定说明。运行方�
 同一工作树上，`npm run check` 通过；`npm test` 的 Node 测试 223 项通过（0 跳过），Web 组件测试 52 项通过。
 
 按决策 0019，P5-04 的 P5 范围通过。动态保留提示随 P6-f 验收，P5-01 仍缺一次真实跨 harness 恢复样本。
+
+## 2026-12-02 目录重组后全量重认证、多审查者扩展与 P5-01 收尾
+
+在 macOS 15.8.1、Node `v24.15.0` 上，`packages/harness/runtime/worker.py` 补齐了内置 Codex 审查者的 `codex-native-read-only` 金丝雀探测（`codex sandbox --`）与通用 ACP 审查者的 `acp-macos-write-deny` 金丝雀探测（及 `currentModelId` 采集、开发角色 `accept-edits` 模式切换），`npm run test:harness` 18/18 通过。
+
+- **隔离状态库 `work/p0/p5-live/state` 全量认证**（`npm run live:certify -- --state work/p0/p5-live/state --only codex,claude,dsh,antigravity --reviewers claude,dsh,codex,antigravity`）：
+  - **Codex `0.172.0`**（`gpt-6.2-astra`）：开发角色通过，只读审查角色通过（`codex-native-read-only` 金丝雀写入被拒 + 连续 3/3 首轮有效审查，完成 **38.1**）。
+  - **Antigravity `1.5.22`**（ACP，`gemini-4-neon-high`，Gemini 模型族）：开发角色通过，只读审查角色通过（`acp-macos-write-deny` 金丝雀写入被拒 + 连续 3/3 首轮有效审查，完成 **38.2**，提供真正跨模型族 `L3` 异构审查能力）。
+  - **Claude Code `2.1.332`**（经本机配置路由到 `codex/gpt-6.2-astra[1m]`）：开发与只读审查角色均通过（连续 3/3 首轮有效）。
+  - **DSH `0.2.1-rc.5`**：开发与审查探测均返回上游 JSON-RPC `-32603`（`infra`），未通过。
+- **本机 `.baton` 状态库重认证**（使用稳定 v6 产物 `apps/server/dist/`，避免触发工作树中并行 WIP 的 v7 迁移）：
+  - **Codex `0.172.0`**（`gpt-6.2-astra`）与 **Antigravity `1.5.22`**（`gemini-4-neon-high`）开发与只读审查角色（各连续 3/3 首轮有效）均通过；**Claude `2.1.332`** 开发角色通过，审查探测因当时上游本地代理 `ECONNREFUSED` 未通过；**DSH `0.2.1-rc.5`** 返回上游 `-32603` 未通过。
+- **P5-01 跨 harness 故障恢复真实样本（PASS）**：
+  - 隔离目录 `work/p0/p5-reassign-2026-12-02T15-10-25-808Z/`（克隆 `work/p0/p5-live/state` 与全新 fixture 仓库，未改动任何用户凭据）。
+  - 任务 `2bc0d5e9-025d-47b6-b240-65b94700e6f0` 初始由真实 Claude `2.1.332` 在空 `HOME` 隔离环境启动，触发 `failureKind: "auth"` 并确认停写（`status: "stopped"`）→ `Workflow` 写入 `task.reassigned`（`from: "claude", to: "antigravity", failureKind: "auth", reassignments: 1`）并自动改派给真实 Antigravity `1.5.22`（`gemini-4-neon-high`）完成 `calc.py` 开发与独立检查 → 真实 Codex `0.172.0`（`gpt-6.2-astra`）作为独立 L3 审查者首轮有效返回 `verdict: "pass"` → 任务达到 `DONE`（`FINALIZE`）。
+  - 至此 **P5-01、P5-04（P5 范围）、P5-05 与 11.3 候选冻结修复全部通过**。

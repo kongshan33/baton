@@ -12,7 +12,7 @@
 ## 开始之前
 
 1. 先读 [PROJECT.md](PROJECT.md)（已实现与已验证能力）与 [TASK.md](TASK.md)（当前阶段任务）。
-2. 需求与技术设计在 [.kiro/specs/coordinator-command-center/](.kiro/specs/coordinator-command-center/)。
+2. 需求与技术设计在 [docs/internals/specs/coordinator-command-center/](docs/internals/specs/coordinator-command-center/)。
    行为或设计变化先改这里的 `requirements.md` 与 `design.md`，再改代码和其他文档。
 3. 源码目录职责与依赖方向见 [ARCHITECTURE「代码布局」](docs/internals/architecture.md#代码布局)。
 4. 较大的改动请先开 issue 讨论范围。

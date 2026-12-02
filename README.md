@@ -1,6 +1,6 @@
 # Baton
 
-本地优先的 coding agent 协调器。已完成 P0～P4：通过持久化工作流自动推进开发、候选检查、独立审查、有限修复与最终验收。Codex、Claude Code、DSH 可承担已验证的开发任务；当前独立 reviewer 为经过只读与报告契约认证的 Claude。现已提供统一 Web/CLI/MCP 入口、消息归属与记忆管理；P5 试运行已部分完成，正在收尾，状态见 [PROJECT.md](PROJECT.md)。
+本地优先的 coding agent 协调器。已完成 P0～P4：通过持久化工作流自动推进开发、候选检查、独立审查、有限修复与最终验收。多 Agent 协同：内置 Codex、Claude Code、DSH 适配器承担已验证的开发任务，并支持注册兼容 ACP 协议的 Agent（如 Antigravity、Devin 等），经能力认证后承担相应角色；当前独立 reviewer 为经过只读与报告契约认证的 Claude。现已提供统一 Web/CLI/MCP 入口、消息归属与记忆管理；P5 试运行已部分完成，正在收尾，状态见 [PROJECT.md](PROJECT.md)。
 
 ## 仓库结构
 
@@ -9,8 +9,7 @@
 | `apps/server/` | 服务、CLI 与协调内核（`@baton/server`），测试在 `tests/unit/`，真实集成脚本在 `tests/live/` |
 | `apps/web/` | Web 指挥台（`@baton/web`，React + Vite） |
 | `packages/harness/` | Python 监管代码，环境准备见 [SETUP.md](packages/harness/SETUP.md) |
-| `docs/` | 架构、产品规格、决策、阶段报告与原型，索引见 [docs/README.md](docs/README.md) |
-| `.kiro/specs/` | v0.7 需求、技术设计与任务清单 |
+| `docs/` | 架构、产品规格、技术设计与任务规格（`docs/internals/specs/`）、决策、阶段报告与原型，索引见 [docs/README.md](docs/README.md) |
 
 ## 日常使用
 
@@ -34,7 +33,7 @@ macOS 菜单栏应用已提供本机构建入口，完整运行依赖 P7a 服务
 
 状态目录依次取 `--state`、`BATON_STATE_DIR`、当前 Git 主工作树根目录下的 `.baton`。未初始化时命令只提示配置步骤，不会自动授权或调用模型。任务的起草、回答、审查与验收在 Web 中完成。设计与验证范围见决策 [0015](docs/decisions/0015-web-first-cli.md)；真实浏览器一次性链接登录与关闭终端后存活已实测（见 [31.5 报告](docs/reports/p6/cli-live.md)），真实 harness 执行中的取消停止仍待演练。
 
-- 文档入口：[当前状态](PROJECT.md) · [当前任务](TASK.md) · [决策索引](DECISIONS.md) · [交付顺序](docs/internals/roadmap.md) · [文档职责](docs/README.md)；v0.7 规格在 [.kiro/specs/coordinator-command-center/](.kiro/specs/coordinator-command-center/tasks.md)，产品与架构见 [PRODUCT_SPEC](docs/internals/product-spec.md)、[ARCHITECTURE](docs/internals/architecture.md)、[技术设计](.kiro/specs/coordinator-command-center/design.md)。
+- 文档入口：[当前状态](PROJECT.md) · [当前任务](TASK.md) · [决策索引](DECISIONS.md) · [交付顺序](docs/internals/roadmap.md) · [文档职责](docs/README.md)；需求与任务规格在 [docs/internals/specs/coordinator-command-center/](docs/internals/specs/coordinator-command-center/tasks.md)，产品与架构见 [PRODUCT_SPEC](docs/internals/product-spec.md)、[ARCHITECTURE](docs/internals/architecture.md)、[技术设计](docs/internals/specs/coordinator-command-center/design.md)。
 - [docs/history/design-v0.6.md](docs/history/design-v0.6.md)：历史设计基线 v0.6（已由 v0.7 规格替代），包含四层记忆、跨 Agent 交接、持久化投递、SuperAgent 借鉴与 P0–P5 验收。
 - [P4 使用说明](docs/reports/p4/README.md)、[验收报告](docs/reports/p4/report.md) 与 [证据索引](docs/reports/p4/evidence.json)。
 - [P3 使用说明](docs/reports/p3/README.md)、[验收报告](docs/reports/p3/report.md) 与 [证据索引](docs/reports/p3/evidence.json)。

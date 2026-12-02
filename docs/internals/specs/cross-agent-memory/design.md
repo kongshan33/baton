@@ -1,6 +1,6 @@
 # 跨 Agent 项目记忆：设计草案
 
-状态：accepted（2026-11-22，第 3 版，决策 [0020](../../../docs/decisions/0020-cross-agent-memory.md)）。实施：planned。M0 排进 P6（工作包 P6-q，里程碑 P6.2）；M1、M2 planned，未排期。决策 0018 中“跨 agent 的项目记忆系统另写设计”指的就是本文。
+状态：accepted（2026-11-22，第 3 版，决策 [0020](../../../decisions/0020-cross-agent-memory.md)）。实施：planned。M0 排进 P6（工作包 P6-q，里程碑 P6.2）；M1、M2 planned，未排期。决策 0018 中“跨 agent 的项目记忆系统另写设计”指的就是本文。
 需求草案见同目录 [requirements.md](requirements.md)（拟定编号 R32），任务见 [tasks.md](tasks.md)（拟定编号 35）。第 9 节列出的现行规格改动尚未写入 `coordinator-command-center`：写本版时另一处正在修改该规格（决策 0019 的 R31、第 25 节、任务 33～34），为避免互相覆盖，待那边完成后再合并。
 
 第 3 版记录用户 2026-11-22 的两项决定：外部记忆文件默认导入；M0 排进 P6。
@@ -191,7 +191,7 @@ R7.1 中的“默认上下文”在本设计中解释为“默认检索范围”
 | design「阶段划分」新增 P6-q；roadmap P6.2 加入任务 35；product-spec 新增出口 P6-41 | — | M0 |
 | R24.15（导入向导的知识导入） | 只导入仓库文档 | M2 实现时增加外部记忆文件一项，默认勾选 |
 | product-spec 第 414 行 | “跨 agent 的项目记忆另写设计，暂不排期” | 改为链接本文，M0 在 P6.2 |
-| 决策 0020 | — | 已写：[0020](../../../docs/decisions/0020-cross-agent-memory.md) |
+| 决策 0020 | — | 已写：[0020](../../../decisions/0020-cross-agent-memory.md) |
 
 编号 R32、第 26 节、Property 114～116、任务 35 是为避开决策 0019 已占用的 R31、第 25 节、Property 109～112、任务 33～34 以及决策 0021 已占用的 Property 113 而定。
 

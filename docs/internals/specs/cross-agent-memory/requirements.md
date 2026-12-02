@@ -1,6 +1,6 @@
 # Requirement 32（草案）：可检索的跨 Agent 项目记忆 [核心差异]
 
-状态：accepted 的草案，尚未合并到 `coordinator-command-center/requirements.md`（原因见 [design.md](design.md) 开头）。决策 [0020](../../../docs/decisions/0020-cross-agent-memory.md)。编号 R32 为暂定。
+状态：accepted 的草案，尚未合并到 `coordinator-command-center/requirements.md`（原因见 [design.md](design.md) 开头）。决策 [0020](../../../decisions/0020-cross-agent-memory.md)。原暂定编号 R32，因 v0.8 主规格已占用 R32～R35，合并时顺延为 R36。
 
 **User Story:** 作为用户，我希望 Baton 管理项目的记忆、决定和任务历史，任何接上 Baton MCP 的 Agent（Baton 里的，或我自己的 Claude Code、Codex）需要时都能查到同样的内容，每条都带来源；同时记忆仍然有来源、会失效、可删除，也不会削弱独立审查。
 

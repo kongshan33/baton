@@ -13,7 +13,8 @@
 | `PROJECT.md` | 已实现与已验证能力、已知缺口、当前目标 | 阶段验收完成或能力改变 |
 | `TASK.md` | 当前阶段的活跃任务、验收条件、待确认项 | 任务开始、范围变化、验收完成 |
 | `DECISIONS.md`、`docs/decisions/` | 长期决策、理由与取舍 | 出现需长期保留的决策，或替代旧决策 |
-| `.kiro/specs/coordinator-command-center/` | 需求（requirements.md）、技术设计（design.md，唯一副本）、实施任务（tasks.md） | 需求或设计改变时先改这里，再同步下面的文档 |
+| `docs/internals/specs/coordinator-command-center/` | 主规格：需求（requirements.md）、技术设计（design.md，唯一副本）、实施任务（tasks.md） | 需求或设计改变时先改这里，再同步下面的文档 |
+| `docs/internals/specs/cross-agent-memory/` | 跨 Agent 项目记忆独立规格草案（决策 0020） | 记忆检索与提取设计改变时更新 |
 | `docs/internals/roadmap.md` | 阶段顺序、依赖、出口与状态 | 阶段顺序、范围或状态改变 |
 | `docs/internals/product-spec.md` | 用户流程、产品规则、状态、P0～P7 验收清单 | 产品行为改变；验收勾选附证据 |
 | `docs/internals/architecture.md` | 边界、数据流、数据模型、D-01～D-03 详述 | 模块、契约或数据所有权改变 |

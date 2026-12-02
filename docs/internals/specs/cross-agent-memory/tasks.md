@@ -1,6 +1,6 @@
 # 任务 35（草案）：跨 Agent 项目记忆
 
-状态：planned。尚未合并到 `coordinator-command-center/tasks.md`，编号 35 为暂定。需求见 [requirements.md](requirements.md)，设计见 [design.md](design.md)。
+状态：planned。尚未合并到 `coordinator-command-center/tasks.md`，原暂定编号 35 与 Property 114～116（因 v0.8 主规格已占用任务 35～40 与 Property 114～123，合并时顺延为任务 41 与 Property 124～126）。需求见 [requirements.md](requirements.md)，设计见 [design.md](design.md)。
 
 - [ ] 35. 可检索的项目记忆 M0（P6-q，里程碑 P6.2；依赖 13 权限渠道、15 多项目与每项目 MCP 凭据）
   - [x] 35.1 来源标签与迁移

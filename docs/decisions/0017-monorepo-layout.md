@@ -25,7 +25,7 @@
 
 npm 脚本：`test:p2:live`、`test:p3:live`、`certify:live`、`p5:live` 改为 `live:native`、`live:workflow`、`live:certify`、`live:p5`；删除 `test:p4`；新增 `test:server`、`test:harness`、`typecheck`。根包名为 `@baton/monorepo`，`installRoot()` 按此名查找仓库根。
 
-不变：`work/`、`.baton/`、`.kiro/` 的位置；运行时仍以仓库根为工作目录；`packages/harness` 不是 npm 包。阶段报告的正文、`evidence.json` 与测试输出保持原样（其中的旧路径是当时的事实），只更新了 Markdown 链接使其可以打开。
+不变：`work/`、`.baton/` 的位置（原 `.kiro/specs/` 于 2026-12-02 迁入 `docs/internals/specs/` 并移除 Kiro 元数据）；运行时仍以仓库根为工作目录；`packages/harness` 不是 npm 包。阶段报告的正文、`evidence.json` 与测试输出保持原样（其中的旧路径是当时的事实），只更新了 Markdown 链接使其可以打开。
 ## 影响
 - Integration 指纹包含 `packages/harness/runtime/worker.py`、`supervisor.py`、`adapters.py` 的路径与内容。文件改名并改了导入名，本机 `.baton`（Libitu）和 `work/p0/p5-live/state` 中的全部 Integration 会变为 pending，需要运行 `npm run live:certify` 重新认证（调用真实模型）。
 - 依赖需要重新安装：`npm ci --ignore-scripts`（根 `package-lock.json` 已改为 workspace 结构，依赖版本不变）。DSH 若按 SETUP.md 安装，改为 `npm ci --prefix packages/harness/tools`；已有的 `work/p0/tools` 安装仍作为回退路径。

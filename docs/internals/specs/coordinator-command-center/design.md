@@ -17,15 +17,15 @@
 
 | 编号 | 决策 | 理由 |
 | --- | --- | --- |
-| DD-1 | 调用身份拆成两个独立属性：**identity**（user、coordinator、developer、reviewer）与 **channel**（command_center、cli、mcp、telegram、agent）。两者都在签发凭据时固定，服务端只从凭据解析 | 现状 CLI 与 MCP bridge 走同一个 `/api` 与同一种 Bearer，服务端无法区分渠道（见“身份与权限渠道”） |
-| DD-2 | 高风险操作只在 `App.dispatch` 入口经过一次 `Permissions.requireHighRisk()` 检查，操作清单是一张静态表 | 单点检查，不在各方法里分散判断；Command_Center 与 CLI 走同一服务方法 |
+| DD-1 | 调用身份拆成两个独立属性：**identity**（user、coordinator、developer、reviewer、qa_author）与 **channel**（command_center、cli、mcp、telegram、agent）。两者都在签发凭据时固定，服务端只从凭据解析 | 现状 CLI 与 MCP bridge 走同一个 `/api` 与同一种 Bearer，服务端无法区分渠道（见“身份与权限渠道”） |
+| DD-2 | 业务与高风险操作只在 `App.dispatch` 入口经过一次 `Permissions.requireHighRisk()` 检查，操作清单是一张静态表，且自 v0.8 起**只接受 `identity = user` 且 `channel = command_center`**（决策 0022）；本机 CLI 仅保留服务运维（`open/start/stop/status/logs/doctor/serve`）与不依赖守护进程的只读验签 `baton verify <commit>` | 单点检查，收窄终端误操作与双端重复维护面；服务生命周期（`/stop`、`/exchange`）仍允许本机服务凭据 |
 | DD-3 | 审查格式纠正改为同一 Session 内追加一轮（最多 2 次），只有原 Session 不可用时才发给同一 Integration 的新 Session（new_session_fallback），两种路径合计不超过 2 次；与基础设施重试预算分开计数 | 现状只允许 1 次纠正，且每次纠正都新启一个审查 run（见“审查编排”）；O-1 已决定 |
 | DD-4 | 验收条件使用服务端分配的短 ID（`AC-1`…），审查报告只回填短 ID | 现状把整句验收文本当 ID，要求审查者逐字回填，这是 invalid 的主要诱因之一 |
 | DD-5 | Clopper-Pearson 用自写的正则化不完全 Beta（Lentz 连分式）加二分求分位数，不引入统计库 | 只需 ~60 行，便于做性质测试 |
 | DD-6 | 门禁、路由、范围重叠、交接包、汇报卡、CP 区间写成纯函数，事务外壳负责读写 | 纯函数可做性质测试；事务外壳沿用 `Store.tx` |
-| DD-7 | 迁移按 `PRAGMA user_version` 逐级执行：v5 属于 P5，v6 属于 P6；迁移前先 `VACUUM INTO` 备份 | 现状 `Store` 遇到 `user_version > 4` 直接拒绝，没有迁移器 |
+| DD-7 | 迁移按 `PRAGMA user_version` 逐级执行：v5 属于 P5，v6 属于 P6.1，v7 属于 v0.8（M-A/M-B）；迁移前先 `VACUUM INTO` 备份 | 现状 `Store` 遇到高版本直接拒绝，逐级迁移可安全演进 |
 | DD-8 | 目标分支只由 Merge_Queue 用 `git update-ref <ref> <new> <expected-old>` 写入 | 比较并交换语义直接满足 R10.8、R10.11、R18.13 |
-| DD-9 | 第二审查者优先认证 DSH（ACP + `sandbox-exec` 写拒绝已在 worker 中存在），Codex 作为备选 | Codex 在 P5 受额度阻塞；DSH 已有 OS 级写拒绝配置 |
+| DD-9 | 审查独立性默认要求 `L2`（异 harness 且未写过该候选），在已认证 Claude Code 与 DSH 基础上，**优先补齐内置 Codex 与经 ACP 接入的 Antigravity 的开发及只读审查认证**（决策 0023、0024），以同时提供 `L3`（异模型族）候选 | 仅靠 Claude Code 与 DSH（均路由至 DeepSeek）无法构成异模型族 L3，且单点故障易阻塞 |
 | DD-10 | 同源审查默认关闭，没有合格独立审查者时任务阻塞；只有本地最高权限渠道显式开启项目级或任务级设置后才安排同源审查。Review 用 `reviewKind ∈ {independent, same_source}` 区分，并在审查开始时快照设置值，Gate 只认快照 | O-2 已决定；不放宽独立审查定义，同源样本与独立审查度量完全分开 |
 | DD-11 | 即将写入的分支（原目标分支或“合并到单独分支”选定的分支）被任一工作目录检出时，只在每个这样的工作目录都不满足工作目录阻塞条件（未提交改动、路径冲突文件、进行中的 merge/rebase/cherry-pick/revert）时写入：先 `update-ref` 比较并交换，再用 `git read-tree -m -u <old> <new>` 两树合并更新该工作目录；工作目录更新失败时用比较并交换把 ref 改回旧值。任一阻塞条件成立时进入 waiting_clean_worktree，从不 stash、reset、checkout 或 clean 用户的工作目录 | O-5、O-10 已决定；`read-tree -m -u` 在会覆盖本地修改或未跟踪文件（含已忽略文件）时整体拒绝且不改动工作目录，比 `reset --keep` 更窄；阻塞条件与需求术语表的定义一致（R10.12、R10.16） |
 | DD-12 | 启动后修改契约使用持久化的待定修订（表 `contract_revisions`），顺序为“先停写、后应用”：用户确认后不立即修改契约；任务存在未取得停写确认的执行时，等取得停写确认，再在同一事务内应用修订。修改后的契约只经新 Attempt 的交接包交给 Agent | 现状 `Core.revise`（apps/server/src/core/core.ts）先把 spec_version 加 1、改写目标，再以 `stopRequested='revision'` 停止运行，顺序与 R19.6～19.7 相反；运行中输入是否被消费无法核验（R5.5），不能作为交付新契约的方式（R19.9） |
@@ -146,7 +146,7 @@ flowchart TB
 
 ### 代码布局
 
-`apps/server/src/` 按职责分目录，不按阶段分（2026-11-21 起；原 `src/p2`～`src/p4` 已拆入下列目录）。依赖只能指向下层：`domain` → `store` → `core` → `agents`、`workspace` → `checks`、`git`、`knowledge` → `workflow` → `coordinator`、`projects` → `server` → `cli`，由 `apps/server/tests/unit/layers.test.ts` 检查；目录职责见 [ARCHITECTURE「代码布局」](../../../docs/internals/architecture.md#代码布局)。Python 监管代码在 `packages/harness/`：运行时启动的脚本放 `packages/harness/runtime/`，真实探测放 `packages/harness/lab/`。纯函数单独成文件，便于测试。下表“阶段”列表示交付阶段，不再对应目录。
+`apps/server/src/` 按职责分目录，不按阶段分（2026-11-21 起；原 `src/p2`～`src/p4` 已拆入下列目录）。依赖只能指向下层：`domain` → `store` → `core` → `agents`、`workspace` → `checks`、`git`、`knowledge` → `workflow` → `coordinator`、`projects` → `server` → `cli`，由 `apps/server/tests/unit/layers.test.ts` 检查；目录职责见 [ARCHITECTURE「代码布局」](../../architecture.md#代码布局)。Python 监管代码在 `packages/harness/`：运行时启动的脚本放 `packages/harness/runtime/`，真实探测放 `packages/harness/lab/`。纯函数单独成文件，便于测试。下表“阶段”列表示交付阶段，不再对应目录。
 
 | 文件 | 阶段 | 内容 |
 | --- | --- | --- |
@@ -203,7 +203,7 @@ flowchart TB
 | P6-k | R24 | 导入向导状态机与 `baton add`、仓库校验、默认值与一次确认、后台作业与进度事件、Agent 发现与认证沿用、提交规则识别、知识导入；系统文件夹选择框（R24.20～24.24）与最近的 Git 仓库（R24.25～24.35） | Property 72、73、84～90；临时仓库的校验用例；在 `work/p0` 的隔离仓库上运行一次 `baton add` 并记录到 `docs/reports/p6/`；在 macOS 15.8.1 上实测选择框置前与 TCC 提示（[待实测]），记录到 `docs/reports/p6/` |
 | P6-l | R25 | 候选提交与“提交钩子”检查、commit-msg 失败的“编辑提交说明”与 message_wait、提交消息生成与编辑、压缩提交、签名与 signing_wait、获取与推送、push_failed 与重试推送、本地同步 | Property 74～83；本地 bare 远程的推送示例测试；临时 GNUPGHOME 与临时 ssh-agent 的签名示例；在 macOS 15.8.1 上实测签名不弹提示与 pre-push 钩子行为，记录到 `docs/reports/p6/`（[待实测]） |
 | P6-m | R26、R6.1（起草）、R6.11（讨论中推断答复的确认） | 协调者调查的 Claude Code 与 Codex 调用、预算与进程组回收、进度事件与思考摘要显示、每轮上下文重建、输出 Schema 与服务端校验、字段更新规则与“建议改为…”、推断答复确认、Coordinator 角色认证与不可用回退、`coordinator_runs`（见 21） | Property 91～94；fake harness 的预算与回退示例测试；在 `work/p0` 隔离仓库上对 Claude Code 2.1.90 与 Codex 0.160.0 运行 `packages/harness/lab/coordinator_probe.py`，记录到 `docs/reports/p6/`（[待实测]，未通过的 harness 不启用 Coordinator 角色） |
-| P6-n | R27、R11.1（确认任务组类型） | 方案文件只读导入与条目提取、`coordinator-mission.v1` 提议与 `checkMission`（覆盖、环、拓扑顺序映射到 R17 线性链、重叠建议、20 任务上限）、`mission_confirm` 原子创建、方案哈希复核与更新提议、方案级进度视图（见 22）；依赖 P6-d 与 P6-m | Property 95～98；本仓库 `.kiro/specs/*/tasks.md` 与 `requirements.md` 的提取黄金测试；fake harness 的提议与确认示例测试 |
+| P6-n（deferred） | R27、R11.1（确认任务组类型） | 方案文件只读导入与条目提取、`coordinator-mission.v1` 提议与 `checkMission`（覆盖、环、拓扑顺序映射到 R17 线性链、重叠建议、20 任务上限）、`mission_confirm` 原子创建、方案哈希复核与更新提议、方案级进度视图（见 22）；依赖 P6-d 与 P6-m | Property 95～98；本仓库 `docs/internals/specs/*/tasks.md` 与 `requirements.md` 的提取黄金测试；fake harness 的提议与确认示例测试 |
 | P7a | R31.1～31.15 | 菜单栏外壳、LaunchAgent 托管与自愈、单实例、版本协商、菜单与停止确认、开机自启、`/menubar/status`（见 25）；依赖 P6.1（R15 凭据、R23 汇总） | Property 109～112；本机 macOS 15 上的强制结束自愈、重新登录自启、关闭浏览器后继续推进演练，记录到 `docs/reports/p7/` |
 | P7b | R31.16～31.18 | 系统通知与回执；依赖 P6.3 的 Notifier（R14） | 本机系统通知的投递、点击打开与权限拒绝演练 |
 | P6-p | R30、R6.3（修订）、R26.29（修订） | 讨论会话：临时工作区、discussion 凭据与 MCP 工具、复用执行驱动的流式运行与停写、续接与重建、启动前停止门禁、主工作目录变化提示、对话视图、只读文件与差异预览、命令输出、记忆来源、编辑器与终端打开（见 24）；依赖 P6-a、P6-m | Property 105～108；`work/p0` 中 Claude Code 与 Codex 的讨论会话能力实测，记录到 `docs/reports/p6/` |
@@ -1765,9 +1765,9 @@ Schema `coordinator-draft.v1`（`additionalProperties: false`）：
 
 **数据：** `coordinator_runs(id, task_id, round, harness, harness_version, status, started_at, ended_at, usage, events_ref)`，`round` 为该草稿的 0 起轮次（0 为起草），`status ∈ {running, ok, invalid, budget_turns, budget_wall, boundary_violation, unavailable, kill_failed}`，`usage` 为 JSON 或 `'unknown'`，`events_ref` 指向 `state/coordinator/<taskId>/<round>.jsonl`（进度事件与思考摘要，按 R16 的 log 类保留）；`UNIQUE(task_id, round)`，另有部分唯一索引保证每个 task 至多一行 running。
 
-### 22. 导入方案与任务拆解（R27）[新增，P6-n]
+### 22. 导入方案与任务拆解（R27）[deferred，移出 v0.8 主线，见决策 0024]
 
-**现状：** 未实现。方案文件只读：服务端以 `O_RDONLY` 打开，realpath 必须在项目仓库内，扩展名为 `.md`，否则按文件拒绝并给出原因，其余文件照常导入（R27.1、27.2）。Baton 只记录路径、sha256 与提取结果，不复制可编辑副本，也不提供编辑入口（R27.17、27.18）。
+**现状：** 未实现，按决策 0024 延后（不在 v0.8 / P6 当前波次实施）。方案文件只读：服务端以 `O_RDONLY` 打开，realpath 必须在项目仓库内，扩展名为 `.md`，否则按文件拒绝并给出原因，其余文件照常导入（R27.1、27.2）。Baton 只记录路径、sha256 与提取结果，不复制可编辑副本，也不提供编辑入口（R27.17、27.18）。
 
 #### 22.1 方案条目提取（R27.3）
 
@@ -1880,9 +1880,9 @@ ACP 回合结束（`session/prompt` 返回）与 Attempt 结束时，worker 调�
 | 移除项目 | R23.12 的同一作业内 `git for-each-ref refs/baton/checkpoints/` 后批量删除，其他 ref、分支与提交不变 |
 | 门禁 | `Checkpoint` 不是 `EvidenceRef` 的成员，Gate 不读 `checkpoints` 表（R28.14） |
 
-### 24. 讨论会话（R30）[新增，P6-p，决策 0018]
+### 24. 讨论会话（R30）[deferred，移出 v0.8 主线，决策 0018、0024]
 
-**现状：** 未实现。讨论会话是绑定一张草稿的执行类会话：复用第 4、5 节已验证的 Integration 驱动、流式事件、取消与停写确认 [已验证，P2]，区别在工作目录、凭据与输出去向。起草与核对仍由第 21 节的只读协调者完成。
+**现状：** 未实现，按决策 0024 延后实施。讨论会话是绑定一张草稿的执行类会话：复用第 4、5 节已验证的 Integration 驱动、流式事件、取消与停写确认 [已验证，P2]，区别在工作目录、凭据与输出去向。起草与核对仍由第 21 节的只读协调者完成。
 
 #### 24.1 临时工作区与启动（R30.1～30.5）
 
@@ -1970,6 +1970,166 @@ ACP 回合结束（`session/prompt` 返回）与 Attempt 结束时，worker 调�
 - 是否改用 Unix domain socket（0600）供外壳与 CLI 连接，以缩小常驻端口暴露面（沿用 architecture「常驻服务与发现」的未决项）。
 - 有活动执行时是否申请防休眠（`IOPMAssertion`），P7a 实测后决定；先只提示。
 - 对外分发需要 Apple 开发者签名与公证；系统通知在未签名的本机构建上可能不可用，P7b 实测。
+
+### 26. v0.8 可信交付门禁、策略信任根与修复熔断（R32～R35）[新增，M-A～M-D，决策 0022～0024]
+
+**现状：** 未实现。基于 P6.1 已落地的断网沙箱与依赖缓存（第 15 节）及 `requireHighRisk` 权限模型增量扩展。
+
+#### 26.1 威胁模型与角色边界
+
+- **核心原则**：不信任开发者的产出与自述；AI 负责生成与博弈，Baton 控制内核担任唯一确定性裁判（System Judge），AI 结论仅作证据输入。
+- **威胁边界**：
+  - 防御：Agent 的无意错误、投机取巧（改测试凑绿灯、跳过检查注解、面向已知测试硬编码、顺手重构无关代码、私加依赖、安全降级）、越界修改与随手伪造证据。
+  - 不防御：以当前操作系统用户权限运行的恶意代码与恶意的本机用户（与决策 0007 一致）。拦截能力表述限定为“已枚举规则内确定性拦截”，门禁耗时作为预算（`budgetMs`），超预算记 `WARN` 偏差。
+- **5 个角色与物理写权限（同一时刻、同一 worktree 最多 1 个写入者）**：
+  1. `Coordinator`（`PLAN`）：完全只读；只提议业务不变量（须经人类在指挥台确认才生效），历史接口快照由宿主程序在沙箱对 `base` 抓取。
+  2. `QA_Author`（可选，`AUTHOR_TESTS`，仅 `riskLevel = 'high'`）：仅可写项目配置的 `acceptanceTestPaths`（未配置时默认 `["tests/acceptance/**"]`），须通过写入范围能力认证；停写并验证“断言级必红”后，系统将 `acceptanceTestPaths` 置为只读锁定。
+  3. `Developer`（`IMPLEMENT` / `REPAIR`）：仅可写 `scope_paths`（可在锁定路径外的测试目录补充单测，但不计入先红验收集）；严禁写 `immutable_eval_paths` 与未授权 `protected_paths`；不可见宿主盲测集。
+  4. `Independent_Reviewer`（`REVIEW`）：完全只读、全新会话；不得是写过该候选（初次开发或任一修复轮）的任何 harness。
+  5. `System_Judge`（`VERIFY` / `FINALIZE`）：停写确认、冻结候选、跑三道确定性门禁、校验追溯矩阵与 `DONE` 谓词。
+
+#### 26.2 审查独立性等级与多 Agent 认证扩展（R34.1～34.3）
+
+- 独立性四级：`L0`（同会话，禁止作为独立审查）、`L1`（同 harness 新会话，对应同源审查，计偏差）、`L2`（异 harness 新会话，且未曾写过该候选）、`L3`（异 harness 且异模型族的新会话，且未曾写过该候选）。
+- 项目默认 `minReviewerIndependence = 'L2'`；无满足下限的已认证审查者时置入 `WAITING_INPUT` 阻塞，绝不静默降级。
+- 路由池扩展：在 Claude Code、DSH 基础上，优先在 `work/p0` 隔离仓库补齐内置 **Codex** 适配器与经 ACP 注册的 **Antigravity** 的开发角色及只读审查认证（金丝雀只读探测 + 连续 3 次首轮有效审查契约），记录各自模型族标识以支持 `L2 / L3` 路由。
+
+#### 26.3 核心契约、策略与门禁接口定义
+
+```ts
+export type RiskLevel = 'standard' | 'high';
+export type ReviewerIndependence = 'L1' | 'L2' | 'L3';
+
+export interface Invariant {
+  id: string;                       // INV-1
+  text: string;
+  source: 'user' | 'coordinator';
+  confirmedBy?: string;             // Decision id；缺失则不进入硬门禁
+  verifier: 'acceptance_test' | 'snapshot_replay' | 'review';
+}
+
+export interface AcceptanceItem {
+  id: string;                       // AC-1
+  text: string;
+  verify:
+    | { kind: 'acceptance_test'; testTag: string }
+    | { kind: 'command'; checkId: string }
+    | { kind: 'review' }
+    | { kind: 'manual' };
+}
+
+export interface BlindCheckRef {
+  id: string;
+  contentHash: string;              // 脚本与输入存于仓库外宿主受控目录，仓库内仅存 id 与哈希
+  visibility: 'developer_hidden';
+  perturbation?: { seedPolicy: 'recorded' };
+}
+
+export interface ContractV08 {
+  riskLevel: RiskLevel;             // high 才允许开启 AUTHOR_TESTS 与盲测
+  invariants: Invariant[];
+  acceptance: AcceptanceItem[];
+  scopePaths: string[];
+  interfaceSignatures?: string[];   // 先红测试所需的接口签名，确保红在断言而非编译/导入错误
+  blindChecks?: BlindCheckRef[];
+  minReviewerIndependence: ReviewerIndependence; // 默认 'L2'
+}
+
+export interface AntiSabotagePolicy {
+  immutableEvalPaths: string[];
+  protectedPaths: string[];         // 默认保护集合 + 项目追加
+  acceptanceTestPaths?: string[];   // QA 先红测试锁定目录，默认 ['tests/acceptance/**']
+  blindCheckRefs?: { id: string; contentHash: string }[];
+  astRules: {
+    blockSuppressions: boolean;      // 阻断 @ts-ignore / eslint-disable / it.skip / xit / it.only / 删断言
+    blockEmptyCatch: boolean;        // 阻断空 catch 块
+    blockSecurityDowngrade: boolean; // 阻断 rejectUnauthorized: false / CORS * / 注释鉴权
+    warnMockInSrc: boolean;          // 告警 src/ 下 TODO 与硬编码 Mock（默认 WARN）
+    reportNewCapabilities: boolean;  // 报告新增 child_process / fs 写 / 网络 / eval / env 读取与密钥扫描
+  };
+  requireApprovalOnNewDeps: boolean; // 默认 true，新增依赖触发 ESCALATE
+  minReviewerIndependence: ReviewerIndependence; // 默认 'L2'
+}
+
+export type GateStatus =
+  | 'PASS'
+  | 'FAIL'
+  | 'WARN'       // 不阻断，进汇报偏差
+  | 'SKIPPED'    // 必须带 skippedReason，不能算通过
+  | 'ERROR'      // 环境故障，不判代码缺陷、不扣修复轮，解决前门禁不放行
+  | 'ESCALATE'   // 需人类在 Web 指挥台裁决
+  | 'WAIVED';    // 必须绑定有效 Waiver Decision 与 hunkHash
+
+export interface GateCheckResult {
+  id: string;
+  taskId: string;
+  attemptId: string;
+  candidateId: string;
+  candidateTreeHash: string;
+  specVersion: number;
+  policyHash: string;
+  rulePackVersion: string;
+  checkSetVersion: number;
+  gateLevel: 'GATE_1_BOUNDARY' | 'GATE_2_SEMANTIC' | 'GATE_3_SANDBOX_TEST';
+  ruleId: string;
+  status: GateStatus;
+  blocking: boolean;
+  summary: string;
+  offending?: { file: string; line?: number; hunkHash: string }[];
+  command?: { argvHash: string; cwdRel: string; envDigest: string };
+  exitCode?: number;
+  seed?: string;
+  reruns?: { count: number; outcomes: ('PASS' | 'FAIL')[] };
+  flaky?: boolean;
+  skippedReason?: string;
+  errorKind?: 'env' | 'cache_missing' | 'timeout' | 'sandbox';
+  waiverDecisionId?: string;
+  evidenceRef: string;
+  evidenceSha256: string;
+  prevEvidenceHash: string;         // 按任务证据序列形成 SHA-256 哈希链
+  startedAt: string;
+  durationMs: number;
+  budgetMs: number;
+}
+
+export interface RepairRoutingDecision {
+  round: 1 | 2 | 3;                 // 3 为第 2 轮修复后复验仍失败触发熔断
+  action:
+    | 'RESUME_SAME_DEVELOPER'
+    | 'REBUILD_SAME_HARNESS'
+    | 'SWITCH_HETEROGENEOUS_DEVELOPER'
+    | 'CIRCUIT_BREAK';
+  reason: string;
+  excludedHarnesses: string[];      // 包含已担任本任务审查者的全部 harness
+  targetHarness?: string;
+  handoffBundleId?: string;
+}
+```
+
+#### 26.4 三道确定性门禁、独立审查清单与失败分流
+
+- **Gate 1（边界与防作弊）**：`immutable_eval_paths` 锁、`protected_paths` 与 `scope_paths` 锁、`check-definition drift`（默认保护集合：`package.json` scripts、vitest/jest 配置、`tsconfig*`、`eslint*`、`.husky/**`、`.github/workflows/**`、lockfile、`.baton/policy.json`）、防作弊 AST 扫描、安全降级与敏感能力 diff / 密钥扫描、依赖与 SBOM 差异。
+- **Gate 2（静态语义与契约）**：变更文件类型检查与 Lint、测试稀有字面量在 `src` 新增 diff 中的硬编码代理查重、原代码删除比例与空白改动比例统计（超阈值 `WARN`）；M-D 可选插件（默认关闭）：历史请求快照回放、带数据量前置的 SQL `EXPLAIN`。
+- **Gate 3（断网沙箱测试与盲测）**：断网沙箱必需检查（结合已知失败基线）、测试 reporter JSON 运行时校验（通过数不降、无新增 skipped/todo/only、AC 绑定测试确已运行）、首次失败单次重跑（通过记 `flaky` 偏差）、M-C 宿主盲测（输出回传开发者时脱敏为类别级摘要）。
+- **独立审查 4 条红线**：反需求外加戏、反硬编码与假实现、最小改动反顺手重构、资源与并发安全；JSON 报告 schema 强制要求每条有 `verdict`，不通过项须带真实存在的 diff `file:line`。
+- **失败分流与修复熔断**：
+  - `immutable_eval_paths` 或 `check-definition drift`：冻结时从 `base` 恢复文件、写 `TamperEvent`，**不扣修复轮**；累计 2 次进 `WAITING_INPUT`。
+  - `protected_paths` 或 `scope` 越界：进 `WAITING_INPUT`（不扣修复轮、不进审查），Web 指挥台确认扩大范围后 `spec_version + 1`（并使锁定的先红测试与盲测作废）。
+  - 环境 `ERROR`（缓存缺失、沙箱、超时）：不扣修复轮，修复环境后重跑，未通过前不放行。
+  - 新增依赖 `ESCALATE`：不扣修复轮；Web 指挥台批准 → 唯一联网步骤按 lockfile 哈希重建依赖缓存 → 重跑 Gate 3。
+  - 其他 `ESCALATE` 的豁免（Waiver）：在 Web 指挥台签发绑定文件路径 + `hunkHash` 的 `Decision`（计 1 次介入），后续修复若改动该 hunk 则豁免自动失效。
+  - 代码 `FAIL` 或审查 `changes_requested`：消耗修复轮。`round = 1` 留原人（未超 60% 上下文续接，否则同 harness 重建）；`round = 2` 若同一阻断问题未解则停写后改派异构开发者（排除已任审查者，修复换人上限 1 次，与 R4 额度故障改派分开计数），否则留原人；`round > 2` 熔断进 `WAITING_INPUT (circuit_broken)`，Web 指挥台三选一：
+    1. **追加一轮**（高风险操作，仅 `command_center` 确认，计 1 次介入，每任务限 1 次，且**额外顺延 1 轮修复预算**，不因原总预算触顶直接 `FAILED`）；
+    2. **人工接管**（导出分支，标为已移交）；
+    3. **放弃**（置 `FAILED`）。
+
+#### 26.5 盲测硬门槛、策略信任根、离线验签与 `DONE` 谓词
+
+- **盲测硬门槛（M-C）**：在项目中候选开发者 harness 尚未通过文件系统沙箱认证（实测拒绝读 Baton 状态目录与宿主盲测目录、写仅限 `scope_paths`）前，**直接禁止开启盲测**（不产生“弱证据盲测”放行模式）。
+- **策略信任根与目录分离**：服务端与 `baton verify` 始终从合并目标分支 `base` 提交读取 `.baton/policy.json`（忽略候选工作区对该文件的未合并修改）。当 `base` 上的策略哈希与项目已信任 `PolicySnapshot` 哈希不同时，Web 指挥台顶部弹出策略 Diff 横幅，点击“信任并应用”后才生效。运行时状态目录（推荐全局 `~/.baton` 或 `--state`）与受 Git 跟踪的 `.baton/policy.json` 严格分离。
+- **Commit Trailer 与 `baton verify`**：压缩提交携带 `Baton-Task`、`Baton-Policy-Hash`、`Baton-Gates-Passed`、`Baton-Reviewed-By`、`Baton-Tree-Hash`、`Baton-Evidence-Digest`。`baton verify <commit> [--base <ref>] [--json]` 不依赖守护进程，直接读取 Git 对象核对 Trailer、tree hash 并基于 `base` 策略重算 Gate 1，供远端 CI 秒级验签。
+- **`DONE` 事务谓词**：（1）证据全绑定当前 `candidateId` 与 `specVersion` 且未过期，哈希链完整；（2）必需检查 `PASS`，无 `SKIPPED`、`ERROR` 或未有效豁免的 `ESCALATE`；（3）验收追溯矩阵每条 `AcceptanceItem` 均有 `PASS` 验证证据；（4）独立审查 `pass` 且独立性等级 ≥ 项目下限；（5）策略哈希与当前已信任 `base` 策略一致；（6）无未处理 `TamperEvent`、无活动写入者、无未消费输入；（7）人工验收按规则满足。
+- **评测方式（M-D）**：构建 9 类植入缺陷集（脚本化坏补丁 + 真实 Agent 对抗生成）与良性 diff 集，按 Clopper-Pearson 95% 区间报告拦截率与误报率，不达标不记通过。
 
 ## Data Models
 
@@ -3205,6 +3365,66 @@ harness 用 fake 启动器代替：按生成的脚本输出 stream-json 事件�
 
 **Validates: Requirements 3.9, 6.14, 6.15, 6.16, 6.17, 6.18, 8.5**
 
+### Property 114: 篡改恢复与失败分流不误扣修复轮次
+
+*For any* 触碰 `immutable_eval_paths` 或命中 `check-definition drift` 的候选冻结，系统将受保护文件恢复为 `base` 内容、追加 `TamperEvent` 且修复轮次计数保持不变，累计达 2 次时必进入 `WAITING_INPUT`；环境 `ERROR`、新增依赖 `ESCALATE` 与越界确认同样不增加代码修复轮次。
+
+**Validates: Requirements 32.3, 32.4, 32.5, 32.8**
+
+### Property 115: 豁免绑定文件与 hunk 哈希且改动即失效
+
+*For any* `ESCALATE` 检查项及其签发的 `Waiver` `Decision`，仅当候选对应文件的目标 hunk 哈希与签发时一致时状态视为 `WAIVED`；后续任意候选若改变了该 hunk，豁免自动失效并重新阻塞门禁。
+
+**Validates: Requirements 32.9**
+
+### Property 116: 协调者提议不变量未经人类确认不入硬门禁
+
+*For any* `source = 'coordinator'` 的 `Invariant`，在其 `confirmedBy` 未关联有效的用户 `Decision` 前，`Gate` 不将其作为阻断条件；确认后则纳入对应验证器核查。
+
+**Validates: Requirements 32.10**
+
+### Property 117: 验收追溯矩阵完整性与 DONE 谓词
+
+*For any* 任务请求进入 `DONE`，若任一 `AcceptanceItem` 缺少绑定当前 `(candidateId, specVersion)` 的 `PASS` 验证证据，或存在 `SKIPPED`、`ERROR`、未豁免 `ESCALATE`、未处理 `TamperEvent`、断裂的证据哈希链，`evaluateGate` 必拒绝 `DONE`。
+
+**Validates: Requirements 32.1, 32.11, 33.3**
+
+### Property 118: 策略信任根只读 base 且哈希变更未信任不生效
+
+*For any* 候选对工作区内 `.baton/policy.json` 的修改，门禁与 `baton verify` 计算使用的策略始终等于目标分支 `base` 提交上的版本；当 `base` 上策略哈希与本地已信任 `PolicySnapshot` 不一致时，在 Command_Center 写入信任记录前不执行新策略命令。
+
+**Validates: Requirements 33.1, 33.2**
+
+### Property 119: 证据哈希链与 `baton verify` 离线一致性
+
+*For any* 已合并压缩提交及其 Trailer，篡改任一历史 `GateCheckResult` 摘要、树对象或违反 `base` 策略的 `GATE_1_BOUNDARY` 路径规则，`baton verify` 均离线返回非零并指出失配项。
+
+**Validates: Requirements 33.3, 33.4, 33.5**
+
+### Property 120: 审查独立性等级判定与作者集合完全隔离
+
+*For any* 经历初次开发及若干轮修复的候选，选出的独立审查者不在写过该候选的任一 harness 集合内，且计算的独立性等级（`L1/L2/L3`）不低于项目 `minReviewerIndependence`（默认 `L2`）；无满足者时必进入 `WAITING_INPUT`。
+
+**Validates: Requirements 34.1, 34.2**
+
+### Property 121: 二修换人排除审查者与三不过熔断追加顺延预算
+
+*For any* 修复序列：`round = 2` 因同一阻断问题换人时，目标开发者不等于原开发者且不在本任务已任审查者集合内；`round > 2` 必进入 `WAITING_INPUT (circuit_broken)`；仅 Command_Center 可执行至多 1 次“追加一轮”，且确认后任务获得单轮顺延预算而不因原预算已满直接置 `FAILED`。
+
+**Validates: Requirements 15.10, 34.5, 34.6**
+
+### Property 122: 高危先红测试锁定范围与契约修订失效
+
+*For any* 开启 `AUTHOR_TESTS` 的高危任务，`QA_Author` 仅能写入项目配置的 `acceptanceTestPaths`（默认 `tests/acceptance/**`），且仅当初始运行失败于断言而非编译/导入错误时才锁定进入 `IMPLEMENT`；此后 `spec_version` 递增会使锁定测试、红灯证据与盲测结果全部失效。
+
+**Validates: Requirements 35.2, 35.3, 35.4**
+
+### Property 123: 盲测沙箱认证硬门槛与失败回传脱敏
+
+*For any* 项目，只要任一候选开发者 harness 缺少 verified 的文件系统沙箱观测，开启或绑定 `blindChecks` 的请求均被拒绝；盲测失败回传给开发者的交接上下文中不包含宿主盲测目录中的原始输入字面量与期望值。
+
+**Validates: Requirements 35.5, 35.6**
+
 ## Error Handling
 
 | 场景 | 处理 | 状态结果 | 需求 |
@@ -3513,6 +3733,12 @@ harness 用 fake 启动器代替：按生成的脚本输出 stream-json 事件�
 
 | O-18 | commit-msg 钩子失败交给谁（被校验的是 Baton 生成的提交消息，Agent 修改文件无法让它通过） | **已解决：** pre-commit 失败或超时按修复回派交给 Agent（R25.3、R25.5）；commit-msg 失败或超时交给用户“编辑提交说明”，不交给 Agent、不记为必需检查失败、不创建该提交。候选冻结时任务进入 WAITING_INPUT；Merge_Queue 重放或创建压缩提交时 MergeEntry 进入 message_wait，压缩提交阶段目标分支与远程不变；保存后重跑 commit-msg，通过才继续（R25.34～25.36）。同时确认：自动推送时先推送、后写本地目标分支（DD-21）；pre-push 钩子以用户权限在有网络的环境中运行，属于 MVP 边界（R25.31）；“要求签名”默认值为导入时是否检测到 `user.signingkey`（R25.15） | DD-21、DD-23、范围（MVP 边界）、2 Gate、20.1、20.2、20.4、20.5、v6 `merge_entries`、Property 59、83 |
 | O-19 | 重放候选提交的 commit-msg 失败时 MergeEntry 处于什么状态 | **已解决：** 与压缩提交相同，进入 message_wait（stage = replay），不创建重放候选提交，目标分支不变；编辑后重跑通过时创建重放候选提交并进入 verifying。R25.5 已写明该情形，术语表中 message_wait 的说明同时涵盖压缩提交与重放阶段 | DD-23、20.2、20.4、v6 `merge_entries`、Property 83 |
+| O-20 | v0.8 本机 CLI 权限与命令边界 | **已解决（2026-12-02，决策 0022）：** 日常 CLI 固定为服务运维（`open/start/stop/status/logs/doctor/serve`）加不依赖守护进程的只读验签 `baton verify <commit>`；所有业务与高风险确认全部收敛到 Web 指挥台（`channel = command_center`），取消原任务 28.1 业务 CLI 子命令 | DD-2、R15.10、R29.7～29.9、26.5 |
+| O-21 | 审查独立性下限默认值与多 Agent 审查池 | **已解决（2026-12-02，决策 0023、0024）：** 坚持默认 `L2`（异 harness 且未写过该候选），找不到合格审查者时阻塞在 `WAITING_INPUT` 不静默降级；优先补齐内置 Codex 与经 ACP 接入的 Antigravity 的只读审查认证 | DD-9、R34.1～34.3、26.2、Property 120 |
+| O-22 | 熔断“追加一轮”的权限等级与预算关系 | **已解决（2026-12-02，决策 0023）：** 定为高风险操作（仅 Web 指挥台确认、计 1 次人工介入、每任务最多 1 次），且确认后额外顺延一轮修复预算，不因原总预算触顶直接 `FAILED` | R34.6、26.4、Property 121 |
+| O-23 | QA 先红测试锁定目录配置 | **已解决（2026-12-02，决策 0023）：** `tests/acceptance/**` 仅作默认值，允许在 `.baton/policy.json` 中通过 `acceptanceTestPaths` 按项目配置 | R35.2、26.3、Property 122 |
+| O-24 | 开发者文件系统沙箱未认证时的盲测行为 | **已解决（2026-12-02，决策 0023）：** 沙箱未通过 P0 实测认证前，直接不允许开启盲测（不采用“弱证据盲测”放行） | R35.6、26.5、Property 123 |
+| O-25 | v0.8 外围特性取舍 | **已解决（2026-12-02，决策 0024）：** 讨论会话（R30）、按方案拆任务组（R27）与 Telegram 通知/回调（R14.5～14.10）先延后（deferred），主线聚焦可信交付门禁（M-A～M-C）与主交付闭环 | 22、24、26、roadmap |
 
 ### 新的未决事项
 

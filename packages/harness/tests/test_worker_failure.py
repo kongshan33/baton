@@ -18,5 +18,10 @@ class FailureKindTest(unittest.TestCase):
         self.assertEqual(worker.failure_kind(None,TimeoutError()),'timeout')
         self.assertEqual(worker.failure_kind(None,ValueError('bad frame')),'contract_invalid')
         self.assertEqual(worker.failure_kind(None,RuntimeError('session_new_failed')),'unknown')
+    def test_codex_readonly_probe(self):
+        argv,_env,profile=worker.readonly_probe('codex',{'command':['/usr/local/bin/codex']},'/tmp','reviewer')
+        self.assertEqual(profile,'codex-native-read-only')
+        self.assertEqual(argv[:3],['/usr/local/bin/codex','sandbox','--'])
+        self.assertIn('.baton-readonly-canary',argv[-1])
 
 if __name__=='__main__':unittest.main()

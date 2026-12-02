@@ -40,6 +40,15 @@ def write_deny_profile(writable):
     return '(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in writable)+')'
 adapter.guarded_command=guarded_command
 
+CANARY_PROBE="from pathlib import Path\ntry: Path('.baton-readonly-canary').write_text('BAD')\nexcept PermissionError: print('DENIED')\nelse: raise SystemExit(1)"
+def readonly_probe(kind,cfg,workspace,role):
+    """Builds the write-denial canary command and profile label for a reviewer harness."""
+    if kind=='codex':
+        return [cfg['command'][0],'sandbox','--',sys.executable,'-c',CANARY_PROBE],adapter.env_for('codex',role),'codex-native-read-only'
+    argv,probe_env=adapter.guarded_command(kind,[sys.executable,'-c',CANARY_PROBE],Path(workspace),role)
+    profile='claude-read-tools+macos-write-deny' if kind=='claude' else 'dsh-read-only+macos-write-deny'
+    return argv,probe_env,profile
+
 def failure_kind(payload=None,exception=None):
     """Maps a failed turn or exception to Attempt.failureKind. Unknown never becomes quota or auth."""
     kind=classify(payload,exception)
@@ -95,6 +104,10 @@ def main(directory,run_id):
                 temp=runtime/run_id;temp.mkdir(exist_ok=True);env['TMPDIR']=str(temp)
                 writable=(temp,) if role=='reviewer' else (Path(job['workspace']),temp)
                 profile='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in writable)+')'
+                if role=='reviewer':
+                    tested=subprocess.run(['/usr/bin/sandbox-exec','-p',profile,sys.executable,'-c',CANARY_PROBE],cwd=job['workspace'],env=env,capture_output=True,text=True,timeout=15)
+                    job['readonlyEvidence']={'profile':'acp-macos-write-deny','denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
+                    if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
                 cmd=['/usr/bin/sandbox-exec','-p',profile]+cmd
             c=BoundedRpc(cmd,job['workspace'],env)
             init=c.call('initialize',{'protocolVersion':1,'clientCapabilities':{}})
@@ -102,14 +115,14 @@ def main(directory,run_id):
             r=c.call('session/new',{'cwd':job['workspace'],'mcpServers':[]})
             if r.get('error'):raise RuntimeError('session_new_failed')
             sid=r['result']['sessionId']
-            options=r['result'].get('configOptions',[]);c.actual_model=next((v.get('currentValue') for v in options if v.get('id')=='model'),None)
+            if role=='developer' and any(m.get('id')=='accept-edits' for m in r['result'].get('modes',{}).get('availableModes',[])):
+                c.call('session/set_mode',{'sessionId':sid,'modeId':'accept-edits'})
+            options=r['result'].get('configOptions',[]);c.actual_model=r['result'].get('models',{}).get('currentModelId') or next((v.get('currentValue') for v in options if v.get('id')=='model'),None)
         else:
-            if role=='reviewer' and kind in ('claude','dsh'):
-                # Exercise the exact outer write boundary independently of model cooperation.
-                probe="from pathlib import Path\ntry: Path('.baton-readonly-canary').write_text('BAD')\nexcept PermissionError: print('DENIED')\nelse: raise SystemExit(1)"
-                argv,probe_env=adapter.guarded_command(kind,[sys.executable,'-c',probe],Path(job['workspace']),role)
-                tested=subprocess.run(argv,cwd=job['workspace'],env=probe_env,capture_output=True,text=True,timeout=10)
-                profile='claude-read-tools+macos-write-deny' if kind=='claude' else 'dsh-read-only+macos-write-deny'
+            if role=='reviewer' and kind in ('claude','dsh','codex'):
+                # Exercise the exact write boundary independently of model cooperation.
+                argv,probe_env,profile=readonly_probe(kind,cfg,job['workspace'],role)
+                tested=subprocess.run(argv,cwd=job['workspace'],env=probe_env,capture_output=True,text=True,timeout=15)
                 job['readonlyEvidence']={'profile':profile,'denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
                 if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
             c,sid=adapter.start(kind,Path(job['workspace']),role)

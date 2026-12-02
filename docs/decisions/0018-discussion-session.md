@@ -1,6 +1,6 @@
 # 0018：Baton 承载讨论会话，但不做交互式终端与编辑器
 
-状态：accepted（2026-11-22）。实施：planned。部分替代 [0013](0013-coordinator-readonly-cli.md) 中“不做开放式需求讨论”一条；0013 的其余内容（只读协调者、思考摘要、字段规则、导入方案、回合检查点）不变。
+状态：accepted（2026-11-22，排期由 [0024](0024-v08-scope-focus-and-deferrals.md) 调整为 deferred，移出 v0.8 主线）。实施：deferred。部分替代 [0013](0013-coordinator-readonly-cli.md) 中“不做开放式需求讨论”一条；0013 的其余内容（只读协调者、思考摘要、字段规则、导入方案、回合检查点）不变。
 
 ## 背景
 

@@ -8,7 +8,7 @@
 
 Wave 2 的统一开工基线取当前 Wave 1 交付与本计划所在的基线提交（`git log -1 --diff-filter=A --format=%H -- docs/internals/parallel-plan.md`），这样每条线都能在自己的 worktree 读到同一份代码与交接约定。
 
-开发模型的 v6 字段和权限注册、M0 的来源标签迁移（35.1）以及 `memory_reader` 权限骨架已存在，后续线复用，不再做一套。开发模型用 Property 113；M0 用 Property 114～116，已在[记忆任务清单](../../.kiro/specs/cross-agent-memory/tasks.md)区分。M0 的任务 35 仍以独立规格为准；M1、M2 不在本方案排期内。
+开发模型的 v6 字段和权限注册、M0 的来源标签迁移（35.1）以及 `memory_reader` 权限骨架已存在，后续线复用，不再做一套。开发模型用 Property 113；M0 用 Property 114～116，已在[记忆任务清单](specs/cross-agent-memory/tasks.md)区分。M0 的任务 35 仍以独立规格为准；M1、M2 不在本方案排期内。
 
 ## Wave 2：P7a 菜单栏、P6.2 草稿闭环与记忆 M0
 
@@ -81,4 +81,4 @@ Wave 2 的统一开工基线取当前 Wave 1 交付与本计划所在的基线�
 
 代码基线与接口归属已记录。下一步从统一开工点开 2A、2B、2C、2D，空出一席后交给 2E。先验 P7a 再交付 P6.2；M0 与开发模型都用真实行为验收，不只看界面或规格。
 
-Sources: [当前任务](../../TASK.md)、[项目现状](../../PROJECT.md)、[里程碑与依赖](roadmap.md)、[实施任务清单](../../.kiro/specs/coordinator-command-center/tasks.md)、[Wave 1 验证报告](../reports/p6/report.md)、[CLI 实测](../reports/p6/cli-live.md)、[记忆 M0 清单](../../.kiro/specs/cross-agent-memory/tasks.md)、[阶段调整 0019](../decisions/0019-phase-adjustments.md)、[开发模型 0021](../decisions/0021-draft-developer-model.md)。
+Sources: [当前任务](../../TASK.md)、[项目现状](../../PROJECT.md)、[里程碑与依赖](roadmap.md)、[实施任务清单](specs/coordinator-command-center/tasks.md)、[Wave 1 验证报告](../reports/p6/report.md)、[CLI 实测](../reports/p6/cli-live.md)、[记忆 M0 清单](specs/cross-agent-memory/tasks.md)、[阶段调整 0019](../decisions/0019-phase-adjustments.md)、[开发模型 0021](../decisions/0021-draft-developer-model.md)。

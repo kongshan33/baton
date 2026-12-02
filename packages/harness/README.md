@@ -14,7 +14,8 @@ Python 写的 harness 监管代码：启动 Claude Code、Codex、DSH 和 ACP Ag
 ## 修改约束
 
 - Integration 指纹包含 `runtime/worker.py`、`supervisor.py`、`adapters.py` 的内容哈希（`apps/server/src/domain/integration.ts`）。
-  2026-11-21 修改了 `worker.py`：审查会话每轮后等待纠正或关闭命令（最多 120 秒），`answer` 只含最后一轮；失败写 `failureKind`；DSH 审查者在 macOS 写拒绝配置下运行并做金丝雀写入探测。修改后必须重新认证。
+  2026-11-21 修改了 `worker.py`：审查会话每轮后等待纠正或关闭命令（最多 120 秒），`answer` 只含最后一轮；失败写 `failureKind`；DSH 审查者在 macOS 写拒绝配置下运行并做金丝雀写入探测。
+  2026-12-02 修改了 `worker.py`：为内置 Codex 审查者补齐基于 `codex sandbox --` 的 `codex-native-read-only` 金丝雀探测；为通用 ACP 审查者补齐 `acp-macos-write-deny` 金丝雀探测、从 `models.currentModelId` 采集模型标识，并在开发角色支持 `accept-edits` 模式时自动切换。
   修改这三个文件会让已注册 Integration 失去角色资格，需要按 P2、P3 的流程重新实测认证。
 - 共享模块的文件名和相对位置是导入约定：`runtime/`、`lab/`、`tests/` 下的文件把上一级目录加入 `sys.path`，
   `probe.py` 以上两级目录作为仓库根。重命名或移动它们同样需要重新认证。

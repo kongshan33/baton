@@ -6,7 +6,7 @@ Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库
 
 - 先检查 `git status --short`，保留已有的未提交修改；不要重置、清理或覆盖与当前任务无关的文件。
 - 先读 `PROJECT.md`（当前事实）、`TASK.md`（活跃任务）与 `docs/README.md`（文档职责），再按任务查阅 `DECISIONS.md` 与相关决策记录。
-- 实现前读取 `.kiro/specs/coordinator-command-center/` 中相关的 `requirements.md`、`design.md`、`tasks.md` 条目，以及对应源码、测试和阶段报告。不要求每次读取全部规格与历史报告。
+- 实现前读取 `docs/internals/specs/coordinator-command-center/` 中相关的 `requirements.md`、`design.md`、`tasks.md` 条目，以及对应源码、测试和阶段报告。不要求每次读取全部规格与历史报告。
 - 产品规则见 `docs/internals/product-spec.md`，架构见 `docs/internals/architecture.md`，阶段依赖见 `docs/internals/roadmap.md`。UI 工作还需查阅 `docs/internals/design-system.md` 与 `docs/prototypes/v2/`。
 - `docs/history/design-v0.6.md` 是 v0.6 历史基线，不再作为当前实现依据或更新对象。文档统一放在 `docs/`（见 `docs/README.md`）。
 
@@ -40,7 +40,7 @@ Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库
 ## 文档维护
 
 - 按 `docs/README.md` 只同步受影响的文档职责：能力变化更新 `PROJECT.md`，活跃队列变化更新 `TASK.md`，使用方法变化更新 `README.md`。
-- 需求或设计变化先改 `.kiro/specs/coordinator-command-center/`，再同步产品与架构文档。技术设计只保留规格 `design.md` 一份，其他文档链接它，不另建副本。
+- 需求或设计变化先改 `docs/internals/specs/coordinator-command-center/`，再同步产品与架构文档。技术设计只保留规格 `design.md` 一份，其他文档链接它，不另建副本。
 - 长期决策写入 `docs/decisions/NNNN-short-title.md` 并更新 `DECISIONS.md`；保留被替代决策的原因与新记录链接。
 - 阶段验收报告与证据放在 `docs/reports/pN/`；验收勾选须附证据，不将原型或设计中的功能当成产品现状。
 

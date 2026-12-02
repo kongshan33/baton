@@ -1,6 +1,6 @@
 # Baton 竞品对照与差异化（COMPETITIVE）
 
-> 2026 年 11 月 18 日整理，用于确定 Baton 不被同类产品完全覆盖的方向。需求落点见 [product-spec.md](product-spec.md)，决策落点见 [architecture.md](architecture.md) 的「已决事项」，实现方案见[技术设计](../../.kiro/specs/coordinator-command-center/design.md)。
+> 2026 年 11 月 18 日整理，用于确定 Baton 不被同类产品完全覆盖的方向。需求落点见 [product-spec.md](product-spec.md)，决策落点见 [architecture.md](architecture.md) 的「已决事项」，实现方案见[技术设计](specs/coordinator-command-center/design.md)。
 > 竞品资料来自各产品公开 README、官网与第三方介绍，查阅日期为 2026-11-18。未实际运行这些产品，表中只描述公开宣称的能力；“公开资料未见”不等于产品没有该能力。内容经过改写以符合许可要求（Content was rephrased for compliance with licensing restrictions）。
 
 ## 同类产品

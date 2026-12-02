@@ -19,12 +19,12 @@
 - requirements：R7.1“默认上下文”改为“默认检索范围”，来源增加会话引用与两个标签；R7.8 对照组改为“可检索记忆”；R12 新增 `memory_reader` 与四个工具；新增 R32；M2 时修改 R24.15。
 - design：新增第 26 节与 Property 114～116；Property 4 的白名单延伸到检索；阶段划分新增 P6-q。
 - tasks：新增 35；roadmap P6.2 加入任务 35；product-spec 新增出口 P6-41，更新“三个入口”中“外部 Agent 看不到项目记忆”的理由与第 414 行的排期说明。
-- 以上改动先写在 `.kiro/specs/cross-agent-memory/`，合并进 `coordinator-command-center` 时再按实际空闲编号调整。
+- 以上改动先写在 `docs/internals/specs/cross-agent-memory/`，合并进 `coordinator-command-center` 时再按实际空闲编号调整。
 
 ## 验证
 
-tasks 35.7～35.9（Property 114～116）；35.10 外部 Claude Code 与 Codex 的检索实测，记录到 `docs/reports/p6/`。收益按 R7.8 判定，n ≥ 17 且区间不重叠才宣称。
+tasks 35.7～35.9（合并时顺延编号）；35.10 外部 Claude Code 与 Codex 的检索实测，记录到 `docs/reports/p6/`。收益按 R7.8 判定，n ≥ 17 且区间不重叠才宣称。
 
 ## 相关
 
-[.kiro/specs/cross-agent-memory/](../../.kiro/specs/cross-agent-memory/design.md)；决策 0008、0013、0018、0019；requirements R6.7b、R7、R12、R24、R30。
+[docs/internals/specs/cross-agent-memory/](../internals/specs/cross-agent-memory/design.md)；决策 0008、0013、0018、0019；requirements R6.7b、R7、R12、R24、R30。

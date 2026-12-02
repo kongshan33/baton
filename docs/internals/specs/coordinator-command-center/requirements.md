@@ -441,7 +441,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 
 **User Story:** 作为用户，我希望只有阻塞、需要我和完成时收到通知，这样我不会被中间进度打扰。
 
-现状：P1 已验证本地 notice_id 去重；分级矩阵与 Telegram 为 v0.7 设计。
+现状：P1 已验证本地 notice_id 去重；分级矩阵为 v0.7/v0.8 设计；Telegram 适配器与回调答复（第 5、6、8、9、10 条）按决策 [0024](../../../decisions/0024-v08-scope-focus-and-deferrals.md) **延后（deferred，移出 v0.8 主线）**，v0.8 仅启用应用内通知与 P7b macOS 系统通知。
 
 #### Acceptance Criteria
 
@@ -473,8 +473,8 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 7. IF 兑换请求中的兑换码不存在、已过期或已被使用，THEN THE Baton_Service SHALL 拒绝兑换、不签发 Cookie，并返回指示兑换码无效的错误。
 8. IF 请求既未携带有效 Cookie，也未携带有效 Bearer，THEN THE Baton_Service SHALL 拒绝该请求，返回指示未授权的错误，并且不执行任何状态变更。
 9. IF 启动时本机访问凭据已存在，THEN THE Baton_Service SHALL 继续使用现有凭据，不覆盖也不重新生成，只有重置操作才会替换它。
-10. THE Baton_Service SHALL 只接受来自本地最高权限渠道的高风险操作请求，并对 Command_Center 与本机 CLI 发起的同一高风险操作执行相同的前置条件校验、产生相同的状态变更与事件记录。“确认并启动”“按默认启动”与合并入队只在 Command_Center 中提供，本机 CLI 不提供对应命令；服务端仍按本地渠道校验，不因此放宽或收紧权限（2026-11-22 决定，与决策 0015 的 Web 优先一致）。
-11. IF 高风险操作的请求来自本地最高权限渠道以外的来源（包括 Telegram、MCP_Gateway、Coordinator 与执行 Agent），THEN THE Baton_Service SHALL 拒绝该请求，保持相关状态不变，写入一条注明来源渠道与操作名称的拒绝事件，并提示用户在 Command_Center 或本机 CLI 确认。
+10. THE Baton_Service SHALL 只接受来自 Command_Center（`identity = user` 且 `channel = command_center`）的业务与高风险操作请求（含契约确认与修订、检查确认、策略哈希信任、豁免签发、新增依赖批准、熔断追加一轮、合并入队与撤销、Agent 管理、项目移除与凭据重置）；本机 CLI 与菜单栏外壳所持本机服务凭据仅允许调用服务启停（`/stop`）、健康状态与兑换码签发（`/exchange`），不再提供业务高风险子命令（2026-12-02 决定，决策 [0022](../../../decisions/0022-cli-ops-and-verify-only.md)，替代原“Command_Center 与本机 CLI 双渠道等价”）。
+11. IF 业务或高风险操作的请求来自 Command_Center 以外的来源（包括本机 CLI、Telegram、MCP_Gateway、Coordinator 与执行 Agent），THEN THE Baton_Service SHALL 拒绝该请求，保持相关状态不变，写入一条注明来源渠道与操作名称的拒绝事件，并提示用户在 Command_Center 确认。
 12. THE Baton_Service SHALL 将渠道权限分离的防护范围限定为：阻止 Agent 与 MCP 客户端通过 Baton 的接口（HTTP、MCP_Gateway、Telegram 回调）执行超出其权限的操作。Baton 不防御以用户权限运行的恶意代码；同一操作系统用户下的进程直接读写本机文件、钥匙串或数据库属于非目标，不作为本需求的验收项。
 
 ### Requirement 16: 数据保留与清理 [基础能力]
@@ -766,7 +766,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 
 **User Story:** 作为用户，我希望协调者先在仓库里做一次有界的只读调查再替我起草契约，我在草稿里用几句话就能修正，这样我不需要自己整理范围和验收，讨论的上下文也不会无限增长。
 
-现状：未实现。阶段划分：属于 P6。本需求规定 Requirement 6 第 1 条中 Coordinator 起草与草稿内讨论的运行方式、预算与校验。
+现状：未实现。阶段划分：属于 P6（P6.2）。本需求规定 Requirement 6 第 1 条中 Coordinator 起草与草稿内讨论的运行方式、预算与校验。
 
 #### Acceptance Criteria
 
@@ -808,7 +808,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 
 **User Story:** 作为用户，我希望把在自己工具中写好的方案文件指给 Baton，由协调者拆成一组任务，我审阅后确认一次就能全部创建，这样我不需要逐个起草任务，也不需要在 Baton 里编辑方案。
 
-现状：未实现。阶段划分：属于 P6。
+现状：未实现。排期：按决策 [0024](../../../decisions/0024-v08-scope-focus-and-deferrals.md) **延后（deferred，移出 v0.8 主线）**。
 
 #### Acceptance Criteria
 
@@ -856,7 +856,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 14. THE Gate SHALL 只按 Requirement 1 以 Candidate 及绑定它的 CheckRun、审查与验收证据判定 DONE，不把回合检查点作为门禁证据。
 ### Requirement 29: 服务发现与终端入口 [基础能力]
 **User Story:** 作为本机用户，我希望在终端输入 `baton` 就能开始使用，并随时在浏览器打开已登录的指挥台，不需要记住地址、端口或令牌。
-现状：第 1～16 条已实现并通过模拟测试（2026-11-21，`apps/server/tests/unit/service.test.ts`、`apps/server/tests/unit/baton-cli.test.ts`）；真实浏览器打开、关闭终端后后台存活与真实执行的停止取消尚未演练，记为未运行。TUI 暂缓，决策见 [0015](../../../docs/decisions/0015-web-first-cli.md)。本需求是 P7「常驻服务与发现」的前置部分，提前实施。
+现状：第 1～16 条已实现并通过模拟测试（2026-11-21，`apps/server/tests/unit/service.test.ts`、`apps/server/tests/unit/baton-cli.test.ts`）；真实浏览器打开、关闭终端后后台存活与真实执行的停止取消尚未演练，记为未运行。TUI 暂缓，决策见 [0015](../../../decisions/0015-web-first-cli.md)。本需求是 P7「常驻服务与发现」的前置部分，提前实施。
 #### Acceptance Criteria
 1. WHEN Baton_Service 开始监听，THE Baton_Service SHALL 在状态目录写入发现文件，文件仅当前操作系统用户可读写，包含服务地址、进程号、协议版本与启动时间，并且读取方不会读到写入了一半的内容。
 2. WHEN Baton_Service 正常退出，THE Baton_Service SHALL 删除自己写入的发现文件，并且不删除其他进程写入的发现文件。
@@ -864,13 +864,13 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 4. IF 发现文件记录的进程已退出，或该地址上的服务报告的进程号与发现文件不同，THEN THE 本机 CLI SHALL 视服务为未运行。
 5. IF 发现文件或服务报告的协议版本与本机 CLI 不一致，THEN THE 本机 CLI SHALL 提示版本不一致并停止该操作，不继续调用服务。
 6. WHEN 用户执行 `baton`、`baton open` 或兼容别名 `baton --web`，THE 本机 CLI SHALL 发现或启动后台服务，等待健康与协议握手成功后，以一次性兑换码打开 Web 指挥台；已有服务时不重复启动。无交互终端时，不带参数的 `baton` SHALL 只打印帮助且不启动服务，显式 `open` 不受此限制。
-7. THE 本机 CLI SHALL 提供 `start`（后台）、`serve`（前台）、`status`、`stop`、`logs`、`doctor`、`--help` 与 `--version`；本期不提供 TUI，不因入口工作引入 Rust。
-8. THE 日常 CLI SHALL 经服务接口读取任务事实和执行操作，不直接打开控制数据库；旧阶段调试命令保留为开发者入口，不混入日常帮助。
-9. WHILE Requirement 15 的渠道权限未实现，THE 新日常 CLI SHALL 不提供任务批准、提交、合并、推送、凭据重置等高风险业务操作；Web 继续承载任务讨论与验收。
+7. THE 本机 CLI SHALL 固定提供两类日常命令：（a）服务运维与诊断：`open`（及默认无参 / `--web`）、`start`（后台）、`serve`（前台）、`status`、`stop`、`logs`、`doctor`、`--help` 与 `--version`；（b）不依赖守护进程的离线只读验签：`verify <commit>`（Requirement 33）。本期不提供 TUI，不扩展业务高风险子命令（决策 [0022](../../../decisions/0022-cli-ops-and-verify-only.md)）。
+8. THE 日常运维 CLI SHALL 经服务接口读取状态与管理生命周期，不直接打开控制数据库；`verify <commit>` 仅只读读取 Git 对象库与目标分支 `base` 策略文件；内部测试辅助命令不暴露在日常帮助中。
+9. THE 本机 CLI SHALL NOT 提供任务批准、契约修订、检查确认、策略信任、豁免、合并入队、撤销合并、Agent 管理、项目移除、凭据重置等业务与高风险操作；上述操作全部收敛在 Web 指挥台（决策 0022）。
 10. WHEN 浏览器、启动命令或原终端退出，THE 后台服务 SHALL 继续运行；`serve` 的 Ctrl-C 与 `stop` SHALL 走相同的受控停止流程：默认在有活动执行时拒绝并列出数量，显式 `--cancel-running` 才请求取消；确认所有执行者停写后才关闭服务，无法确认时返回失败并保留监管与工作区，不通过强杀宣称停止成功。
 11. THE Baton_Service SHALL 只为携带本机访问凭据 Bearer 的请求签发兑换码，并拒绝以 Cookie 会话或执行 Agent 身份发起的签发请求。
 
-12. THE 本机 CLI SHALL 按显式 `--state <dir>`、`BATON_STATE_DIR`、当前 Git 主工作树根目录下 `.baton` 的顺序选择状态目录；不在 Git 仓库中且无显式配置时，要求指定状态目录，不在任意工作目录悄悄创建新实例。已有数据不自动搬迁；worktree 通过 Git 公共目录解析同一实例。
+12. THE 本机 CLI SHALL 支持显式 `--state <dir>`、`BATON_STATE_DIR` 与用户级常驻状态目录（如 `~/.baton`）及现有仓库状态目录兼容解析，且运行时状态目录与提交到仓库的 `.baton/policy.json` 严格分离（仓库 `.gitignore` 不得吞没 `.baton/policy.json`，运行时 SQLite/worktree/logs 不得进入版本库）；已有数据不自动静默搬迁。
 13. WHEN 状态目录未初始化，THE `open`、`start`、`serve` SHALL 返回明确原因及现有配置入口，不自动认证 Integration、不代用户批准工作区、不启动模型调用；只读 `status` 与 `doctor` SHALL 不创建数据库、凭据或服务。
 14. THE `start` SHALL 在并发启动时保证一个状态目录只有一个控制实例，并在 15 秒内确认服务健康，否则报告失败；未知归属、活进程不可达或协议不匹配时不得覆盖发现记录或杀进程。
 15. THE 本机 CLI SHALL 默认输出简洁的人类可读结果；`status`、`doctor` 支持 `--json`，日志与错误写入 stderr，JSON 结果单独写入 stdout；退出码为 0（成功，含正常的 stopped 状态）、1（执行失败或受阻）、2（参数错误）。`doctor` 不执行真实 Agent 推理、不自动安装或修复。
@@ -881,7 +881,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 
 **User Story:** 作为用户，我希望在 Baton 里就能和一个能跑代码、能联网、能查项目记忆的 Agent 反复讨论方案，讨论的结论直接进入草稿，不需要换工具再推送回来，也不会在授权之前改动我的仓库。
 
-现状：未实现。阶段划分：属于 P6（P6-p）。决策 0018。跨 agent 的项目记忆系统不在本需求范围，本需求只使用 Requirement 7 已有的项目知识与任务事实。
+现状：未实现。排期：按决策 [0024](../../../decisions/0024-v08-scope-focus-and-deferrals.md) **延后（deferred，移出 v0.8 主线）**。决策 0018。跨 agent 的项目记忆系统不在本需求范围，本需求只使用 Requirement 7 已有的项目知识与任务事实。
 
 #### Acceptance Criteria
 
@@ -934,3 +934,69 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 16. WHEN Notifier 按 Requirement 14 第 1 条的矩阵需要发送桌面通知，THE 菜单栏应用 SHALL 发送一条系统通知，标题为节点名（例如“需要你”），正文为一句结论并以项目名开头（Requirement 23 第 7 条）；通知内容 SHALL 不含凭据、令牌、差异或代码。
 17. WHEN 用户点击系统通知，THE 菜单栏应用 SHALL 按第 10 条打开该通知对应的处理界面，属于其他项目时先切换项目（Requirement 23 第 8 条）。
 18. IF 用户未授予系统通知权限，或系统通知发送失败，THEN THE Notifier SHALL 将该 Notice 在桌面通知渠道的投递状态记为 unknown 或失败（Requirement 14 第 3 条），应用内渠道照常投递，THE 菜单栏应用 SHALL 在菜单中提示“系统通知未开启”并提供打开系统设置的入口。
+
+
+### Requirement 32: 三道确定性防雷门禁、失败分流、豁免与验收追溯矩阵 [核心差异]
+
+**User Story:** 作为 Tech Lead，我希望系统在代码进入人工签收前用确定性程序拦截改考题、跳测试、硬编码、私加依赖与安全降级等典型“埋雷”行为，并保证每条验收条件都有真实通过的验证绑定，这样我可以在 10 秒内基于证据链完成签收。
+
+现状：未实现。决策 [0023](../../../decisions/0023-v08-trusted-gates-and-policy.md)。阶段划分：第 1～10 条属于 M-A（并入 P6.3），第 11 条验收追溯矩阵属于 M-B（并入 P6.3），第 12 条技术栈插件属于 M-D。威胁模型沿用决策 0007：防 Agent 的无意错误、投机取巧与随手伪造证据，不防以当前用户权限运行的恶意代码或恶意本机用户；拦截承诺限定为已枚举规则内的确定性拦截，各层门禁耗时为预算（超预算记 `WARN` 偏差，不作绝对耗时承诺）。
+
+#### Acceptance Criteria
+
+1. THE Baton_Service SHALL 在 Candidate 冻结后按顺序执行三道程序确定性门禁（`GATE_1_BOUNDARY`、`GATE_2_SEMANTIC`、`GATE_3_SANDBOX_TEST`）与一道异构独立审查（`REVIEW`），所有门禁检查均输出统一的 `GateCheckResult` 记录，绑定 `candidateId`、`candidateTreeHash`、`specVersion`、`policyHash`、`rulePackVersion` 与 `checkSetVersion`，状态取自 `PASS | FAIL | WARN | SKIPPED | ERROR | ESCALATE | WAIVED`。
+2. WHEN 执行 `GATE_1_BOUNDARY` 时，THE Gate_Runner SHALL 对候选 diff 执行以下检查：（a）`immutable_eval_paths` 触碰检查；（b）`protected_paths` 与 `scope_paths` 边界检查；（c）`check-definition drift` 检查（比对默认保护集合——`package.json` scripts、测试框架配置、`tsconfig`、lint 配置、`.husky`、`.github/workflows`、lockfile、`.baton/policy.json`——与已确认检查集合）；（d）防作弊 AST/语法扫描（新增 `@ts-ignore`、`eslint-disable`、`it.skip`、`xit`、`it.only`、删除原有断言、空 `catch`）；（e）安全降级扫描（`rejectUnauthorized: false`、通配 `CORS *`、注释鉴权中间件）、生产目录 `src/` 下的硬编码 Mock / `TODO` 告警（默认 `WARN`）、新增敏感能力 diff（`child_process`、文件写入、网络调用、`eval`、`process.env` 读取）与候选 diff 密钥扫描；（f）依赖清单与 lockfile 差异检查。
+3. WHEN 候选触碰 `immutable_eval_paths` 或发生 `check-definition drift` 时，THE Baton_Service SHALL 在冻结对账中由程序从目标分支 `base` 恢复被改文件、写入一条 `TamperEvent` 且**不消耗修复轮次**；同一任务累计发生 2 次 `TamperEvent` 时，THE Baton_Service SHALL 将任务置入 `WAITING_INPUT` 请求人工裁决。
+4. WHEN 候选触碰未授权的 `protected_paths` 或超出 `scope_paths` 时，THE Baton_Service SHALL 将任务置入 `WAITING_INPUT`（不消耗修复轮次、不进入审查），用户在 Command_Center 确认扩大范围后按 Requirement 19 将 `spec_version` 加 1。
+5. WHEN 候选引入新增第三方依赖时，WHERE 策略启用 `requireApprovalOnNewDeps`（默认开启），THE Gate_Runner SHALL 输出状态 `ESCALATE` 并生成依赖差异单（不消耗修复轮次）；仅当用户在 Command_Center 批准后，THE Baton_Service SHALL 启动唯一联网步骤重建绑定该 lockfile 哈希的依赖缓存，随后重跑 `GATE_3_SANDBOX_TEST`。
+6. WHEN 执行 `GATE_2_SEMANTIC` 时，THE Gate_Runner SHALL 对变更文件运行增量类型检查与静态分析（检测类型错误、虚构方法与已枚举基础安全模式，不承诺通用空指针证明），运行测试稀有字面量在生产新增 diff 中的硬编码代理查重，并统计对原有代码的删除行比例与纯空白改动比例（超阈值记 `WARN` 并注入审查重点）。
+7. WHEN 执行 `GATE_3_SANDBOX_TEST` 时，THE Gate_Runner SHALL 在断网沙箱中运行已确认的必需检查（结合已知失败基线），并解析测试运行器的结构化 JSON 报告，校验通过数不下降、无新增 `skipped/todo/only` 且验收关联测试实际执行；必需检查首次失败时自动重跑 1 次，重跑通过记 `PASS` 并标 `flaky = true` 偏差；涉及随机扰动时必须记录 `seed`。
+8. IF 门禁执行遇到缓存缺失、沙箱不可用或命令超时等环境故障，THEN THE Gate_Runner SHALL 将该项记为 `ERROR`（附 `errorKind`），不判为代码缺陷、不消耗修复轮次，且在环境故障解决并重跑通过前 `Gate` 绝不放行 `DONE`。
+9. WHEN 某项门禁返回 `ESCALATE`，用户在 Command_Center 签发豁免（Waiver）时，THE Baton_Service SHALL 写入一条绑定具体文件路径与 hunk 哈希的 `Decision`（计 1 次人工介入），将该检查项标为 `WAIVED`，并在完成汇报中逐条展示；IF 后续修复改动了被豁免文件的对应 hunk，THEN 该豁免自动失效并须重新评估。
+10. THE Contract_Builder SHALL 支持在契约中声明 `invariants`（业务不变量，区分 `user` 与 `coordinator` 来源；协调者提议的不变量未经用户在 Command_Center 确认不得进入硬门禁）以及每条 `AcceptanceItem` 的验证方式（`acceptance_test`、`command`、`review` 或 `manual`）。
+11. THE Gate SHALL 在判定 `DONE` 时核对**验收追溯矩阵**：契约中的每条 `AcceptanceItem` 必须绑定至少一项状态为 `PASS` 的对应验证证据（带 `AC-n` 标题标签的测试运行记录、指定检查命令、审查通过结论或人工确认），缺任一条即拒绝放行 `DONE`，并在完成汇报顶层展示矩阵覆盖摘要。
+12. WHERE 项目显式启用技术栈扩展插件（默认关闭，M-D），THE Gate_Runner SHALL 支持在沙箱对 `base` 抓取并回放历史请求快照，或在具备预设测试数据规模的测试库上对变更 SQL 运行 `EXPLAIN` 执行计划检查。
+
+### Requirement 33: 仓库策略信任根（`.baton/policy.json`）、证据哈希链与离线只读验签 [核心差异]
+
+**User Story:** 作为团队成员与 Tech Lead，我希望通过 Git 仓库同步团队防雷策略且不被拉取的新配置静默执行未知命令，同时让远端 CI 无需运行守护进程即可核验提交携带的门禁凭证与边界规则。
+
+现状：未实现。决策 [0022](../../../decisions/0022-cli-ops-and-verify-only.md)、[0023](../../../decisions/0023-v08-trusted-gates-and-policy.md)。阶段划分：属于 M-B（并入 P6.3）。
+
+#### Acceptance Criteria
+
+1. THE Baton_Service 与 `baton verify` SHALL 始终从项目合并目标分支 `base` 提交读取 `.baton/policy.json` 作为策略信任根，绝不读取候选分支或工作区中被开发者修改的 `.baton/policy.json` 来放宽当次门禁；`.baton/policy.json` 自身始终位于默认保护集合内。
+2. WHEN 目标分支 `base` 上的 `.baton/policy.json` 内容哈希与当前项目本地已信任的 `PolicySnapshot` 哈希不一致时，THE Baton_Service SHALL 暂停自动应用新策略中的可执行配置，在 Command_Center 顶部展示高优策略变更横幅与策略 Diff；仅当用户在 Command_Center 点击“信任并应用”后，才写入新的已信任 `PolicySnapshot` 并生效。
+3. THE Baton_Service SHALL 对同一任务的 `GateCheckResult` 记录维护按序关联的 SHA-256 哈希链（`evidenceSha256` 与 `prevEvidenceHash`），并在事务级判定 `DONE` 时核对：全部证据绑定当前 `candidateId` 与 `specVersion` 且未过期、必需检查全部 `PASS`、无 `SKIPPED` / `ERROR` / 未豁免的 `ESCALATE`、无未处理的 `TamperEvent`、策略哈希未漂移或已按新策略重评。
+4. WHEN Merge_Queue 生成压缩提交时，THE Merge_Queue SHALL 在原有提交 Trailer 基础上写入 `Baton-Task`、`Baton-Policy-Hash`、`Baton-Gates-Passed`、`Baton-Reviewed-By`、`Baton-Tree-Hash`（候选树对象哈希）与 `Baton-Evidence-Digest`（证据哈希链摘要）。
+5. THE 本机 CLI SHALL 提供不依赖 `Baton_Service` 守护进程的离线只读命令 `baton verify <commit> [--base <ref>] [--json]`：校验该提交的 Baton Trailer 完整性、核对提交树哈希与 `Baton-Tree-Hash` 一致，并基于 `--base`（默认目标分支）上的 `.baton/policy.json` 独立重算 `GATE_1_BOUNDARY` 路径与静态防作弊规则，供 GitHub Actions / GitLab CI 在数秒内完成验签；文档须如实说明 Trailer 由本机生成、CI 可验证格式与可重算的 Gate 1，但不防御恶意本机用户蓄意伪造。
+
+### Requirement 34: 审查独立性等级（L0～L3，默认 L2）、多 Agent 认证扩展与修复熔断 [核心差异]
+
+**User Story:** 作为用户，我希望独立审查真正具备跨工具甚至跨模型族的独立视角，同时在修复陷入死循环时由系统及时换人或熔断交给我决定，避免空烧额度。
+
+现状：部分基础已在 P3/P5 实现（按 harness 排除作者、R4 额度改派）；L0～L3 分级、二修同问题换异构开发者、三不过熔断三出口与 Codex / Antigravity 审查认证扩展为 v0.8 新增（决策 [0023](../../../decisions/0023-v08-trusted-gates-and-policy.md)、[0024](../../../decisions/0024-v08-scope-focus-and-deferrals.md)）。
+
+#### Acceptance Criteria
+
+1. THE Capability_Registry 与 Router SHALL 为每个已注册 Integration 记录底层模型族标识（可核验时记录模型族，未知时标 `unknown`），并将审查独立性划分为四个等级：`L0`（同会话）、`L1`（同 harness 新会话，即同源审查）、`L2`（异 harness 新会话，且审查者未曾写入该候选的任何历史轮次）、`L3`（异 harness 且异模型族的新会话，且未曾写入该候选）。
+2. THE Baton_Service SHALL 将项目审查独立性下限 `minReviewerIndependence` 默认设为 `L2`；审查者不得是写过该候选（含初次开发与历次修复）的任何 harness；当不存在满足项目下限的已认证审查者时，THE Router SHALL 将任务置入 `WAITING_INPUT` 并列出缺失认证项，不静默降级；实际审查独立性等级写入汇报卡，低于项目下限（仅在用户于 Command_Center 显式调整项目策略后）计为偏差。
+3. THE Capability_Registry SHALL 支持在 `work/p0` 隔离仓库中对内置 **Codex** 适配器及经 ACP 协议注册的 **Antigravity** 执行开发角色与只读审查角色（只读边界金丝雀 + 连续 3 次首轮有效审查契约）的实测认证，认证通过后纳入 `L2 / L3` 异构开发与审查路由池。
+4. THE Baton_Service SHALL 在构造独立审查上下文时注入 4 条强制防雷红线清单（反需求外加戏、反硬编码与假实现、最小改动反顺手重构、资源与并发安全），并校验结构化 JSON 审查报告中每条红线均给出明确 `verdict`；判定不通过时必须附带候选 diff 中真实存在的 `file:line` 引用，缺失引用或空白通过按契约无效（Requirement 2 第 4 条）处理。
+5. WHEN 门禁代码检查失败（`FAIL`）或独立审查返回 `changes_requested` 时，THE Router SHALL 执行两轮修复路由并把“修复换人”与“额度/认证故障改派（Requirement 4）”分开计数：（a）第 1 轮修复（`round = 1`）保留原开发者（原会话未超 60% 上下文且健康则续接，否则以完整事实记录在同 harness 重建会话）；（b）第 2 轮修复（`round = 2`）检查阻断问题是否与上一轮为同一未解决问题——若是则确认停写后以结构化交接包改派给异构开发者（排除所有已担任本任务审查者的 harness，每任务最多修复换人 1 次），若为新引入的局部问题则保留原开发者。
+6. WHEN 第 2 轮修复后的第 3 次复验仍未通过（`round > 2`）时，THE Baton_Service SHALL 触发熔断，将任务置入 `WAITING_INPUT`（`reason = circuit_broken`），冻结工作区并打包前两轮失败证据，在 Command_Center 提供三个显式出口：（a）**追加一轮**——定为高风险操作，仅接受 Command_Center 确认，计 1 次人工介入，每任务最多追加 1 次，且确认后为该轮**额外顺延任务修复预算**（不因原预算触顶直接判 `FAILED`）；（b）**人工接管**——将任务 worktree 导出为独立分支并将任务标为已移交；（c）**放弃任务**——任务进入 `FAILED`。未追加顺延时的常规任务总预算耗尽仍直接进入 `FAILED`。
+
+### Requirement 35: 高危任务先红测试（`AUTHOR_TESTS`）与宿主盲测（`BlindCheckRef`）[核心差异]
+
+**User Story:** 作为处理核心模块变更的 Tech Lead，我希望在高危任务中先由独立角色写出必红的契约测试并锁定，再用开发者完全看不见的宿主盲测集检验实现，彻底杜绝“面向已知测试硬编码”和“改测试凑通过”。
+
+现状：未实现。决策 [0023](../../../decisions/0023-v08-trusted-gates-and-policy.md)。阶段划分：属于 **M-C**，强前置条件为开发者 harness 的文件系统沙箱在 `work/p0` 隔离仓库通过实测认证。
+
+#### Acceptance Criteria
+
+1. THE Contract_Builder SHALL 支持在契约中将任务标记为 `riskLevel = 'high'`（默认为 `'standard'`）；仅当 `riskLevel = 'high'` 时才允许启用 `AUTHOR_TESTS` 阶段与 `blindChecks` 引用。
+2. THE `.baton/policy.json` SHALL 支持按项目配置 `acceptanceTestPaths`（未配置时默认值为 `["tests/acceptance/**"]`）；THE Capability_Registry SHALL 对承担 `QA_Author` 角色的 harness 实测认证其写入范围严格受限于项目的 `acceptanceTestPaths`。
+3. WHEN `riskLevel = 'high'` 的任务开启 `AUTHOR_TESTS` 时，契约须先声明 `interfaceSignatures`；THE Baton_Service SHALL 先调度 `QA_Author`（优先选用与预定开发者不同的 harness）在 `acceptanceTestPaths` 内编写带 `AC-n` 标签的验收测试，随后在断网沙箱运行一次验证其“初始必红”且失败原因为断言失败（而非语法、导入或编译错误）；验证通过并确认停写后，系统将 `acceptanceTestPaths` 置为只读锁定再进入 `IMPLEMENT`，开发者仍可在锁定目录外的其他测试路径补充单测（不计入先红验收锁定集）。
+4. WHEN 启动后的契约发生修订（`spec_version` 加 1）时，THE Baton_Service SHALL 使此前锁定的先红验收测试、红灯证据与盲测结果一并作废，高危任务须重新经过 `AUTHOR_TESTS` 验证。
+5. THE Baton_Service SHALL 将盲测脚本与数据存放在仓库外的本机宿主受控目录中，仓库内 `.baton/policy.json` 与契约只记录 `BlindCheckRef`（`id` 与 `contentHash`），绝不在仓库内写入明文盲测命令或测试输入；盲测失败回传给开发者修复时，输出须脱敏为类别级失败摘要，不得泄漏具体盲测输入与期望值。
+6. WHILE 项目中任一候选开发者 harness 尚未通过文件系统沙箱认证（实测验证：拒绝读取 Baton 状态目录与宿主盲测目录、写入严格限制在 `scope_paths` 内），THE Baton_Service 与 Command_Center SHALL **直接禁止开启盲测**（不提供“弱证据盲测”放行模式），并在界面明确提示缺失的沙箱认证前置项。

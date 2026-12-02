@@ -1,6 +1,6 @@
 # P6.1 地基：使用与验证说明
 
-P6.1（Wave 1）的需求与任务见 [tasks.md](../../../.kiro/specs/coordinator-command-center/tasks.md) 任务 12～16、29.1 与 31，验收条件见 [PRODUCT_SPEC](../../internals/product-spec.md) 的 P6-13、14、28、30、31、34、35，验证结果见 [REPORT](report.md) 与 [evidence.json](evidence.json)。
+P6.1（Wave 1）的需求与任务见 [tasks.md](../../internals/specs/coordinator-command-center/tasks.md) 任务 12～16、29.1 与 31，验收条件见 [PRODUCT_SPEC](../../internals/product-spec.md) 的 P6-13、14、28、30、31、34、35，验证结果见 [REPORT](report.md) 与 [evidence.json](evidence.json)。
 
 ## 状态（2026-11-27）
 

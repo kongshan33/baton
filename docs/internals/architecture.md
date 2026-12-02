@@ -1,7 +1,7 @@
 # Baton 系统架构（ARCHITECTURE）
 
 > 本文由 `DESIGN.md` v0.6 拆分而来，覆盖系统架构、模块职责、数据模型与数据流，并并入 v0.7 草案的架构增量。标注「v0.7 草案」的内容尚未实现。
-> 相关文档：[product-spec.md](product-spec.md)（需求、流程与行为）、[design-system.md](design-system.md)（视觉与交互规范）、[competitive.md](competitive.md)（竞品对照与差异化）、[技术设计](../../.kiro/specs/coordinator-command-center/design.md)（v0.7 增量技术设计，规格 design.md）。
+> 相关文档：[product-spec.md](product-spec.md)（需求、流程与行为）、[design-system.md](design-system.md)（视觉与交互规范）、[competitive.md](competitive.md)（竞品对照与差异化）、[技术设计](specs/coordinator-command-center/design.md)（v0.7 增量技术设计，规格 design.md）。
 
 ## 总体架构
 
@@ -336,8 +336,9 @@ P4 服务需要手动 `serve`；退出服务后工作流不再推进。外壳与
 6. 提供凭据重置：重置后旧 Cookie 与旧 Bearer 立即失效。
 7. 日志与错误信息脱敏，凭据不出现在 URL 持久记录中（兑换码一次性使用后失效）。
 
-8. 权限分级：Web（指挥台）与本机 CLI 组成本地最高权限渠道，对高风险操作（撤销合并、合并入队、扩大范围、授权快照、确认并启动与按默认启动、项目级清除、知识删除与验证、凭据重置）拥有相同权限；同一服务方法处理两边请求，前置检查与事件一致。MCP bridge、Telegram、协调者与执行 Agent 不具备这些权限，请求被拒绝并记录来源渠道。
-9. 由于 CLI 与 MCP bridge 都读取本机凭据，二者必须使用不同的调用身份：CLI 使用用户身份，MCP bridge 使用不含高风险权限的受限身份（按 P4 的项目与角色身份解析）。权限判断只依据经过校验的调用身份，不依据请求参数。2026-11-18 核对代码：P4 的 CLI（`ui call`）与 MCP bridge 都以 Bearer 调用同一 `/api`，服务端只按角色判断，无法区分渠道；MCP 工具白名单只在 bridge 进程内生效。改造方案（凭据绑定固定的身份与渠道、`App.dispatch` 内单一高风险检查）见[技术设计](../../.kiro/specs/coordinator-command-center/design.md)「身份与权限渠道」。该隔离只防止 Agent 与 MCP 客户端经 Baton 接口越权。**MVP 安全边界：Baton 不防御以用户权限运行的恶意代码。**
+8. 权限分级（2026-12-02 由决策 [0022](../decisions/0022-cli-ops-and-verify-only.md) 更新）：**Web 指挥台（`channel = command_center`）是唯一的业务与高风险控制入口**（契约确认与修订、检查确认、策略哈希信任、豁免签发、新增依赖批准、熔断追加一轮、合并入队与撤销、Agent 管理、项目移除、凭据重置）。日常 CLI 仅保留服务运维（`open/start/stop/status/logs/doctor/serve`）与不依赖守护进程的离线只读验签 `baton verify <commit>`；本机 CLI（业务调用）、MCP bridge、协调者与执行 Agent 的高风险请求均返回 403 并记录来源渠道。
+9. 由于运维 CLI、菜单栏外壳与 MCP bridge 均在本机运行，凭据按固定的 `identity + channel` 签发：菜单栏与运维 CLI 仅允许调用生命周期接口（`/stop`、`/exchange`、健康状态），MCP bridge 使用受限身份。权限判断只依据经过校验的调用凭据，详见[技术设计](specs/coordinator-command-center/design.md)「身份与权限渠道」与第 26 节。**MVP 安全边界：Baton 不防御以用户权限运行的恶意代码（决策 0007）。**
+10. 状态目录分离：仓库内提交到 Git 的 `.baton/policy.json` 与本机运行时状态目录（推荐全局 `~/.baton` 或 `--state`）严格分离，防止 `.gitignore` 吞没团队策略或误提交运行时库。
 
 注意：P4 已有 Web Cookie 与 CLI Bearer 机制，本草案只改变凭据的获取方式（自动配对，去掉手动输入与“退出”），不改变校验机制。现有实现里凭据如何获取，需要对照代码确认后再落地。
 
@@ -364,7 +365,7 @@ P4 服务需要手动 `serve`；退出服务后工作流不再推进。外壳与
 | --- | --- |
 | 应用内 | 事件游标驱动的收件箱与未读计数；MVP 按 notice_id 去重 |
 | 桌面系统通知 | 由桌面外壳调用平台通知接口；点击回到对应任务；勿扰时累积为摘要 |
-| Telegram | 使用 Bot API。本机无公网入口，使用长轮询 getUpdates 接收配对码与按钮回调，不依赖 webhook；发送使用 sendMessage，勿扰时设置静默发送；Token 存钥匙串 |
+| Telegram | **延后（deferred，决策 0024）**：移出 v0.8 主线，保留设计供后续扩展 |
 
 Telegram 的特殊点：
 
@@ -381,11 +382,20 @@ Telegram 的特殊点：
 ### 路由与调度规则
 
 1. 过滤：目标角色能力已验证且通过、版本与环境匹配、runtime_status 为 idle 或有空闲槽位、额度不为 limited。
-2. 审查者只选与作者不同的 harness，绝不复用作者会话；没有合格审查者则阻塞，不降级为作者自审。仅当项目或任务显式开启“允许同源审查”时，才可选同 harness 的新会话，Review 记为 same_source 并计为偏差（2026-11-18 决定）。
-3. 应用用户指定与项目偏好。
+2. 审查独立性划分为 `L0～L3`，项目默认下限 `L2`（异 harness 新会话，且审查者未曾写过该候选的任何轮次；`L3` 为异 harness 且异模型族）；没有满足下限的合格审查者则阻塞在 `WAITING_INPUT`，不静默降级。优先补齐内置 Codex 与经 ACP 接入的 Antigravity 的只读审查认证（决策 0023、0024）。
+3. 应用用户指定（草稿开发模型选择，决策 0021）与项目偏好。
 4. 平局按空闲优先、负载更低、近期已验证成功记录排序；这些只用于排序和展示，不做自学习。
 5. 检查 scope_paths 重叠，决定并行或排队。
 6. 写入 RoutingDecision，与派工 Effect 同一事务。
+
+### v0.8 可信交付门禁与策略信任根摘要（planned，决策 0022～0024）
+
+完整接口定义、状态流转与正确性性质唯一保存在规格 [design.md 第 26 节](specs/coordinator-command-center/design.md)：
+
+- **角色与阶段**：在 `PLAN → IMPLEMENT → VERIFY → REVIEW → REPAIR → FINALIZE` 上，对 `riskLevel = 'high'` 任务支持可选 `1.5 AUTHOR_TESTS`（`QA_Author` 仅可写项目配置的 `acceptanceTestPaths`，默认 `tests/acceptance/**`，断言级必红后锁定只读）。
+- **三道确定性门禁 + 异构审查**：Gate 1（`immutable_eval_paths`、`protected_paths`、`check-definition drift`、防作弊 AST、安全降级、敏感能力 diff、依赖 `ESCALATE`）→ Gate 2（增量类型/Lint、硬编码字面量查重、重构比例 `WARN`、M-D 可选插件）→ Gate 3（断网沙箱必需检查、reporter JSON 校验、单次重跑 `flaky`、M-C 宿主 `BlindCheckRef` 盲测）→ 独立审查（强制 4 条防雷红线与真实 diff `file:line`）→ 验收追溯矩阵与 `DONE` 事务核对。
+- **失败分流、豁免与熔断**：篡改恢复（`TamperEvent`）、越界升版、环境 `ERROR`、新增依赖 `ESCALATE` 均不扣修复轮；`ESCALATE` 豁免绑定文件与 `hunkHash`。修复“一修留原人、二修同问题换异构开发者（排除已任审查者）、三不过熔断”；熔断三出口中“追加一轮”定为 Web 指挥台高风险操作且额外顺延一轮预算。
+- **策略信任根与离线验签**：本地与无守护进程的 `baton verify <commit>` 均读取合并目标分支 `base` 上的 `.baton/policy.json`（哈希变更须在指挥台一键信任）；开发者文件系统沙箱未通过 P0 认证前禁止开启盲测。
 
 ### Task.status 增量触发条件
 

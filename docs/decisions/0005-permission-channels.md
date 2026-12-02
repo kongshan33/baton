@@ -1,6 +1,6 @@
 # 0005：按渠道判定权限，指挥台与本机 CLI 为最高权限
 
-状态：accepted（2026-11-18）。实施：planned。
+状态：accepted（2026-11-18，部分由 [0022](0022-cli-ops-and-verify-only.md) 替代：本机 CLI 不再承载业务与高风险确认，全部收敛到 Web 指挥台）。实施：P6.1 已实现 `identity + channel` 单点检查，渠道收窄待 0022 落地。
 
 ## 背景
 

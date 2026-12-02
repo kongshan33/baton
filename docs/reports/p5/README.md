@@ -1,6 +1,6 @@
 # P5 收尾：使用与验证说明
 
-P5 的需求与任务见 [tasks.md](../../../.kiro/specs/coordinator-command-center/tasks.md) 任务 1～11，验收条件见
+P5 的需求与任务见 [tasks.md](../../internals/specs/coordinator-command-center/tasks.md) 任务 1～11，验收条件见
 [PRODUCT_SPEC](../../internals/product-spec.md)「P5：真实效果与运行边界」，结果见 [REPORT](report.md)。
 
 ## 状态（2026-11-23）

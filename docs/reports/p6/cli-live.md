@@ -74,12 +74,19 @@ npm run -s ui -- init $B/state $B/config.json >/dev/null
 - 没有打印或保存 token、一次性码、Cookie 值或环境变量。服务日志和终端记录中均未找到 owner token 和 `code=`（`grep -c` 均为 0）。
 - 两次启动的服务都通过 `baton stop` 停止；没有终止其他进程。演练目录保留在 `work/p0/cli-live-20261125T074734Z/`（含 token 文件，未提交）。
 
+## 演练 3：真实 harness 活动执行拒停与 `stop --cancel-running` 停写确认（2026-12-02） — 通过
+
+- 隔离目录：`work/p0/cli-stop-live-2026-12-02T15-20-47-886Z/`（基于 `work/p0/p5-live/state` 克隆并经 `ui init` 注册 `stop-drill` 项目，使用稳定 v6 产物 `apps/server/dist/cli/baton.js`，Node `v24.15.0`）。
+- 活动执行：`baton start` 启动真实 daemon（PID `52052`），经 `POST /api`（`tasks_submit`，`start: true`）触发真实 **Codex `0.172.0`** 执行 `delayed.py`（后代进程 PID `53341`，等待 45 秒写 `late.txt`）。`baton status --json` 观测到 `lifecycle: "running"`、`activeExecutions: 1`。
+- **活动执行拒停**：无参数执行 `baton stop --state …`，退出码 `1`，stderr 输出 `baton: not stopped: 1 execution(s) are active` 与 `fix: baton stop --cancel-running`；随后 `/health` 仍为 `running`，后代进程 PID `53341` 仍存活。
+- **显式取消与停写确认**：执行 `baton stop --cancel-running --state …`，退出码 `0`，stdout 输出 `Baton stopped`。停止后核验：daemon PID `52052` 与后代进程 PID `53341` 均不存在，`service.json` 已删除，`/health` 不可达，`late.txt` 未生成；`native.sqlite` 中对应 job 记录 `state: "stopped"`、`cancelled: true`、`cleanup.quiescent: true`、`remaining: []`；服务日志中 owner token 泄露数为 `0`。
+
 ## 结论
 
 | 演练 | 结果 |
 | --- | --- |
 | 1 浏览器打开与登录兑换 | 通过：兑换与已登录页由 Playwright 驱动本机 Chrome 验证。限制：`baton open` 启动的真实 Chrome 窗口未被直接观察 |
 | 2 关闭终端后存活与停止 | 通过 |
-| 真实 harness 停止（活动执行拒停、取消停写） | 未运行 |
+| 3 真实 harness 活动执行拒停与 `stop --cancel-running` 停写确认 | 通过（2026-12-02，Codex `0.172.0`） |
 
-31.5 的勾选还需要真实 harness 停止演练；本报告不改变 31.5 的完成状态。
+31.5 全部真实演练项已完成并通过。

@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { Store } from '../../src/store/store.js';
 import { Core } from '../../src/core/core.js';
-import type { Integration, Review } from '../../src/domain/types.js';
+import type { Candidate, Integration, Review, Task } from '../../src/domain/types.js';
 import { NativeDriver } from '../../src/agents/native-driver.js';
 import { Registry } from '../../src/agents/registry.js';
 import { Workspaces, git } from '../../src/workspace/workspace.js';
@@ -37,6 +37,7 @@ const reviewerKinds = (option('--reviewers') ?? 'claude').split(',') as (
   | 'codex'
   | 'claude'
   | 'dsh'
+  | 'antigravity'
 )[];
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const lab = resolve('work/p0', 'certify-' + stamp);
@@ -44,11 +45,12 @@ mkdirSync(lab, { recursive: true });
 mkdirSync(state, { recursive: true, mode: 0o700 });
 const python = process.env.BATON_PYTHON ?? resolve('work/p0/venv/bin/python');
 const worker = resolve('packages/harness/runtime/worker.py');
-type Kind = 'codex' | 'claude' | 'dsh';
+type Kind = 'codex' | 'claude' | 'dsh' | 'antigravity';
 const launchers: Record<Kind, string> = {
   codex: process.env.BATON_CODEX ?? '/Users/river/.local/bin/codex',
   claude: process.env.BATON_CLAUDE ?? '/Users/river/.local/bin/claude',
   dsh: process.env.BATON_DSH ?? resolve('work/p0/tools/node_modules/.bin/dsh'),
+  antigravity: process.env.BATON_AGY ?? '/Users/river/.local/bin/agy',
 };
 /** Version as reported by the binary itself, so evidence never carries a stale label. */
 function version(binary: string) {
@@ -141,17 +143,18 @@ async function execute(core: Core, driver: NativeDriver, taskId: string) {
 }
 const candidates: { harness: string; taskId: string; candidateId: string }[] = [];
 try {
-  for (const kind of ['codex', 'claude', 'dsh'] as Kind[]) {
+  for (const kind of ['codex', 'claude', 'dsh', 'antigravity'] as Kind[]) {
     if (!only.has(kind)) continue;
     let config: Integration;
     try {
       const binary = realpathSync(launchers[kind]);
+      const isAgy = kind === 'antigravity';
       config = registry.register({
         id: kind,
-        kind,
-        command: [binary],
+        kind: isAgy ? 'acp' : kind,
+        command: isAgy ? [binary, 'acp', '--disable-telemetry'] : [binary],
         version: version(binary),
-        environment: 'builtin',
+        environment: isAgy ? 'minimal' : 'builtin',
         declared: ['execute', 'stop', 'workspace_write'],
       });
       record({ case: 'register', harness: kind, version: config.version, binary });
@@ -161,6 +164,24 @@ try {
     }
     if (registry.eligible(kind, 'developer')) {
       record({ case: 'developer-probe', harness: kind, skipped: 'already certified' });
+      const prevTask = store
+        .all<Task>('tasks')
+        .filter(
+          (t) =>
+            t.projectId === 'baton-certify-developer-' + kind &&
+            !t.activeRun &&
+            t.status !== 'DONE' &&
+            store.all<{ taskId: string }>('attempts').filter((a) => a.taskId === t.id).length < 6,
+        )
+        .at(-1);
+      const prevCand = prevTask
+        ? store
+            .all<Candidate>('candidates')
+            .filter((c) => c.taskId === prevTask.id && c.specVersion === prevTask.specVersion)
+            .at(-1)
+        : undefined;
+      if (prevTask && prevCand)
+        candidates.push({ harness: kind, taskId: prevTask.id, candidateId: prevCand.id });
       continue;
     }
     const driver = factory(kind),
