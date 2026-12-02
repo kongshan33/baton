@@ -1,0 +1,37 @@
+// !$*UTF8*$!
+{
+  archiveVersion = 1;
+  classes = {};
+  objectVersion = 56;
+  objects = {
+    A00000000000000000000001 = {
+      isa = PBXProject;
+      buildConfigurationList = A00000000000000000000004;
+      compatibilityVersion = "Xcode 14.0";
+      developmentRegion = en;
+      knownRegions = (en, Base);
+      mainGroup = A00000000000000000000002;
+      projectDirPath = "";
+      projectRoot = "";
+      targets = (A00000000000000000000003);
+    };
+    A00000000000000000000002 = { isa = PBXGroup; children = (); sourceTree = "<group>"; };
+    A00000000000000000000003 = {
+      isa = PBXLegacyTarget;
+      buildArgumentsString = "\"$(SRCROOT)/build-app.sh\"";
+      buildConfigurationList = A00000000000000000000005;
+      buildPhases = ();
+      buildToolPath = /bin/bash;
+      buildWorkingDirectory = "$(SRCROOT)";
+      dependencies = ();
+      name = Baton;
+      passBuildSettingsInEnvironment = 1;
+      productName = Baton;
+    };
+    A00000000000000000000004 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000006); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    A00000000000000000000005 = { isa = XCConfigurationList; buildConfigurations = (A00000000000000000000007); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+    A00000000000000000000006 = { isa = XCBuildConfiguration; buildSettings = {}; name = Release; };
+    A00000000000000000000007 = { isa = XCBuildConfiguration; buildSettings = {}; name = Release; };
+  };
+  rootObject = A00000000000000000000001;
+}
