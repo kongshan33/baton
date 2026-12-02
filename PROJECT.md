@@ -47,23 +47,29 @@ P5 收尾（2026-11-21，tasks.md 任务 1～9 implemented，模拟测试通过�
 - `packages/harness/runtime/worker.py` 已改，所有 Integration 指纹变化。隔离状态 `work/p0/p5-live/state` 已重新认证；本机 `.baton`（Libitu）已于同日重新认证：三者开发角色、Claude 与 DSH 审查角色通过（证据 `work/p0/p5-live/certify-baton.log`，被 Git 忽略）。
 - 11.3 候选冻结过滤七类未跟踪工具缓存，候选的 `excluded_generated` 记录本次额外排除的路径，可在任务详情的详细证据中查看。隔离仓库回归覆盖 Python 实际生成的字节码和已跟踪缓存（`apps/server/tests/unit/workspace-handoff.test.ts`）。
 
-## 目录重组后的认证状态（2026-11-22）
+## 目录重组后的认证状态与步骤 0 收尾（2026-12-02）
 
-仓库改为 npm workspaces（决策 0017）。`harness/` 移到 `packages/harness/` 并去掉 `p0_` 前缀，指纹文件的路径与内容都变了，上述 2026-11-21 的认证对新代码不再有效：本机 `.baton` 与 `work/p0/p5-live/state` 中的 Integration 在下次检查时会变为 pending，需要运行 `npm run live:certify` 重新认证（未运行）。
+仓库改为 npm workspaces（决策 0017）并完成 `packages/harness/runtime/worker.py` 多审查者扩展（Codex `codex-native-read-only` 金丝雀与 ACP `acp-macos-write-deny` 金丝雀）后，已在最新指纹下完成实测认证与步骤 0 全部收尾（见 [P5 报告](docs/reports/p5/report.md) 与 [31.5 报告](docs/reports/p6/cli-live.md)）：
+- 隔离状态 `work/p0/p5-live/state`：**Codex `0.172.0`**（`gpt-6.2-astra`）、**Claude Code `2.1.332`**（`codex/gpt-6.2-astra[1m]`）、**Antigravity `1.5.22`**（ACP，`gemini-4-neon-high`）三者开发与只读审查角色（均连续 3/3 首轮有效）全部通过；**DSH `0.2.1-rc.5`** 因上游 `-32603`（`infra`）未通过。
+- 本机 `.baton`：**Codex `0.172.0`** 与 **Antigravity `1.5.22`** 开发与只读审查角色全部通过（已具备跨模型族 `L3` 异构审查池）；**Claude `2.1.332`** 开发通过，审查探测因当时上游本地代理 `ECONNREFUSED` 未通过；**DSH `0.2.1-rc.5`** 上游 `-32603` 未通过。
+- **P5-01 跨 harness 故障恢复（PASS）**：真实 Claude `auth` 失败停写确认 → `task.reassigned` 自动改派 Antigravity 完成开发与检查 → Codex 独立 L3 首轮审查 `pass` → `DONE`。
+- **31.5 运维 CLI 受控停止真实演练（PASS）**：真实 Codex 活动执行下 `baton stop` 拒停（exit 1），`baton stop --cancel-running` 进入 draining、确认停写（`cleanup.quiescent: true`）并零残留关闭。
 
 ## 已知缺口（已有设计，未实现）
 
-- Codex 审查角色没有只读金丝雀探测，未获认证；原生结构化输出通道已探测通过（Claude、Codex）但未接入审查流程。
-
-- `Core.revise` 先应用契约修改再停止 Agent；设计要求先取得停写确认再应用（R19，待任务 18.6）。
-- P6.1 已将权限判定升级为 `identity + channel` 单点 `requireHighRisk` 并实现服务层移除项目（`project_remove`）；对应的 CLI 检查/分支/修订/合并子命令（28.1）、设置页检查与移除界面（29.7）、导入向导（29.9）、并行调度、合并队列与提交推送待后续波次实现。
-- 删除界面的动态备份保留提示待 P6-f 交付。
+- 原生结构化输出通道已探测通过（Claude、Codex）但未接入审查流程；DSH `0.2.1-rc.5` 当前受上游 `-32603` 阻塞，本机 `.baton` 的 Claude 审查待上游代理恢复后补跑。
+- Step 3（P6.2 + v0.8 契约地基，2026-12-02 已实现并通过自动测试：Node v24.15.0 服务端 327/327、Web Vitest 64/64、Chrome 端到端 12/12）：已落地 v7 迁移与 `ContractV08`/`PolicySnapshot`/`GateCheckResult`/`TamperEvent`/`coordinator_sessions` 数据模型、全局 `~/.baton` 与仓库 `.baton/policy.json` 分离、`requireHighRisk` 业务高风险收窄至仅接受 `identity=user` + `channel=command_center`（保留 `/stop`、`/exchange` 给 CLI/菜单栏）、MCP 网关更新与 `baton_propose_task`、契约构建与开发模型选择、启动后先停写再应用的契约修订（`Core.revise` 旧顺序缺口已修复）、只读协调者起草与草稿讨论、本机会话拉取、Web 草稿形成页（含 v0.8 风险级别/不变量确认/AC 验证绑定/接口签名）与顶部策略变更横幅/Diff 确认抽屉。**未验证真实项**：23.11 协调者只读边界真实探测、23.16 本机会话格式实测、R6.15/R6.17 真实 harness 模型覆写探测均未运行。
+- 设置页检查与策略界面（29.7、37.2）、导入向导（29.9）、离线验签 `baton verify`（36.4）、并行调度、防雷门禁执行引擎（M-A/M-B 35.2～35.5、36）、合并队列与提交推送待后续里程碑实现。
+- 删除界面的动态备份保留提示待 P6.3 交付。
 
 ## 当前目标
 
-v0.7 规格已写完（[requirements](.kiro/specs/coordinator-command-center/requirements.md)、
-[design](.kiro/specs/coordinator-command-center/design.md)、[tasks](.kiro/specs/coordinator-command-center/tasks.md)），
-P6.1（Wave 1：任务 12～16、29.1）已完成实现、全量测试（Node 288/288、Web Vitest 56/56、Python harness 17/17）与 macOS 15.8.1 断网沙箱及依赖缓存实测；出口条目 P6-14、P6-30、P6-34、P6-35 通过，P6-13、P6-28、P6-31 因含后续波次子项保持未勾选，详见 [P6.1 报告](docs/reports/p6/report.md) 与 [证据索引](docs/reports/p6/evidence.json)。2026-11-22 规格补充：三个任务入口（一句话、外部 Agent 推送、拉取）与推送合并、任务上下文续接与背景要点、讨论会话（R30，决策 0018）、导入向导直接扫描、启动、答复与入队只在指挥台；原型 v2 补到 00～09，只用中性灰。均为 planned，未实现。下一步是取得一次真实跨 harness 恢复样本以完成 P5-01，并推进后续波次，任务见 [TASK](TASK.md)。之后的顺序为 P6.1 → P7a（菜单栏常驻，R31）→ P6.2 → P6.3 → P7b → P6.4 → P6.5，见 [roadmap](docs/internals/roadmap.md) 与决策 0019。
+v0.8 规格与开发步骤已于 2026-12-02 完成重整（[requirements](docs/internals/specs/coordinator-command-center/requirements.md) R1～R35、[design](docs/internals/specs/coordinator-command-center/design.md) 第 1～26 节与 Property 1～123、[tasks](docs/internals/specs/coordinator-command-center/tasks.md) 任务 1～40，决策 [0022](docs/decisions/0022-cli-ops-and-verify-only.md)～[0024](docs/decisions/0024-v08-scope-focus-and-deferrals.md)）：
+- P6.1（Wave 1：任务 12～16、29.1）已完成实现、全量测试与 macOS 15.8.1 断网沙箱及依赖缓存实测；出口条目 P6-14、P6-30、P6-34、P6-35 通过，详见 [P6.1 报告](docs/reports/p6/report.md) 与 [证据索引](docs/reports/p6/evidence.json)。
+- Step 3（P6.2 + v0.8 契约地基：任务 35.1、18、23 非真实探测项、28.2～28.3、28.7、29.2、37.1、37.4 草稿部分）已完成实现与自动测试验证（Node v24.15.0 服务端 327/327、Web Vitest 64/64）；真实探测 23.11、23.16 与 R6.15/R6.17 待后续在 `work/p0` 隔离仓库实测。
+- v0.8 其余设计（M-A/M-B 门禁执行引擎 35.2～35.5、追溯矩阵与离线 `baton verify` 36、M-C 先红测试与盲测 39、M-D 插件与评测集 40）仍为 **planned，未实现**。
+- 范围收敛：取消业务 CLI 子命令（0022）；延后讨论会话（R30）、按方案拆任务组（R27）与 Telegram 通知/答复（0024）。
+- 下一步开发顺序（详见 [roadmap](docs/internals/roadmap.md) 与 [TASK](TASK.md)）：**步骤 0（P5 收尾 + 补齐 Codex 与 Antigravity 只读审查认证）→ P7a（菜单栏常驻）→ P6.2（契约形成 + v0.8 数据模型）→ P6.3 + M-A/M-B（并行交付 + 防雷门禁 + 策略信任根 + `baton verify`）→ P7b（系统通知）→ P6.4（上手、Agent 舰队与策略设置）→ M-C（沙箱认证后启用先红与盲测）→ M-D（可选插件与评测集）**。
 
 ## 边界
 

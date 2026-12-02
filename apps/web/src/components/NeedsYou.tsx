@@ -9,9 +9,10 @@ interface Props {
   needs: Need[] | null;
   projectId: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
+  onOpenDraft?: (taskId: string) => void;
 }
 /** The "needs you" stack: one card at a time, "later" sends it to the back. */
-export function NeedsYou({ needs, projectId, headingRef }: Props) {
+export function NeedsYou({ needs, projectId, headingRef, onOpenDraft }: Props) {
   const [deferred, setDeferred] = useState<string[]>([]);
   const list = needs ?? [];
   const live = deferred.filter((id) => list.some((n) => n.id === id));
@@ -52,6 +53,15 @@ export function NeedsYou({ needs, projectId, headingRef }: Props) {
                   <a className={cx(b.primary, b.link)} href={workspaceUrl(projectId, card.task.id)}>
                     查看任务
                   </a>
+                  {onOpenDraft && card.task.status === 'DRAFT' && (
+                    <button
+                      type="button"
+                      className={b.ghost}
+                      onClick={() => onOpenDraft(card.task.id)}
+                    >
+                      打开草稿
+                    </button>
+                  )}
                   {n > 1 && (
                     <button
                       type="button"

@@ -114,11 +114,8 @@ test('Property 21: every HIGH_RISK method is refused on non-local channels or no
           const operation = classify(method, args);
           assert.ok(operation, `${method} must classify as high-risk`);
 
-          const allowed =
-            identityOf(principal) === 'user' &&
-            (operation === 'command_center_only'
-              ? via === 'command_center'
-              : via === 'command_center' || via === 'cli');
+          // Decision 0022 (Task 28.1): business high-risk writes accept ONLY user + command_center.
+          const allowed = identityOf(principal) === 'user' && via === 'command_center';
           if (allowed) return;
 
           const before = Number(

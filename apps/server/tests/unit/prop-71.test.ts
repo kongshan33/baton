@@ -298,8 +298,8 @@ test('Property 71: project_remove enforces local high-risk channel and zero busy
           (s) => s !== 'DONE' && s !== 'FAILED' && s !== 'CANCELLED',
         ).length;
         const expectedActiveMerges = merges.filter((m) => m.active).length;
-        const isLocalHighRisk =
-          caller.identity === 'user' && (caller.via === 'command_center' || caller.via === 'cli');
+        // Decision 0022 (Task 28.1): business high-risk writes accept ONLY user + command_center.
+        const isLocalHighRisk = caller.identity === 'user' && caller.via === 'command_center';
         const shouldSucceed =
           isLocalHighRisk && expectedNonTerminal === 0 && expectedActiveMerges === 0;
 

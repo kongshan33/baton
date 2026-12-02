@@ -25,6 +25,23 @@ import { hash } from '../domain/hash.js';
 import { Workspaces, git } from '../workspace/workspace.js';
 import { Contexts } from '../knowledge/context.js';
 import { Workflow } from '../workflow/workflow.js';
+import { ContractBuilder, ContractError, nextBlockingQuestion } from '../workflow/contract.js';
+import { Revisions, RevisionError, applyRevision } from '../workflow/revision.js';
+import { ProposeError, proposeTask } from '../workflow/propose.js';
+import {
+  SessionError,
+  SessionListingCache,
+  draftSessionList,
+  draftSessionRead,
+} from '../workflow/sessions.js';
+import {
+  SuggestionError,
+  acceptSuggestion,
+  appendDraftMessage,
+  closeDraftSession,
+  confirmInferredAnswer,
+  listDraftMessages,
+} from '../coordinator/index.js';
 import type { DriverFactory } from '../agents/types.js';
 import {
   ApiError,
@@ -68,7 +85,9 @@ import {
   requireAnswerer,
   requireHighRisk,
   requireMemoryReader,
+  requireProposeAllowed,
 } from './permissions.js';
+import { getPolicyStatus, trustBasePolicy } from './policy.js';
 import { decodeFeedEvent } from './schemas.js';
 import { MemoryAdmin, retention } from './memory.js';
 import { parseStatsRange, statsExport } from '../workflow/metrics.js';
@@ -103,6 +122,7 @@ export const mcpMethods = [
   'tasks_events',
   'tasks_cancel',
   'tasks_answer',
+  'baton_propose_task',
   'messages_send',
   'messages_list',
   'messages_route',
@@ -134,11 +154,15 @@ export interface AppOptions {
 
 export class App {
   readonly flow: Workflow;
+  readonly contracts: ContractBuilder;
+  readonly revisions: Revisions;
+  readonly sessionCache: SessionListingCache;
   readonly memories: MemoryAdmin;
   readonly checks: CheckSets;
   readonly trials: CheckTrials;
   readonly caches: DependencyCaches;
   private nextManifestCheck = Date.now() + 60_000;
+  private nextRevisionTimeoutCheck = Date.now() + 10_000;
   private watching: Promise<void> | null = null;
   private readonly handlers = new Map<string, RpcHandler>();
   private readonly credentialResetListeners = new Set<(principalId: string) => void>();
@@ -156,6 +180,9 @@ export class App {
     this.keychain = options.keychain;
     this.gitRunner = options.gitRunner;
     this.flow = new Workflow(store, drivers, resolve(directory, 'artifacts'));
+    this.contracts = new ContractBuilder(store, resolve(directory, 'artifacts'));
+    this.revisions = new Revisions(store);
+    this.sessionCache = new SessionListingCache();
     this.memories = new MemoryAdmin(store, directory, drivers);
     this.checks = new CheckSets(store, {
       harnessExecutables: () =>
@@ -174,6 +201,7 @@ export class App {
     this.registerAll(this.systemHandlers());
     this.registerAll(this.projectHandlers());
     this.registerAll(this.taskHandlers());
+    this.registerAll(this.contractRevisionHandlers());
     this.registerAll(this.messageHandlers());
     this.registerAll(this.contextHandlers());
     this.registerAll(this.memoryHandlers());
@@ -282,7 +310,23 @@ export class App {
     if (!project) throw new ApiError(404, 'project missing');
     const d = this.drivers(project.workflow.developer);
     try {
-      return fn(new Core(this.store, d));
+      return fn(
+        new Core(this.store, d, Date.now, (t, revId, path) => {
+          const rev = this.revisions.openForTask(t.id);
+          if (rev) {
+            applyRevision(
+              this.store,
+              revId,
+              {
+                by: rev.confirmedBy ?? 'user',
+                via: rev.confirmedVia ?? 'command_center',
+              },
+              path,
+              Date.now(),
+            );
+          }
+        }),
+      );
     } finally {
       d.close();
     }
@@ -364,14 +408,14 @@ export class App {
       });
   }
   /**
-   * Creates a DRAFT task. Only a local channel may also start it (`start: true`); from other
-   * channels `start` is ignored and a field warning returned (C-1, R12.5). Submitting never widens
-   * the project's workspace authorization; that happens when the local user starts the task (C-3).
+   * Creates a DRAFT task. Only Command Center (`identity=user`, `via=command_center`) may also
+   * start it (`start: true`); from other channels `start` is ignored and a field warning returned
+   * (C-1, R12.5, Decision 0022). DRAFT tasks do not create a git worktree until started (R12.5).
    */
   submit(p: Principal, a: Record<string, any>, parent?: Task, via: Via = defaultVia(p)) {
     manage(p);
     const startRequested = a.start === true;
-    const start = startRequested && isLocal(via) && !parent;
+    const start = startRequested && via === 'command_center' && identityOf(p) === 'user' && !parent;
     const project = this.project(p, text(a.projectId, 'projectId'));
     const goal = text(a.goal, 'goal'),
       scope = text(a.scope, 'scope');
@@ -405,7 +449,7 @@ export class App {
             warnings: [
               {
                 field: 'start',
-                message: 'ignored: only the local user can start a task; it stays DRAFT',
+                message: 'ignored: only Command Center can start a task; it stays DRAFT',
               },
             ],
           }
@@ -428,23 +472,25 @@ export class App {
         const existing = this.store.get<{ taskId?: string }>('submissions', key);
         if (existing?.taskId) return warn(core.task(existing.taskId));
         const version = start ? this.requiredVersion(project.id) : null;
-        mkdirSync(resolve(workspace, '..'), { recursive: true });
-        if (!existsSync(workspace))
-          new Workspaces(core, resolve(this.directory, 'artifacts')).create(
-            project.repo,
-            workspace,
-          );
-        const common = (cwd: string) =>
-          realpathSync(resolve(cwd, git(cwd, ['rev-parse', '--git-common-dir'])));
-        if (common(workspace) !== common(project.repo))
-          throw new ApiError(409, 'workspace is not the reserved project worktree');
-        if (start) this.authorizeWorkspaces(core, project.id, workspace, p);
+        if (start) {
+          mkdirSync(resolve(workspace, '..'), { recursive: true });
+          if (!existsSync(workspace))
+            new Workspaces(core, resolve(this.directory, 'artifacts')).create(
+              project.repo,
+              workspace,
+            );
+          const common = (cwd: string) =>
+            realpathSync(resolve(cwd, git(cwd, ['rev-parse', '--git-common-dir'])));
+          if (common(workspace) !== common(project.repo))
+            throw new ApiError(409, 'workspace is not the reserved project worktree');
+          this.authorizeWorkspaces(core, project.id, workspace, p);
+        }
         const t = core.create({
           projectId: project.id,
           goal,
           scope,
           acceptance: a.acceptance,
-          workspace,
+          workspace: start ? workspace : '',
         });
         this.store.put('submissions', key, { hash: payloadHash, workspace, taskId: t.id });
         if (parent)
@@ -617,9 +663,11 @@ export class App {
       'messages_route',
       'context_bind',
     ]);
-    return mcpMethods.filter(
-      (m) => ['owner', 'coordinator'].includes(p.role) || !restricted.has(m),
-    );
+    const id = identityOf(p);
+    return mcpMethods.filter((m) => {
+      if (m === 'baton_propose_task') return id === 'user' || id === 'discussion';
+      return ['owner', 'coordinator'].includes(p.role) || !restricted.has(m);
+    });
   }
   dispatch(
     p: Principal,
@@ -638,15 +686,29 @@ export class App {
     )
       throw new ApiError(400, 'identity is resolved from credentials');
     const ctx = { principal: p, via };
+    if (
+      via === 'mcp' &&
+      channelOf(p) === 'mcp' &&
+      method !== 'identity' &&
+      method !== 'capabilities' &&
+      (p.projects.length !== 1 || p.projects.includes('*'))
+    ) {
+      throw new ApiError(403, 'MCP credentials must be scoped to a single project');
+    }
     let relaxation = false;
-    if (method === 'checks_confirm' && hasProjectAccess(p, a.projectId) && !isLocal(via)) {
+    if (
+      method === 'checks_confirm' &&
+      hasProjectAccess(p, a.projectId) &&
+      via !== 'command_center'
+    ) {
       try {
         relaxation = this.checks.preview(a.projectId, a.baseVersion, a.items).relaxation;
       } catch {
-        /* Invalid or stale previews still require local confirmation. */
+        /* Invalid or stale previews still require Command Center confirmation. */
       }
     }
     requireHighRisk(this.store, ctx, method, a, relaxation);
+    if (method === 'baton_propose_task') requireProposeAllowed(this.store, ctx, a);
     if ((ANSWER_METHODS as readonly string[]).includes(method))
       requireAnswerer(this.store, ctx, method, a);
     requireMemoryReader(this.store, ctx, method, a);
@@ -657,7 +719,22 @@ export class App {
       throw new ApiError(403, 'method not permitted for this role');
     const handler = this.handlers.get(method);
     if (!handler) throw new ApiError(404, 'unknown operation');
-    return handler({ principal: p, via, method }, a);
+    try {
+      return handler({ principal: p, via, method }, a);
+    } catch (err) {
+      if (
+        err instanceof ContractError ||
+        err instanceof RevisionError ||
+        err instanceof ProposeError ||
+        err instanceof SessionError ||
+        err instanceof SuggestionError
+      ) {
+        const details =
+          'details' in err ? (err.details as Record<string, unknown> | undefined) : undefined;
+        throw new ApiError(err.status, err.message, err.code, details);
+      }
+      throw err;
+    }
   }
   private systemHandlers(): RpcHandlerMap {
     return {
@@ -710,6 +787,17 @@ export class App {
   }
   private projectHandlers(): RpcHandlerMap {
     return {
+      policy_status: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.project(p, projectId);
+        return getPolicyStatus(this.store, projectId);
+      },
+      policy_trust: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        const policyHash = text(a.policyHash, 'policyHash', 200);
+        this.project(p, projectId);
+        return trustBasePolicy(this.store, projectId, policyHash, p.id);
+      },
       review_settings_get: ({ principal: p }, a) => {
         const projectId = text(a.projectId, 'projectId', 200);
         this.project(p, projectId);
@@ -956,13 +1044,57 @@ export class App {
           };
         });
       },
-      tasks_events: ({ principal: p }, a) => this.events(p, a.projectId, a.after ?? 0),
+      tasks_events: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        projectAccess(p, projectId);
+        const after = a.after ?? 0;
+        if (!Number.isSafeInteger(after) || after < 0)
+          throw new ApiError(400, 'invalid cursor', 'invalid_cursor');
+        const rawLimit = a.limit ?? 100;
+        if (!Number.isSafeInteger(rawLimit) || rawLimit < 1)
+          throw new ApiError(400, 'invalid limit');
+        const limit = Math.min(100, rawLimit);
+        this.syncEvents();
+        if (after > 0) {
+          const cursorRow = this.store.db
+            .prepare('SELECT project_id FROM feed WHERE cursor=?')
+            .get(after) as { project_id: string } | undefined;
+          if (!cursorRow || cursorRow.project_id !== projectId) {
+            throw new ApiError(
+              400,
+              'invalid cursor: cursor does not exist or does not belong to project',
+              'invalid_cursor',
+            );
+          }
+        }
+        const events = this.store.db
+          .prepare(
+            'SELECT * FROM feed WHERE project_id=? AND cursor>?' +
+              (p.taskIds ? ' AND task_id IN (' + p.taskIds.map(() => '?').join(',') + ')' : '') +
+              ' ORDER BY cursor LIMIT ?',
+          )
+          .all(projectId, after, ...(p.taskIds ?? []), limit)
+          .map((e) => {
+            const decoded = decodeFeedEvent(String(e.source), String(e.kind), String(e.doc));
+            const payload = decoded.ok ? decoded.payload : JSON.parse(String(e.doc));
+            return {
+              cursor: Number(e.cursor),
+              kind: String(e.kind),
+              ...payload,
+            };
+          });
+        const nextCursor = events.length ? events[events.length - 1].cursor : after;
+        return { events, nextCursor };
+      },
       tasks_cancel: ({ principal: p }, a) => {
         manage(p);
         const t = this.task(p, a.taskId);
         return this.withCore(t.projectId, (c) => {
-          c.cancel(t.id);
-          c.step();
+          // Persist cancel request and return immediately without calling core.step() (R12.7).
+          if (!terminal.has(t.status) && t.stopRequested !== 'cancel') {
+            if (t.status === 'DRAFT') closeDraftSession(this.store, t.id);
+            c.cancel(t.id);
+          }
           return c.task(t.id);
         });
       },
@@ -984,9 +1116,19 @@ export class App {
             throw new ApiError(409, 'define follow-up acceptance first');
           const project = this.project(p, t.projectId);
           this.store.sql('UPDATE tasks SET check_set_version=? WHERE id=?', version, t.id);
-          this.withCore(t.projectId, (c) =>
-            this.authorizeWorkspaces(c, t.projectId, t.workspace, p),
-          );
+          this.withCore(t.projectId, (c) => {
+            let ws = t.workspace;
+            if (!ws || !existsSync(ws)) {
+              ws = ws || resolve(this.directory, 'workspaces', project.id, t.id);
+              mkdirSync(resolve(ws, '..'), { recursive: true });
+              if (!existsSync(ws))
+                new Workspaces(c, resolve(this.directory, 'artifacts')).create(project.repo, ws);
+              const fresh = c.task(t.id);
+              fresh.workspace = ws;
+              this.store.put('tasks', t.id, fresh);
+            }
+            this.authorizeWorkspaces(c, t.projectId, ws, p);
+          });
           return this.flow.configure(t.id, project.workflow);
         });
       },
@@ -1002,18 +1144,17 @@ export class App {
           a.acceptance.some((x: unknown) => !text(x, 'acceptance'))
         )
           throw new ApiError(400, 'acceptance required');
-        return this.withCore(t.projectId, (c) =>
-          this.store.tx(() => {
-            t.scope = a.scope;
-            t.acceptance = a.acceptance;
-            this.store.put('tasks', t.id, t);
-            c.revise(t.id, t.goal);
-            const relation = this.store.get<Relation>('relations', t.id);
-            if (relation)
-              this.store.put('relations', t.id, { ...relation, needsDefinition: false });
-            return c.task(t.id);
-          }),
-        );
+        return this.store.tx(() => {
+          t.scope = a.scope;
+          t.acceptance = a.acceptance;
+          t.acceptanceIds = (a.acceptance as string[]).map((_, idx) => `AC-${idx + 1}`);
+          t.specVersion += 1;
+          t.version += 1;
+          this.store.put('tasks', t.id, t);
+          const relation = this.store.get<Relation>('relations', t.id);
+          if (relation) this.store.put('relations', t.id, { ...relation, needsDefinition: false });
+          return this.store.get<Task>('tasks', t.id)!;
+        });
       },
       tasks_resume: ({ principal: p }, a) => {
         manage(p);
@@ -1031,6 +1172,362 @@ export class App {
       tasks_finish: denyDone,
       tasks_complete: denyDone,
       tasks_done: denyDone,
+    };
+  }
+  private contractRevisionHandlers(): RpcHandlerMap {
+    return {
+      draft_get: ({ principal: p }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        const openQuestions = this.store.db
+          .prepare('SELECT doc FROM open_questions WHERE task_id=? ORDER BY created_at, rowid')
+          .all(t.id)
+          .map((r) => JSON.parse(String(r.doc)));
+        const openQuestion = nextBlockingQuestion(openQuestions);
+        const assumptions = this.store.db
+          .prepare('SELECT doc FROM assumptions WHERE task_id=? ORDER BY rowid')
+          .all(t.id)
+          .map((r) => JSON.parse(String(r.doc)));
+        const decisions = this.store.db
+          .prepare('SELECT doc FROM decisions WHERE task_id=? ORDER BY created_at, rowid')
+          .all(t.id)
+          .map((r) => JSON.parse(String(r.doc)));
+        const importedDiscussions = this.store.db
+          .prepare(
+            'SELECT doc FROM imported_discussions WHERE task_id=? ORDER BY imported_at, rowid',
+          )
+          .all(t.id)
+          .map((r) => JSON.parse(String(r.doc)));
+        const messages = this.store.db
+          .prepare('SELECT seq, author, text, at FROM draft_messages WHERE task_id=? ORDER BY seq')
+          .all(t.id)
+          .map((r) => ({
+            seq: Number(r.seq),
+            author: String(r.author),
+            text: String(r.text),
+            at: Number(r.at),
+          }));
+        const avail = this.contracts.availability(t.id);
+        return {
+          task: t,
+          fieldSources: t.fieldSources ?? {},
+          modifiedFields: t.modifiedFields ?? [],
+          suggestions: t.draftSuggestions ?? [],
+          openQuestion,
+          openQuestions,
+          inferredAnswer: t.inferredAnswer ?? null,
+          assumptions,
+          notes: t.draftNotes ?? [],
+          decisions,
+          rejectedAlternatives: decisions.filter(
+            (d: { kind?: string }) => d.kind === 'rejected_alternative',
+          ),
+          importedDiscussion: importedDiscussions.at(-1) ?? null,
+          importedDiscussions,
+          coordinatorProgress: {
+            status: t.coordinatorStatus?.state ?? 'idle',
+            toolCalls: [],
+            thinkingSummary: null,
+            unavailableReason: t.coordinatorStatus?.reason ?? null,
+            budgetExceeded: t.coordinatorStatus?.state === 'budget_exceeded',
+          },
+          developerPreference: t.developerPreference ?? null,
+          startAvailability: {
+            confirm: {
+              available: avail.confirm.available,
+              reasons: avail.confirm.reasons.map((r) => ({
+                code: r.code,
+                text: r.message,
+                link: r.settingsLink,
+              })),
+            },
+            defaults: {
+              available: avail.defaults.available,
+              reasons: avail.defaults.reasons.map((r) => ({
+                code: r.code,
+                text: r.message,
+                link: r.settingsLink,
+              })),
+            },
+          },
+          messages,
+          riskLevel: t.riskLevel ?? 'standard',
+          invariants: t.invariants ?? [],
+          acceptanceItems: t.acceptanceItems ?? [],
+          interfaceSignatures: t.interfaceSignatures ?? [],
+          minReviewerIndependence: t.minReviewerIndependence ?? 'L2',
+        };
+      },
+      draft_import: ({ principal: p, via }, a) => {
+        const content = text(a.content, 'content', 500_000);
+        let targetTaskId: string;
+        if (typeof a.taskId === 'string' && a.taskId.trim()) {
+          targetTaskId = this.task(p, a.taskId.trim()).id;
+        } else {
+          const projectId = text(a.projectId, 'projectId', 200);
+          const created = this.submit(
+            p,
+            {
+              projectId,
+              inputId: 'draft-import:' + randomUUID(),
+              goal: '导入讨论草稿',
+              scope: '待确认范围',
+              acceptance: ['确认导入讨论后的验收条件'],
+              start: false,
+            },
+            undefined,
+            via,
+          );
+          targetTaskId = created.id;
+        }
+        const imported = this.contracts.importDiscussion({
+          taskId: targetTaskId,
+          kind: a.kind ?? 'paste',
+          content,
+          contentRef: typeof a.contentRef === 'string' ? a.contentRef : undefined,
+          submitter: typeof a.submitter === 'string' ? a.submitter : p.id,
+        });
+        return { ...imported, taskId: targetTaskId };
+      },
+      draft_answer: ({ principal: p, via }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        return this.contracts.answerQuestion({
+          taskId: t.id,
+          questionId: text(a.questionId, 'questionId', 200),
+          optionId: text(a.optionId, 'optionId', 200),
+          customText: typeof a.customText === 'string' ? a.customText : undefined,
+          decidedBy: p.id,
+          identity: identityOf(p),
+          via: via as 'command_center' | 'cli' | 'mcp' | 'telegram',
+        });
+      },
+      draft_edit: ({ principal: p }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        return this.contracts.updateDraftFields({
+          taskId: t.id,
+          patch: a.patch ?? a,
+          source: 'user',
+        });
+      },
+      draft_invariant_confirm: ({ principal: p, via }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        return this.contracts.confirmInvariant({
+          taskId: t.id,
+          invariantId: text(a.invariantId, 'invariantId', 200),
+          decidedBy: p.id,
+          via: via as 'command_center' | 'cli' | 'mcp' | 'telegram',
+        });
+      },
+      draft_developer_preference_set: ({ principal: p }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        return this.contracts.setDeveloperPreference({
+          taskId: t.id,
+          integrationId: a.integrationId ?? null,
+          model: a.model ?? null,
+        });
+      },
+      integration_models_list: () => {
+        const byId = new Map(
+          this.store.all<Integration>('integrations').map((i) => [i.id, i] as const),
+        );
+        return this.contracts.listIntegrationModels().map((entry) => {
+          const rec = byId.get(entry.id);
+          return {
+            integrationId: entry.id,
+            kind: entry.kind,
+            version: rec?.version ?? '',
+            modelFamily: rec?.modelFamily ?? 'unknown',
+            certifiedDeveloper: entry.developerVerified,
+            quotaState: entry.quota.state,
+            models: entry.models
+              .filter((m): m is typeof m & { id: string } => typeof m.id === 'string')
+              .map((m) => ({
+                id: m.id,
+                label: m.label,
+                source: m.source,
+              })),
+            customModelAllowed: true,
+          };
+        });
+      },
+      developer_model_recover: ({ principal: p, via }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        return this.contracts.recoverDeveloperModel({
+          taskId: t.id,
+          action: a.action,
+          integrationId: a.integrationId,
+          model: a.model,
+          decidedBy: p.id,
+          via: via as 'command_center' | 'cli',
+        });
+      },
+      tasks_draft_start: ({ principal: p, via }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        const res = this.contracts.startDraft({
+          taskId: t.id,
+          mode: a.mode ?? 'confirm',
+          decidedBy: p.id,
+          via: via as 'command_center' | 'cli',
+          idempotencyKey: typeof a.idempotencyKey === 'string' ? a.idempotencyKey : undefined,
+        });
+        closeDraftSession(this.store, t.id);
+        return res;
+      },
+      baton_propose_task: ({ principal: p, via }, a) => {
+        const projectId =
+          typeof a.projectId === 'string' && a.projectId.trim()
+            ? a.projectId.trim()
+            : p.projects.length === 1 && p.projects[0] !== '*'
+              ? p.projects[0]
+              : text(a.projectId, 'projectId', 200);
+        const project = this.project(p, projectId);
+        const row = readProjectRow(this.store, project.id);
+        return proposeTask(this.store, {
+          stateDir: this.directory,
+          repoRoot: row?.repoPath ?? project.repo,
+          rawInput: a,
+          actor: {
+            id: p.id,
+            identity: identityOf(p) as 'user' | 'discussion',
+            via: via as 'command_center' | 'cli' | 'mcp' | 'telegram',
+            projectId: project.id,
+            taskIds: p.taskIds,
+          },
+        });
+      },
+      draft_session_list: ({ principal: p }, a) => {
+        const project = this.project(p, text(a.projectId, 'projectId', 200));
+        const row = readProjectRow(this.store, project.id);
+        return draftSessionList({
+          projectRepoPath: row?.repoPath ?? project.repo,
+          cache: this.sessionCache,
+        });
+      },
+      draft_session_read: ({ principal: p, via }, a) => {
+        const project = this.project(p, text(a.projectId, 'projectId', 200));
+        const row = readProjectRow(this.store, project.id);
+        const sessionRef = text(a.sessionRef, 'sessionRef', 500);
+        return this.store.tx(() => {
+          let targetTaskId: string;
+          if (typeof a.taskId === 'string' && a.taskId.trim()) {
+            const t = this.task(p, a.taskId.trim());
+            if (t.projectId !== project.id) throw new ApiError(403, 'task project mismatch');
+            targetTaskId = t.id;
+          } else {
+            const created = this.submit(
+              p,
+              {
+                projectId: project.id,
+                inputId: 'draft-session:' + randomUUID(),
+                goal: '导入会话草稿',
+                scope: '待确认范围',
+                acceptance: ['确认导入会话后的验收条件'],
+                start: false,
+              },
+              undefined,
+              via,
+            );
+            targetTaskId = created.id;
+          }
+          const read = draftSessionRead({
+            sessionRef,
+            projectRepoPath: row?.repoPath ?? project.repo,
+            cache: this.sessionCache,
+            store: this.store,
+            taskId: targetTaskId,
+            stateDir: this.directory,
+          });
+          return { ...read, taskId: targetTaskId };
+        });
+      },
+      draft_suggestion_accept: ({ principal: p, via }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        return acceptSuggestion(this.store, {
+          taskId: t.id,
+          suggestionId: text(a.suggestionId, 'suggestionId', 200),
+          actor: { id: p.id, via: via as 'command_center' | 'cli' },
+        });
+      },
+      draft_inferred_confirm: ({ principal: p, via }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        return confirmInferredAnswer(this.store, {
+          taskId: t.id,
+          questionId: text(a.questionId, 'questionId', 200),
+          optionIndex: Number(a.optionIndex),
+          via: via as 'command_center' | 'cli' | 'mcp' | 'telegram',
+          answerFn: (input) =>
+            this.contracts.answerQuestion({
+              taskId: input.taskId,
+              questionId: input.questionId,
+              optionId: input.optionId,
+              decidedBy: p.id,
+              identity: identityOf(p),
+              via: input.via,
+            }),
+        });
+      },
+      draft_message_send: ({ principal: p }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        if (t.status !== 'DRAFT') throw new ApiError(409, 'draft messages only allowed in DRAFT');
+        const message = appendDraftMessage(this.store, t.id, p.id, text(a.text, 'text', 20000));
+        return { message, messages: listDraftMessages(this.store, t.id) };
+      },
+      contract_revision_create: ({ principal: p, via }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        return this.revisions.create({
+          taskId: t.id,
+          diff: a.diff,
+          origin: a.origin ?? 'manual',
+          originRef: typeof a.originRef === 'string' ? a.originRef : undefined,
+          createdBy: p.id,
+          channel: via as 'command_center' | 'cli',
+        });
+      },
+      contract_revision_update: ({ principal: p }, a) => {
+        const revId = text(a.revisionId, 'revisionId', 200);
+        const current = this.revisions.get(revId);
+        this.task(p, current.revision.taskId);
+        return this.revisions.update({ revisionId: revId, diff: a.diff });
+      },
+      contract_revision_get: ({ principal: p }, a) => {
+        const revId = text(a.revisionId, 'revisionId', 200);
+        const current = this.revisions.get(revId);
+        this.task(p, current.revision.taskId);
+        return current;
+      },
+      contract_revision_confirm: ({ principal: p, via }, a) => {
+        const revId = text(a.revisionId, 'revisionId', 200);
+        const current = this.revisions.get(revId);
+        const t = this.task(p, current.revision.taskId);
+        return this.withCore(t.projectId, (core) =>
+          this.revisions.confirm({
+            revisionId: revId,
+            previewDigest: text(a.previewDigest, 'previewDigest', 200),
+            idempotencyKey: text(a.idempotencyKey, 'idempotencyKey', 200),
+            confirmedBy: p.id,
+            confirmedVia: via as 'command_center' | 'cli',
+            requestStop: (task, reuse) => core.requestRevisionStop(task.id, reuse),
+          }),
+        );
+      },
+      contract_revision_cancel: ({ principal: p }, a) => {
+        const revId = text(a.revisionId, 'revisionId', 200);
+        const current = this.revisions.get(revId);
+        this.task(p, current.revision.taskId);
+        return this.revisions.cancel({
+          revisionId: revId,
+          idempotencyKey: typeof a.idempotencyKey === 'string' ? a.idempotencyKey : undefined,
+        });
+      },
+      contract_revision_retry_stop: ({ principal: p, via }, a) => {
+        const revId = text(a.revisionId, 'revisionId', 200);
+        const current = this.revisions.get(revId);
+        this.task(p, current.revision.taskId);
+        return this.revisions.retryStop({
+          revisionId: revId,
+          actor: { by: p.id, via: via as 'command_center' | 'cli' },
+          idempotencyKey: typeof a.idempotencyKey === 'string' ? a.idempotencyKey : undefined,
+        });
+      },
     };
   }
   private messageHandlers(): RpcHandlerMap {
@@ -1245,6 +1742,10 @@ export class App {
         });
       }
       checkRepoAvailability(this.store, { gitRunner: this.gitRunner });
+      if (Date.now() >= this.nextRevisionTimeoutCheck) {
+        this.nextRevisionTimeoutCheck = Date.now() + 10_000;
+        this.revisions.checkStopTimeouts();
+      }
       this.memories.drain();
       this.drainPurges();
       if (retentionDue(this.store, Date.now()))

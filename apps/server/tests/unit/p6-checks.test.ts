@@ -159,6 +159,14 @@ test('Task 16.23b: reportFormat none baseline_fail offers only 2 actions and rej
     host = await serve(f.app);
     const localToken = readFileSync(join(f.state, 'tokens/user.local.token'), 'utf8').trim();
     const mcpToken = readFileSync(join(f.state, 'tokens/user.mcp.token'), 'utf8').trim();
+    // Decision 0022: business high-risk operations require a Command Center cookie session.
+    const loginRes = await fetch(host.url + '/login', {
+      method: 'POST',
+      headers: { Origin: host.url },
+      body: JSON.stringify({ token: localToken }),
+    });
+    assert.equal(loginRes.status, 200);
+    const cookie = (loginRes.headers.get('set-cookie') ?? '').split(';')[0];
 
     const apiCall = async (
       token: string,
@@ -166,12 +174,15 @@ test('Task 16.23b: reportFormat none baseline_fail offers only 2 actions and rej
       params: Record<string, unknown>,
       channel?: string,
     ) => {
+      const useCookie = token === localToken && !channel;
       const res = await fetch(host!.url + '/api', {
         method: 'POST',
-        headers: {
-          Authorization: 'Bearer ' + token,
-          ...(channel ? { 'X-Baton-Channel': channel } : {}),
-        },
+        headers: useCookie
+          ? { Cookie: cookie, Origin: host!.url }
+          : {
+              Authorization: 'Bearer ' + token,
+              ...(channel ? { 'X-Baton-Channel': channel } : {}),
+            },
         body: JSON.stringify({ method, params }),
       });
       return { status: res.status, body: (await res.json()) as Record<string, unknown> };
@@ -362,10 +373,17 @@ test('Task 16.23c: /stop refuses while a CheckTrial is active and /stop cancelRu
     });
     host = await serve(f.app);
     const localToken = readFileSync(join(f.state, 'tokens/user.local.token'), 'utf8').trim();
+    const loginRes = await fetch(host.url + '/login', {
+      method: 'POST',
+      headers: { Origin: host.url },
+      body: JSON.stringify({ token: localToken }),
+    });
+    assert.equal(loginRes.status, 200);
+    const cookie = (loginRes.headers.get('set-cookie') ?? '').split(';')[0];
 
     const trialRes = await fetch(host.url + '/api', {
       method: 'POST',
-      headers: { Authorization: 'Bearer ' + localToken },
+      headers: { Cookie: cookie, Origin: host.url },
       body: JSON.stringify({
         method: 'checks_trial',
         params: { projectId: 'p', items: [{ key: 'npm:test' }] },

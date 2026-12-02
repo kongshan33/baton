@@ -103,7 +103,7 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
             acceptance: ['ok'],
             start: true,
           },
-          'cli',
+          'command_center',
         ),
       (e: unknown) =>
         e instanceof ApiError &&
@@ -127,11 +127,11 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
         acceptance: ['ok'],
         start: false,
       },
-      'cli',
+      'command_center',
     );
     assert.equal(draft.status, 'DRAFT');
     assert.throws(
-      () => app.dispatch(owner, 'tasks_start', { taskId: draft.id }, 'cli'),
+      () => app.dispatch(owner, 'tasks_start', { taskId: draft.id }, 'command_center'),
       (e: unknown) =>
         e instanceof ApiError && e.status === 409 && e.code === 'check_set_unconfirmed',
     );
@@ -141,7 +141,12 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
     );
 
     // 3. Detect creates an open proposal; stale previewDigest is rejected; confirming v1 unblocks.
-    const proposal = await app.dispatch(owner, 'checks_detect', { projectId: 'p' }, 'cli');
+    const proposal = await app.dispatch(
+      owner,
+      'checks_detect',
+      { projectId: 'p' },
+      'command_center',
+    );
     store.sql(
       `INSERT INTO check_trials(id,project_id,item_key,resolved_command_hash,timeout_ms,target_branch,target_revision,manifest_digest,result,cleanup_quiescent,duration_ms,created_at)
        VALUES ('t1','p','npm:test',?,600000,'main',?,?,'pass',1,10,?)`,
@@ -155,7 +160,7 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
       owner,
       'checks_get',
       { projectId: 'p', baseVersion: 0, items },
-      'cli',
+      'command_center',
     );
     assert.throws(
       () =>
@@ -169,7 +174,7 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
             previewDigest: 'stale-digest',
             idempotencyKey: 'k-stale',
           },
-          'cli',
+          'command_center',
         ),
       (e: unknown) => e instanceof ApiError && e.status === 409 && e.code === 'preview_changed',
     );
@@ -178,13 +183,18 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
       owner,
       'checks_confirm',
       { projectId: 'p', baseVersion: 0, items, previewDigest, idempotencyKey: 'k-ok' },
-      'cli',
+      'command_center',
     );
 
     // 4. Re-detect opens a new proposal, which blocks tasks_start again until dismissed!
-    const reopened = await app.dispatch(owner, 'checks_detect', { projectId: 'p' }, 'cli');
+    const reopened = await app.dispatch(
+      owner,
+      'checks_detect',
+      { projectId: 'p' },
+      'command_center',
+    );
     assert.throws(
-      () => app.dispatch(owner, 'tasks_start', { taskId: draft.id }, 'cli'),
+      () => app.dispatch(owner, 'tasks_start', { taskId: draft.id }, 'command_center'),
       (e: unknown) =>
         e instanceof ApiError &&
         e.status === 409 &&
@@ -196,11 +206,11 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
       owner,
       'checks_proposal_dismiss',
       { projectId: 'p', proposalId: reopened.id },
-      'cli',
+      'command_center',
     );
 
     // 5. Now tasks_start succeeds and binds check_set_version = 1!
-    app.dispatch(owner, 'tasks_start', { taskId: draft.id }, 'cli');
+    app.dispatch(owner, 'tasks_start', { taskId: draft.id }, 'command_center');
     assert.equal(
       store.db.prepare('SELECT check_set_version AS v FROM tasks WHERE id=?').get(draft.id)?.v,
       1,

@@ -25,15 +25,38 @@ fields.page = { type: 'integer', minimum: 0 };
 fields.arguments = { type: 'object' };
 fields.paths = { type: 'array', items: { type: 'string' } };
 fields.status = { type: 'string' };
+fields.schema = { type: 'string' };
+fields.draftRef = { type: 'string' };
+fields.title = { type: 'string' };
+fields.backgroundNotes = { type: 'array', items: { type: 'string' } };
+fields.rejectedAlternatives = { type: 'array', items: { type: 'string' } };
+fields.openQuestions = { type: 'array', items: { type: 'string' } };
+fields.source = { type: 'string' };
+fields.limit = { type: 'integer', minimum: 1, maximum: 100 };
 const definitions: Record<string, [string[], string[]]> = {
   projects_list: [[], []],
   agents_list: [[], []],
   tasks_submit: [['projectId', 'inputId', 'goal', 'scope', 'acceptance'], ['start']],
   tasks_list: [['projectId'], []],
   tasks_get: [['taskId'], []],
-  tasks_events: [['projectId'], ['after']],
+  tasks_events: [['projectId'], ['after', 'limit']],
   tasks_cancel: [['taskId'], []],
   tasks_answer: [['taskId', 'requestId', 'text'], []],
+  baton_propose_task: [
+    ['projectId', 'inputId', 'goal'],
+    [
+      'schema',
+      'draftRef',
+      'title',
+      'scope',
+      'paths',
+      'acceptance',
+      'backgroundNotes',
+      'rejectedAlternatives',
+      'openQuestions',
+      'source',
+    ],
+  ],
   messages_send: [
     ['projectId', 'inputId', 'text'],
     ['taskId', 'contextId', 'reference'],
@@ -241,6 +264,12 @@ const FEED_EVENTS: Record<string, PayloadSpec> = {
   'commit_message.rejected': { stage: 'string', hookFingerprint: 'string?' },
   'draft.proposed': { taskId: 'string' },
   'draft.propose_denied': { reason: 'string?' },
+  'draft.updated': { taskId: 'string' },
+  'draft.started': { taskId: 'string' },
+  'policy.trusted': { projectId: 'string', policyHash: 'string', baseBranch: 'string' },
+  'policy.mismatch': { projectId: 'string', currentHash: 'string', trustedHash: 'string?' },
+  'gate.checked': { taskId: 'string', candidateId: 'string', status: 'string' },
+  'tamper.detected': { taskId: 'string', candidateId: 'string', kind: 'string' },
   'credential.reset': { principalId: 'string', generation: 'number' },
   'memory_reader.issued': { principalId: 'string', projectId: 'string' },
   'memory_reader.revoked': { principalId: 'string', projectId: 'string?' },

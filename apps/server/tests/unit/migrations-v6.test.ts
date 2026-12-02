@@ -113,11 +113,11 @@ test('a v5 database upgrades to v6 with backfills and an audit record', () => {
   const dir = tempDir();
   try {
     const path = v5Fixture(dir);
-    const store = new Store(path);
+    const store = new Store(path, { schemaVersion: 6 });
     try {
       const db = store.db;
-      assert.equal(version(db), LATEST_VERSION);
-      assert.equal(LATEST_VERSION, 6);
+      assert.equal(version(db), 6);
+      assert.ok(LATEST_VERSION >= 6);
       const rows = Object.fromEntries(
         db
           .prepare(

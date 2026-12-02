@@ -129,11 +129,14 @@ test('P4 terminal messages become linked drafts with a new contract', async () =
     assert.equal(m.status, 'followup');
     assert.equal(t.status, 'DRAFT');
     assert.throws(
-      () => h.app.dispatch(h.owner, 'tasks_start', { taskId: t.id }),
+      () => h.app.dispatch(h.owner, 'tasks_start', { taskId: t.id }, 'command_center'),
       /check_set_unconfirmed/,
     );
     await confirmFixtureCheck(h.app, h.owner, 'p', 'test -f calc.py');
-    assert.throws(() => h.app.dispatch(h.owner, 'tasks_start', { taskId: t.id }), /define/);
+    assert.throws(
+      () => h.app.dispatch(h.owner, 'tasks_start', { taskId: t.id }, 'command_center'),
+      /define/,
+    );
     h.app.dispatch(h.owner, 'tasks_define', {
       taskId: t.id,
       scope: 'calc.py',
@@ -304,20 +307,25 @@ test('P4 submit idempotency and new workspace policy do not interrupt existing t
       acceptance: ['adds', 'multiplies'],
       start: true,
     };
-    assert.throws(() => h.app.submit(h.owner, args), /check_set_unconfirmed/);
+    assert.throws(
+      () => h.app.submit(h.owner, args, undefined, 'command_center'),
+      /check_set_unconfirmed/,
+    );
     assert.equal(h.store.all('submissions').length, 0);
     assert.equal(existsSync(resolve(h.dir, 'workspaces', 'p')), false);
     await confirmFixtureCheck(h.app, h.owner, 'p', 'test -f calc.py');
-    const t = h.app.submit(h.owner, args);
+    const t = h.app.submit(h.owner, args, undefined, 'command_center');
     assert.equal(
       h.store.db.prepare('SELECT check_set_version FROM tasks WHERE id=?').get(t.id)
         ?.check_set_version,
       1,
     );
-    assert.equal(h.app.submit(h.owner, args).id, t.id);
-    assert.throws(() => h.app.submit(h.owner, { ...args, goal: 'other' }));
+    assert.equal(h.app.submit(h.owner, args, undefined, 'command_center').id, t.id);
+    assert.throws(() =>
+      h.app.submit(h.owner, { ...args, goal: 'other' }, undefined, 'command_center'),
+    );
     const before = h.store.get<{ version: number }>('policies', 'p')!.version;
-    h.app.submit(h.owner, { ...args, inputId: 'another' });
+    h.app.submit(h.owner, { ...args, inputId: 'another' }, undefined, 'command_center');
     assert.equal(h.store.get<{ version: number }>('policies', 'p')!.version, before);
     for (
       let i = 0;

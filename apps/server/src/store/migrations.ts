@@ -17,9 +17,10 @@ import {
 import { dirname, resolve } from 'node:path';
 import { Conflict, type AuthorRole, type MemorySource } from '../domain/types.js';
 import { V6_CHECKS, V6_CORE, V6_PROJECTS, V6_TASK_SEARCH } from './schema-v6.js';
+import { V7_SCHEMA } from './schema-v7.js';
 
 /** Highest schema this build understands (DD-7). */
-export const LATEST_VERSION = 6;
+export const LATEST_VERSION = 7;
 /** Default stop-confirmation window for tasks (R4.3, R19.10). */
 export const STOP_CONFIRM_TIMEOUT_MS = 120_000;
 /** Default reassignment budget per task (R4). */
@@ -344,7 +345,54 @@ const steps: Step[] = [
       );
     },
   },
+  {
+    to: 7,
+    run(db, ctx) {
+      db.exec(V7_SCHEMA);
+      backfillV7(db);
+      if (ctx.backup)
+        db.prepare(
+          'INSERT INTO migration_log(id,from_version,to_version,backup_path,backup_sha256,migrated_ids,at) VALUES (?,?,?,?,?,?,?)',
+        ).run(randomUUID(), 6, 7, ctx.backup.path, ctx.backup.sha256, '[]', ctx.now);
+      db.prepare(
+        "INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,'',NULL,'migration.applied',?)",
+      ).run(
+        `migration:v7:${ctx.now}`,
+        JSON.stringify({
+          from: 6,
+          to: 7,
+          at: ctx.now,
+          backup: ctx.backup ? { path: ctx.backup.path, sha256: ctx.backup.sha256 } : null,
+        }),
+      );
+    },
+  },
 ];
+
+/**
+ * v7 backfills (Task 35.1, design §26): existing tasks default to `riskLevel: 'standard'`,
+ * `minReviewerIndependence: 'L2'`, empty `invariants`, and `acceptanceItems` derived from
+ * `acceptance`/`acceptanceIds`. Existing integrations default to `modelFamily: 'unknown'`.
+ */
+function backfillV7(db: DatabaseSync) {
+  rewrite(db, 'tasks', (t) => {
+    t.riskLevel ??= 'standard';
+    t.minReviewerIndependence ??= 'L2';
+    if (!Array.isArray(t.invariants)) t.invariants = [];
+    if (!Array.isArray(t.acceptanceItems)) {
+      const acceptance = Array.isArray(t.acceptance) ? t.acceptance.map(String) : [];
+      const ids = Array.isArray(t.acceptanceIds) ? t.acceptanceIds.map(String) : [];
+      t.acceptanceItems = acceptance.map((text, idx) => ({
+        id: ids[idx] ?? `AC-${idx + 1}`,
+        text,
+        verify: { kind: 'review' },
+      }));
+    }
+  });
+  rewrite(db, 'integrations', (i) => {
+    i.modelFamily ??= 'unknown';
+  });
+}
 
 const realOr = (path: string) => {
   try {

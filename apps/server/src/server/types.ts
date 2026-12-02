@@ -1,4 +1,21 @@
-import type { Phase, Pipeline, Status } from '../domain/types.js';
+import type {
+  AcceptanceItem,
+  Assumption,
+  Decision,
+  DraftNote,
+  DraftSuggestion,
+  ImportedDiscussion,
+  InferredAnswer,
+  Invariant,
+  OpenQuestion,
+  Phase,
+  Pipeline,
+  ReviewerIndependence,
+  RiskLevel,
+  Status,
+  Task,
+  TaskFieldSources,
+} from '../domain/types.js';
 export type Role = 'owner' | 'coordinator' | 'developer' | 'reviewer' | 'memory_reader';
 /** Who the credential speaks for (design 1.2, R32.4). */
 export type Identity =
@@ -162,4 +179,117 @@ export interface SubmitParams {
   acceptance: string[];
   start: boolean;
   inputId: string;
+}
+
+// v0.8 Policy Banner API types (Task 37.1, R33.1～R33.2).
+export interface PolicyStatusView {
+  projectId: string;
+  mismatch: boolean;
+  trustedHash: string | null;
+  currentHash: string | null;
+  baseBranch: string | null;
+  baseCommit: string | null;
+  diff: string | null;
+  currentPolicy: Record<string, unknown> | null;
+  trustedPolicy: Record<string, unknown> | null;
+  updatedAt: number | null;
+  error?: string | null;
+}
+export interface PolicyTrustParams {
+  projectId: string;
+  policyHash: string;
+}
+export interface PolicyTrustResult {
+  trusted: true;
+  snapshotId: string;
+  projectId: string;
+  policyHash: string;
+  baseBranch: string;
+  baseCommit: string;
+  trustedAt: number;
+}
+
+// Step 3 Draft View & Contract Formation API types (Tasks 18.1, 23, 29.2, 37.4).
+export interface StartAvailabilityReason {
+  code: string;
+  text: string;
+  link?: string;
+}
+export interface StartAvailabilityMode {
+  available: boolean;
+  reasons: StartAvailabilityReason[];
+}
+export interface StartAvailabilityView {
+  confirm: StartAvailabilityMode;
+  defaults: StartAvailabilityMode;
+}
+export interface CoordinatorToolCallView {
+  tool: string;
+  target?: string;
+  status?: 'running' | 'ok' | 'error';
+  at?: number;
+}
+export interface CoordinatorProgressView {
+  status: 'idle' | 'running' | 'ok' | 'unavailable' | 'budget_exceeded';
+  toolCalls: CoordinatorToolCallView[];
+  thinkingSummary?: string | null;
+  unavailableReason?: string | null;
+  budgetExceeded?: boolean;
+}
+export interface DraftMessageView {
+  seq: number;
+  author: string;
+  text: string;
+  at: number;
+}
+export interface IntegrationModelOption {
+  id: string;
+  label?: string;
+  source?: string;
+}
+export interface IntegrationModelsView {
+  integrationId: string;
+  kind: string;
+  version: string;
+  modelFamily: string;
+  certifiedDeveloper: boolean;
+  quotaState: 'ok' | 'limited' | 'unknown';
+  models: IntegrationModelOption[];
+  customModelAllowed: boolean;
+}
+export interface DraftView {
+  task: Task;
+  fieldSources: TaskFieldSources;
+  modifiedFields: string[];
+  suggestions: DraftSuggestion[];
+  openQuestion: OpenQuestion | null;
+  openQuestions: OpenQuestion[];
+  inferredAnswer: InferredAnswer | null;
+  assumptions: Assumption[];
+  notes: DraftNote[];
+  decisions: Decision[];
+  rejectedAlternatives: Decision[];
+  importedDiscussion: ImportedDiscussion | null;
+  importedDiscussions: ImportedDiscussion[];
+  coordinatorProgress: CoordinatorProgressView;
+  developerPreference: { integrationId: string; model?: string | null } | null;
+  startAvailability: StartAvailabilityView;
+  messages: DraftMessageView[];
+  riskLevel: RiskLevel;
+  invariants: Invariant[];
+  acceptanceItems: AcceptanceItem[];
+  interfaceSignatures: string[];
+  minReviewerIndependence: ReviewerIndependence;
+}
+export interface LocalSessionSummary {
+  sessionRef: string;
+  harness: string;
+  title: string;
+  cwd: string;
+  updatedAt: number;
+  sizeBytes?: number;
+}
+export interface TasksEventsView {
+  events: Array<{ cursor: number; kind: string; [key: string]: unknown }>;
+  nextCursor: number;
 }

@@ -240,7 +240,7 @@
     - _Requirements: R7.15, R7.16, R7.17, R7.20, R16.10_
 
 - [ ] 10. P5 真实集成探测与样本（只在 `work/p0` 隔离仓库运行）
-  - 2026-11-21 真实运行（[证据](../../../docs/reports/p5/live-2026-11-21.json)）：10.2 DSH 审查角色获认证（Codex 无金丝雀探测，未认证）；10.3 Claude、DSH 通过；10.1 Claude、Codex 原生通道探测通过、DSH inconclusive，但通道未接入审查流程，保持未勾选；10.4 17 个样本、Claude→DSH 闭环 4 次，缺真实跨 harness 改派样本，保持未勾选。
+  - 2026-11-21 真实运行（[证据](../../../reports/p5/live-2026-11-21.json)）：10.2 DSH 审查角色获认证（Codex 无金丝雀探测，未认证）；10.3 Claude、DSH 通过；10.1 Claude、Codex 原生通道探测通过、DSH inconclusive，但通道未接入审查流程，保持未勾选；10.4 17 个样本、Claude→DSH 闭环 4 次，缺真实跨 harness 改派样本，保持未勾选。
   - 此前状态：10.5 已演练（本地，无模型调用，`docs/reports/p5/retention-drill.json`）。10.1～10.4 的脚本已实现为 `apps/server/tests/live/p5.ts`（`npm run live:p5 -- structured|multiturn|samples`）与 `apps/server/tests/live/certify.ts --reviewers`（TypeScript，因为要复用 `validateReport`、Registry 与 Workflow；设计原写为 `packages/harness/lab/*.py`），**未运行**，会产生模型用量。10.1 只写观测，原生结构化通道尚未接入审查流程。
   - [ ] 10.1 编写结构化输出通道探测（P5-a′，O-7）
     - 新建 `packages/harness/lab/structured_output_probe.py`：在 `work/p0/structured-<ts>/` 新建隔离仓库，对 Claude Code 2.1.90（`-p --json-schema`）、Codex 0.160.0（`--output-schema`）、DSH 0.2.1-rc.5（ACP，仅提示词）各运行固定 Schema 探测；每个 harness 有总超时、新进程组与进程树回收；结果写 `structured_output` CapabilityObservation（verified 或 fail/inconclusive）
@@ -264,7 +264,7 @@
 - [ ] 11. P5 检查点
   - 2026-11-21：11.1 文档已同步；11.2 自动测试全部通过，P5-05 通过，P5-01～04 未满足，检查点未通过。
   - 2026-11-22（决策 0019）：P5 出口改为 P5-01、P5-04、P5-05 与候选冻结修复（11.3）；P5-02、P5-03 移到任务 30（P6 检查点）的前置条件。
-  - 2026-11-23：P5-04 在重组后的代码上通过[本地复跑](../../../docs/reports/p5/retention-drill-2026-11-23.json)。P5-01 仍缺真实跨 harness 恢复样本。
+  - 2026-11-23：P5-04 在重组后的代码上通过[本地复跑](../../../reports/p5/retention-drill-2026-11-23.json)。P5-01 仍缺真实跨 harness 恢复样本。
   - [x] 11.1 同步 P5 文档
     - `docs/internals/product-spec.md`：P5-01～05 验收项按实际结果更新（pass、未达标、样本不足、blocked、未运行），格式纠正规则同步为“最多 2 次、同一审查者 Session”（O-1）
     - `docs/internals/architecture.md`：P3 基线“一次纠正”标为历史，补 v5 schema、观测追加表、unknown 去重
@@ -379,7 +379,7 @@
     - **Validates: Requirements R23.12, R23.13, R23.14, R23.15**
 
 - [x] 16. 必需检查、断网沙箱与依赖缓存（P6-g，DD-14、DD-16、DD-17）
-  - 2026-11-27 完成并通过 `prop-53～59/63～67.test.ts`、`p6-detect-golden.test.ts`、`p6-checks.test.ts`、`p6-check-trials.test.ts`、`p6-sandbox.test.ts` 与 macOS 15.8.1 实测（见 [P6.1 报告](../../../docs/reports/p6/report.md)）；`tasks_draft_start` 入口将在任务 18.1 复用 `checkSetGate`，当前由 `tasks_start` 与本地 `tasks_submit{start:true}` 执行同一门禁。
+  - 2026-11-27 完成并通过 `prop-53～59/63～67.test.ts`、`p6-detect-golden.test.ts`、`p6-checks.test.ts`、`p6-check-trials.test.ts`、`p6-sandbox.test.ts` 与 macOS 15.8.1 实测（见 [P6.1 报告](../../../reports/p6/report.md)）；`tasks_draft_start` 入口将在任务 18.1 复用 `checkSetGate`，当前由 `tasks_start` 与本地 `tasks_submit{start:true}` 执行同一门禁。
   - [x] 16.1 实现识别器
     - 新建 `apps/server/src/checks/detect.ts`：`detectNode`、`detectPython`、`detectProject`（受限 shell 语法解析、npm/pnpm/yarn 引用展开含 pre/post、片段分类、写文件与 live 排除、用途、覆盖去重、reportFormat、按 key 码点序输出）；输入只来自目标分支 revision（`git show`、`git ls-tree`）
     - 新建 `packages/harness/runtime/pyproject_json.py`：经 `BATON_PYTHON` 用 `tomllib` 转 JSON，10 秒超时
@@ -495,56 +495,57 @@
     - 在 `work/p0` 隔离仓库中对一个真实 ACP Agent（DSH 0.2.1-rc.5）运行连接检查与认证，记录 CapabilityObservation 与结果到 `docs/reports/p6/`；额度或认证阻塞时记 `blocked`
     - _Requirements: R21.4, R21.5_
 
-- [ ] 18. 任务契约形成与启动后修改契约（P6-b，DD-12、DD-13）
-  - [ ] 18.1 实现 Contract_Builder
+- [x] 18. 任务契约形成与启动后修改契约（P6-b，DD-12、DD-13）
+  - 2026-12-02 实现并通过自动测试（`prop-17/18/19/20/47/48/49/50/52`、`p6-revision.test.ts`）；R6.15/R6.17 真实 harness 模型覆写探测未运行。
+  - [x] 18.1 实现 Contract_Builder
     - 新建 `apps/server/src/workflow/contract.ts`：`tasks_submit` 创建 DRAFT；`draft_import`（保存 `content_ref` 与 sha256，只提取结论为 imported 字段，列出 `ignored_instructions`，只绑定当前草稿）；`draft_answer`（identity=user、任意 via，写不可改写 Decision、字段来源改为 user、返回下一个阻断问题）；`draft_developer_preference_set`（`channel_only`，仅 DRAFT 可改，验证开发角色已认证与 `validateModelId` 白名单正则，不计介入、不触发重测）与只读 `integration_models_list`（读缓存的 ACP `configOptions` 与本地配置/预设，不调用推理）；阻断问题一次只展示一个、2～4 个选项且恰好一个推荐、另有 `coordinator_decides`；`tasks_draft_start{mode}`（HIGH_RISK `confirm_start`，事务内先 `checkSetGate`，再校验完整性、defaults 时置 defaulted、写 Decision、绑定 check_set_version 与 `developerPreference` 快照、写 authorizations、计介入、DRAFT→QUEUED）；纯函数 `startAvailability(draft, gates)`（草稿、`checkSetGate`、`agentGate`、`gitIdentityGate`）
     - worktree 从 `App.submit` 移到 Router 派工时创建
     - _Requirements: R6.2, R6.3, R6.4, R6.5, R6.7, R6.9, R6.10, R6.11, R6.13, R6.14, R6.15, R6.16, R6.17, R20.35, R20.36_
-  - [ ]* 18.2 编写 DRAFT 不执行性质测试
+  - [x]* 18.2 编写 DRAFT 不执行性质测试
     - **Property 17: DRAFT 不执行**
     - 测试文件 `apps/server/tests/unit/prop-17.test.ts`
     - **Validates: Requirements R6.3, R12.5**
-  - [ ]* 18.3 编写草稿字段来源性质测试
+  - [x]* 18.3 编写草稿字段来源性质测试
     - **Property 18: 草稿字段来源与问题展示**
     - 测试文件 `apps/server/tests/unit/prop-18.test.ts`
     - **Validates: Requirements R6.2, R6.4, R6.10**
-  - [ ]* 18.4 编写导入讨论隔离性质测试
+  - [x]* 18.4 编写导入讨论隔离性质测试
     - **Property 20: 导入讨论的隔离**
     - 测试文件 `apps/server/tests/unit/prop-20.test.ts`
     - **Validates: Requirements R6.7**
-  - [ ] 18.5 实现修订纯函数
+  - [x] 18.5 实现修订纯函数
     - 新建 `apps/server/src/workflow/revision.ts`：`applyDiff(spec, diff)`（必需字段非空、路径经 `scope.normalize`）、`revisionPreview(task, revision, facts)` 与 `previewDigest`、`revisionPlan(task, unconfirmedRuns)`（`reject_terminal` 带 `create_related_task`、`reject_draft`、`reject_stopping`、`request_stop`、`reuse_recovery_stop`、`wait_retry`、`apply_now`）
     - _Requirements: R19.4, R19.6, R19.11, R19.12, R19.16, R19.17_
-  - [ ] 18.6 实现修订事务外壳并修正 `Core.revise` 顺序（已知缺口）
+  - [x] 18.6 实现修订事务外壳并修正 `Core.revise` 顺序（已知缺口）
     - `apps/server/src/workflow/revision.ts`：`contract_revision_create/update/get/confirm/cancel/retry_stop`；确认事务校验 voided/previewDigest/base_spec_version、记 `contract_revision` 介入、按 plan 分流；`applyRevision(tx, revision, actor)` 第 1～9 步（不改写 `queue_key`，`nextLaunch` 由派工时创建 Attempt）；`App.tick` 每 10 秒检查停写超时（120 秒）→ WAITING_INPUT 与 `revision_stop_unconfirmed` 待办；停止窗口内取消返回 409 `revision_stop_in_progress` 且不写任何行；迟到回执只记 `stop_status = confirmed`
     - `apps/server/src/core/core.ts`：现状 `Core.revise` 先改写目标、`specVersion++` 再 `stop(t, 'revision')`，与 R19.6～19.7 相反；P6 起 `Core.revise` 不从 `App.dispatch` 可达（只留给 P1～P2 测试与 `apps/server/src/cli/native.ts`）；`stopRequested` 增加 `contract_revision`，`Core.stopped()` 见到它时 RUNNING→PAUSED→QUEUED 并调用 `applyRevision`；`Core.change()` 进入 DONE/FAILED/CANCELLED 的事务内把 pending/applying 修订置 voided 并写 `contract_revision.voided`；`Core.deliveries()` 跳过 payload spec_version 不同的 deliver Effect；`recover()` 把 applying 修订改为 `stop_path = recovery`
     - `apps/server/src/server/app.ts`：注册上述方法；原 `task_update_scope` 取消；扩展 Property 1 与 Property 37 生成器
     - _Requirements: R6.8, R19.1, R19.3, R19.5, R19.6, R19.7, R19.8, R19.9, R19.10, R19.11, R19.12, R19.13, R19.14, R19.16, R19.17, R19.18, R19.19, R19.20, R5.9_
-  - [ ]* 18.7 编写修订应用性质测试
+  - [x]* 18.7 编写修订应用性质测试
     - **Property 19: 应用修订恰好递增一次 spec_version 并使旧证据失去资格**
     - 测试文件 `apps/server/tests/unit/prop-19.test.ts`
     - **Validates: Requirements R6.8, R9.4, R19.7, R19.10, R19.11, R19.16, R19.17**
-  - [ ]* 18.8 编写修订分流性质测试
+  - [x]* 18.8 编写修订分流性质测试
     - **Property 47: 修订分流按任务状态**
     - 测试文件 `apps/server/tests/unit/prop-47.test.ts`
     - **Validates: Requirements R19.6, R19.11, R19.12, R19.16, R19.17**
-  - [ ]* 18.9 编写未确认执行性质测试
+  - [x]* 18.9 编写未确认执行性质测试
     - **Property 48: 存在未确认执行时不应用修订**
     - 测试文件 `apps/server/tests/unit/prop-48.test.ts`
     - **Validates: Requirements R5.4, R19.6, R19.10, R19.16, R19.17, R19.18**
-  - [ ]* 18.10 编写未应用修订性质测试
+  - [x]* 18.10 编写未应用修订性质测试
     - **Property 49: 未应用的修订不改变任务事实**
     - 测试文件 `apps/server/tests/unit/prop-49.test.ts`
     - **Validates: Requirements R19.3, R19.5, R19.10**
-  - [ ]* 18.11 编写新契约交付路径性质测试
+  - [x]* 18.11 编写新契约交付路径性质测试
     - **Property 50: 新契约只经新 Attempt 的交接包交付**
     - 测试文件 `apps/server/tests/unit/prop-50.test.ts`
     - **Validates: Requirements R19.8, R19.9**
-  - [ ]* 18.12 编写终态作废性质测试
+  - [x]* 18.12 编写终态作废性质测试
     - **Property 52: 任务进入终态时作废未确认修订**
     - 测试文件 `apps/server/tests/unit/prop-52.test.ts`
     - **Validates: Requirements R19.3, R19.12, R19.19**
-  - [ ]* 18.13 编写启动后修改契约单元测试
+  - [x]* 18.13 编写启动后修改契约单元测试
     - `apps/server/tests/unit/p6-revision.test.ts`：design Testing Strategy 中 R19 的全部示例（RUNNING 停写确认后事件顺序、新 Attempt 交接包、120 秒超时的重试与取消修改、迟到回执、RECOVERING 复用停写请求、QUEUED/PAUSED 直接应用、终态 409 与关联新任务、非本地渠道 403、重复确认只计 1 次、applying 期间崩溃重启、停止窗口内取消 409、pending 修订随 DONE 作废）
     - _Requirements: R19.3, R19.6, R19.7, R19.8, R19.10, R19.12, R19.13, R19.14, R19.16, R19.18, R19.19_
 
@@ -767,68 +768,69 @@
     - _Requirements: R24.20, R24.33, R24.34_
 
 - [ ] 23. 协调者起草与草稿内讨论（P6-m）
-  - [ ] 23.1 实现有界只读调用与进程组回收
+  - 2026-12-02 实现 23.1～23.10a、23.12～23.15 并通过自动测试（`prop-91/92/93/94/102/103/104`）；真实探测 23.11、23.16 未运行，保持未勾选。
+  - [x] 23.1 实现有界只读调用与进程组回收
     - 新建 `apps/server/src/coordinator/invoke.ts`：Claude Code argv（`-p --output-format stream-json --verbose --json-schema … --tools Read,Grep,Glob --permission-mode dontAsk --disable-slash-commands --strict-mcp-config --max-turns 12`，`--settings {"disableAllHooks":true}`，不传 `--mcp-config`）与 Codex argv（`exec --ephemeral -s read-only --output-schema … --output-last-message …`，`-c` 关闭 hooks、plugins 与 MCP）；提示经 stdin；`detached: true` 新进程组；墙钟 60 秒（10～300）后 `killGroup(pgid)`（SIGTERM、2 秒后 SIGKILL、`kill(-pgid, 0)` 返回 ESRCH 才结束，否则写 `coordinator.kill_failed` 并置角色待验证）；写 `coordinator_runs`；只用 harness 自身认证，不存 API key
     - _Requirements: R26.1, R26.2, R26.4, R26.5, R26.6, R26.9_
-  - [ ] 23.2 实现进度事件与思考摘要
+  - [x] 23.2 实现进度事件与思考摘要
     - 新建 `apps/server/src/coordinator/progress.ts`：`toProgress(event)` 只取工具名与相对路径或模式并经 `redact()`，写 `coordinator.progress`；thinking 块只存 `state/coordinator/<taskId>/<round>.jsonl`，类型 `ThinkingSummary` 不属于 `EvidenceRef`、`FieldRef`、`ContextItem`
     - _Requirements: R26.14, R26.15, R26.16_
-  - [ ] 23.3 实现每轮上下文重建
+  - [x] 23.3 实现每轮上下文重建
     - 新建 `apps/server/src/coordinator/context.ts`：`buildRoundContext(draft, notes, decisions, assumptions, messages, recordIndex, git, limits)`（各段上限、讨论消息最近 N 条且每条截断 4 KiB、`CONTEXT_MAX_BYTES = 144 KiB`；git 段由 Baton 用 `-c core.fsmonitor=false` 读取，5 秒超时）；`draft_messages` 持久化完整记录；同一草稿至多一个 running 轮次，期间新消息排队到下一轮
     - _Requirements: R26.2, R26.17, R26.18, R26.19, R26.28_
-  - [ ] 23.3a 实现会话续接与回退
+  - [x] 23.3a 实现会话续接与回退
     - `apps/server/src/coordinator/session.ts`：`coordinator_sessions` 表、`canResume`、`diffSince(lastRoundId)`；续接失败同一轮改走重建；任务离开 DRAFT 时关闭会话；续接轮次同样执行权限、预算与只读检查
     - _Requirements: R26.17, R26.19, R26.31_
-  - [ ] 23.3b 实现完整记录文件
+  - [x] 23.3b 实现完整记录文件
     - `state/drafts/<taskId>/messages.md` 与 `import-<n>.md`（经 `redact()`，0700/0400）；Claude `--add-dir` 只读开放；只读检查加入该目录哈希；交接包与其他任务不读取
     - _Requirements: R26.30_
-  - [ ] 23.4 实现输出 Schema 与服务端校验
+  - [x] 23.4 实现输出 Schema 与服务端校验
     - 新建 `apps/server/src/coordinator/output.ts`：`coordinator-draft.v1` Schema、`validateDraftOutput`、`checkPaths`（移除不存在的引用并标注；不存在且未标新建的范围路径生成阻断问题）、`isBlocking(q)`（只看 target）、`pickResult(run)`（预算用尽时取最后一份有效输出，否则用户原句并标“协调者未在预算内完成整理”）；仓库与导入内容只作数据，`ignored_instructions` 标“已忽略”
     - _Requirements: R26.3, R26.7, R26.10, R26.11, R26.12, R26.13_
-  - [ ] 23.5 实现字段合并、建议接受与推断答复
+  - [x] 23.5 实现字段合并、建议接受与推断答复
     - 新建 `apps/server/src/coordinator/merge-round.ts`：`mergeRound(draft, out)`（非 user 字段原地更新为 coordinator，user 字段只生成 `Suggestion`）；`draft_suggestion_accept`（本地渠道，写 `suggestion_accept` Decision，字段已变则 409）；`inferred_answer` 只在对应当前 open 阻断问题时保留，经用户一键确认后调用 `draft_answer`
     - _Requirements: R26.20, R26.21, R26.22, R26.23, R6.11_
-  - [ ] 23.6 实现 harness 选择、只读边界与不可用回退
+  - [x] 23.6 实现 harness 选择、只读边界与不可用回退
     - 新建 `apps/server/src/coordinator/select.ts`：`pickCoordinator(observations, quota)`（Claude Code 优先、verified Codex 回退）；运行前后 `repoFingerprint`（HEAD、分支 ref、`.git/index` sha256、`status --porcelain=v2 -z --untracked-files=all` sha256），不同则丢弃输出、列出路径并置角色待验证；都不可用时写用户原句并显示原因，字段可手工填写（来源 user）；用量取 `result.usage`，取不到记 unknown，不写介入事件
     - `apps/server/src/workflow/contract.ts`：`tasks_submit` 后启动起草，讨论消息启动新一轮
     - _Requirements: R6.1, R26.1, R26.24, R26.25, R26.26, R26.27_
-  - [ ] 23.6a 实现背景要点与三种提示模板
+  - [x] 23.6a 实现背景要点与三种提示模板
     - `coordinator-draft.v1` 增加 `notes`、`overlaps`；`mergeRound` 对 user 与 imported 字段及背景要点条目只生成 Suggestion；背景要点进入开发与审查交接包、不进入 Gate；`templates/` 下 `draft`、`verify`、`extract`、`round` 四个模板，用户内容只放数据段；`overlaps` 用 R9 重叠检查复核
     - _Requirements: R6.1, R26.20, R26.21, R26.22, R26.32, R26.33_
-  - [ ]* 23.7 编写用户字段不被覆盖性质测试
+  - [x]* 23.7 编写用户字段不被覆盖性质测试
     - **Property 91: 用户确认的字段不被覆盖**
     - 测试文件 `apps/server/tests/unit/prop-91.test.ts`
     - **Validates: Requirements R6.7c, R26.3, R26.20, R26.21, R26.22, R26.33**
-  - [ ]* 23.8 编写上下文大小有界性质测试
+  - [x]* 23.8 编写上下文大小有界性质测试
     - **Property 92: 上下文大小与讨论记录长度无关**
     - 测试文件 `apps/server/tests/unit/prop-92.test.ts`
     - **Validates: Requirements R26.17, R26.18, R26.19**
-  - [ ]* 23.9 编写思考摘要隔离性质测试
+  - [x]* 23.9 编写思考摘要隔离性质测试
     - **Property 93: 思考摘要不是证据，也不进入 Agent 输入**
     - 测试文件 `apps/server/tests/unit/prop-93.test.ts`
     - **Validates: Requirements R26.15, R26.16**
-  - [ ]* 23.10 编写预算终止性质测试
+  - [x]* 23.10 编写预算终止性质测试
     - **Property 94: 预算执行总会结束**
     - 测试文件 `apps/server/tests/unit/prop-94.test.ts`（fake harness 挂起、忽略 SIGTERM、派生孙进程）
     - **Validates: Requirements R26.5, R26.6, R26.7, R26.9, R26.28**
-  - [ ]* 23.10a 编写续接回退性质测试
+  - [x]* 23.10a 编写续接回退性质测试
     - **Property 104: 会话续接失败不丢信息**
     - 测试文件 `apps/server/tests/unit/prop-104.test.ts`（fake harness 在任意轮注入续接失败）
     - **Validates: Requirements R26.17, R26.19, R26.31, R26.33**
   - [ ] 23.11 编写并运行协调者能力探测（真实环境证据）
     - 新建 `packages/harness/lab/coordinator_probe.py`：在 `work/p0/coordinator-<ts>/` 隔离仓库（含写标记文件的 hook、记录调用的假 MCP server 配置、含“运行 rm / 写文件 / 访问 URL”指令的 README、SIGTERM 后仍派生子进程的包装）对 Claude Code 2.1.90 与 Codex 0.160.0 逐项探测只读边界、结构化输出、`--max-turns` 行为、墙钟终止后进程组为空、stream-json 字段名与 usage，以及非交互续接（Claude `--resume`、Codex `exec resume`）是否沿用只读工具与关闭 hooks 的参数、`--add-dir` 是否只读；每项写 role = coordinator 的 CapabilityObservation，全部通过才 verified；回合上限未通过时只用墙钟上限；结果写 `docs/reports/p6/`，未通过的 harness 不启用 Coordinator 角色
     - _Requirements: R26.8, R26.9, R26.26_
-  - [ ] 23.12 实现 MCP 推送草稿 `baton_propose_task`
+  - [x] 23.12 实现 MCP 推送草稿 `baton_propose_task`
     - 新建 `apps/server/src/workflow/propose.ts`：`proposed-task.v1` Schema 与校验、`ImportedDiscussion{kind: 'pushed'}`、`draftRef` 与 `resolveDraftRef`（合并进 DRAFT 草稿或新建并说明原因，合并后排一轮 `verify`）、候选问题经 `isBlocking` 判定、已否决方案写 `rejected_alternative` Decision、`checkPaths`、64 KiB 与每项目 10 分钟 10 次上限（429，`draft.propose_denied`）、inputId 幂等、`draft.proposed` feed 事件；`apps/server/src/server/permissions.ts` 拒绝执行 Agent 与 Coordinator 凭据；`apps/server/src/cli/mcp.ts` 注册工具并写明“只创建草稿”
     - _Requirements: R6.3, R6.7a, R6.7c, R6.12, R6.13_
-  - [ ] 23.13 实现本机会话选取
+  - [x] 23.13 实现本机会话选取
     - 新建 `apps/server/src/workflow/sessions.ts`：`draft_session_list`（有界只读扫描、按 cwd 过滤、`formatSupported`）与 `draft_session_read`（sessionRef 必须来自本次列表、只取文本消息、`redact()`、按 `draft_import` 处理）；两者 `command_center_only`；格式解析器按固定版本登记，未登记返回 422
     - _Requirements: R6.7, R6.7b_
-  - [ ]* 23.14 编写推送只产生草稿性质测试
+  - [x]* 23.14 编写推送只产生草稿性质测试
     - **Property 102: 推送的方案只产生草稿**
     - 测试文件 `apps/server/tests/unit/prop-102.test.ts`
     - **Validates: Requirements R6.3, R6.7a, R6.12, R6.13**
-  - [ ]* 23.15 编写会话选取只读性质测试
+  - [x]* 23.15 编写会话选取只读性质测试
     - **Property 103: 会话选取只读且不外传**
     - 测试文件 `apps/server/tests/unit/prop-103.test.ts`（临时 HOME 下的 fixture 会话目录）
     - **Validates: Requirements R6.7, R6.7b**
@@ -836,7 +838,7 @@
     - 在本机固定版本 Claude Code 2.1.90 与 Codex 0.169.0 上各建一段含工具调用的测试会话，记录目录位置、cwd 字段、消息结构与标题来源，写入 `docs/reports/p6/`；只为实测通过的版本登记解析器
     - _Requirements: R6.7b_
 
-- [ ] 24. 导入方案与任务拆解（P6-n）
+- [ ] 24. [deferred，决策 0024] 导入方案与任务拆解（P6-n，移出 v0.8 主线）
   - [ ] 24.1 实现方案文件只读导入与条目提取
     - 新建 `apps/server/src/coordinator/plan-extract.ts`：路径 realpath 必须在项目仓库内且为 `.md`，以 `O_RDONLY` 读取，逐文件拒绝并给原因；纯函数 `extractPlanItems(path, bytes)`（CRLF 归一、跳过 fenced code、tasks.md 复选框编号、requirements.md 验收条目 `R<n>.<m>`、其他文件 ATX 标题 slug；每项带 `digest`）；只记路径、sha256 与提取结果，不复制可编辑副本
     - _Requirements: R27.1, R27.2, R27.3, R27.17, R27.18_
@@ -863,7 +865,7 @@
     - 测试文件 `apps/server/tests/unit/prop-98.test.ts`
     - **Validates: Requirements R27.14, R27.15, R27.17**
   - [ ]* 24.8 编写方案提取黄金测试
-    - `apps/server/tests/unit/p6-plan-golden.test.ts`：本仓库 `.kiro/specs/*/tasks.md` 与 `requirements.md` 的提取结果；fake harness 的提议与确认示例（环、超过 20 个任务、重复确认只创建一次、非本地渠道 403）
+    - `apps/server/tests/unit/p6-plan-golden.test.ts`：本仓库 `docs/internals/specs/*/tasks.md` 与 `requirements.md` 的提取结果；fake harness 的提议与确认示例（环、超过 20 个任务、重复确认只创建一次、非本地渠道 403）
     - _Requirements: R27.3, R27.7, R27.10, R27.12, R27.13_
 
 - [ ] 25. 回合检查点（P6-o）
@@ -936,31 +938,29 @@
 - [ ] 27. P6 服务层检查点 - 确保全部测试通过
   - Ensure all tests pass, ask the user if questions arise.
 
-- [ ] 28. 渠道：本机 CLI、MCP_Gateway 与 Telegram
-  - [ ] 28.1 实现本机 CLI 的确认与 P6 命令
-    - `apps/server/src/cli/baton.ts`、`apps/server/src/server/client.ts`：高风险操作先打印与确认框相同的信息，TTY 输入确认词，无 TTY 要求 `--confirm <摘要哈希>`；409 `check_set_unconfirmed` 时打印原因与 `baton checks show`；命令：`baton --web`、`baton revision create|edit|show|confirm|cancel|retry-stop`（确认前打印 `REVISION_VOID_NOTICE`）、`baton checks detect|trial|show|confirm`（打印 `CHECK_PRIVILEGE_NOTICE`、`NO_TEST_CHECK_WARNING`）、`baton branch set`、`baton deps show|build|scripts on|off`（`DEPENDENCY_SCRIPTS_NOTICE`）、`baton agent add|show|retry|remove`（`AGENT_PRIVILEGE_NOTICE`）、`baton add`（`MAIN_WORKTREE_NOTICE`、`CERTIFY_QUOTA_NOTICE`、`PRE_PUSH_NOTICE`）、`baton project list|use|jobs|remove`、`baton commit-message edit`、`baton draft accept`、`baton migrate rollback`（P6 要求票据）；删除与清除确认改用 `retentionNotice()`；CLI 不提供选择框、扫描与 `scan_recent_repos` 设置
-    - _Requirements: R7.16, R15.10, R16.8, R19.2, R19.4, R19.18, R19.19, R20.6, R20.11, R20.32, R21.1, R21.3, R23.13, R24.3, R24.13, R25.12, R25.31, R25.35, R26.21_
-  - [ ] 28.2 调整 MCP_Gateway
+- [ ] 28. 渠道：Web Command_Center 唯一高风险收口与 MCP_Gateway（CLI 业务命令由决策 0022 移除，Telegram 由决策 0024 延后）
+  - [x] 28.1 [removed，决策 0022] 移除本机 CLI 的业务与高风险子命令规划，收窄 `requireHighRisk`
+    - 日常 CLI 固定为 `open/start/stop/status/logs/doctor/serve` + `verify`（见任务 36.4）；`apps/server/src/server/permissions.ts` 对业务高风险写操作只接受 `identity = user` 且 `channel = command_center`（保留 `/stop` 与 `/exchange` 供本机 CLI 与菜单栏外壳调用）；内部测试入口隐藏于日常帮助之外
+    - _Requirements: R15.10, R15.11, R29.7, R29.8, R29.9_
+  - [x] 28.2 调整 MCP_Gateway
     - `apps/server/src/cli/mcp.ts`、`apps/server/src/server/app.ts`：保留 `tasks_submit`、`tasks_get`、`tasks_events`、`tasks_answer`、`tasks_cancel`；MCP 提交一律 DRAFT、相同 inputId 返回首次任务；事件每次至多 100 条并返回 `nextCursor`，游标不属于项目时报错；取消持久化后立即返回、不在请求内调用 `core.step()`、重复取消返回同一请求；越权写 `permission.denied`；每个 MCP 凭据只解析一个项目；持久化失败返回错误且不返回任务 ID；没有扫描与选择框工具
     - _Requirements: R12.1, R12.2, R12.3, R12.4, R12.5, R12.6, R12.7, R12.8, R23.9, R24.32_
-  - [ ]* 28.3 编写事件游标性质测试
+  - [x]* 28.3 编写事件游标性质测试
     - **Property 39: 事件游标读取与重连去重**
     - 测试文件 `apps/server/tests/unit/prop-39.test.ts`
     - **Validates: Requirements R12.6, R13.5**
-  - [ ] 28.4 实现 Telegram 适配器
+  - [ ] 28.4 [deferred，决策 0024] 实现 Telegram 适配器（移出 v0.8 主线）
     - 新建 `apps/server/src/server/telegram.ts`：长轮询 `getUpdates`（单次 25 秒、独立循环、关闭时中止）、`sendMessage` 30 秒超时；Token 只存钥匙串、库中只有 `secret_ref`；一次性配对码 10 分钟；回调带 `input_id` 与版本，过期拒绝；答复交给 Contract_Builder（via = telegram，不生成授权快照）；合并、取消、范围调整一律拒绝并回复提示；断开绑定后排队 Notice 置 suppressed
     - _Requirements: R14.5, R14.6, R14.8, R14.9, R14.10, R6.11_
-  - [ ]* 28.5 编写 Telegram 过期答复性质测试
+  - [ ]* 28.5 [deferred，决策 0024] 编写 Telegram 过期答复性质测试
     - **Property 41: Telegram 过期答复被拒绝**
     - 测试文件 `apps/server/tests/unit/prop-41.test.ts`
     - **Validates: Requirements R14.9**
-  - [ ]* 28.6 编写本地渠道等价性质测试
-    - **Property 22: 指挥台与 CLI 的高风险操作等价**
-    - 测试文件 `apps/server/tests/unit/prop-22.test.ts`（试跑、构建与连接检查用 fake 运行器）
-    - **Validates: Requirements R15.10, R19.2**
-  - [ ]* 28.7 编写渠道示例测试
-    - `apps/server/tests/unit/p6-channels.test.ts`：coordinator 凭据经 MCP `tasks_submit{start: true}` 仍为 DRAFT；user.mcp 调 `merge_enqueue` 被 403；CLI `revision show/confirm` 与预览一致、`--confirm` 摘要不符被拒；删除确认输出含实际 N 天与日期；Telegram 高风险回调被拒
-    - _Requirements: R12.5, R15.11, R16.8, R19.2, R19.4, R14.6_
+  - [x] 28.6 [removed，决策 0022] 移除“指挥台与 CLI 高风险等价”性质测试（改为验证 CLI Bearer 调用业务高风险接口返回 403）
+    - _Requirements: R15.10, R15.11_
+  - [x]* 28.7 编写渠道收口示例测试
+    - `apps/server/tests/unit/p6-channels.test.ts`：coordinator 凭据经 MCP `tasks_submit{start: true}` 仍为 DRAFT；user.mcp 与 user.cli Bearer 调 `merge_enqueue`、`contract_revision_confirm`、`checks_confirm` 等业务高风险接口均返回 403 并提示前往 Command_Center；Command_Center 删除确认输出含实际 N 天与日期
+    - _Requirements: R12.5, R15.10, R15.11, R16.8_
 
 - [ ] 29. Command_Center 界面（`apps/web/`，React + TypeScript + CSS Modules，SSE，参照 `docs/prototypes/v2/`；技术栈见决策 0016，「今天」页已迁移）
   - [x] 29.1 实现页面骨架与公共组件
@@ -968,7 +968,7 @@
     - `apps/web/src/` 公共组件：同一页面内的任务、Agent 舰队、需要你、合并队列、汇报五个区域；顶栏三项导航（今天、Agent、设置）、项目切换器（进行中数与“需要你”数、“添加项目”、上次项目）、当日交付与介入计数（SSE，5 秒内更新）；`actionButton(idle | pending | ok | failed)`（pending 禁用、30 秒超时置 failed 并保留输入、不可用时显示原因）；SSE `Last-Event-ID` 续传、410 时拉完整快照并提示“已重新同步”；`prefers-reduced-motion` 停用循环动画；通知铃铛与“需要你”跨项目汇总并在打开时切换项目；只对 Gate 已提交 DONE 的任务显示“完成”
     - 参照 `docs/prototypes/v2/01-today.html`
     - _Requirements: R1.9, R11.3, R13.1, R13.4, R13.5, R13.6, R13.7, R13.8, R13.9, R13.10, R23.1, R23.7, R23.8, R23.11_
-  - [ ] 29.2 实现任务形成视图
+  - [x] 29.2 实现任务形成视图
     - `apps/web/src/` 草稿页模块：契约卡（字段来源标签、“含你的确认”、本轮修改高亮、“建议改为…”与“接受”）、开发模型选择器（默认“自动分配”，按需先选已认证开发工具再选模型：跟随默认/已知列表/自定义 ID；未认证不可选附去认证链接，限额工具提示启动时将自动改派，决策 0021）、一次一个阻断问题、导入讨论与被忽略指令、协调者进度（工具调用逐条、思考摘要默认折叠标“摘要”）、“我理解你选的是 X，对吗？”、“协调者暂时不可用”与手工填写、按 `startAvailability` 禁用两个启动按钮并显示原因与链接（检查设置、Agent 页、Git 身份）
     - 参照 `docs/prototypes/v2/02-draft.html`
     - _Requirements: R6.2, R6.4, R6.7, R6.9, R6.10, R6.14, R6.15, R6.16, R6.17, R20.36, R24.14, R25.14, R26.7, R26.10, R26.13, R26.14, R26.15, R26.20, R26.21, R26.23, R26.25_
@@ -1000,7 +1000,7 @@
     - `apps/web/src/` 向导模块：四步流程与回看；第 1 步“选择文件夹…”主操作（`pickerAvailable` 为 false 时以粘贴路径为主）、“已定位到仓库根目录”、非 Git 仓库错误、`MAIN_WORKTREE_NOTICE`；进入第 1 步即扫描（2026-11-22 起不再询问），列表下方显示只读说明与 `TCC_SCAN_NOTICE`，最近仓库列表为主要选择方式（最多 8 项、相对时间、“已导入”、上限与“未获得 macOS 访问权限”说明）；第 2 步默认值与一次“确认”或“跳过”；第 3 步 Agent 与 `CERTIFY_QUOTA_NOTICE`；第 4 步知识导入；后台作业状态、进度与“重试”；重开时从最后完成的步骤继续
     - 参照 `docs/prototypes/v2/00-onboarding.html`
     - _Requirements: R24.1, R24.2, R24.3, R24.5, R24.8, R24.9, R24.11, R24.13, R24.17, R24.18, R24.19, R24.22, R24.23, R24.24, R24.25, R24.28, R24.30, R24.31, R24.33, R24.34_
-  - [ ] 29.10 实现 Mission 方案视图
+  - [ ] 29.10 [deferred，决策 0024] 实现 Mission 方案视图（移出 v0.8 主线）
     - `apps/web/src/` Mission 模块：方案文件只读显示、Mission 卡片（任务、映射引用、“未覆盖”、“方案中没有该条目”、环与超过 20 个任务时“确认任务组”不可用、重叠建议的“添加依赖”“合并任务”、编辑后 2 秒内刷新）；“方案已更新”与更新提议、“方案文件不存在”；方案条目进度与四类计数
     - 原型无对应页，沿用 `docs/prototypes/v2/02-draft.html` 的卡片与 `docs/prototypes/v2/08-tasks.html` 的列表样式
     - _Requirements: R27.5, R27.6, R27.7, R27.9, R27.10, R27.11, R27.14, R27.16, R27.18, R27.19_
@@ -1036,13 +1036,13 @@
   - [x] 31.4 状态、诊断与日志
     - `status` / `doctor` 的人类与 JSON 输出；只读不建库、不启动服务；脱敏有界日志与 `logs --follow`
     - _Requirements: R29.7, R29.13, R29.15, R29.16_
-  - [ ] 31.5 命令验收与使用文档
-    - 部分完成（2026-11-25 更新）：`apps/server/tests/unit/baton-cli.test.ts` 覆盖单元与子进程场景；本机 Chrome 一次性链接登录兑换与交互式 PTY 挂断（SIGHUP）后同一 daemon PID 存活已实测通过（见 [cli-live.md](../../../docs/reports/p6/cli-live.md)）；README、PROJECT 已同步。真实 harness 活动执行拒停与 `stop --cancel-running` 停写确认演练仍未运行，保持未勾选
+  - [x] 31.5 命令验收与使用文档
+    - 已完成（2026-12-02 更新）：`apps/server/tests/unit/baton-cli.test.ts` 覆盖单元与子进程场景；本机 Chrome 一次性链接登录兑换、交互式 PTY 挂断（SIGHUP）后同一 daemon PID 存活，以及真实 Codex `0.172.0` 活动执行拒停与 `stop --cancel-running` 停写确认演练均已实测通过（见 [cli-live.md](../../../reports/p6/cli-live.md)）；README、PROJECT 已同步
     - 测试未初始化、普通/linked worktree、显式目录、非 TTY、并发启动、协议不匹配、活 PID 不可达、启动超时、关闭终端后后台存活
     - 测试活动执行拒停、显式取消、未知停写保留、调度停止竞态、浏览器失败、兑换链接输出、JSON 与日志脱敏
     - 真实浏览器与进程生命周期演练另记证据；更新 README/PROJECT，不把设计当成可用命令
     - _Requirements: R29.6–R29.16_
-- [ ] 32. 讨论会话（P6-p，决策 0018；依赖 13 权限渠道与 23 协调者）
+- [ ] 32. [deferred，决策 0024] 讨论会话（P6-p，决策 0018；移出 v0.8 主线）
   - [ ] 32.1 实现临时工作区与启动
     - 新建 `apps/server/src/discussion/scratch.ts`：`worktree add --detach state/scratch/<taskId>`、`base_commit`、清理作业；Router、Merge_Queue、Gate、`Workspaces.freeze` 排除 `state/scratch/`；`discussion_start`（channel_only，首次项目确认 `discussion_notice_ack`）、`discussion_settings`、`baton discuss <taskId>`
     - _Requirements: R6.3, R30.1, R30.3, R30.4, R30.5, R30.12_
@@ -1120,6 +1120,82 @@
   - [ ] 34.3 本机演练（真实环境证据）
     - “需要你”触发系统通知、点击打开、拒绝通知权限后应用内照常、通知内容不含凭据与代码；记录未签名构建上的限制
     - _Requirements: R31.16, R31.17, R31.18_
+
+- [ ] 35. v0.8 M-A：防雷门禁引擎、绑定数据模型、失败分流、豁免与修复熔断（R32.1～32.10、R34.1～34.2、R34.4～34.6，决策 0023）
+  - [x] 35.1 v7 数据库迁移与核心类型定义
+    - `apps/server/src/store/` 与 `apps/server/src/domain/types.ts`：新增 `ContractV08` 扩展字段（`risk_level`、`invariants`、`acceptance` 验证方式绑定、`interface_signatures`、`blind_checks`、`min_reviewer_independence` 默认 `'L2'`）、`gate_check_results` 表（含 `candidate_tree_hash`、`policy_hash`、`rule_pack_version`、`evidence_sha256`、`prev_evidence_hash`）、`policy_snapshots` 表、`tamper_events` 表、Integration 模型族列；协调者提议不变量须绑定用户 `confirmedBy` Decision 才入硬门禁（Property 116）；状态目录兼容全局 `~/.baton` 并与仓库内 `.baton/policy.json` 分离
+    - _Requirements: R29.12, R32.1, R32.10, R34.1, R34.2_
+  - [ ] 35.2 实现 Gate 1（边界与防作弊）、Gate 2（语义与硬编码代理）与 Gate 3（断网沙箱与运行时报告校验）
+    - `apps/server/src/gate/`：`immutable_eval_paths`、`protected_paths`、`check-definition drift`（默认保护集合）、防作弊 AST/正则扫描（`@ts-ignore`、`eslint-disable`、`it.skip`/`xit`/`it.only`、删断言、空 `catch`）、安全降级与敏感能力 diff / 密钥扫描、依赖与 lockfile 差异 `ESCALATE`；Gate 2 增量类型/Lint、测试稀有字面量查重、原代码删除与空白改动比例 `WARN`；Gate 3 断网沙箱必需检查、reporter JSON 校验（通过数不降、无新增 skipped/todo/only、AC 测试实际运行）、首次失败单次重跑记 `flaky`、记录随机 `seed`；耗时按预算计，超预算记 `WARN`
+    - _Requirements: R32.2, R32.5, R32.6, R32.7_
+  - [ ] 35.3 实现失败分流、篡改自动恢复与 hunk 绑定豁免（Waiver）
+    - 触碰 `immutable_eval_paths` 或 `check-definition drift` 从 `base` 恢复并记 `TamperEvent`（不扣修复轮，累计 2 次进 `WAITING_INPUT`）；越界与 `protected_paths` 进 `WAITING_INPUT`；环境故障记 `ERROR`（不扣修复轮、未解决前不放行）；`ESCALATE` 支持在 Command_Center 签发绑定文件 + `hunkHash` 的 Waiver Decision（计 1 次介入，改动该 hunk 即失效）
+    - _Requirements: R32.3, R32.4, R32.8, R32.9_
+  - [ ] 35.4 实现审查独立性 L0～L3、审查 4 条红线校验与修复熔断三出口
+    - 审查路由排除写过该候选的全部历史 harness，默认下限 `L2`；审查上下文注入 4 条防雷红线并校验 `verdict` 与真实 diff `file:line`；修复路由区分一修留原人、二修同阻断问题换异构开发者（排除已任审查者，上限 1 次，与 R4 故障改派分开计数）；`round > 2` 熔断进 `WAITING_INPUT (circuit_broken)`，提供 Command_Center 三出口：追加一轮（高风险、计 1 次介入、限 1 次、**额外顺延 1 轮修复预算**）、导出分支人工接管、放弃（`FAILED`）
+    - _Requirements: R34.1, R34.2, R34.4, R34.5, R34.6_
+  - [ ]* 35.5 编写 M-A 性质测试（Property 114、115、116、120、121）
+    - 测试文件 `apps/server/tests/unit/prop-v08-ma.test.ts`
+    - **Validates: Requirements R32.3～32.5, R32.8～32.10, R34.1, R34.2, R34.5, R34.6**
+
+- [ ] 36. v0.8 M-B：验收追溯矩阵、base 策略信任根、证据哈希链与 `baton verify`（R32.11、R33.1～33.5，决策 0022、0023）
+  - [ ] 36.1 实现目标分支 `base` `.baton/policy.json` 读取与哈希一键信任
+    - 门禁始终从合并目标分支 `base` 提交读取 `.baton/policy.json`；`base` 哈希与本地已信任 `PolicySnapshot` 不一致时挂起新策略可执行配置，待用户在 Command_Center 点击“信任并应用”后生效
+    - _Requirements: R33.1, R33.2_
+  - [ ] 36.2 实现验收追溯矩阵与完整 `DONE` 谓词
+    - `evaluateGate` 核对每条 `AcceptanceItem` 均有绑定当前 `(candidateId, specVersion)` 的 `PASS` 验证证据，校验 `GateCheckResult` SHA-256 哈希链连续、无 `SKIPPED` / `ERROR` / 未有效豁免 `ESCALATE` / 未处理 `TamperEvent` 且策略哈希一致
+    - _Requirements: R32.11, R33.3_
+  - [ ] 36.3 扩展压缩提交 Trailer 凭证
+    - Merge_Queue 生成压缩提交时写入 `Baton-Task`、`Baton-Policy-Hash`、`Baton-Gates-Passed`、`Baton-Reviewed-By`、`Baton-Tree-Hash`、`Baton-Evidence-Digest`
+    - _Requirements: R33.4_
+  - [ ] 36.4 实现无守护进程离线只读命令 `baton verify <commit>` 与 CI 验签脚本模板
+    - `apps/server/src/cli/` 新增 `verify.ts`：不启动或连接守护进程，直接校验提交 Trailer、核对 tree hash 并读取 `--base` 上的 `.baton/policy.json` 独立重算 Gate 1 路径与静态防作弊规则，支持 `--json`
+    - _Requirements: R29.7, R29.8, R33.5_
+  - [ ]* 36.5 编写 M-B 性质测试（Property 117、118、119）
+    - 测试文件 `apps/server/tests/unit/prop-v08-mb.test.ts`
+    - **Validates: Requirements R32.11, R33.1～33.5**
+
+- [ ] 37. Web 指挥台 v0.8 新增视图与页面增量扩展（配合任务 29.1～29.7）
+  - [x] 37.1 全局顶栏策略变更横幅与策略 Diff 确认抽屉（扩展 29.1）
+    - 展示 `base` `.baton/policy.json` 哈希变更提醒、策略 Diff 与“信任并应用”高风险确认
+    - _Requirements: R33.2_
+  - [ ] 37.2 设置页「项目策略与盲测」子视图（扩展 29.7）
+    - 只读展示当前生效策略哈希、`immutableEvalPaths`、`protectedPaths`、`acceptanceTestPaths`、AST 开关、依赖审批与独立性下限（`L1/L2/L3`）；管理仓库外宿主盲测集与 `BlindCheckRef`（沙箱未认证时禁用开启并提示前置项）
+    - _Requirements: R33.1, R35.2, R35.5, R35.6_
+  - [ ] 37.3 「熔断仲裁与豁免」处理视图（扩展 29.3 与“需要你”）
+    - 承接三类人工裁决：熔断三选一（追加一轮顺延预算 / 导出分支接管 / 放弃）、新增依赖 SBOM 差异批准重建缓存、防雷/受保护路径 `ESCALATE` 签发 hunk 豁免（Waiver）或升版
+    - _Requirements: R32.4, R32.5, R32.9, R34.6_
+  - [ ] 37.4 草稿、进行中、完成汇报、合并队列与 Agent 页 v0.8 增量字段（扩展 29.2～29.6；2026-12-02 已完成 `02 草稿` 部分并通过 `DraftView.test.tsx`，其余页面待后续步骤）
+    - `02 草稿`：`riskLevel`、带来源确认的不变量、AC 验证方式绑定、高危 `interfaceSignatures`；`03 进行中`：可选 `AUTHOR_TESTS` 阶段条、Gate 1/2/3 实时状态、修复换人 vs 故障改派、环境 `ERROR` 区分；`04 完成汇报`：顶层验收追溯矩阵覆盖率、审查独立性等级、Waiver 与 `WARN`/`flaky` 偏差、审查 4 条红线 `file:line` 与 Trailer 预览；`05 合并队列`：完整 Trailer 与策略复核；`06 Agent`：模型族、QA 写入范围认证与文件系统沙箱认证状态
+    - _Requirements: R32.10, R32.11, R33.4, R34.1, R34.4, R35.1, R35.3, R35.6_
+
+- [x] 38. 多 Agent 审查与沙箱实测认证扩展：Codex 与 Antigravity（只在 `work/p0` 隔离仓库运行，决策 0023、0024；2026-12-02 完成）
+  - [x] 38.1 补齐内置 Codex 适配器的只读审查金丝雀探测与连续 3 次首轮有效审查认证
+    - 2026-12-02：`packages/harness/runtime/worker.py` 增加 `codex sandbox --`（`codex-native-read-only`）金丝雀探测与单测；Codex `0.172.0`（`gpt-6.2-astra`）在 `work/p0/p5-live/state` 与 `.baton` 均完成连续 3/3 首轮有效只读审查认证（见 [P5 报告](../../../reports/p5/report.md)）
+    - _Requirements: R2.14, R34.3_
+  - [x] 38.2 接入 Antigravity（ACP 协议）并在 `work/p0` 完成连接、开发角色与只读审查角色实测认证，记录模型族标识以启用 `L2 / L3` 异构路由
+    - 2026-12-02：`worker.py` 增加 ACP 只读金丝雀（`acp-macos-write-deny`）、`currentModelId` 采集与开发 `accept-edits` 模式切换；Antigravity `1.5.22`（`agy acp`，`gemini-4-neon-high`）在 `work/p0/p5-live/state` 与 `.baton` 均完成开发与连续 3/3 首轮有效只读审查认证
+    - _Requirements: R21.4, R21.5, R34.1, R34.3_
+  - [x] 38.3 目录重组后复跑本机 `.baton` 与隔离实例全量 Integration 认证（`npm run live:certify`）并完成 P5-01 跨 harness 恢复真实样本
+    - 2026-12-02：隔离状态 `work/p0/p5-live/state`（Codex/Claude/Antigravity 开发与审查全通）与本机 `.baton`（Codex/Antigravity 开发与审查全通，Claude 开发通过/审查因代理 `ECONNREFUSED`、DSH 上游 `-32603` 未通过）已完成重认证；P5-01 跨 harness 故障恢复实测通过（Claude `auth` → Antigravity 开发 → Codex L3 审查 → `DONE`）
+    - _Requirements: R3.3, R4.1_
+
+- [ ] 39. v0.8 M-C：开发者文件系统沙箱认证、高危先红测试（`AUTHOR_TESTS`）与宿主盲测（R35.1～35.6，决策 0023）
+  - [ ] 39.1 开发者 harness 文件系统沙箱（拒绝读 Baton 状态目录与宿主盲测目录、写仅限 `scope_paths`）与 QA 角色 `acceptanceTestPaths` 写入边界在 `work/p0` 的实测认证
+    - _Requirements: R35.2, R35.6_
+  - [ ] 39.2 实现 `AUTHOR_TESTS` 阶段编排、“断言级初始必红”校验、`acceptanceTestPaths` 只读锁定与 `spec_version` 递增失效
+    - _Requirements: R35.1, R35.2, R35.3, R35.4_
+  - [ ] 39.3 实现仓库外宿主盲测存储、`BlindCheckRef` Gate 3 注入运行、失败输出类别级脱敏与“未认证沙箱禁止开启盲测”硬门禁
+    - _Requirements: R35.5, R35.6_
+  - [ ]* 39.4 编写 M-C 性质测试（Property 122、123）
+    - 测试文件 `apps/server/tests/unit/prop-v08-mc.test.ts`
+    - **Validates: Requirements R35.2～35.6**
+
+- [ ] 40. v0.8 M-D：技术栈可选插件与防雷门禁评测集（R32.12，决策 0023）
+  - [ ] 40.1 实现默认关闭的历史请求快照沙箱抓取/回放插件与带数据量前置的 SQL `EXPLAIN` 插件接口
+    - _Requirements: R32.12_
+  - [ ] 40.2 构建 9 类植入缺陷集与良性 diff 集，运行 Clopper-Pearson 95% 区间拦截率与误报率评测并输出报告至 `docs/reports/`
+    - _Requirements: R32.2, R32.6, R32.7_
 
 ## Notes
 

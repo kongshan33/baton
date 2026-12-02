@@ -33,6 +33,7 @@ export type GateCondition =
   | 'human_acceptance'
   | 'open_requests'
   | 'active_writer'
+  | 'applying_revision'
   | 'unconsumed_inputs'
   | 'stop_confirmation'
   | 'unresolved_effects'
@@ -44,6 +45,8 @@ export interface RuntimeFacts {
   openRequests: string[];
   /** Run ids holding workspace ownership for this task. */
   activeWriters: string[];
+  /** Contract revisions currently in `applying` state (pending revisions do not block DONE, R19.3). */
+  applyingRevisions?: string[];
   /** Inputs not consumed (and not reconciled) by a delivery. */
   unconsumedInputs: string[];
   /** Cancel effects whose stop has not been confirmed. */
@@ -108,13 +111,14 @@ function reviewMissing(f: GateFacts): string | undefined {
   if (
     !r ||
     r.placeholder ||
+    r.ineligibleAt ||
     r.candidateId !== f.candidate?.id ||
     r.taskId !== task.id ||
     r.specVersion !== task.specVersion ||
     r.inputSeq !== task.inputSeq ||
     r.policyVersion !== f.policy?.version
   )
-    return 'review';
+    return r?.ineligibleAt ? 'ineligible' : 'review';
   const kind = r.reviewKind ?? 'independent';
   if (kind === 'same_source') {
     if (r.sameSourceSettingAtStart !== true) return 'same_source_setting_off';
@@ -171,6 +175,8 @@ export function evaluateGate(f: GateFacts): { ok: boolean; failures: GateFailure
       c.definitionHash !== hash(JSON.stringify(d.argv))
     )
       failures.push({ condition: `check:${d.id}`, evidenceIds, missing: 'check_run' });
+    else if (c.ineligibleAt)
+      failures.push({ condition: `check:${d.id}`, evidenceIds, missing: 'ineligible' });
     else if (!c.passed)
       failures.push({ condition: `check:${d.id}`, evidenceIds, missing: 'check_failed' });
   }
@@ -198,6 +204,7 @@ export function evaluateGate(f: GateFacts): { ok: boolean; failures: GateFailure
     p.humanRequired &&
     !f.approvals.some(
       (a) =>
+        !a.ineligibleAt &&
         a.taskId === task.id &&
         a.candidateId === candidate?.id &&
         a.specVersion === task.specVersion &&
@@ -243,6 +250,10 @@ function requiredCheckFailures(f: GateFacts): GateFailure[] {
       out.push({ condition: `evidence_purged:${c.id}`, evidenceIds, missing: 'purged' });
       continue;
     }
+    if (c.ineligibleAt) {
+      out.push({ condition: `check:${item.key}`, evidenceIds, missing: 'ineligible' });
+      continue;
+    }
     const v = checkVerdict(
       { knownFailures: item.knownFailures },
       {
@@ -277,6 +288,7 @@ export function runtimeFailures(r: RuntimeFacts, part: 'before' | 'after'): Gate
   if (part === 'before') {
     add('open_requests', r.openRequests);
     add('active_writer', r.activeWriters);
+    add('applying_revision', r.applyingRevisions ?? []);
   } else {
     add('unconsumed_inputs', r.unconsumedInputs);
     add('stop_confirmation', r.unconfirmedStops);
@@ -305,6 +317,15 @@ export function collectRuntimeFacts(store: Store, task: Task): RuntimeFacts {
         run_id: string;
       }[]
     ).map((r) => r.run_id),
+    applyingRevisions: store.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='contract_revisions'")
+      .get()
+      ? (
+          store.db
+            .prepare("SELECT id FROM contract_revisions WHERE task_id=? AND state='applying'")
+            .all(task.id) as { id: string }[]
+        ).map((r) => r.id)
+      : [],
     unconsumedInputs: store
       .all<Input>('inputs')
       .filter(

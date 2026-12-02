@@ -10,6 +10,236 @@ export type Status =
   | 'CANCELLED';
 export type Phase = 'PLAN' | 'IMPLEMENT' | 'VERIFY' | 'REVIEW' | 'REPAIR' | 'FINALIZE';
 export const terminal = new Set<Status>(['DONE', 'FAILED', 'CANCELLED']);
+
+// v0.8 Contract, Policy, Gate, and Repair Routing types (design §26.3, Task 35.1).
+export type RiskLevel = 'standard' | 'high';
+export type ReviewerIndependence = 'L1' | 'L2' | 'L3';
+export type FieldSource = 'coordinator' | 'imported' | 'user' | 'defaulted';
+export type TaskFieldName =
+  | 'goal'
+  | 'scope'
+  | 'acceptance'
+  | 'riskLevel'
+  | 'invariants'
+  | 'interfaceSignatures';
+export type TaskFieldSources = Partial<Record<TaskFieldName, FieldSource>>;
+
+export interface Invariant {
+  id: string; // e.g. INV-1
+  text: string;
+  source: 'user' | 'coordinator';
+  /** Decision id; absent means coordinator-proposed and NOT enforced in hard gate (Property 116). */
+  confirmedBy?: string;
+  verifier: 'acceptance_test' | 'snapshot_replay' | 'review';
+}
+
+export type AcceptanceVerify =
+  | { kind: 'acceptance_test'; testTag: string }
+  | { kind: 'command'; checkId: string }
+  | { kind: 'review' }
+  | { kind: 'manual' };
+
+export interface AcceptanceItem {
+  id: string; // e.g. AC-1
+  text: string;
+  verify: AcceptanceVerify;
+}
+
+export interface BlindCheckRef {
+  id: string;
+  contentHash: string;
+  visibility: 'developer_hidden';
+  perturbation?: { seedPolicy: 'recorded' };
+}
+
+export interface ContractV08 {
+  riskLevel: RiskLevel;
+  invariants: Invariant[];
+  acceptance: AcceptanceItem[];
+  scopePaths: string[];
+  interfaceSignatures?: string[];
+  blindChecks?: BlindCheckRef[];
+  minReviewerIndependence: ReviewerIndependence;
+}
+
+export interface AntiSabotagePolicy {
+  immutableEvalPaths: string[];
+  protectedPaths: string[];
+  acceptanceTestPaths?: string[];
+  blindCheckRefs?: { id: string; contentHash: string }[];
+  astRules: {
+    blockSuppressions: boolean;
+    blockEmptyCatch: boolean;
+    blockSecurityDowngrade: boolean;
+    warnMockInSrc: boolean;
+    reportNewCapabilities: boolean;
+  };
+  requireApprovalOnNewDeps: boolean;
+  minReviewerIndependence: ReviewerIndependence;
+}
+
+export type GateStatus = 'PASS' | 'FAIL' | 'WARN' | 'SKIPPED' | 'ERROR' | 'ESCALATE' | 'WAIVED';
+
+export type GateLevel = 'GATE_1_BOUNDARY' | 'GATE_2_SEMANTIC' | 'GATE_3_SANDBOX_TEST';
+
+export interface GateCheckResult {
+  id: string;
+  taskId: string;
+  attemptId: string;
+  candidateId: string;
+  candidateTreeHash: string;
+  specVersion: number;
+  policyHash: string;
+  rulePackVersion: string;
+  checkSetVersion: number;
+  gateLevel: GateLevel;
+  ruleId: string;
+  status: GateStatus;
+  blocking: boolean;
+  summary: string;
+  offending?: { file: string; line?: number; hunkHash: string }[];
+  command?: { argvHash: string; cwdRel: string; envDigest: string };
+  exitCode?: number;
+  seed?: string;
+  reruns?: { count: number; outcomes: ('PASS' | 'FAIL')[] };
+  flaky?: boolean;
+  skippedReason?: string;
+  errorKind?: 'env' | 'cache_missing' | 'timeout' | 'sandbox';
+  waiverDecisionId?: string;
+  evidenceRef: string;
+  evidenceSha256: string;
+  prevEvidenceHash: string;
+  startedAt: string;
+  durationMs: number;
+  budgetMs: number;
+}
+
+export interface PolicySnapshot {
+  id: string;
+  projectId: string;
+  baseBranch: string;
+  baseCommit: string;
+  policyHash: string;
+  policyJson: string;
+  trustedBy: string;
+  trustedVia: 'command_center';
+  trustedAt: number;
+}
+
+export interface TamperEvent {
+  id: string;
+  taskId: string;
+  projectId: string;
+  candidateId: string;
+  attemptId?: string | null;
+  specVersion: number;
+  kind: 'immutable_eval_path' | 'check_definition_drift';
+  paths: string[];
+  restoredFromBase: string;
+  resolved?: boolean;
+  createdAt: number;
+}
+
+export interface RepairRoutingDecision {
+  round: 1 | 2 | 3;
+  action:
+    | 'RESUME_SAME_DEVELOPER'
+    | 'REBUILD_SAME_HARNESS'
+    | 'SWITCH_HETEROGENEOUS_DEVELOPER'
+    | 'CIRCUIT_BREAK';
+  reason: string;
+  excludedHarnesses: string[];
+  targetHarness?: string;
+  handoffBundleId?: string;
+}
+
+// Contract formation / draft records (R6, R19, R26).
+export interface OpenQuestionOption {
+  id: string;
+  text: string;
+  recommended?: boolean;
+}
+export interface OpenQuestion {
+  id: string;
+  taskId: string;
+  text: string;
+  options: OpenQuestionOption[];
+  blocking: boolean;
+  state: 'open' | 'answered' | 'defaulted';
+  specVersion: number;
+  createdAt: number;
+  field?: string;
+  fromDiscussion?: boolean;
+}
+export interface Assumption {
+  id: string;
+  taskId: string;
+  text: string;
+  editable: boolean;
+}
+export interface Decision {
+  id: string;
+  taskId: string;
+  questionId?: string | null;
+  optionId?: string | null;
+  kind: string;
+  decidedBy: string;
+  via: 'command_center' | 'cli' | 'mcp' | 'telegram';
+  specVersion: number;
+  createdAt: number;
+  text?: string;
+  meta?: Record<string, unknown>;
+}
+export interface ImportedDiscussion {
+  id: string;
+  taskId: string;
+  kind: 'paste' | 'file' | 'session_summary' | 'session' | 'pushed';
+  contentRef: string;
+  sha256: string;
+  importedAt: number;
+  submitter?: string;
+  title?: string;
+  ignoredInstructions?: string[];
+  mergedNote?: string;
+}
+export interface DraftNote {
+  id: string;
+  text: string;
+  source: 'coordinator' | 'imported' | 'user' | 'default';
+  refs: string[];
+}
+export interface DraftSuggestion {
+  id: string;
+  field: string;
+  value: unknown;
+  reason?: string;
+  roundId: string;
+  baseDigest?: string;
+  noteId?: string;
+  action?: 'update' | 'delete';
+  accepted?: boolean;
+}
+export interface InferredAnswer {
+  questionId: string;
+  optionId?: string;
+  optionIndex: number;
+  optionText?: string;
+  quote: string;
+}
+export interface CoordinatorSessionRecord {
+  taskId: string;
+  harness: string;
+  harnessVersion: string;
+  envFingerprint: string;
+  sessionId: string;
+  lastRoundId?: string | null;
+  contextTokens?: number | null;
+  modelWindow?: number | null;
+  status: 'active' | 'closed';
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface Policy {
   version: number;
   source: string;
@@ -20,8 +250,10 @@ export interface Policy {
 export interface Task {
   id: string;
   projectId: string;
+  title?: string;
   goal: string;
   scope: string;
+  scopePaths?: string[];
   acceptance: string[];
   workspace: string;
   status: Status;
@@ -30,7 +262,16 @@ export interface Task {
   specVersion: number;
   authorization: Policy;
   activeRun: string | null;
-  stopRequested: null | 'cancel' | 'pause' | 'wait' | 'revision' | 'policy' | 'budget' | 'reassign';
+  stopRequested:
+    | null
+    | 'cancel'
+    | 'pause'
+    | 'wait'
+    | 'revision'
+    | 'contract_revision'
+    | 'policy'
+    | 'budget'
+    | 'reassign';
   inputSeq: number;
   spentMs: number;
   accountedAt: number;
@@ -54,9 +295,36 @@ export interface Task {
   createdAt?: number;
   /** Last status transition time; backfilled by v6 migration (R22). */
   statusChangedAt?: number;
+  /** Queue ordering key: first time the task entered QUEUED (R9.6, R19.20). */
+  queueKey?: number | null;
   /** Optional developer tool/model preference set in DRAFT (R6.14～18, decision 0021). */
   developerPreference?: { integrationId: string; model?: string | null } | null;
   pendingReassign?: { failedIntegrationId: string; failureKind: FailureKind; runId: string } | null;
+  // v6/v7 contract formation & revision fields (R6, R19, R26, R32, R34).
+  fieldSources?: TaskFieldSources;
+  modifiedFields?: string[];
+  nextLaunch?: { reason: 'contract_revision'; revisionId: string; specVersion: number } | null;
+  riskLevel?: RiskLevel;
+  invariants?: Invariant[];
+  acceptanceItems?: AcceptanceItem[];
+  interfaceSignatures?: string[];
+  blindChecks?: BlindCheckRef[];
+  minReviewerIndependence?: ReviewerIndependence;
+  draftNotes?: DraftNote[];
+  draftSuggestions?: DraftSuggestion[];
+  fieldRefs?: Partial<Record<'goal' | 'scope' | 'acceptance', string[]>>;
+  fieldWarnings?: Partial<Record<'goal' | 'scope' | 'acceptance', string[]>>;
+  ignoredInstructions?: Array<{ path: string; excerpt: string }>;
+  inferredAnswer?: InferredAnswer | null;
+  needsCapability?: {
+    kind: 'run_command' | 'write_files' | 'network' | 'user_mcp';
+    reason: string;
+  } | null;
+  coordinatorStatus?: {
+    state: 'idle' | 'running' | 'ok' | 'unavailable' | 'budget_exceeded';
+    reason?: string;
+    unmergedReason?: string;
+  } | null;
 }
 export type AuthorRole =
   | 'user'
@@ -101,6 +369,9 @@ export interface Attempt {
   failureKind?: FailureKind;
   /** Inputs the executor was chosen from (R4.2); routingDecisionId arrives with P6-c. */
   routing?: unknown;
+  launchReason?: 'initial' | 'contract_revision' | 'reassign' | 'retry';
+  revisionId?: string | null;
+  routingDecisionId?: string | null;
 }
 export type Kind = 'launch' | 'deliver' | 'cancel' | 'notify';
 export interface Effect {
@@ -179,9 +450,17 @@ export interface InputRequest {
   status: 'open' | 'answered' | 'superseded';
   specVersion: number;
   /** What answering it counts as: an answer, unblocking, or human acceptance (R11.1). */
-  kind?: 'question' | 'blocker' | 'acceptance' | 'dependency_cache_missing';
+  kind?:
+    | 'question'
+    | 'blocker'
+    | 'acceptance'
+    | 'dependency_cache_missing'
+    | 'revision_stop_unconfirmed'
+    | 'scope_violation';
   /** Set for `dependency_cache_missing`: the lockfile hash a cache build would satisfy (R20.24). */
   lockfileHash?: string | null;
+  options?: string[];
+  meta?: Record<string, unknown>;
 }
 export interface Notice {
   id: string;
@@ -211,6 +490,8 @@ export type Integration = {
   envRefs?: string[];
   declared: string[];
   fingerprint: string;
+  /** Model family identifier for L3 reviewer independence (R34.1); defaults to 'unknown'. */
+  modelFamily?: string;
 };
 /** Integration configuration before the fingerprint is computed. */
 export type IntegrationConfig = Omit<Integration, 'fingerprint'>;
@@ -246,6 +527,7 @@ export interface Candidate {
   writerRunId?: string;
   /** Absent on candidates frozen before generated paths were recorded. */
   excluded_generated?: string[];
+  scopeViolations?: string[];
   purpose?: 'baseline' | 'implementation';
 }
 export interface CheckRun {
@@ -276,6 +558,9 @@ export interface CheckRun {
   extraction?: { complete: boolean; ids: string[] } | null;
   /** The candidate's manifest scripts differ from the confirmed resolved command (DD-14). */
   manifestDrift?: boolean;
+  ineligibleAt?: number | null;
+  ineligibleReason?: string | null;
+  supersededBySpecVersion?: number | null;
 }
 export type InfraReason =
   | 'worktree_failed'
@@ -447,6 +732,9 @@ export interface Review {
   formatErrors?: ReviewRoundError[];
   harness?: string;
   purgedAt?: number | null;
+  ineligibleAt?: number | null;
+  ineligibleReason?: string | null;
+  supersededBySpecVersion?: number | null;
 }
 export interface Approval {
   id: string;
@@ -458,4 +746,7 @@ export interface Approval {
   source: string;
   requestId: string;
   createdAt: number;
+  ineligibleAt?: number | null;
+  ineligibleReason?: string | null;
+  supersededBySpecVersion?: number | null;
 }

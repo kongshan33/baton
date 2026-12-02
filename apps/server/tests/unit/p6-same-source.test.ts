@@ -145,7 +145,7 @@ test('Claude author with only Claude reviewer blocks by default, then completes 
       localUser,
       'review_settings_set',
       { scope: 'task', scopeId: h.id, allowed: false },
-      'cli',
+      'command_center',
     );
     assert.equal(taskRes.allowed, false);
     assert.equal(taskRes.effectiveAllowed, true);
@@ -293,7 +293,7 @@ test('migration_rollback_prepare enforces local high-risk permission, stores onl
       localUser,
       'migration_rollback_prepare',
       { backupPath: log.backup_path },
-      'cli',
+      'command_center',
     );
     assert.equal(preview.status, 'confirmation_required');
     assert.equal(preview.plan.restoreCount, 1);

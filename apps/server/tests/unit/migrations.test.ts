@@ -101,13 +101,14 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
       assert.equal(version(copy), 4);
       assert.equal(copy.prepare('SELECT count(*) n FROM tasks').get()!.n, 1);
       copy.close();
-      // One backup taken before the first step; v4 -> v6 records each level against it.
+      // One backup taken before the first step; v4 -> v7 records each level against it.
       const log = db.prepare('SELECT * FROM migration_log ORDER BY from_version').all();
       assert.deepEqual(
         log.map((l) => [l.from_version, l.to_version, l.backup_path]),
         [
           [4, 5, backupPath],
           [5, 6, backupPath],
+          [6, 7, backupPath],
         ],
       );
       assert.equal(log[0].from_version, 4);

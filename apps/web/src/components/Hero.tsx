@@ -11,8 +11,9 @@ interface Props {
   goal: string;
   onGoal: (value: string) => void;
   onAsk: () => void;
+  onImport?: () => void;
 }
-export function Hero({ mood, greeting, canAsk, goal, onGoal, onAsk }: Props) {
+export function Hero({ mood, greeting, canAsk, goal, onGoal, onAsk, onImport }: Props) {
   const submit = (e: FormEvent) => {
     e.preventDefault();
     onAsk();
@@ -35,7 +36,19 @@ export function Hero({ mood, greeting, canAsk, goal, onGoal, onAsk }: Props) {
           </button>
         </form>
       )}
-      {canAsk && <p className={s.hint}>接下来确认修改范围和验收条件，再启动任务。</p>}
+      {canAsk && (
+        <p className={s.hint}>
+          接下来确认修改范围和验收条件，再启动任务。
+          {onImport && (
+            <>
+              {' '}
+              <button type="button" className={b.ghost} onClick={onImport}>
+                导入讨论
+              </button>
+            </>
+          )}
+        </p>
+      )}
     </section>
   );
 }

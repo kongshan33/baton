@@ -11,16 +11,21 @@ export async function confirmFixtureCheck(
   command: string,
 ) {
   const branch = defaultTargetBranch(app.project(owner, projectId).repo);
-  app.dispatch(owner, 'target_branch_set', { projectId, branch });
+  app.dispatch(owner, 'target_branch_set', { projectId, branch }, 'command_center');
   const item = { key: 'user:fixture', use: 'test', command, required: true };
-  const job = await app.dispatch(owner, 'checks_trial', { projectId, items: [item] });
+  const job = await app.dispatch(
+    owner,
+    'checks_trial',
+    { projectId, items: [item] },
+    'command_center',
+  );
   await app.trials.wait(job.id);
-  const status = app.dispatch(owner, 'checks_get', { projectId });
+  const status = app.dispatch(owner, 'checks_get', { projectId }, 'command_center');
   assert.equal(status.trials[0]?.result, 'pass', JSON.stringify(status.trials));
   const params = { projectId, baseVersion: 0, items: [item] };
-  const { previewDigest } = app.dispatch(owner, 'checks_get', params);
+  const { previewDigest } = app.dispatch(owner, 'checks_get', params, 'command_center');
   const confirmation = { ...params, previewDigest, idempotencyKey: 'fixture-v1' };
-  const result = app.dispatch(owner, 'checks_confirm', confirmation);
+  const result = app.dispatch(owner, 'checks_confirm', confirmation, 'command_center');
   assert.equal(result.version, 1);
-  assert.deepEqual(app.dispatch(owner, 'checks_confirm', confirmation), result);
+  assert.deepEqual(app.dispatch(owner, 'checks_confirm', confirmation, 'command_center'), result);
 }

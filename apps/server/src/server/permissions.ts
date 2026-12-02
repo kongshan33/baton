@@ -49,6 +49,11 @@ export const HIGH_RISK = {
   mission_confirm: 'mission_confirm',
   mission_update_apply: 'mission_confirm',
   checkpoint_rollback: 'checkpoint_rollback',
+  // v0.8 high-risk operations (R32.5, R32.9, R33.2, R34.6, decision 0023).
+  policy_trust: 'policy_trust',
+  waiver_issue: 'waiver_issue',
+  circuit_break_extend: 'circuit_break_extend',
+  deps_approve: 'deps_approve',
   // Local channels only; not high-risk operations in the requirements, but they run repository
   // code or use the network (DD-15).
   projects_add: 'channel_only',
@@ -70,6 +75,7 @@ export const HIGH_RISK = {
   repo_scan_recent: 'command_center_only',
   draft_session_list: 'command_center_only',
   draft_session_read: 'command_center_only',
+  draft_suggestion_accept: 'command_center_only',
   discussion_open_terminal: 'command_center_only',
 } as const;
 export type HighRiskMethod = keyof typeof HIGH_RISK;
@@ -180,9 +186,10 @@ function audit(
 }
 
 /**
- * The single high-risk check. Refuses with 403 and records `permission.denied` when the operation
- * is high-risk and the request is not the local user, or when it is Command_Center-only and the
- * request is not a cookie session.
+ * The single high-risk check (Decision 0022, R15.10～15.11, Task 28.1).
+ * Business high-risk writes accept ONLY `identity = user` AND `via = command_center`.
+ * Service lifecycle endpoints (`/stop`, `/exchange`) are handled outside `App.dispatch` and still
+ * accept local CLI / menubar Bearer credentials.
  */
 export function requireHighRisk(
   store: Store,
@@ -194,17 +201,36 @@ export function requireHighRisk(
   const operation = classify(method, args, relaxation);
   if (!operation) return;
   const user = identityOf(ctx.principal) === 'user';
-  if (operation === 'command_center_only') {
-    if (user && ctx.via === 'command_center') return;
-    audit(store, 'permission.denied', ctx, method, args, operation);
+  if (user && ctx.via === 'command_center') return;
+  audit(store, 'permission.denied', ctx, method, args, operation);
+  if (operation === 'command_center_only' || ctx.via === 'cli') {
     throw new ApiError(
       403,
-      'channel_not_allowed: this operation can only be started from the Command Center in a local browser',
+      `channel_not_allowed: ${operation} requires Command Center (identity=user, channel=command_center); please confirm in the Command Center`,
     );
   }
-  if (user && isLocal(ctx.via)) return;
-  audit(store, 'permission.denied', ctx, method, args, operation);
-  throw new ApiError(403, `${operation} requires the local user (command center or CLI)`);
+  throw new ApiError(
+    403,
+    `${operation} requires Command Center (identity=user, channel=command_center); please confirm in the Command Center`,
+  );
+}
+
+/**
+ * `baton_propose_task` rejects execution agents (`developer`, `reviewer`), Baton's internal
+ * `coordinator`, and `memory_reader` credentials (R6.7b, R30.6, Task 28.1/28.2).
+ */
+export function requireProposeAllowed(
+  store: Store,
+  ctx: CallContext,
+  args: Record<string, unknown>,
+) {
+  const id = identityOf(ctx.principal);
+  if (id === 'user' || id === 'discussion') return;
+  audit(store, 'permission.denied', ctx, 'baton_propose_task', args, 'propose_task');
+  throw new ApiError(
+    403,
+    `identity ${id} is not permitted to call baton_propose_task; execution agents and coordinator credentials are rejected`,
+  );
 }
 
 /** Answers require the user identity on any channel; others are refused and recorded (R6.13). */

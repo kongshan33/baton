@@ -45,11 +45,15 @@ const transitions: Record<Status, Status[]> = {
 };
 const phases: Phase[] = ['PLAN', 'IMPLEMENT', 'VERIFY', 'REVIEW', 'REPAIR', 'FINALIZE'];
 const reassignable = (k: FailureKind | undefined) => k === 'quota' || k === 'auth';
+export type RevisionStopPath = 'running_stopped' | 'recovering_stopped' | 'waiting_retry_stopped';
+export type RevisionStopHandler = (task: Task, revisionId: string, path: RevisionStopPath) => void;
+
 export class Core {
   constructor(
     readonly store: Store,
     readonly driver: Driver,
     readonly now: () => number = Date.now,
+    readonly onRevisionStopConfirmed?: RevisionStopHandler,
   ) {}
   task(id: string): Task {
     const t = this.store.get<Task>('tasks', id);
@@ -111,6 +115,42 @@ export class Core {
     t.version++;
     this.put(t);
     this.event(t, kind, body, randomUUID(), dedupeKey);
+    if (status === 'DONE' || status === 'FAILED' || status === 'CANCELLED') {
+      this.voidOpenRevisions(t, status);
+    }
+  }
+  private hasRevisionsTable(): boolean {
+    return Boolean(
+      this.store.db
+        .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='contract_revisions'")
+        .get(),
+    );
+  }
+  private voidOpenRevisions(t: Task, terminalStatus: 'DONE' | 'FAILED' | 'CANCELLED') {
+    if (!this.hasRevisionsTable()) return;
+    const openRows = this.store.db
+      .prepare(
+        "SELECT id, base_spec_version FROM contract_revisions WHERE task_id=? AND state IN ('pending','applying')",
+      )
+      .all(t.id) as { id: string; base_spec_version: number }[];
+    if (!openRows.length) return;
+    const now = this.now();
+    for (const row of openRows) {
+      this.store.sql(
+        `UPDATE contract_revisions
+         SET state='voided', voided_at=?, voided_terminal_status=?, updated_at=?
+         WHERE id=?`,
+        now,
+        terminalStatus,
+        now,
+        row.id,
+      );
+      this.event(t, 'contract_revision.voided', {
+        revisionId: row.id,
+        terminalStatus,
+        baseSpecVersion: Number(row.base_spec_version),
+      });
+    }
   }
   private active(t: Task) {
     if (terminal.has(t.status)) throw new Conflict('terminal task requires a new task');
@@ -515,16 +555,41 @@ export class Core {
       if (t.activeRun) this.stop(t, 'revision');
     });
   }
-  private stop(t: Task, reason: NonNullable<Task['stopRequested']>) {
-    if (t.stopRequested === reason) return;
+  /** Requests stop confirmation for a confirmed contract revision (R19.6, DD-12). */
+  requestRevisionStop(id: string, reuseExistingStop = false) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      this.active(t);
+      if (t.stopRequested === 'cancel' || t.stopRequested === 'budget')
+        throw new Conflict('task is already cancelling or budget-stopped');
+      (t as unknown as { stopRequested: string | null }).stopRequested = 'contract_revision';
+      t.stopRequestedAt ??= this.now();
+      this.change(t, t.status, 'stop.requested', { reason: 'contract_revision' });
+      if (t.activeRun) {
+        const launch = this.store.get<Effect>('effects', `launch:${t.activeRun}`);
+        if (launch?.status === 'pending') this.stopped(t);
+        else if (!reuseExistingStop)
+          this.effect(t, 'cancel', `cancel:${t.activeRun}`, { reason: 'contract_revision' });
+      } else {
+        this.stopped(t);
+      }
+    });
+  }
+  private stop(t: Task, reason: NonNullable<Task['stopRequested']> | 'contract_revision') {
+    const currentStop = t.stopRequested as string | null;
+    if (currentStop === reason) return;
     // Cancellation and budget stops cannot be weakened by later ordinary input.
-    if (t.stopRequested === 'cancel' || t.stopRequested === 'budget') reason = t.stopRequested;
-    t.stopRequested = reason;
+    if (currentStop === 'cancel' || currentStop === 'budget') reason = currentStop;
+    const reusing =
+      reason === 'contract_revision' &&
+      (currentStop === 'pause' || currentStop === 'wait' || currentStop === 'policy');
+    (t as unknown as { stopRequested: string | null }).stopRequested = reason;
+    t.stopRequestedAt ??= this.now();
     this.change(t, t.status, 'stop.requested', { reason });
     if (t.activeRun) {
       const launch = this.store.get<Effect>('effects', `launch:${t.activeRun}`);
       if (launch?.status === 'pending') this.stopped(t);
-      else this.effect(t, 'cancel', `cancel:${t.activeRun}`, { reason });
+      else if (!reusing) this.effect(t, 'cancel', `cancel:${t.activeRun}`, { reason });
     } else this.stopped(t);
   }
   private stopped(t: Task, observation: 'completed' | 'recovered_stop' = 'completed') {
@@ -559,7 +624,58 @@ export class Core {
       this.change(t, t.status, 'execution.stopped', { runId, reason: t.stopRequested });
       return;
     }
-    const reason = t.stopRequested;
+
+    // Check if an applying contract revision is waiting on stop confirmation (R19.7, R19.10, R19.16).
+    const applyingRev = this.hasRevisionsTable()
+      ? (this.store.db
+          .prepare(
+            "SELECT id, stop_status FROM contract_revisions WHERE task_id=? AND state='applying'",
+          )
+          .get(t.id) as { id: string; stop_status: string | null } | undefined)
+      : undefined;
+
+    const reason = t.stopRequested as string | null;
+    if (applyingRev && applyingRev.stop_status === 'timed_out') {
+      // Late stop confirmation after timeout: mark confirmed, do NOT auto-apply (R19.10).
+      this.store.sql(
+        "UPDATE contract_revisions SET stop_status='confirmed', updated_at=? WHERE id=?",
+        this.now(),
+        applyingRev.id,
+      );
+      t.stopRequested = null;
+      this.change(t, 'WAITING_INPUT', 'execution.stopped', {
+        runId,
+        reason,
+        lateRevisionStop: applyingRev.id,
+      });
+      return;
+    }
+
+    if (
+      applyingRev &&
+      applyingRev.stop_status === 'requested' &&
+      (reason === 'contract_revision' || t.status === 'RECOVERING' || t.status === 'WAITING_INPUT')
+    ) {
+      const prevStatus = t.status;
+      t.stopRequested = null;
+      const path: RevisionStopPath =
+        prevStatus === 'RUNNING'
+          ? 'running_stopped'
+          : prevStatus === 'RECOVERING'
+            ? 'recovering_stopped'
+            : 'waiting_retry_stopped';
+      if (prevStatus === 'RUNNING') {
+        // R19.7: RUNNING -> PAUSED before applyRevision transitions PAUSED -> QUEUED in same tx.
+        this.change(t, 'PAUSED', 'execution.stopped', { runId, reason: 'contract_revision' });
+      } else {
+        this.change(t, prevStatus, 'execution.stopped', { runId, reason });
+      }
+      if (this.onRevisionStopConfirmed) {
+        this.onRevisionStopConfirmed(t, applyingRev.id, path);
+      }
+      return;
+    }
+
     t.stopRequested = null;
     const status: Status =
       reason === 'cancel'
@@ -570,13 +686,15 @@ export class Core {
             ? 'WAITING_INPUT'
             : reason === 'revision'
               ? 'QUEUED'
-              : reason === 'reassign'
-                ? t.status === 'WAITING_INPUT'
-                  ? 'WAITING_INPUT'
-                  : 'RECOVERING'
-                : observation === 'recovered_stop'
-                  ? 'RECOVERING'
-                  : 'RUNNING';
+              : reason === 'contract_revision'
+                ? 'PAUSED'
+                : reason === 'reassign'
+                  ? t.status === 'WAITING_INPUT'
+                    ? 'WAITING_INPUT'
+                    : 'RECOVERING'
+                  : observation === 'recovered_stop'
+                    ? 'RECOVERING'
+                    : 'RUNNING';
     this.change(t, status, 'execution.stopped', { runId, reason });
     if (status === 'CANCELLED') this.notice(t, 'CANCELLED');
   }
@@ -627,7 +745,8 @@ export class Core {
     for (const t of this.store.all<Task>('tasks')) {
       if (t.status !== 'RUNNING' || t.stopRequested || !t.activeRun || !this.allowed(t, 'deliver'))
         continue;
-      if (this.store.get<Attempt>('attempts', t.activeRun)?.status !== 'running') continue;
+      const attempt = this.store.get<Attempt>('attempts', t.activeRun);
+      if (attempt?.status !== 'running' || attempt.specVersion !== t.specVersion) continue;
       const ds = this.store.all<Delivery>('deliveries').filter((d) => d.taskId === t.id);
       if (ds.some((d) => (d.status === 'pending' || d.status === 'unknown') && !d.reconciliation))
         continue;
@@ -655,6 +774,7 @@ export class Core {
         inputId: i.id,
         text: i.text,
         seq: i.seq,
+        specVersion: t.specVersion,
       });
     }
   }
@@ -670,11 +790,18 @@ export class Core {
       for (const e of due) {
         const t = this.task(e.taskId);
         if (['launch', 'deliver'].includes(e.kind)) {
+          const attempt = e.runId ? this.store.get<Attempt>('attempts', e.runId) : undefined;
+          const payloadSpecMismatch =
+            e.kind === 'deliver' &&
+            e.payload.specVersion !== undefined &&
+            attempt !== undefined &&
+            Number(e.payload.specVersion) !== attempt.specVersion;
           if (
             terminal.has(t.status) ||
             t.stopRequested ||
             t.activeRun !== e.runId ||
-            e.specVersion !== t.specVersion
+            e.specVersion !== t.specVersion ||
+            payloadSpecMismatch
           ) {
             e.status = 'superseded';
             this.store.put('effects', e.key, e);
@@ -848,7 +975,20 @@ export class Core {
     });
   }
   recover() {
-    this.store.tx(() => this.account());
+    this.store.tx(() => {
+      this.account();
+      // R5.9 / Task 18.6: applying revisions switch to stop_path='recovery' on restart.
+      if (this.hasRevisionsTable()) {
+        const now = this.now();
+        this.store.sql(
+          `UPDATE contract_revisions
+           SET stop_path='recovery', stop_status='requested', stop_requested_at=?, updated_at=?
+           WHERE state='applying'`,
+          now,
+          now,
+        );
+      }
+    });
     for (const e of this.store
       .all<Effect>('effects')
       .filter((e) => ['sending', 'unknown'].includes(e.status))) {

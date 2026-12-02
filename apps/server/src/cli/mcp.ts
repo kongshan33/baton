@@ -6,10 +6,19 @@ const [url, tokenFile] = process.argv.slice(2);
 markChannel('mcp');
 // The bridge marks every request as mcp, so even a local credential gets mcp permissions; it still
 // refuses to start with one, so the user notices and configures an MCP credential (design 1.2).
-const self = (await call(url, tokenFile, 'identity')) as { channelClass?: string };
+const self = (await call(url, tokenFile, 'identity')) as {
+  channelClass?: string;
+  projects?: string[];
+};
 if (self.channelClass === 'local') {
   console.error(
     'refusing to start: this is the local user credential; configure the MCP client with an MCP credential',
+  );
+  process.exit(2);
+}
+if (!Array.isArray(self.projects) || self.projects.length !== 1 || self.projects[0] === '*') {
+  console.error(
+    'refusing to start: MCP credentials must be scoped to a single project (R12.3, R23.9)',
   );
   process.exit(2);
 }
@@ -37,7 +46,10 @@ for await (const line of input) {
       result = {
         tools: names.map((name) => ({
           name,
-          description: 'Baton ' + name + '; project and role are credential-bound.',
+          description:
+            name === 'baton_propose_task'
+              ? 'Propose a task draft or merge into an existing DRAFT (never starts execution or creates worktrees); project and role are credential-bound.'
+              : 'Baton ' + name + '; project and role are credential-bound.',
           inputSchema: inputSchema(name),
         })),
       };
