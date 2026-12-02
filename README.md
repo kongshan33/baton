@@ -14,6 +14,8 @@
 
 ## 日常使用
 
+macOS 菜单栏应用已提供本机构建入口，完整运行依赖 P7a 服务接线。见 [构建与集成说明](apps/macos/README.md)。
+
 先用 `npm run live:certify -- --state <state-dir>` 注册并认证 Integration（会调用模型，见 [P3 使用说明](docs/reports/p3/README.md)），按 [P4 使用说明](docs/reports/p4/README.md) 执行 `npm run ui -- init <state-dir> <config.json>`，然后执行 `npm run build`。在仓库里用 `npm run baton -- <命令>`（或 `npm link` 后直接用 `baton`）：
 
 | 命令 | 作用 |

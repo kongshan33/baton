@@ -7,6 +7,8 @@
 
 ### Added
 
+- 新增 macOS 菜单栏外壳、本机构建脚本和跨项目状态汇总模块。完整启用待 P7a 服务接线。
+
 - Web 指挥台改用 React：「今天」页迁移到 `web/`（Vite、React 19、TypeScript、CSS Modules、TanStack Query），构建到 `dist/web`；`baton doctor` 增加 `web_console` 检查；新增 `npm run build:web`、`dev:web`、`test:web`。
 - `npm run certify:live`：按真实版本注册 harness，并把开发与审查认证写入指定状态目录。
 - 日常 `baton` 命令（`package.json` 的 `bin`）：`baton`/`open` 打开 Web，`start`、`status`、`stop`、`logs`、`doctor`、`serve` 管理本地服务；`--web` 为别名。停止在有活动执行时默认拒绝。
