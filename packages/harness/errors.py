@@ -21,6 +21,7 @@ def classify(payload=None,exception=None,*,cancel_requested=False,quiescent=Fals
     def http(code):return bool(re.search(r'(?<![a-z0-9])'+str(code)+r'(?![a-z0-9])',text))
     if http(402) or any(s in text for s in ('insufficient_quota','quota_exceeded','credit balance')):return 'quota_exceeded'
     if http(401) or http(403) or any(s in text for s in ('not logged in','authentication_error','missing_credential','invalid_api_key')):return 'authentication'
+    if any(s in text for s in ('invalid_model','model_not_found','unknown model','unsupported model','invalid model')) or ('model' in text and any(s in text for s in ('does not exist','not found','not supported','not available','no access to model'))):return 'invalid_model'
     if http(429) or any(s in text for s in ('rate_limit','rate limit')):return 'rate_limited'
     if any(http(code) for code in (500,502,503)) or 'overloaded_error' in text:return 'provider_unavailable'
     if any(s in text for s in ('econnrefused','econnreset','fetch failed','connection refused','transport error','network error','connection error','connection terminated')):return 'network'

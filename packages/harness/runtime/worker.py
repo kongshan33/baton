@@ -25,7 +25,20 @@ class LimitedOutput:
                 self.q.put(value if isinstance(value,dict) else {'transport_error':'invalid_envelope'})
             except json.JSONDecodeError:self.q.put({'transport_error':'malformed_json'});break
         self.q.put({'transport_eof':True})
-class BoundedRpc(LimitedOutput,Rpc):pass
+class BoundedRpc(LimitedOutput,Rpc):
+    def __init__(self,*args,allow_dev_permissions=False,**kwargs):
+        self.allow_dev_permissions=bool(allow_dev_permissions)
+        self.approved=[]
+        super().__init__(*args,**kwargs)
+    def handle(self,msg):
+        if self.allow_dev_permissions and 'id' in msg and msg.get('method')=='session/request_permission':
+            choices=(msg.get('params') or {}).get('options') or []
+            allow=next((o for o in choices if isinstance(o,dict) and o.get('kind')=='allow_once' and 'optionId' in o),None)
+            if allow:
+                self.approved.append(msg['method'])
+                self.send({'jsonrpc':'2.0','id':msg['id'],'result':{'outcome':{'outcome':'selected','optionId':allow['optionId']}}})
+                return
+        super().handle(msg)
 class BoundedClaude(LimitedOutput,Claude):pass
 adapter.Rpc=BoundedRpc;adapter.Claude=BoundedClaude
 
@@ -109,7 +122,7 @@ def main(directory,run_id):
                     job['readonlyEvidence']={'profile':'acp-macos-write-deny','denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
                     if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
                 cmd=['/usr/bin/sandbox-exec','-p',profile]+cmd
-            c=BoundedRpc(cmd,job['workspace'],env)
+            c=BoundedRpc(cmd,job['workspace'],env,allow_dev_permissions=(role=='developer' and cfg['environment']!='dsh'))
             init=c.call('initialize',{'protocolVersion':1,'clientCapabilities':{}})
             job['protocolInfo']=init.get('result',{}).get('agentInfo')
             r=c.call('session/new',{'cwd':job['workspace'],'mcpServers':[]})
@@ -185,6 +198,9 @@ def main(directory,run_id):
         c=c or (created[-1] if created else None)
         cleanup=c.close() if c else {'quiescent':True,'tracked':[],'remaining':[],'errors':[]}
         job['cleanup']=cleanup;job['state']='stopped' if cleanup['quiescent'] else 'unknown'
+        if c:
+            job['permissionDenials']=list(getattr(c,'denied',[]))[:50]
+            job['permissionApprovals']=len(getattr(c,'approved',[]))
         if cancelled():job['cancelled']=True
         save();db.close();lock.close()
 
