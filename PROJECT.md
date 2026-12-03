@@ -59,15 +59,17 @@ P5 收尾（2026-11-21，tasks.md 任务 1～9 implemented，模拟测试通过�
 
 - 原生结构化输出通道已探测通过（Claude、Codex）但未接入审查流程；DSH `0.2.1-rc.5` 当前受上游 `-32603` 阻塞，本机 `.baton` 的 Claude 审查待上游代理恢复后补跑。
 - Step 3（P6.2 + v0.8 契约地基，2026-12-02 已实现并通过自动测试：Node v24.15.0 服务端 327/327、Web Vitest 64/64、Chrome 端到端 12/12）：已落地 v7 迁移与 `ContractV08`/`PolicySnapshot`/`GateCheckResult`/`TamperEvent`/`coordinator_sessions` 数据模型、全局 `~/.baton` 与仓库 `.baton/policy.json` 分离、`requireHighRisk` 业务高风险收窄至仅接受 `identity=user` + `channel=command_center`（保留 `/stop`、`/exchange` 给 CLI/菜单栏）、MCP 网关更新与 `baton_propose_task`、契约构建与开发模型选择、启动后先停写再应用的契约修订（`Core.revise` 旧顺序缺口已修复）、只读协调者起草与草稿讨论、本机会话拉取、Web 草稿形成页（含 v0.8 风险级别/不变量确认/AC 验证绑定/接口签名）与顶部策略变更横幅/Diff 确认抽屉。**未验证真实项**：23.11 协调者只读边界真实探测、23.16 本机会话格式实测、R6.15/R6.17 真实 harness 模型覆写探测均未运行。
-- 设置页检查与策略界面（29.7、37.2）、导入向导（29.9）、离线验签 `baton verify`（36.4）、并行调度、防雷门禁执行引擎（M-A/M-B 35.2～35.5、36）、合并队列与提交推送待后续里程碑实现。
-- 删除界面的动态备份保留提示待 P6.3 交付。
+- Step 4 Batch 4A + 4B（v0.8 M-A / M-B 核心门禁、离线验签与 P6.3 路由/调度/范围/Mission，2026-12-03 已完成实现、Workflow/`Core.finish`/`App.tick`/`applyRevision` 端到端接线并通过自动测试：Node v24.15.0 服务端 356/356、Web Vitest 64/64、Harness 18/18）：已落地 `apps/server/src/gate/`（Gate 1/2/3 防雷引擎、失败分流、篡改恢复、hunk 绑定 Waiver 与 `waiver_issue`）、审查独立性 L0～L3 与 4 条红线 `file:line` 校验、二修换人与三不过熔断三出口（`circuit_break_extend/handoff/abandon`）、`base` `.baton/policy.json` 信任根、`collectGateFacts`/`evaluateGate` 验收追溯矩阵与 SHA-256 证据链、`apps/server/src/git/trailers.ts` 及无守护进程离线命令 `baton verify <commit>`、`domain/scope.ts` + `Workspaces.freeze` 越界检测与 `scope_violation_reject`、`routeFull` 与 `errors.py` `invalid_model` 分类、跨项目 `Scheduler` 与顺序 `Mission`（`mission_create`）。
+- Step 4 Batch 4C（tasks 20、21.1～21.17、36.3、25.1～25.6，2026-12-03 已实现并通过自动化测试；21.18 与 25.7 真实环境探测未运行）：已落地 `apps/server/src/git/`（程序 `commit-tree`、Conventional Commits 消息与往返编辑、`pre-commit`/`commit-msg` 钩子与 `message_wait`、`gpg-nopin.sh` 无提示签名、只快进推送）、`workflow/merge.ts`（只读预演、幂等入队、`checkedOutGate`、6 个 v0.8 Trailer 与 `baton verify` 联调、Mission 解锁、单独分支重定向、机械 revert）、`workspace/checkpoints.ts`（回合检查点、差异与可撤销回滚）及对应 RPC。
+- Step 4 Batch 4D（tasks 26.1～26.10、29.3～29.5、29.8、37.3 及 37.4 进行中/汇报/合并队列部分，2026-12-03 已实现并通过自动化测试）：已落地 `workflow/report.ts`（纯函数汇报卡 L0～L3 与 v0.8 追溯/红线/Trailer）、`server/notify.ts`（Notifier、默认通知矩阵、30s unknown、发送前抑制）、`server/task-list.ts`（只读 FTS5 trigram + LIKE 分页任务列表与 `Core.change` `statusChangedAt`）、`store/retention.ts` 动态保留提示 `retentionNotice`，以及 Web 指挥台 `RunningView`、`CircuitBreakWaiverView`、`ReportView`、`MergeQueueView`、`AllTasksView` 与 `Console.tsx` 壳层接入（`apps/web` Vitest 88/88 通过）。
+- Agent 舰队页（29.6 及 37.4 的 `06 Agent` 部分）、设置页检查与策略界面（29.7、37.2）、导入向导（29.9）待步骤 6 实现。
 
 ## 当前目标
 
 v0.8 规格与开发步骤已于 2026-12-02 完成重整（[requirements](docs/internals/specs/coordinator-command-center/requirements.md) R1～R35、[design](docs/internals/specs/coordinator-command-center/design.md) 第 1～26 节与 Property 1～123、[tasks](docs/internals/specs/coordinator-command-center/tasks.md) 任务 1～40，决策 [0022](docs/decisions/0022-cli-ops-and-verify-only.md)～[0024](docs/decisions/0024-v08-scope-focus-and-deferrals.md)）：
 - P6.1（Wave 1：任务 12～16、29.1）已完成实现、全量测试与 macOS 15.8.1 断网沙箱及依赖缓存实测；出口条目 P6-14、P6-30、P6-34、P6-35 通过，详见 [P6.1 报告](docs/reports/p6/report.md) 与 [证据索引](docs/reports/p6/evidence.json)。
 - Step 3（P6.2 + v0.8 契约地基：任务 35.1、18、23 非真实探测项、28.2～28.3、28.7、29.2、37.1、37.4 草稿部分）已完成实现与自动测试验证（Node v24.15.0 服务端 327/327、Web Vitest 64/64）；真实探测 23.11、23.16 与 R6.15/R6.17 待后续在 `work/p0` 隔离仓库实测。
-- v0.8 其余设计（M-A/M-B 门禁执行引擎 35.2～35.5、追溯矩阵与离线 `baton verify` 36、M-C 先红测试与盲测 39、M-D 插件与评测集 40）仍为 **planned，未实现**。
+- Step 4（Batch 4A～4D：tasks 19、20、21.1～21.17、25.1～25.6、26、29.3～29.5、29.8、35、36、37.3 及 37.4 进行中/汇报/合并队列部分）已完成实现与自动化测试验证（21.18 与 25.7 真实探测未运行）；步骤 6（17、22、29.6、29.7、29.9、37.2 及 37.4 的 `06 Agent`）、M-C（39）、M-D（40）仍为 **planned，未实现**。
 - 范围收敛：取消业务 CLI 子命令（0022）；延后讨论会话（R30）、按方案拆任务组（R27）与 Telegram 通知/答复（0024）。
 - 下一步开发顺序（详见 [roadmap](docs/internals/roadmap.md) 与 [TASK](TASK.md)）：**步骤 0（P5 收尾 + 补齐 Codex 与 Antigravity 只读审查认证）→ P7a（菜单栏常驻）→ P6.2（契约形成 + v0.8 数据模型）→ P6.3 + M-A/M-B（并行交付 + 防雷门禁 + 策略信任根 + `baton verify`）→ P7b（系统通知）→ P6.4（上手、Agent 舰队与策略设置）→ M-C（沙箱认证后启用先红与盲测）→ M-D（可选插件与评测集）**。
 

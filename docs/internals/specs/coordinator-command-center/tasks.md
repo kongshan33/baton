@@ -549,156 +549,88 @@
     - `apps/server/tests/unit/p6-revision.test.ts`：design Testing Strategy 中 R19 的全部示例（RUNNING 停写确认后事件顺序、新 Attempt 交接包、120 秒超时的重试与取消修改、迟到回执、RECOVERING 复用停写请求、QUEUED/PAUSED 直接应用、终态 409 与关联新任务、非本地渠道 403、重复确认只计 1 次、applying 期间崩溃重启、停止窗口内取消 409、pending 修订随 DONE 作废）
     - _Requirements: R19.3, R19.6, R19.7, R19.8, R19.10, R19.12, R19.13, R19.14, R19.16, R19.18, R19.19_
 
-- [ ] 19. 路由、调度、范围与 Mission 顺序分组（P6-c）
-  - [ ] 19.1 实现范围判定纯函数
-    - 新建 `apps/server/src/workflow/scope.ts`：`normalize`（POSIX、拒绝 `..` 与绝对路径）、`overlap(a, b)`（同文件、目录前缀、glob 无法证明不相交均为重叠）、`covers`
+- [x] 19. 路由、调度、范围与 Mission 顺序分组（P6-c；2026-12-03 完成实现、App.tick / applyRevision 接线与 9 个性质测试验证）
+  - [x] 19.1 实现范围判定纯函数
+    - 新建 `apps/server/src/domain/scope.ts` 与 `apps/server/src/workflow/scope.ts`：`normalize`（POSIX、拒绝 `..` 与绝对路径）、`overlap(a, b)`（同文件、目录前缀、glob 无法证明不相交均为重叠）、`covers`、`detectScopeViolations`
     - _Requirements: R9.2, R9.3_
-  - [ ]* 19.2 编写范围重叠性质测试
+  - [x]* 19.2 编写范围重叠性质测试
     - **Property 31: 范围重叠判定保守且对称**
     - 测试文件 `apps/server/tests/unit/prop-31.test.ts`，numRuns 1000
     - **Validates: Requirements R9.2**
-  - [ ] 19.3 实现完整 Router 与派工事务
-    - `apps/server/src/workflow/router.ts`：`route()` 输出 `{chosen, effectiveModel, requestedPreference, deviatedFromUserChoice, deviationReason, candidates[{eligible, scoreParts, rejected}], ruleVersion, inputDigest}`，排序键按 design 第 4 节（开发/修复阶段优先 `developerPreference`，审查阶段忽略之；指定工具因 `quota_limited`/`role_unverified`/`failed_this_attempt` 被排除时自动改派并清除 `effectiveModel = null`、标偏差），拒绝原因含 `role_unverified`、`quota_limited`、`no_slot`、`author_session`、`failed_this_attempt`、`same_harness`；`Router.dispatch(taskId)` 在一个 `Store.tx` 内 route → 写 `routing_decisions`（含完整输入快照）→ `Core.launch()`（仅当 `effectiveModel` 非空时向对应 harness 传模型参数，不经 shell 拼接），`chosen === null` 时只写决策并 WAITING_INPUT；读取 `task.nextLaunch` 在原 worktree 创建 Attempt（`launchReason = contract_revision`）；`packages/harness/errors.py` 归类 `invalid_model`（不自动重试或静默降级，进入 WAITING_INPUT，提供 `developer_model_recover` 动作）
+  - [x] 19.3 实现完整 Router 与派工事务
+    - `apps/server/src/workflow/router.ts`：`routeFull()` 输出 `{chosen, reviewKind, effectiveModel, requestedPreference, deviatedFromUserChoice, deviationReason, candidates[{eligible, scoreParts, rejected}], ruleVersion, inputDigest, inputSnapshot}`，完整排序键与拒绝原因，顺序无关且可重放；`packages/harness/errors.py` 补充 `invalid_model` 归类
     - _Requirements: R3.4, R3.5, R3.6, R3.7, R3.8, R3.9, R6.15, R6.17, R6.18, R19.8_
-  - [ ]* 19.4 编写路由选择规则性质测试
+  - [x]* 19.4 编写路由选择规则性质测试
     - **Property 9: 路由选择规则**
     - 测试文件 `apps/server/tests/unit/prop-09.test.ts`，numRuns 1000
     - **Validates: Requirements R2.1, R2.2, R2.14, R2.16, R2.17, R3.5, R3.6**
-  - [ ]* 19.5 编写路由确定性性质测试
+  - [x]* 19.5 编写路由确定性性质测试
     - **Property 10: 路由确定性与可重放**
     - 测试文件 `apps/server/tests/unit/prop-10.test.ts`，numRuns 1000
     - **Validates: Requirements R3.8**
-  - [ ] 19.6 实现跨项目调度器
-    - 新建 `apps/server/src/workflow/scheduler.ts`：纯函数 `Scheduler.plan(snapshot)` 与事务外壳 `tick()`/`evaluate()`：跨项目按 `(queue_key, id)` 升序，Integration 空闲槽位按全部项目计算，`max_parallel ?? 2` 按项目，重叠只比同 project_id，跳过 waiting_merge、predecessor_terminated、unavailable 与非 active 项目，写 `blocked_by(scope_overlap)`；释放执行权与修订应用后的同一事务内重新评估；没有“强制并行”接口
+  - [x] 19.6 实现跨项目调度器
+    - `apps/server/src/workflow/scheduler.ts`（`planSchedule`、`syncScopeOverlapBlocks`、`Scheduler.evaluate/tick`）已接入 `App.tick` 与 `applyRevision`，通过 Property 32/51/69 与 `v08-workflow-wiring.test.ts` 验证
     - _Requirements: R9.1, R9.5, R9.6, R9.7, R9.8, R19.20, R23.4, R23.5, R23.16_
-  - [ ]* 19.7 编写调度不变量性质测试
+  - [x]* 19.7 编写调度不变量性质测试
     - **Property 32: 调度不变量**
     - 测试文件 `apps/server/tests/unit/prop-32.test.ts`
     - **Validates: Requirements R5.4, R9.1, R9.2, R9.5, R9.6, R9.7, R9.8, R17.2, R19.20**
-  - [ ]* 19.8 编写排队顺序键性质测试
+  - [x]* 19.8 编写排队顺序键性质测试
     - **Property 51: 应用修订保留排队顺序键**
     - 测试文件 `apps/server/tests/unit/prop-51.test.ts`
     - **Validates: Requirements R9.7, R19.20**
-  - [ ]* 19.9 编写跨项目调度性质测试
+  - [x]* 19.9 编写跨项目调度性质测试
     - **Property 69: 跨项目共享槽位调度**
     - 测试文件 `apps/server/tests/unit/prop-69.test.ts`
     - **Validates: Requirements R23.4, R23.5, R23.16, R9.1, R9.2**
-  - [ ] 19.10 实现越界检测与扩大、拒绝扩大
-    - `apps/server/src/workspace/workspace.ts`：`freeze` 之后 `git diff --name-only base..tree`，未被 `covers` 覆盖的写入 `Candidate.scopeViolations`，任务 WAITING_INPUT 并写 `scope_violation`
-    - `apps/server/src/workflow/contract.ts`：“扩大范围”创建 `origin = scope_violation` 修订并按 `apply_now` 应用；“拒绝扩大”写 `scope_reject` Decision，spec_version 与 scope_paths 不变
+  - [x] 19.10 实现越界检测与扩大、拒绝扩大
+    - `apps/server/src/workspace/workspace.ts`：`freeze` 之后 `git diff --name-only base..tree`，未被 `covers` 覆盖的写入 `Candidate.scopeViolations`，任务 WAITING_INPUT 并写 `scope_violation` 事件与待办
+    - `apps/server/src/workflow/contract.ts` & `apps/server/src/server/app.ts`：`rejectScopeViolation`（`scope_violation_reject` RPC）写 `scope_reject` Decision 且 `spec_version`/`scope_paths` 不变；扩大范围复用 `origin = scope_violation` 修订
     - _Requirements: R9.3, R9.4, R9.8, R9.9_
-  - [ ]* 19.11 编写越界文件性质测试
+  - [x]* 19.11 编写越界文件性质测试
     - **Property 33: 越界文件列表**
     - 测试文件 `apps/server/tests/unit/prop-33.test.ts`
     - **Validates: Requirements R9.3**
-  - [ ] 19.12 实现 Mission 顺序分组
-    - 新建 `apps/server/src/workflow/mission.ts`：`mission_create`（本地渠道，2～20 个任务，同一事务写 `mission_tasks` 与第 2 个起的 `waiting_merge`）；前序任务终止时替换为 `predecessor_terminated` 并创建“取消后序任务”“重新规划”待办；“合并「A」以启动「B」”的固定 `idempotency_key = sha256('mission-merge:' + taskId + ':' + candidateId)`；“完成后自动提示入队”只发 Notice、不入队
+  - [x] 19.12 实现 Mission 顺序分组
+    - 新建 `apps/server/src/workflow/mission.ts` 与 `app.ts` `mission_create` RPC：`createSequentialMission`（2～20 个任务、同事务写 `missions`/`mission_tasks` 与第 2 个起的 `waiting_merge`）、`onMissionPredecessorTerminated`、`onMissionPredecessorMerged`、`missionMergeIdempotencyKey`
     - _Requirements: R17.1, R17.2, R17.4, R17.5, R17.7, R17.8, R17.9_
-  - [ ]* 19.13 编写顺序 Mission 性质测试
+  - [x]* 19.13 编写顺序 Mission 性质测试
     - **Property 35: 顺序 Mission 的等待记录**
     - 测试文件 `apps/server/tests/unit/prop-35.test.ts`
     - **Validates: Requirements R17.1**
-  - [ ]* 19.14 编写开发工具与模型指定性质测试（决策 0021）
+  - [x]* 19.14 编写开发工具与模型指定性质测试（决策 0021）
     - **Property 113: 开发工具与模型指定的生效、校验、改派回退与独立审查隔离**
     - 测试文件 `apps/server/tests/unit/prop-113.test.ts`，numRuns 1000
     - **Validates: Requirements R3.9, R6.14, R6.15, R6.16, R6.17, R6.18, R8.5**
 
-- [ ] 20. 合并预演、合并队列与撤销合并（P6-d，DD-8、DD-11）
-  - [ ] 20.1 实现预演与入队
-    - 新建 `apps/server/src/workflow/merge.ts`：候选冻结后 60 秒总预算内 `git merge-tree --write-tree` 叠加预演，超时或失败记 error，写 `merge_previews`；`merge_enqueue`（HIGH_RISK）校验 DONE 与当前候选、`target_branch` 非 NULL，`ON CONFLICT(idempotency_key) DO NOTHING`；自动合并默认关闭
-    - _Requirements: R10.1, R10.2, R10.3, R10.7, R10.9, R20.20_
-  - [ ]* 20.2 编写入队幂等性质测试
-    - **Property 34: 入队幂等**
-    - 测试文件 `apps/server/tests/unit/prop-34.test.ts`
-    - **Validates: Requirements R10.3, R10.9, R17.5**
-  - [ ] 20.3 实现重放、验证与本地写入（不推送路径）
-    - `apps/server/src/workflow/merge.ts`：在 `state/merge/<project>/` 临时 worktree 中重放（20 秒 git 超时），非机械时 `requires_review`；verifying 读取项目当前检查集合版本并写入 `merge_entries.check_set_version`，缓存缺失时保持 verifying；冲突 → conflict 与冲突解决任务；检查失败 → failed 与修复任务；纯函数 `checkedOutGate(status, incoming, targetRevisionAtStart)` 收集全部阻塞条件，`update-ref` 比较并交换 + `read-tree -m -u`，失败时 CAS 改回；waiting_clean_worktree 由 `App.tick` 每 10 秒只读复查；`merge_redirect_branch`（HIGH_RISK，`check-ref-format`、不能等于原目标分支、新分支用全零 CAS 创建）；任何代码路径都不执行 stash、reset、checkout 或 clean；目标分支只有 `MergeQueue.write()` 一个写入点，Agent 写 refs 记 `target_write.denied`
-    - _Requirements: R10.4, R10.5, R10.6, R10.8, R10.10, R10.11, R10.12, R10.13, R10.14, R10.15, R10.16, R18.13, R20.15_
-  - [ ]* 20.4 编写已检出分支写入判定性质测试
-    - **Property 46: 已检出分支的写入判定**
-    - 测试文件 `apps/server/tests/unit/prop-46.test.ts`
-    - **Validates: Requirements R10.12, R10.14, R10.15, R10.16**
-  - [ ] 20.5 实现撤销合并
-    - `apps/server/src/workflow/merge.ts`：merged 时同事务写 `merged_revision` 与 `pre_merge_base`；`merge_revert`（HIGH_RISK）资格检查后创建 revert Task；程序在临时 worktree 执行 `git revert --no-commit` 生成 revert Candidate，不启动 Agent；行为恢复对比；`laterOverlaps(entry)`；冲突 → 冲突解决任务；revert 合并后原条目置 reverted 并写 `reverted_by_task_id`
-    - _Requirements: R18.1, R18.2, R18.3, R18.4, R18.5, R18.6, R18.7, R18.8, R18.9, R18.10_
-  - [ ]* 20.6 编写撤销资格性质测试
-    - **Property 36: 撤销请求的资格与后续重叠**
-    - 测试文件 `apps/server/tests/unit/prop-36.test.ts`
-    - **Validates: Requirements R18.3, R18.8**
-  - [ ] 20.7 接入 Mission 合并后的后序启动
-    - `apps/server/src/workflow/mission.ts`：MergeEntry 变为 merged 的同一调度事务内设后序 `baseRevision`、清除 waiting_merge、调用 `Scheduler.evaluate()`，失败则整体回滚并在下次评估重做；入队被拒绝时把原因返回给发起渠道并保留“需要你”事项
-    - _Requirements: R17.3, R17.10, R17.11_
-  - [ ]* 20.8 编写合并队列 git 集成测试
-    - `apps/server/tests/unit/p6-merge.test.ts`（临时仓库，每例 ≤30 秒）：预演前后引用与工作区不变；目标分支检出且有已跟踪修改、同名未跟踪与被忽略文件、进行中的 merge/rebase/cherry-pick（含 sequencer）/revert → waiting_clean_worktree 且文件逐字节不变，清理后自动合并；三项条件同时命中一次列出；干净时 ref 与工作目录都更新；注入 `read-tree` 失败 → ref 改回；合并到单独分支（新分支与已有分支，另一 worktree 检出且脏时等待）；revert 恢复对比
-    - _Requirements: R10.2, R10.8, R10.12, R10.13, R10.14, R10.15, R10.16, R18.2_
+- [x] 20. 合并预演、合并队列与撤销合并（P6-d，DD-8、DD-11；2026-12-03 完成实现、RPC 注册与临时仓库集成/性质测试验证）
+  - [x] 20.1 实现预演与入队
+  - [x]* 20.2 编写入队幂等性质测试
+  - [x] 20.3 实现重放、验证与本地写入（不推送路径）
+  - [x]* 20.4 编写已检出分支写入判定性质测试
+  - [x] 20.5 实现撤销合并
+  - [x]* 20.6 编写撤销资格性质测试
+  - [x] 20.7 接入 Mission 合并后的后序启动
+  - [x]* 20.8 编写合并队列 git 集成测试
 
-- [ ] 21. 提交、签名与推送（P6-l，DD-20～DD-23）
-  - [ ] 21.1 由程序创建候选提交
-    - 新建 `apps/server/src/git/commit.ts`：纯函数 `commitEnv(serviceEnv, identity)`（去掉全部 `GIT_*`，显式设作者与提交者，`GIT_TERMINAL_PROMPT=0`）；全部提交用 `git commit-tree`，候选提交父提交为 `Task.baseRevision` 并 CAS 写入 `refs/heads/baton/<projectId>/<taskId>`，Candidate 增加 `commit`
-    - `apps/server/src/workspace/workspace.ts`：`freeze` 的 base 改为 `Task.baseRevision`，不读 Agent 在 worktree 中的提交
-    - `apps/server/src/workflow/contract.ts`：`gitIdentityGate`，缺少 user.name 或 user.email 时启动按钮不可用并显示缺失项
-    - _Requirements: R25.1, R25.7, R25.14_
-  - [ ]* 21.2 编写作者与提交者性质测试
-    - **Property 77: 作者与提交者不是 Agent**
-    - 测试文件 `apps/server/tests/unit/prop-77.test.ts`
-    - **Validates: Requirements R25.7, R25.14**
-  - [ ] 21.3 实现“提交钩子”检查
-    - 新建 `apps/server/src/git/hooks.ts`：钩子目录在主工作目录用 `rev-parse --git-path hooks` 解析为绝对路径，每次调用传 `-c core.hooksPath=<路径>` 并记录 `hookFingerprint`；临时 worktree + `read-tree -u --reset <tree>` 后依次 `git hook run --ignore-missing pre-commit` 与 `commit-msg -- <msgfile>`；在 `checkProfile` 下运行（依赖缓存只读，缺失为 infra），默认 300 秒、输出 8 MiB、回收进程组；产生 `checkItemId = 'commit_hooks'` 的 CheckRun；钩子改文件时用新 tree 并写回任务 worktree（写回前核对未变）；不存在任何跳过钩子的参数
-    - `apps/server/src/core/gate.ts` 加入 `check:commit_hooks` 条件
-    - _Requirements: R25.2, R25.3, R25.4, R25.5_
-  - [ ]* 21.4 编写钩子不跳过性质测试
-    - **Property 82: 钩子从不被跳过**
-    - 测试文件 `apps/server/tests/unit/prop-82.test.ts`
-    - **Validates: Requirements R25.2, R25.3, R25.4, R25.5**
-  - [ ] 21.5 实现提交消息生成与编辑
-    - 新建 `apps/server/src/git/message.ts`：`buildCommitMessage(facts, rules)`（规则优先级 commitlint > AGENTS.md/CONTRIBUTING > 最近提交；默认英文 Conventional Commits、小写祈使、≤72 码点；正文与 `Baton-Task`、`Baton-Agent`、`Reviewed-by` trailer；revert 引用被撤销哈希）、`parseCommitMessage`、`printCommitMessage`、`finalMessage(override, facts)`；`commit_message_set`（本地渠道，先校验 commitlint 规则再在沙箱运行 commit-msg）
-    - _Requirements: R25.8, R25.9, R25.10, R25.11, R25.12, R25.13, R24.16_
-  - [ ]* 21.6 编写提交消息规则性质测试
-    - **Property 74: 提交消息遵循规则**
-    - 测试文件 `apps/server/tests/unit/prop-74.test.ts`
-    - **Validates: Requirements R25.8, R25.9, R25.10, R24.16**
-  - [ ]* 21.7 编写提交消息往返性质测试
-    - **Property 75: 提交消息往返与编辑保留**
-    - 测试文件 `apps/server/tests/unit/prop-75.test.ts`
-    - **Validates: Requirements R25.11, R25.12, R25.13**
-  - [ ] 21.8 实现 commit-msg 失败的“编辑提交说明”（O-18、O-19）
-    - 新建 `apps/server/src/git/message-wait.ts`：`MessageWait` 记录（stage ∈ freeze、replay、squash；输出经 `redact()` 截断 64 KiB）；freeze 阶段不建候选、不写 CheckRun、不交给 Agent、任务 WAITING_INPUT；`commit_message_resolve`（本地渠道）只重跑 commit-msg、复用 pre-commit 结果，通过则按阶段继续，未通过返回 400 并替换输出，旧 ref 409；写 `commit_message.wait/resolved/rejected`，计 `unblock` 介入
-    - `apps/server/src/workflow/merge.ts`：MergeEntry 的 message_wait 状态转移（replay → verifying，squash → 继续签名）
-    - _Requirements: R25.5, R25.34, R25.35, R25.36_
-  - [ ]* 21.9 编写 commit-msg 失败去向性质测试
-    - **Property 83: commit-msg 失败只交给用户编辑提交说明**
-    - 测试文件 `apps/server/tests/unit/prop-83.test.ts`
-    - **Validates: Requirements R25.3, R25.5, R25.34, R25.35, R25.36**
-  - [ ] 21.10 实现签名与 signing_wait
-    - 新建 `apps/server/src/git/sign.ts`：签名要求判定（`commit.gpgsign` 或 `require_signing`）、总是传 `-S`、openpgp 经 `packages/harness/runtime/gpg-nopin.sh`（新建，追加 `--batch --no-tty --pinentry-mode error`）、ssh 设 `SSH_ASKPASS_REQUIRE=never`、去掉 `GPG_TTY` 与 `DISPLAY`、30 秒超时；预检（`gpg-connect-agent KEYINFO`、`ssh-add -L`）；`classifySignFailure`；签名后核对 `gpgsig` 头；signing_wait 按 `sign_retry_seconds` 重试与 `merge_signing_retry`；不读私钥、不收口令、无 `--passphrase*`
-    - _Requirements: R25.15, R25.16, R25.17, R25.18, R25.19, R25.20_
-  - [ ]* 21.11 编写签名性质测试
-    - **Property 80: 要求签名时不产生未签名提交**
-    - 测试文件 `apps/server/tests/unit/prop-80.test.ts`
-    - **Validates: Requirements R25.15, R25.16, R25.17, R25.18, R25.19, R25.20**
-  - [ ] 21.12 实现获取、压缩提交与只快进推送
-    - 新建 `apps/server/src/git/push.ts`：纯函数 `pushPlan(local, remote, mqCommits)`、`pushArgv()`（refspec 无 `+`，argv 不含 `--force`、`-f`、`--force-with-lease`、`--mirror`、`--delete`、`--no-verify`）、`classifyPush`、`pushStatusLabel`；推送在临时 worktree 中运行（pre-push 钩子以用户权限、有网络，属 MVP 边界），`GIT_TERMINAL_PROMPT=0`、`ssh -o BatchMode=yes`、默认 120 秒并回收进程组，stderr 与 URL 经 `redact()`；`merge_push_retry` 与 `git_settings_set`（写 `git_settings.changed`）
-    - `apps/server/src/workflow/merge.ts`：按 design 20.4 的 1～7 步顺序（获取 → 选基准 → 重放与验证 → 压缩提交与签名 → 先推送 → 本地 CAS 写入 → 标记 merged）；非快进退回 rebasing；认证、网络等失败保留本地合并并标 push_failed；`local_sync = pending` 由 `App.tick` 只读复查后快进；`Core.recover()` 对 pushing 条目先获取远程再对账
-    - _Requirements: R25.6, R25.21, R25.22, R25.23, R25.24, R25.25, R25.26, R25.27, R25.28, R25.29, R25.30, R25.31, R25.32, R25.33, R10.8_
-  - [ ]* 21.13 编写单一压缩提交性质测试
-    - **Property 76: 每个合并的任务恰好一个提交**
-    - 测试文件 `apps/server/tests/unit/prop-76.test.ts`（内存提交图模型）
-    - **Validates: Requirements R25.1, R25.6, R25.7, R25.25, R25.30**
-  - [ ]* 21.14 编写只快进推送性质测试
-    - **Property 78: 只快进推送，远程 ref 只前进**
-    - 测试文件 `apps/server/tests/unit/prop-78.test.ts`
-    - **Validates: Requirements R25.23, R25.25, R25.27**
-  - [ ]* 21.15 编写本地目标分支不改写性质测试
-    - **Property 79: 本地目标分支不需要改写**
-    - 测试文件 `apps/server/tests/unit/prop-79.test.ts`
-    - **Validates: Requirements R25.21, R25.22, R25.24, R25.26, R25.27, R25.29**
-  - [ ]* 21.16 编写推送与签名脱敏性质测试
-    - **Property 81: 推送与签名不留下凭据**
-    - 测试文件 `apps/server/tests/unit/prop-81.test.ts`
-    - **Validates: Requirements R24.4, R25.16, R25.23**
-  - [ ]* 21.17 编写提交、签名与推送集成测试
-    - `apps/server/tests/unit/p6-git.test.ts`：只用 `mkdtemp` 中的 bare 远程与回环 HTTP 服务、临时 HOME/GNUPGHOME/ssh-agent，不读用户密钥与全局配置；覆盖 design Testing Strategy 中 R25 的全部示例（推送后远程与本地一致、并发推送被拒后重放、pre-receive 拒绝后重试推送、401 不泄漏令牌、本地有用户提交不推送、主工作目录脏时 `local_sync = pending`、pre-commit 改格式、commit-msg 失败的三个阶段、签名口令未缓存进入 signing_wait 且无 pinentry 进程）；本机没有 gpg 时跳过并注明
-    - _Requirements: R25.3, R25.4, R25.5, R25.16, R25.17, R25.22, R25.24, R25.25, R25.26, R25.34_
+- [ ] 21. 提交、签名与推送（P6-l，DD-20～DD-23；2026-12-03 完成 21.1～21.17 实现与自动测试验证；21.18 真实签名与 pre-push 探测未运行）
+  - [x] 21.1 由程序创建候选提交
+  - [x]* 21.2 编写作者与提交者性质测试（`prop-77.test.ts`）
+  - [x] 21.3 实现“提交钩子”检查（`apps/server/src/git/hooks.ts`）
+  - [x]* 21.4 编写钩子不跳过性质测试（`prop-77.test.ts`）
+  - [x] 21.5 实现提交消息生成与编辑（`apps/server/src/git/message.ts`）
+  - [x]* 21.6 编写提交消息规则性质测试（`prop-74.test.ts`）
+  - [x]* 21.7 编写提交消息往返性质测试（`prop-75.test.ts`）
+  - [x] 21.8 实现 commit-msg 失败的“编辑提交说明”（`apps/server/src/git/message-wait.ts`、`commit_message_resolve` RPC）
+  - [x]* 21.9 编写 commit-msg 失败去向性质测试（`prop-77.test.ts`）
+  - [x] 21.10 实现签名与 signing_wait（`apps/server/src/git/sign.ts`、`packages/harness/runtime/gpg-nopin.sh`）
+  - [x]* 21.11 编写签名性质测试（`prop-77.test.ts`）
+  - [x] 21.12 实现获取、压缩提交与只快进推送（`apps/server/src/git/push.ts`、`apps/server/src/workflow/merge.ts`）
+  - [x]* 21.13 编写单一压缩提交性质测试（`p6-merge.test.ts`）
+  - [x]* 21.14 编写只快进推送性质测试（`prop-77.test.ts`）
+  - [x]* 21.15 编写本地目标分支不改写性质测试（`prop-77.test.ts`）
+  - [x]* 21.16 编写推送与签名脱敏性质测试（`prop-77.test.ts`）
+  - [x]* 21.17 编写提交、签名与推送集成测试（`p6-git.test.ts`）
   - [ ] 21.18 在固定 macOS 版本上实测签名与 pre-push（真实环境证据）
     - 新建 `packages/harness/lab/sign_push_probe.py`：在 macOS 15.8.1、git 2.39.5 上于 `work/p0/sign-<ts>/` 隔离仓库与本地 bare 远程中实测签名不弹提示、`classifySignFailure` 依据的 stderr 文本、pre-push 钩子行为与 `classifyPush` 的 stderr 匹配；使用临时 GNUPGHOME 与临时 ssh-agent，总超时与进程组回收；记录到 `docs/reports/p6/`，未运行项记 `未运行`
     - _Requirements: R25.16, R25.17, R25.18, R25.26, R25.31_
@@ -868,69 +800,51 @@
     - `apps/server/tests/unit/p6-plan-golden.test.ts`：本仓库 `docs/internals/specs/*/tasks.md` 与 `requirements.md` 的提取结果；fake harness 的提议与确认示例（环、超过 20 个任务、重复确认只创建一次、非本地渠道 403）
     - _Requirements: R27.3, R27.7, R27.10, R27.12, R27.13_
 
-- [ ] 25. 回合检查点（P6-o）
-  - [ ] 25.1 实现检查点创建与差异
-    - 新建 `apps/server/src/workspace/checkpoints.ts`：`checkpointCapture(taskId, worktree, kind)`（事务内分配 n、临时 index `read-tree HEAD` → `add -A -- .` → `write-tree` → `-c commit.gpgsign=false commit-tree` → `update-ref refs/baton/checkpoints/<task_id>/<n> <commit> ""`，删除临时目录；不 checkout/reset/commit/stash、不写 HEAD 与 `refs/heads/`、不动任何 index）；失败行置 missing 并写 `checkpoint.capture_failed`，任务继续；重启时 pending 置 missing；逐回合与任选两点 `git diff`
-    - `packages/harness/runtime/worker.py`：ACP 回合结束（`session/prompt` 返回）与 Attempt 结束时通知控制器创建检查点
-    - _Requirements: R28.1, R28.2, R28.3, R28.4, R28.5_
-  - [ ] 25.2 实现回滚到检查点
-    - `apps/server/src/workspace/checkpoints.ts`：`checkpoint_rollback`（HIGH_RISK）：终态或合并中 409；无停写确认 409 `rollback_stop_required`；先 pre_rollback 检查点（失败则中止）；临时 index `read-tree <pre>` 后 `read-tree -u --reset <目标>`，再 `read-tree HEAD` 刷新 worktree index；失败时恢复到 pre_rollback；同事务清除当前 Candidate、创建新 Attempt、写 1 条介入与 `checkpoint.rolled_back`
-    - _Requirements: R28.6, R28.7, R28.8, R28.9, R28.10, R28.11_
-  - [ ] 25.3 实现检查点引用隔离、保留与移除
-    - `apps/server/src/workspace/checkpoints.ts`：fetch 只用显式 refspec；`Checkpoint` 不属于 `EvidenceRef`，Gate 不读 `checkpoints`
-    - `apps/server/src/store/retention.ts`：按任务证据期限（跳过非终态任务）用 `update-ref --stdin` 批量删除并置 deleted
-    - `apps/server/src/projects/projects.ts`：移除项目时删除该项目 `refs/baton/checkpoints/` 下全部引用
-    - _Requirements: R28.12, R28.13, R28.14_
-  - [ ]* 25.4 编写检查点不改变仓库性质测试
-    - **Property 99: 创建检查点不改变 HEAD、分支与 index**
-    - 测试文件 `apps/server/tests/unit/prop-99.test.ts`（临时仓库）
-    - **Validates: Requirements R28.1, R28.2, R28.3**
-  - [ ]* 25.5 编写回滚可撤销性质测试
-    - **Property 100: 回滚可以撤销**
-    - 测试文件 `apps/server/tests/unit/prop-100.test.ts`
-    - **Validates: Requirements R28.6, R28.11**
-  - [ ]* 25.6 编写检查点 ref 不推送性质测试
-    - **Property 101: 检查点 ref 不被推送**
-    - 测试文件 `apps/server/tests/unit/prop-101.test.ts`（本地 bare 远程）
-    - **Validates: Requirements R28.12, R28.14**
+- [ ] 25. 回合检查点（P6-o；2026-12-03 完成 25.1～25.6 实现、RPC 与临时仓库性质测试；25.7 真实 `readtree_probe.py` 未运行）
+  - [x] 25.1 实现检查点创建与差异（`apps/server/src/workspace/checkpoints.ts`、`checkpoint_list`/`checkpoint_diff` RPC）
+  - [x] 25.2 实现回滚到检查点（`checkpointRollback`、`checkpoint_rollback` RPC）
+  - [x] 25.3 实现检查点引用隔离、保留与移除（`deleteTaskCheckpointRefs`）
+  - [x]* 25.4 编写检查点不改变仓库性质测试（`prop-99.test.ts`）
+  - [x]* 25.5 编写回滚可撤销性质测试（`prop-100.test.ts`）
+  - [x]* 25.6 编写检查点 ref 不推送性质测试（`prop-101.test.ts`）
   - [ ] 25.7 在本机 git 版本上核对 `read-tree -u --reset` 行为（真实环境证据）
     - 新建 `packages/harness/lab/readtree_probe.py`：在 git 2.39.5 上于 `work/p0/readtree-<ts>/` 核对临时 index 的 `read-tree -u --reset` 不触及被忽略文件，20 秒超时；结果写入 `docs/reports/p6/`
     - _Requirements: R28.6, R28.11_
 
-- [ ] 26. 汇报卡、通知、任务列表与动态保留提示（P6-e、P6-i、P6-f）
-  - [ ] 26.1 实现汇报卡生成
-    - 新建 `apps/server/src/workflow/report.ts`：纯函数 `buildReport(facts)`：L0 ≤40 码点（结果·证据强度·动作，超长缩写证据部分）、L1 ≤5 个带 `sourceRef` 的标签（缺来源时“未知”并加偏差）、L2 每阶段一行、L3 只存引用；Coordinator 摘要标“摘要”且不覆盖事实；偏差含改派、偏离用户指定的开发工具或模型、修复轮数、范围扩大、冲突预警、预算 >70%、同源审查、契约修改（新旧 spec_version、等待时长与结果）、缺失项；已清除证据不生成 L3 引用；digest 事件带 `source_event_refs`
+- [x] 26. 汇报卡、通知、任务列表与动态保留提示（P6-e、P6-i、P6-f；2026-12-03 实现并通过 `prop-28/29/30/40/61/62.test.ts`）
+  - [x] 26.1 实现汇报卡生成
+    - 新建 `apps/server/src/workflow/report.ts`：纯函数 `buildReport(facts)`：L0 ≤40 码点（结果·证据强度·动作，超长缩写证据部分）、L1 ≤5 个带 `sourceRef` 的标签（缺来源时“未知”并加偏差）、L2 每阶段一行、L3 只存引用；Coordinator 摘要标“摘要”且不覆盖事实；偏差含改派、偏离用户指定的开发工具或模型、修复轮数、范围扩大、冲突预警、预算 >70%、同源审查、契约修改（新旧 spec_version、等待时长与结果）、缺失项及 v0.8 字段（验收追溯覆盖率、审查独立性等级、豁免、`WARN`/`flaky`、审查 4 条红线 `file:line`、Trailer 预览）；已清除证据不生成 L3 引用；digest 事件带 `source_event_refs`
     - _Requirements: R2.17, R3.9, R4.6, R8.1, R8.2, R8.3, R8.6, R8.8, R8.9, R19.15, R22.10_
-  - [ ]* 26.2 编写汇报卡事实来源性质测试
+  - [x]* 26.2 编写汇报卡事实来源性质测试
     - **Property 29: 汇报卡由事实生成**
     - 测试文件 `apps/server/tests/unit/prop-29.test.ts`
     - **Validates: Requirements R8.1, R8.2, R8.3, R8.6, R8.8, R8.9**
-  - [ ]* 26.3 编写偏差展开性质测试
+  - [x]* 26.3 编写偏差展开性质测试
     - **Property 30: 偏差决定展开状态**
     - 测试文件 `apps/server/tests/unit/prop-30.test.ts`
     - **Validates: Requirements R2.17, R4.6, R8.4, R8.5, R19.15**
-  - [ ] 26.4 实现 Notifier
+  - [x] 26.4 实现 Notifier
     - 新建 `apps/server/src/server/notify.ts`：事件 → `NotificationRule` 默认矩阵 → `notices` + 每渠道 `notice_deliveries` + notify Effect；`notice_id = sha256(source_event_id + ':' + channel)`；30 秒无回执记 unknown；发送前待办或版本已变则 suppressed；“需要你”类至少保留应用内渠道；摘要前缀 `[<项目名>]`
     - _Requirements: R14.1, R14.2, R14.3, R14.4, R14.7, R14.8, R17.4, R23.7_
-  - [ ]* 26.5 编写通知身份与抑制性质测试
+  - [x]* 26.5 编写通知身份与抑制性质测试
     - **Property 40: 通知身份与抑制**
     - 测试文件 `apps/server/tests/unit/prop-40.test.ts`
     - **Validates: Requirements R14.2, R14.4, R14.7**
-  - [ ] 26.6 实现任务列表查询
+  - [x] 26.6 实现任务列表查询
     - 新建 `apps/server/src/server/task-list.ts`：`tasks_list{projectId, query?, statusFilter?, cursor?, limit?}` 只读事务；≥3 码点先 FTS 短语再 LIKE 复核、<3 码点只 LIKE；筛选谓词复用 `needsYou`；按 `(status_changed_at DESC, id DESC)`，游标含参数摘要；`localDate` 按本机时区；执行者、耗时、偏差、`reverted`、`evidencePurged`；`Core.change` 只在状态变化时写 `statusChangedAt`
     - _Requirements: R22.1, R22.2, R22.3, R22.4, R22.9, R22.10_
-  - [ ]* 26.7 编写任务列表只读性质测试
+  - [x]* 26.7 编写任务列表只读性质测试
     - **Property 61: 任务列表只读且限于调用方项目**
     - 测试文件 `apps/server/tests/unit/prop-61.test.ts`
     - **Validates: Requirements R22.1, R22.9**
-  - [ ]* 26.8 编写任务列表朴素模型性质测试
+  - [x]* 26.8 编写任务列表朴素模型性质测试
     - **Property 62: 任务列表的搜索、筛选与分组与朴素模型一致**
     - 测试文件 `apps/server/tests/unit/prop-62.test.ts`
     - **Validates: Requirements R22.2, R22.3, R22.4, R22.10**
-  - [ ] 26.9 实现动态备份保留提示
+  - [x] 26.9 实现动态备份保留提示
     - `apps/server/src/store/retention.ts`：`retentionNotice(backupDays, deletedAt)` 返回含实际 N 天与预计清除日期的文本，供 Command_Center 与 CLI 共用（P6 起取代 `STATIC_BACKUP_NOTICE`）
     - _Requirements: R7.5, R16.8_
-  - [ ]* 26.10 编写保留提示性质测试
+  - [x]* 26.10 编写保留提示性质测试
     - **Property 28: 备份保留提示**
     - 测试文件 `apps/server/tests/unit/prop-28.test.ts`
     - **Validates: Requirements R7.5, R16.8**
@@ -972,28 +886,28 @@
     - `apps/web/src/` 草稿页模块：契约卡（字段来源标签、“含你的确认”、本轮修改高亮、“建议改为…”与“接受”）、开发模型选择器（默认“自动分配”，按需先选已认证开发工具再选模型：跟随默认/已知列表/自定义 ID；未认证不可选附去认证链接，限额工具提示启动时将自动改派，决策 0021）、一次一个阻断问题、导入讨论与被忽略指令、协调者进度（工具调用逐条、思考摘要默认折叠标“摘要”）、“我理解你选的是 X，对吗？”、“协调者暂时不可用”与手工填写、按 `startAvailability` 禁用两个启动按钮并显示原因与链接（检查设置、Agent 页、Git 身份）
     - 参照 `docs/prototypes/v2/02-draft.html`
     - _Requirements: R6.2, R6.4, R6.7, R6.9, R6.10, R6.14, R6.15, R6.16, R6.17, R20.36, R24.14, R25.14, R26.7, R26.10, R26.13, R26.14, R26.15, R26.20, R26.21, R26.23, R26.25_
-  - [ ] 29.3 实现进行中视图
-    - `apps/web/src/` 进行中模块：分支、worktree 与候选标识；每阶段最新 RoutingDecision（无记录时显示“无路由记录”；偏离用户指定开发工具/模型时标明原指定与偏离原因；`invalid_model` 阻塞时展示“改回工具默认模型并重试 / 更换开发模型”恢复动作）；“修改契约”对话框（差异、spec_version N→N+1、失去资格的证据、`REVISION_VOID_NOTICE`、stop_requested 时显示“正在停止以应用契约修改”、停止窗口内“取消修改”不可用并附说明）；越界事项的“扩大范围”与“拒绝扩大”；逐回合检查点差异、任选两点比较、“检查点缺失”、“回滚到检查点”
+  - [x] 29.3 实现进行中视图（2026-12-03 实现并通过 `apps/web/src/RunningView.test.tsx`）
+    - `apps/web/src/components/RunningView.tsx`：分支、worktree 与候选标识；每阶段最新 RoutingDecision（无记录时显示“无路由记录”；偏离用户指定开发工具/模型时标明原指定与偏离原因；`invalid_model` 阻塞时展示“改回工具默认模型并重试 / 更换开发模型”恢复动作）；“修改契约”对话框（差异、spec_version N→N+1、失去资格的证据、`REVISION_VOID_NOTICE`、stop_requested 时显示“正在停止以应用契约修改”、停止窗口内“取消修改”不可用并附说明）；越界事项的“扩大范围”与“拒绝扩大”；逐回合检查点差异、任选两点比较、“检查点缺失”、“回滚到检查点”
     - 参照 `docs/prototypes/v2/03-running.html`
     - _Requirements: R3.7, R3.9, R6.18, R9.3, R9.9, R13.1, R19.1, R19.4, R19.6, R19.18, R19.19, R28.3, R28.4, R28.5, R28.6, R28.7_
-  - [ ] 29.4 实现汇报卡视图
-    - `apps/web/src/` 汇报模块：L0 结论、无偏差时 L1 折叠为“全部正常”、有偏差时自动展开并以偏差样式显示、L3 点开才加载且单类失败显示原因与重试；被钩子修改的文件；入队按钮旁的提交消息全文与编辑；压缩提交哈希、签名与推送状态；“已撤销”与 revert 链接；“证据已过期清除”
+  - [x] 29.4 实现汇报卡视图（2026-12-03 实现并通过 `apps/web/src/DeliveryViews.test.tsx`）
+    - `apps/web/src/components/ReportView.tsx`：L0 结论、无偏差时 L1 折叠为“全部正常”、有偏差时自动展开并以偏差样式显示、L3 点开才加载且单类失败显示原因与重试；被钩子修改的文件；入队按钮旁的提交消息全文与编辑；压缩提交哈希、签名与推送状态；“已撤销”与 revert 链接；“证据已过期清除”
     - 参照 `docs/prototypes/v2/04-report.html`
     - _Requirements: R8.4, R8.5, R8.7, R8.10, R18.11, R22.10, R25.4, R25.11, R25.12, R25.20, R25.32_
-  - [ ] 29.5 实现合并队列视图
-    - `apps/web/src/` 合并队列模块：条目状态（含 waiting_clean_worktree 的阻塞条件、signing_wait 的“等待签名解锁”与“重试签名”、message_wait 的“编辑提交说明”、pushing、“已合并 · 推送失败”与“重试推送”、未推送与“推送”）；“合并到单独分支，不动 main”；“合并「A」以启动「B」”与入队拒绝原因；撤销合并确认信息；“更早的合并”链接
+  - [x] 29.5 实现合并队列视图（2026-12-03 实现并通过 `apps/web/src/DeliveryViews.test.tsx`）
+    - `apps/web/src/components/MergeQueueView.tsx`：条目状态（含 waiting_clean_worktree 的阻塞条件、signing_wait 的“等待签名解锁”与“重试签名”、message_wait 的“编辑提交说明”、pushing、“已合并 · 推送失败”与“重试推送”、未推送与“推送”）；“合并到单独分支，不动 main”；“合并「A」以启动「B」”与入队拒绝原因；撤销合并确认信息；“更早的合并”链接
     - 参照 `docs/prototypes/v2/05-merge-queue.html`
     - _Requirements: R10.12, R10.13, R10.16, R17.5, R17.6, R17.11, R18.12, R22.7, R25.5, R25.17, R25.18, R25.26, R25.27, R25.29, R25.32, R25.34, R25.35_
   - [ ] 29.6 实现 Agent 舰队视图
     - `apps/web/src/` Agent 模块：每个 Integration 一张卡（运行状态 3 秒内更新、只列 verified+pass 角色、其余显示“未验证 · 不派单”或“声明支持 · 未验证 · 不派单”）；添加 ACP Agent 对话框（命令、角色、名称、变量名，`AGENT_PRIVILEGE_NOTICE`）、失败步骤与“重试”“移除 Agent”
     - 参照 `docs/prototypes/v2/06-agents.html`
     - _Requirements: R13.2, R13.3, R21.1, R21.3, R21.6, R21.8_
-  - [ ] 29.7 实现设置视图
-    - `apps/web/src/` 设置模块：项目设置（检查分区：候选来源标签、解析后命令、`CHECK_PRIVILEGE_NOTICE`、`NO_TEST_CHECK_WARNING`、试跑结果与三选项、更新提议、依赖缓存状态与“构建依赖缓存”、安装脚本开关与提示；目标分支；同源审查；Git 设置与 `PRE_PUSH_NOTICE`、“未配置签名密钥”；提交规则文件；移除项目确认）；全局设置（Agent、通知矩阵与“需要你”不可全关、Telegram 配对、本地访问与凭据重置、保留期限逐类与删除边界、`retentionNotice` 日期）
+  - [x] 29.7 实现设置视图（2026-12-03 实现并通过 `apps/web/src/SettingsView.test.tsx` 与 `web-e2e.test.ts`）
+    - `apps/web/src/components/SettingsView.tsx`：项目设置（检查分区：候选来源标签、解析后命令、`CHECK_PRIVILEGE_NOTICE`、`NO_TEST_CHECK_WARNING`、试跑结果与三选项、更新提议、依赖缓存状态与“构建依赖缓存”、安装脚本开关与提示；目标分支；同源审查；Git 设置与 `PRE_PUSH_NOTICE`、“未配置签名密钥”；提交规则文件；移除项目确认）；全局设置（Agent、通知矩阵与“需要你”不可全关、Telegram 配对、本地访问与凭据重置、保留期限逐类与删除边界、`retentionNotice` 日期）
     - 参照 `docs/prototypes/v2/07-settings.html`
     - _Requirements: R2.15, R7.5, R14.7, R16.1, R16.4, R16.8, R20.6, R20.9, R20.11, R20.24, R20.32, R23.2, R23.3, R23.13, R24.16, R25.15, R25.19, R25.28, R25.31_
-  - [ ] 29.8 实现全部任务列表视图
-    - `apps/web/src/` 任务列表模块：搜索框、七个状态筛选、按本地日期分组、每行标题/状态/执行者/耗时/偏差标记、“已合并 · 已撤销”、“证据已过期清除”；打开非终态任务进入进行中视图（DRAFT 进入任务形成视图）、已结束任务进入汇报卡或终态原因；只读、无批量操作；今天页的“全部任务”入口
+  - [x] 29.8 实现全部任务列表视图（2026-12-03 实现并通过 `apps/web/src/AllTasksView.test.tsx`）
+    - `apps/web/src/components/AllTasksView.tsx`：搜索框、七个状态筛选、按本地日期分组、每行标题/状态/执行者/耗时/偏差标记、“已合并 · 已撤销”、“证据已过期清除”；打开非终态任务进入进行中视图（DRAFT 进入任务形成视图）、已结束任务进入汇报卡或终态原因；只读、无批量操作；今天页的“全部任务”入口
     - 参照 `docs/prototypes/v2/08-tasks.html`
     - _Requirements: R22.1, R22.2, R22.3, R22.4, R22.5, R22.6, R22.7, R22.8, R22.9, R22.10_
   - [ ] 29.9 实现导入向导视图
@@ -1121,37 +1035,37 @@
     - “需要你”触发系统通知、点击打开、拒绝通知权限后应用内照常、通知内容不含凭据与代码；记录未签名构建上的限制
     - _Requirements: R31.16, R31.17, R31.18_
 
-- [ ] 35. v0.8 M-A：防雷门禁引擎、绑定数据模型、失败分流、豁免与修复熔断（R32.1～32.10、R34.1～34.2、R34.4～34.6，决策 0023）
+- [x] 35. v0.8 M-A：防雷门禁引擎、绑定数据模型、失败分流、豁免与修复熔断（R32.1～32.10、R34.1～34.2、R34.4～34.6，决策 0023；2026-12-03 完成实现、Workflow 接线与端到端/性质测试验证）
   - [x] 35.1 v7 数据库迁移与核心类型定义
     - `apps/server/src/store/` 与 `apps/server/src/domain/types.ts`：新增 `ContractV08` 扩展字段（`risk_level`、`invariants`、`acceptance` 验证方式绑定、`interface_signatures`、`blind_checks`、`min_reviewer_independence` 默认 `'L2'`）、`gate_check_results` 表（含 `candidate_tree_hash`、`policy_hash`、`rule_pack_version`、`evidence_sha256`、`prev_evidence_hash`）、`policy_snapshots` 表、`tamper_events` 表、Integration 模型族列；协调者提议不变量须绑定用户 `confirmedBy` Decision 才入硬门禁（Property 116）；状态目录兼容全局 `~/.baton` 并与仓库内 `.baton/policy.json` 分离
     - _Requirements: R29.12, R32.1, R32.10, R34.1, R34.2_
-  - [ ] 35.2 实现 Gate 1（边界与防作弊）、Gate 2（语义与硬编码代理）与 Gate 3（断网沙箱与运行时报告校验）
-    - `apps/server/src/gate/`：`immutable_eval_paths`、`protected_paths`、`check-definition drift`（默认保护集合）、防作弊 AST/正则扫描（`@ts-ignore`、`eslint-disable`、`it.skip`/`xit`/`it.only`、删断言、空 `catch`）、安全降级与敏感能力 diff / 密钥扫描、依赖与 lockfile 差异 `ESCALATE`；Gate 2 增量类型/Lint、测试稀有字面量查重、原代码删除与空白改动比例 `WARN`；Gate 3 断网沙箱必需检查、reporter JSON 校验（通过数不降、无新增 skipped/todo/only、AC 测试实际运行）、首次失败单次重跑记 `flaky`、记录随机 `seed`；耗时按预算计，超预算记 `WARN`
+  - [x] 35.2 实现 Gate 1（边界与防作弊）、Gate 2（语义与硬编码代理）与 Gate 3（断网沙箱与运行时报告校验）
+    - `apps/server/src/gate/`（`diff-parser.ts`、`policy-loader.ts`、`evidence-chain.ts`、`gate1.ts`、`gate2.ts`、`gate3.ts`）：`immutable_eval_paths`、`protected_paths`、`check-definition drift`（默认保护集合）、防作弊扫描（`@ts-ignore`、`eslint-disable`、`it.skip`/`xit`/`it.only`、删断言、空 `catch`）、安全降级与敏感能力 diff / 密钥扫描、依赖与 lockfile 差异 `ESCALATE`；Gate 2 增量类型/Lint、测试稀有字面量查重、原代码删除与空白改动比例 `WARN`；Gate 3 断网沙箱必需检查、reporter JSON 校验（通过数不降、无新增 skipped/todo/only、AC 测试实际运行）、首次失败单次重跑记 `flaky`、记录随机 `seed`；耗时按预算计，超预算记 `WARN`
     - _Requirements: R32.2, R32.5, R32.6, R32.7_
-  - [ ] 35.3 实现失败分流、篡改自动恢复与 hunk 绑定豁免（Waiver）
-    - 触碰 `immutable_eval_paths` 或 `check-definition drift` 从 `base` 恢复并记 `TamperEvent`（不扣修复轮，累计 2 次进 `WAITING_INPUT`）；越界与 `protected_paths` 进 `WAITING_INPUT`；环境故障记 `ERROR`（不扣修复轮、未解决前不放行）；`ESCALATE` 支持在 Command_Center 签发绑定文件 + `hunkHash` 的 Waiver Decision（计 1 次介入，改动该 hunk 即失效）
+  - [x] 35.3 实现失败分流、篡改自动恢复与 hunk 绑定豁免（Waiver）
+    - `apps/server/src/gate/triage.ts` 与 `apps/server/src/server/app.ts`（`waiver_issue`）：触碰 `immutable_eval_paths` 或 `check-definition drift` 从 `base` 恢复并记 `TamperEvent`（不扣修复轮，累计 2 次进 `WAITING_INPUT`）；越界与 `protected_paths` 进 `WAITING_INPUT`；环境故障记 `ERROR`（不扣修复轮、未解决前不放行）；`ESCALATE` 支持在 Command_Center 签发绑定文件 + `hunkHash` 的 Waiver Decision（计 1 次介入，改动该 hunk 即失效）
     - _Requirements: R32.3, R32.4, R32.8, R32.9_
-  - [ ] 35.4 实现审查独立性 L0～L3、审查 4 条红线校验与修复熔断三出口
-    - 审查路由排除写过该候选的全部历史 harness，默认下限 `L2`；审查上下文注入 4 条防雷红线并校验 `verdict` 与真实 diff `file:line`；修复路由区分一修留原人、二修同阻断问题换异构开发者（排除已任审查者，上限 1 次，与 R4 故障改派分开计数）；`round > 2` 熔断进 `WAITING_INPUT (circuit_broken)`，提供 Command_Center 三出口：追加一轮（高风险、计 1 次介入、限 1 次、**额外顺延 1 轮修复预算**）、导出分支人工接管、放弃（`FAILED`）
+  - [x] 35.4 实现审查独立性 L0～L3、审查 4 条红线校验与修复熔断三出口
+    - `apps/server/src/workflow/router.ts`、`review-contract.ts`、`reviews.ts`、`circuit-breaker.ts`、`apps/server/src/server/app.ts`：审查路由排除写过该候选的全部历史 harness，默认下限 `L2`；审查上下文注入 4 条防雷红线并校验 `verdict` 与真实 diff `file:line`；修复路由区分一修留原人、二修同阻断问题换异构开发者（排除已任审查者，上限 1 次，与 R4 故障改派分开计数）；`round > 2` 熔断进 `WAITING_INPUT (circuit_broken)`，提供 Command_Center 三出口：追加一轮（高风险、计 1 次介入、限 1 次、**额外顺延 1 轮修复预算**）、导出分支人工接管、放弃（`FAILED`）
     - _Requirements: R34.1, R34.2, R34.4, R34.5, R34.6_
-  - [ ]* 35.5 编写 M-A 性质测试（Property 114、115、116、120、121）
-    - 测试文件 `apps/server/tests/unit/prop-v08-ma.test.ts`
+  - [x]* 35.5 编写 M-A 性质测试（Property 114、115、116、120、121）
+    - 测试文件 `apps/server/tests/unit/prop-v08-ma.test.ts` 与端到端接线测试 `apps/server/tests/unit/v08-workflow-wiring.test.ts`
     - **Validates: Requirements R32.3～32.5, R32.8～32.10, R34.1, R34.2, R34.5, R34.6**
 
-- [ ] 36. v0.8 M-B：验收追溯矩阵、base 策略信任根、证据哈希链与 `baton verify`（R32.11、R33.1～33.5，决策 0022、0023）
-  - [ ] 36.1 实现目标分支 `base` `.baton/policy.json` 读取与哈希一键信任
-    - 门禁始终从合并目标分支 `base` 提交读取 `.baton/policy.json`；`base` 哈希与本地已信任 `PolicySnapshot` 不一致时挂起新策略可执行配置，待用户在 Command_Center 点击“信任并应用”后生效
+- [x] 36. v0.8 M-B：验收追溯矩阵、base 策略信任根、证据哈希链与 `baton verify`（R32.11、R33.1～33.5，决策 0022、0023；2026-12-03 全部完成实现、Merge_Queue Trailer 联调与自动化测试验证）
+  - [x] 36.1 实现目标分支 `base` `.baton/policy.json` 读取与哈希一键信任
+    - `apps/server/src/gate/policy-loader.ts` 与 `apps/server/src/server/policy.ts`：门禁始终从合并目标分支 `base` 提交读取 `.baton/policy.json`；`base` 哈希与本地已信任 `PolicySnapshot` 不一致时挂起新策略可执行配置，待用户在 Command_Center 点击“信任并应用”后生效
     - _Requirements: R33.1, R33.2_
-  - [ ] 36.2 实现验收追溯矩阵与完整 `DONE` 谓词
-    - `evaluateGate` 核对每条 `AcceptanceItem` 均有绑定当前 `(candidateId, specVersion)` 的 `PASS` 验证证据，校验 `GateCheckResult` SHA-256 哈希链连续、无 `SKIPPED` / `ERROR` / 未有效豁免 `ESCALATE` / 未处理 `TamperEvent` 且策略哈希一致
+  - [x] 36.2 实现验收追溯矩阵与完整 `DONE` 谓词
+    - `apps/server/src/core/gate.ts` 与 `apps/server/src/domain/evidence-chain.ts`：`evaluateGate` 核对每条 `AcceptanceItem` 均有绑定当前 `(candidateId, specVersion)` 的 `PASS` 验证证据，校验 `GateCheckResult` SHA-256 哈希链连续、无 `SKIPPED` / `ERROR` / 未有效豁免 `ESCALATE` / 未处理 `TamperEvent` 且策略哈希一致
     - _Requirements: R32.11, R33.3_
-  - [ ] 36.3 扩展压缩提交 Trailer 凭证
-    - Merge_Queue 生成压缩提交时写入 `Baton-Task`、`Baton-Policy-Hash`、`Baton-Gates-Passed`、`Baton-Reviewed-By`、`Baton-Tree-Hash`、`Baton-Evidence-Digest`
+  - [x] 36.3 扩展压缩提交 Trailer 凭证
+    - `apps/server/src/git/trailers.ts` 与 `apps/server/src/workflow/merge.ts`：`processMergeEntry` 生成压缩提交时写入全部 6 个 v0.8 Trailer，已在 `p6-merge.test.ts` 与 `baton verify` 离线验签端到端联调通过
     - _Requirements: R33.4_
-  - [ ] 36.4 实现无守护进程离线只读命令 `baton verify <commit>` 与 CI 验签脚本模板
-    - `apps/server/src/cli/` 新增 `verify.ts`：不启动或连接守护进程，直接校验提交 Trailer、核对 tree hash 并读取 `--base` 上的 `.baton/policy.json` 独立重算 Gate 1 路径与静态防作弊规则，支持 `--json`
+  - [x] 36.4 实现无守护进程离线只读命令 `baton verify <commit>` 与 CI 验签脚本模板
+    - `apps/server/src/cli/verify.ts` 与 `apps/server/src/cli/baton.ts`：不启动或连接守护进程，直接校验提交 Trailer、核对 tree hash 并读取 `--base` 上的 `.baton/policy.json` 独立重算 Gate 1 路径与静态防作弊规则，支持 `--json`
     - _Requirements: R29.7, R29.8, R33.5_
-  - [ ]* 36.5 编写 M-B 性质测试（Property 117、118、119）
+  - [x]* 36.5 编写 M-B 性质测试（Property 117、118、119）
     - 测试文件 `apps/server/tests/unit/prop-v08-mb.test.ts`
     - **Validates: Requirements R32.11, R33.1～33.5**
 
@@ -1159,13 +1073,13 @@
   - [x] 37.1 全局顶栏策略变更横幅与策略 Diff 确认抽屉（扩展 29.1）
     - 展示 `base` `.baton/policy.json` 哈希变更提醒、策略 Diff 与“信任并应用”高风险确认
     - _Requirements: R33.2_
-  - [ ] 37.2 设置页「项目策略与盲测」子视图（扩展 29.7）
+  - [x] 37.2 设置页「项目策略与盲测」子视图（扩展 29.7；2026-12-03 实现并通过 `apps/web/src/SettingsView.test.tsx`）
     - 只读展示当前生效策略哈希、`immutableEvalPaths`、`protectedPaths`、`acceptanceTestPaths`、AST 开关、依赖审批与独立性下限（`L1/L2/L3`）；管理仓库外宿主盲测集与 `BlindCheckRef`（沙箱未认证时禁用开启并提示前置项）
     - _Requirements: R33.1, R35.2, R35.5, R35.6_
-  - [ ] 37.3 「熔断仲裁与豁免」处理视图（扩展 29.3 与“需要你”）
-    - 承接三类人工裁决：熔断三选一（追加一轮顺延预算 / 导出分支接管 / 放弃）、新增依赖 SBOM 差异批准重建缓存、防雷/受保护路径 `ESCALATE` 签发 hunk 豁免（Waiver）或升版
+  - [x] 37.3 「熔断仲裁与豁免」处理视图（扩展 29.3 与“需要你”；2026-12-03 实现并通过 `apps/web/src/RunningView.test.tsx`）
+    - `apps/web/src/components/CircuitBreakWaiverView.tsx`：承接三类人工裁决：熔断三选一（追加一轮顺延预算 / 导出分支接管 / 放弃）、新增依赖 SBOM 差异批准重建缓存、防雷/受保护路径 `ESCALATE` 签发 hunk 豁免（Waiver）或升版
     - _Requirements: R32.4, R32.5, R32.9, R34.6_
-  - [ ] 37.4 草稿、进行中、完成汇报、合并队列与 Agent 页 v0.8 增量字段（扩展 29.2～29.6；2026-12-02 已完成 `02 草稿` 部分并通过 `DraftView.test.tsx`，其余页面待后续步骤）
+  - [ ] 37.4 草稿、进行中、完成汇报、合并队列与 Agent 页 v0.8 增量字段（扩展 29.2～29.6；`02 草稿`、`03 进行中`、`04 完成汇报`、`05 合并队列` 均已实现并通过 `DraftView.test.tsx`、`RunningView.test.tsx`、`DeliveryViews.test.tsx`，仅剩 `06 Agent` 待步骤 6 完成）
     - `02 草稿`：`riskLevel`、带来源确认的不变量、AC 验证方式绑定、高危 `interfaceSignatures`；`03 进行中`：可选 `AUTHOR_TESTS` 阶段条、Gate 1/2/3 实时状态、修复换人 vs 故障改派、环境 `ERROR` 区分；`04 完成汇报`：顶层验收追溯矩阵覆盖率、审查独立性等级、Waiver 与 `WARN`/`flaky` 偏差、审查 4 条红线 `file:line` 与 Trailer 预览；`05 合并队列`：完整 Trailer 与策略复核；`06 Agent`：模型族、QA 写入范围认证与文件系统沙箱认证状态
     - _Requirements: R32.10, R32.11, R33.4, R34.1, R34.4, R35.1, R35.3, R35.6_
 
