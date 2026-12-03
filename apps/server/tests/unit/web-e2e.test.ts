@@ -182,10 +182,11 @@ test('Escape closes the confirmation dialog and the panels', options, async () =
     await dialog.waitFor();
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
-    await page.getByRole('button', { name: '设置' }).click();
-    await page.getByText('本地身份 · owner').waitFor();
+    await page.getByRole('button', { name: 'Agent', exact: true }).click();
+    const agentDialog = page.getByRole('dialog', { name: '项目 Agent' });
+    await agentDialog.waitFor();
     await page.keyboard.press('Escape');
-    await page.getByText('本地身份 · owner').waitFor({ state: 'hidden' });
+    await agentDialog.waitFor({ state: 'hidden' });
     await context.close();
   });
 });
@@ -198,6 +199,7 @@ test('the Agent panel lists agents and sign-out returns to the login form', opti
     await page.getByRole('dialog', { name: '项目 Agent' }).waitFor();
     await page.getByRole('button', { name: '关闭' }).click();
     await page.getByRole('button', { name: '设置' }).click();
+    await page.getByRole('tab', { name: '全局设置' }).click();
     await page.getByRole('button', { name: '退出工作台' }).click();
     await page.getByRole('heading', { name: '连接本地工作台' }).waitFor();
     assert.deepEqual(
@@ -221,14 +223,15 @@ test('a project switch loads that project', options, async () => {
     await context.close();
   });
 });
-test('task links open the legacy workspace for that task', options, async () => {
+test('all tasks link opens the in-page AllTasksView for the project', options, async () => {
   await withFixture('busy', async (f) => {
     const context = await browser.newContext();
     const { page } = await open(context);
     await page.goto(f.link());
     await page.getByRole('link', { name: '全部任务 →' }).click();
-    await page.waitForURL(/\/workspace\?project=p/);
-    await page.getByRole('heading').first().waitFor();
+    await page.waitForURL(/allTasks=1/);
+    await page.getByRole('heading', { name: '全部任务' }).waitFor();
+    await page.getByText('整理缓冲区桥接的错误提示').first().waitFor();
     assert.match(await page.title(), /Baton/);
     await context.close();
   });

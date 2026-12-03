@@ -1,4 +1,5 @@
 import { api } from './api';
+import type { TaskStatusFilter } from './types';
 /** Only the local user's choice is remembered as the last project (`project_select`). */
 export interface Remember {
   canSelect: boolean;
@@ -19,3 +20,121 @@ export async function openIn(projectId: string, href: string, from: string, reme
 }
 export const projectHref = (projectId: string) =>
   '/?' + new URLSearchParams({ project: projectId });
+
+export type SettingsSection = 'checks' | 'deps' | 'policy' | 'git' | 'global';
+
+export type ConsolePage =
+  | { kind: 'home' }
+  | { kind: 'draft'; taskId: string }
+  | { kind: 'running'; taskId: string }
+  | { kind: 'waiver'; taskId: string }
+  | { kind: 'report'; taskId: string }
+  | { kind: 'all-tasks'; filter?: TaskStatusFilter }
+  | {
+      kind: 'settings';
+      section?: SettingsSection;
+      proposalId?: string | null;
+      ecosystem?: string | null;
+      lockfileHash?: string | null;
+    };
+
+const VALID_FILTERS = new Set<TaskStatusFilter>([
+  'all',
+  'in_progress',
+  'needs_you',
+  'done_unmerged',
+  'merged',
+  'failed',
+  'cancelled',
+]);
+
+const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
+  'checks',
+  'deps',
+  'policy',
+  'git',
+  'global',
+]);
+
+export function readConsolePage(search: string = location.search): ConsolePage {
+  const params = new URLSearchParams(search);
+  const draft = params.get('draft');
+  if (draft) return { kind: 'draft', taskId: draft };
+  const running = params.get('running');
+  if (running) return { kind: 'running', taskId: running };
+  const waiver = params.get('waiver');
+  if (waiver) return { kind: 'waiver', taskId: waiver };
+  const report = params.get('report');
+  if (report) return { kind: 'report', taskId: report };
+  if (params.get('view') === 'settings' || params.get('panel') === 'checks') {
+    const rawSection = params.get('section') as SettingsSection | null;
+    const proposalId = params.get('proposal');
+    const ecosystem = params.get('ecosystem');
+    const lockfileHash = params.get('lockfileHash');
+    let section: SettingsSection | undefined;
+    if (rawSection && VALID_SETTINGS_SECTIONS.has(rawSection)) {
+      section = rawSection;
+    } else if (params.get('panel') === 'checks' || proposalId) {
+      section = 'checks';
+    } else if (ecosystem || lockfileHash) {
+      section = 'deps';
+    }
+    return {
+      kind: 'settings',
+      ...(section ? { section } : {}),
+      ...(proposalId ? { proposalId } : {}),
+      ...(ecosystem ? { ecosystem } : {}),
+      ...(lockfileHash ? { lockfileHash } : {}),
+    };
+  }
+  if (params.get('allTasks') === '1') {
+    const f = params.get('f') as TaskStatusFilter | null;
+    return {
+      kind: 'all-tasks',
+      filter: f && VALID_FILTERS.has(f) ? f : 'all',
+    };
+  }
+  return { kind: 'home' };
+}
+
+export function buildConsolePageUrl(
+  page: ConsolePage,
+  currentSearch: string = location.search,
+  pathname: string = location.pathname || '/',
+): string {
+  const params = new URLSearchParams(currentSearch);
+  for (const key of [
+    'draft',
+    'running',
+    'waiver',
+    'report',
+    'allTasks',
+    'f',
+    'panel',
+    'proposal',
+    'ecosystem',
+    'lockfileHash',
+    'section',
+  ]) {
+    params.delete(key);
+  }
+  if (params.get('view') === 'settings') {
+    params.delete('view');
+  }
+  if (page.kind === 'draft') params.set('draft', page.taskId);
+  else if (page.kind === 'running') params.set('running', page.taskId);
+  else if (page.kind === 'waiver') params.set('waiver', page.taskId);
+  else if (page.kind === 'report') params.set('report', page.taskId);
+  else if (page.kind === 'settings') {
+    params.set('view', 'settings');
+    if (page.section) params.set('section', page.section);
+    if (page.proposalId) params.set('proposal', page.proposalId);
+    if (page.ecosystem) params.set('ecosystem', page.ecosystem);
+    if (page.lockfileHash) params.set('lockfileHash', page.lockfileHash);
+  } else if (page.kind === 'all-tasks') {
+    params.set('allTasks', '1');
+    if (page.filter && page.filter !== 'all') params.set('f', page.filter);
+  }
+  const query = params.toString();
+  return pathname + (query ? '?' + query : '');
+}

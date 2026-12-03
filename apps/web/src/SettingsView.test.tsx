@@ -1,0 +1,487 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  CHECK_PRIVILEGE_NOTICE,
+  DEPENDENCY_SCRIPTS_NOTICE,
+  NO_TEST_CHECK_WARNING,
+  PRE_PUSH_NOTICE,
+  SettingsView,
+  type ChecksGetResponse,
+  type DepsGetResponse,
+  type NotificationRuleMatrix,
+} from './components/SettingsView';
+import { httpError, installService } from './test-helpers';
+import type { IdentityView, PolicyStatusView, ProjectView } from './types';
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const sampleProject: ProjectView = {
+  id: 'proj-1',
+  name: 'Baton',
+  targetBranch: 'main',
+  workflow: { developer: 'codex', reviewers: ['claude'], checks: [], humanRequired: false },
+};
+
+const sampleIdentity: IdentityView = {
+  id: 'owner',
+  role: 'owner',
+  projects: ['proj-1'],
+  identity: 'user',
+  channelClass: 'local',
+  via: 'command_center',
+};
+
+function makeChecksResponse(overrides: Partial<ChecksGetResponse> = {}): ChecksGetResponse {
+  return {
+    currentVersion: null,
+    targetBranch: 'main',
+    items: [],
+    openProposal: {
+      id: 'prop-1',
+      baseVersion: 0,
+      revision: 'abcdef1234567890',
+      manifestDigest: 'digest-abc',
+      detection: {
+        candidates: [
+          {
+            key: 'npm:build',
+            use: 'build',
+            source: 'package_json',
+            command: 'npm run build',
+            resolvedCommand: 'tsc -p tsconfig.json',
+          },
+          {
+            key: 'npm:lint',
+            use: 'lint',
+            source: 'package_json',
+            command: 'npm run lint',
+            resolvedCommand: 'eslint src',
+          },
+        ],
+        warnings: ['no_test_check'],
+      },
+      diff: {
+        added: [
+          {
+            key: 'npm:build',
+            use: 'build',
+            source: 'package_json',
+            command: 'npm run build',
+            resolvedCommand: 'tsc -p tsconfig.json',
+            required: true,
+          },
+        ],
+        removed: [],
+        changed: [],
+      },
+    },
+    trials: [
+      {
+        id: 'trial-1',
+        item_key: 'npm:build',
+        result: 'pass',
+        cleanup_quiescent: 1,
+        extraction: null,
+        failure_ids_json: null,
+        actions: ['enable', 'not_required'],
+      },
+      {
+        id: 'trial-2',
+        item_key: 'npm:lint',
+        result: 'baseline_fail',
+        cleanup_quiescent: 1,
+        extraction: 'complete',
+        failure_ids_json: JSON.stringify(['no-unused-vars:src/a.ts:12']),
+        actions: ['fix', 'known_failure', 'not_required'],
+      },
+    ],
+    ...overrides,
+  };
+}
+
+describe('SettingsView (Tasks 29.7 & 37.2)', () => {
+  it('requires an explicit choice when a failed trial has no usable failure IDs', async () => {
+    const data = makeChecksResponse();
+    const trial = data.trials.find((item) => item.item_key === 'npm:lint')!;
+    Object.assign(trial, {
+      extraction: 'unavailable',
+      failure_ids_json: null,
+      actions: ['fix', 'not_required'],
+    });
+    installService({ checks_get: () => data });
+    const user = userEvent.setup();
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="checks"
+        onBack={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText(/npm run lint 当前无法设为必需/)).toBeInTheDocument();
+    const confirm = screen.getByRole('button', { name: '确认检查集合' });
+    expect(confirm).toBeDisabled();
+    expect(screen.getByRole('button', { name: '记为已知失败并加入' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '暂不设为必需' }));
+    expect(confirm).toBeEnabled();
+  });
+
+  it('renders checks notices, proposal diff, baseline-fail 3 options, and confirms check set', async () => {
+    const onChanged = vi.fn();
+    const service = installService({
+      checks_get: (params) => {
+        if (params.items !== undefined) {
+          return { previewDigest: 'preview-digest-999', relaxation: false };
+        }
+        return makeChecksResponse();
+      },
+      checks_confirm: () => ({ version: 1, changed: true, relaxation: false }),
+      checks_proposal_dismiss: () => ({ proposalId: 'prop-1', state: 'dismissed' }),
+      checks_detect: () => ({ id: 'prop-2' }),
+    });
+
+    const user = userEvent.setup();
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="checks"
+        proposalId="prop-1"
+        onBack={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    expect(await screen.findByText(CHECK_PRIVILEGE_NOTICE)).toBeInTheDocument();
+    expect(screen.getByText(NO_TEST_CHECK_WARNING)).toBeInTheDocument();
+    expect(screen.getByText('未确认')).toBeInTheDocument();
+    expect(screen.getAllByText('来自 package.json').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByText('→ tsc -p tsconfig.json')).toBeInTheDocument();
+    expect(screen.getByTestId('checks-proposal')).toBeInTheDocument();
+
+    expect(screen.getByRole('button', { name: '确认检查集合' })).toBeDisabled();
+    expect(screen.getByText(/存在基线失败，请选择如何处理/)).toBeInTheDocument();
+
+    // Baseline failure shows 3 explicit options
+    const baseline = screen.getByTestId('baseline-options-npm:lint');
+    expect(within(baseline).getByRole('button', { name: '记为已知失败并加入' })).toBeEnabled();
+    expect(within(baseline).getByRole('button', { name: '先修好，暂不加入' })).toBeEnabled();
+    expect(within(baseline).getByRole('button', { name: '暂不设为必需' })).toBeEnabled();
+
+    await user.click(within(baseline).getByRole('button', { name: '记为已知失败并加入' }));
+    await user.click(screen.getByRole('button', { name: '确认检查集合' }));
+
+    await waitFor(() => {
+      const confirmCall = service.calls.find((c) => c.method === 'checks_confirm');
+      expect(confirmCall).toBeDefined();
+      expect(confirmCall?.params).toMatchObject({
+        projectId: 'proj-1',
+        baseVersion: 0,
+        previewDigest: 'preview-digest-999',
+        proposalId: 'prop-1',
+        items: [
+          { key: 'npm:build', required: true },
+          { key: 'npm:lint', required: true, knownFailure: true },
+        ],
+      });
+    });
+    expect(onChanged).toHaveBeenCalled();
+
+    // Dismiss proposal action
+    await user.click(screen.getByRole('button', { name: '忽略提议' }));
+    await waitFor(() => {
+      expect(
+        service.calls.some(
+          (c) =>
+            c.method === 'checks_proposal_dismiss' &&
+            c.params.projectId === 'proj-1' &&
+            c.params.proposalId === 'prop-1',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('triggers checks_trial and checks_detect from checks section', async () => {
+    const service = installService({
+      checks_get: () => makeChecksResponse(),
+      checks_trial: () => ({ id: 'job-1', state: 'running' }),
+      checks_detect: () => ({ id: 'prop-2' }),
+    });
+
+    const user = userEvent.setup();
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="checks"
+        onBack={vi.fn()}
+      />,
+    );
+
+    await screen.findByText(CHECK_PRIVILEGE_NOTICE);
+    await user.click(screen.getByRole('button', { name: '试跑检查' }));
+    await waitFor(() => {
+      const trialCall = service.calls.find((c) => c.method === 'checks_trial');
+      expect(trialCall?.params).toEqual({
+        projectId: 'proj-1',
+        items: [{ key: 'npm:build' }, { key: 'npm:lint' }],
+      });
+    });
+
+    await user.click(screen.getByRole('button', { name: '重新探测' }));
+    await waitFor(() => {
+      expect(
+        service.calls.some((c) => c.method === 'checks_detect' && c.params.projectId === 'proj-1'),
+      ).toBe(true);
+    });
+  });
+
+  it('supports deps cache build and install-scripts high-risk toggle with audit confirmation', async () => {
+    let scriptsAllowed = false;
+    const service = installService({
+      deps_get: (): DepsGetResponse => ({
+        projectId: 'proj-1',
+        allowDependencyScripts: scriptsAllowed,
+        targetRevision: '1234567890abcdef',
+        lockfiles: [
+          {
+            ecosystem: 'npm',
+            path: 'package-lock.json',
+            hash: 'a'.repeat(64),
+            state: 'proposed',
+          },
+        ],
+        caches: [],
+        lastLogRef: null,
+      }),
+      deps_cache_build: () => ({ jobId: 'dep-job-1', existing: false }),
+      deps_scripts_set: (params) => {
+        scriptsAllowed = Boolean(params.allowed);
+        return { allowed: scriptsAllowed, changed: true };
+      },
+    });
+
+    const user = userEvent.setup();
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="deps"
+        ecosystem="npm"
+        lockfileHash={'a'.repeat(64)}
+        onBack={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText('package-lock.json')).toBeInTheDocument();
+    expect(screen.getByText('待构建')).toBeInTheDocument();
+    expect(screen.getByText(DEPENDENCY_SCRIPTS_NOTICE)).toBeInTheDocument();
+
+    // Build cache
+    await user.click(screen.getByRole('button', { name: '构建依赖缓存' }));
+    await waitFor(() => {
+      const buildCall = service.calls.find((c) => c.method === 'deps_cache_build');
+      expect(buildCall?.params).toMatchObject({
+        projectId: 'proj-1',
+        ecosystem: 'npm',
+        lockfileHash: 'a'.repeat(64),
+      });
+    });
+
+    // Enable scripts requires audit checkbox confirmation
+    await user.click(screen.getByRole('switch', { name: '允许依赖安装脚本' }));
+    const confirmBox = await screen.findByTestId('deps-scripts-confirm');
+    const confirmBtn = within(confirmBox).getByRole('button', { name: '确认开启（高风险）' });
+    expect(confirmBtn).toBeDisabled();
+
+    await user.click(within(confirmBox).getByRole('checkbox'));
+    expect(confirmBtn).toBeEnabled();
+    await user.click(confirmBtn);
+
+    await waitFor(() => {
+      expect(
+        service.calls.some(
+          (c) =>
+            c.method === 'deps_scripts_set' &&
+            c.params.projectId === 'proj-1' &&
+            c.params.allowed === true,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('renders read-only project policy and disables host blind checks when sandbox is uncertified', async () => {
+    installService({
+      policy_status: (): PolicyStatusView => ({
+        projectId: 'proj-1',
+        mismatch: false,
+        trustedHash: 'sha256-trusted-9988',
+        currentHash: 'sha256-trusted-9988',
+        baseBranch: 'main',
+        baseCommit: '1234567abcdef',
+        diff: null,
+        trustedPolicy: {
+          immutableEvalPaths: ['tests/eval/**'],
+          protectedPaths: ['apps/server/src/domain/**'],
+          acceptanceTestPaths: ['tests/acceptance/**'],
+          astRules: {
+            blockSuppressions: true,
+            blockEmptyCatch: true,
+            blockSecurityDowngrade: true,
+            warnMockInSrc: false,
+            reportNewCapabilities: true,
+          },
+          requireApprovalOnNewDeps: true,
+          minReviewerIndependence: 'L3',
+          blindCheckRefs: [{ id: 'blind-auth-1', contentHash: 'hash998877665544' }],
+        },
+        currentPolicy: null,
+        updatedAt: Date.now(),
+        error: null,
+      }),
+      agents_list: () => [
+        { id: 'codex', kind: 'codex', version: '0.172.0', developer: true, reviewer: true },
+      ],
+    });
+
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="policy"
+        onBack={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByTestId('policy-active-hash')).toHaveTextContent(
+      'sha256-trusted-9988',
+    );
+    expect(screen.getByText('tests/eval/**')).toBeInTheDocument();
+    expect(screen.getByText('apps/server/src/domain/**')).toBeInTheDocument();
+    expect(screen.getByText('tests/acceptance/**')).toBeInTheDocument();
+    expect(screen.getByTestId('policy-independence')).toHaveTextContent('L3');
+    expect(screen.getByText('需人工审批（ESCALATE）')).toBeInTheDocument();
+    expect(screen.getByText('blind-auth-1')).toBeInTheDocument();
+
+    // Blind checks disabled with prerequisite notice
+    const blindCard = screen.getByTestId('blind-checks-card');
+    expect(within(blindCard).getByRole('button', { name: /宿主盲测/ })).toBeDisabled();
+    expect(screen.getByTestId('blind-checks-prereq')).toHaveTextContent('文件系统沙箱认证');
+  });
+
+  it('renders git settings with PRE_PUSH_NOTICE, unsigned key notice, and updates target branch', async () => {
+    const service = installService({
+      checks_get: () => makeChecksResponse({ currentVersion: 2, targetBranch: 'main' }),
+      review_settings_get: () => ({ allowed: false }),
+      target_branch_set: (params) => ({ branch: params.branch }),
+    });
+
+    const user = userEvent.setup();
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="git"
+        onBack={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByText(PRE_PUSH_NOTICE)).toBeInTheDocument();
+    expect(screen.getByText('未配置签名密钥')).toBeInTheDocument();
+
+    const input = screen.getByLabelText('合并目标分支');
+    await user.clear(input);
+    await user.type(input, 'develop');
+    await user.click(screen.getByRole('button', { name: '更新目标分支' }));
+
+    await waitFor(() => {
+      expect(
+        service.calls.some(
+          (c) =>
+            c.method === 'target_branch_set' &&
+            c.params.projectId === 'proj-1' &&
+            c.params.branch === 'develop',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('renders notification matrix with needs_you.in_app locked on, retentionNotice, and logout', async () => {
+    let rules: NotificationRuleMatrix = {
+      needs_you: { in_app: true, desktop: true, telegram: true },
+      completed: { in_app: true, desktop: false, telegram: false },
+      failed: { in_app: true, desktop: true, telegram: true },
+      info: { in_app: true, desktop: false, telegram: false },
+    };
+    const service = installService({
+      notification_rules_get: () => rules,
+      notification_rules_set: (params) => {
+        const cat = params.category as keyof NotificationRuleMatrix;
+        rules = {
+          ...rules,
+          [cat]: { ...rules[cat], ...(params.channels as Record<string, boolean>) },
+        };
+        return rules;
+      },
+    });
+
+    const user = userEvent.setup();
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="global"
+        onBack={vi.fn()}
+      />,
+    );
+
+    const needsYouInApp = (await screen.findByLabelText('需要你 · 应用内')) as HTMLInputElement;
+    expect(needsYouInApp.checked).toBe(true);
+    expect(needsYouInApp).toBeDisabled();
+
+    const completedDesktop = screen.getByLabelText('已完成 · 桌面通知') as HTMLInputElement;
+    expect(completedDesktop.checked).toBe(false);
+    await user.click(completedDesktop);
+
+    await waitFor(() => {
+      expect(
+        service.calls.some(
+          (c) =>
+            c.method === 'notification_rules_set' &&
+            c.params.category === 'completed' &&
+            (c.params.channels as Record<string, boolean>).desktop === true,
+        ),
+      ).toBe(true);
+    });
+
+    expect(screen.getByTestId('retention-notice')).toHaveTextContent('30 天');
+
+    await user.click(screen.getByRole('button', { name: '退出工作台' }));
+    await waitFor(() => {
+      expect(service.other.some((o) => o.path === '/logout')).toBe(true);
+    });
+  });
+
+  it('handles RPC 404/errors gracefully without crashing', async () => {
+    installService({
+      checks_get: () => {
+        throw httpError(404, 'checks endpoint unavailable');
+      },
+    });
+
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="checks"
+        onBack={vi.fn()}
+      />,
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('checks endpoint unavailable');
+    expect(screen.getByTestId('settings-view')).toBeInTheDocument();
+  });
+});

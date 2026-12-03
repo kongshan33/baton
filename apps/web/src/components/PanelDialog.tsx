@@ -57,18 +57,24 @@ export function Agents({ project }: { project: ProjectView }) {
   if (agents.error) return <>{agents.error.message}</>;
   if (!agents.data) return <>正在读取…</>;
   const ids = [project.workflow.developer, ...project.workflow.reviewers];
-  const rows = agents.data.filter((a) => ids.includes(a.id));
-  if (!rows.length) return <>当前项目没有已注册 Agent。</>;
+  const assigned = agents.data.filter((a) => ids.includes(a.id));
+  const others = agents.data.filter((a) => !ids.includes(a.id));
+  if (!assigned.length && !others.length) return <>当前项目没有已注册 Agent。</>;
+  const renderRow = (a: AgentView) => {
+    const roles = [a.developer && '开发', a.reviewer && '独立审查'].filter(Boolean);
+    return (
+      <p key={a.id}>{a.id + ' · ' + a.version + ' · ' + (roles.join('、') || '尚无已验证角色')}</p>
+    );
+  };
   return (
     <>
-      {rows.map((a) => {
-        const roles = [a.developer && '开发', a.reviewer && '独立审查'].filter(Boolean);
-        return (
-          <p key={a.id}>
-            {a.id + ' · ' + a.version + ' · ' + (roles.join('、') || '尚无已验证角色')}
-          </p>
-        );
-      })}
+      {assigned.map(renderRow)}
+      {others.length > 0 && (
+        <>
+          <p>其他已注册 Agent（未配置到当前项目）</p>
+          {others.map(renderRow)}
+        </>
+      )}
     </>
   );
 }

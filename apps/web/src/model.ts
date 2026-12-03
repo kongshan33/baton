@@ -97,10 +97,19 @@ export function greeting(hour: number) {
   const part = hour < 11 ? '早上好' : hour < 13 ? '中午好' : hour < 18 ? '下午好' : '晚上好';
   return part + '，今天交给 Baton 什么？';
 }
-export function workspaceUrl(projectId: string, taskId?: string) {
+export function allTasksUrl(projectId: string) {
+  return '/?' + new URLSearchParams({ project: projectId, allTasks: '1' });
+}
+export function taskUrl(projectId: string, task: { id: string; status?: Status | string }) {
   const params = new URLSearchParams({ project: projectId });
-  if (taskId) params.set('task', taskId);
-  return '/workspace?' + params;
+  if (task.status === 'DRAFT') {
+    params.set('draft', task.id);
+  } else if (task.status === 'DONE' || task.status === 'FAILED' || task.status === 'CANCELLED') {
+    params.set('report', task.id);
+  } else {
+    params.set('running', task.id);
+  }
+  return '/?' + params;
 }
 /** The card to show: the first not deferred, else the longest-deferred one. */
 export function currentNeed(needs: Need[], deferred: string[]) {
@@ -139,19 +148,33 @@ export const needKinds: Record<string, string> = {
   dependency_cache_proposal: '依赖缓存',
 };
 /**
- * Where a "needs you" item opens. Task items open the task (still the legacy workspace until its
- * views move here); others follow the service link when it is a same-origin path.
+ * Where a "needs you" item opens. Task items open the in-page DraftView, ReportView, or
+ * RunningView; others follow the service link when it is a same-origin path (e.g. SettingsView).
  */
 export function needHref(item: Pick<NeedsYouItem, 'projectId' | 'taskId' | 'kind' | 'link'>) {
   const merge = /[?&]view=merge(&|$)/.test(item.link);
-  if (item.taskId && !merge) return workspaceUrl(item.projectId, item.taskId);
+  if (item.taskId && !merge) {
+    const params = new URLSearchParams({ project: item.projectId });
+    if (item.kind === 'open_question' || item.kind === '草稿' || /[?&]draft=/.test(item.link)) {
+      params.set('draft', item.taskId);
+    } else if (item.kind === 'human_acceptance' || /[?&]report=/.test(item.link)) {
+      params.set('report', item.taskId);
+    } else {
+      params.set('running', item.taskId);
+    }
+    return '/?' + params;
+  }
   if (item.link.startsWith('/') && !item.link.startsWith('//')) return item.link;
   return '/?' + new URLSearchParams({ project: item.projectId });
 }
 /** Turns the current project's derived needs into the cross-project item shape. */
 export function localNeedItems(needs: Need[], project: Pick<ProjectView, 'id' | 'name'>) {
-  return needs.map(
-    (n): NeedsYouItem => ({
+  return needs.map((n): NeedsYouItem => {
+    const link = taskUrl(project.id, {
+      id: n.task.id,
+      status: n.kind === '草稿' ? 'DRAFT' : n.task.status,
+    });
+    return {
       itemId: n.id,
       projectId: project.id,
       projectName: project.name,
@@ -160,7 +183,7 @@ export function localNeedItems(needs: Need[], project: Pick<ProjectView, 'id' | 
       summary: n.task.goal + '：' + n.text,
       noticeSummary: n.text,
       createdAt: 0,
-      link: workspaceUrl(project.id, n.task.id),
-    }),
-  );
+      link,
+    };
+  });
 }

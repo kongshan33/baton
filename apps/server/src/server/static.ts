@@ -3,14 +3,6 @@ import type { ServerResponse } from 'node:http';
 import { resolve } from 'node:path';
 /** Built Web console (`npm run build`); `/` and `/assets/*` are served from here. */
 const webRoot = () => resolve('apps/web/dist');
-/** The previous workspace page, kept until it is ported to the new console. */
-const legacyRoot = () => resolve('apps/server/src/web');
-const legacy: Record<string, string> = {
-  '/workspace': 'index.html',
-  '/app.js': 'app.js',
-  '/style.css': 'style.css',
-  '/client.js': 'client.js',
-};
 const types: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -54,10 +46,6 @@ export function serveStatic(pathname: string, res: ServerResponse): boolean {
       return true;
     }
     return false;
-  }
-  if (pathname in legacy) {
-    send(res, legacy[pathname], resolve(legacyRoot(), legacy[pathname]), 'no-store');
-    return true;
   }
   return false;
 }

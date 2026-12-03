@@ -1,0 +1,638 @@
+// Covers Tasks 29.4 (ReportView), 29.5 (MergeQueueView), and 37.4 (v0.8 incremental fields).
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MergeQueueView, type MergeQueueData } from './components/MergeQueueView';
+import {
+  ReportView,
+  type ReportEvidenceCategory,
+  type TaskReportData,
+} from './components/ReportView';
+import { installService, project } from './test-helpers';
+
+function renderWithQuery(ui: React.ReactElement) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
+  });
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+const sampleTrailers = {
+  taskId: 't-101',
+  policyHash: 'sha256:abcdef1234567890',
+  gatesPassed: ['GATE_1_BOUNDARY', 'GATE_2_SEMANTIC', 'GATE_3_SANDBOX_TEST'],
+  reviewedBy: 'claude (L3)',
+  treeHash: '4b825dc642cb6eb9a060e54bf8d69288fbee4904',
+  evidenceDigest: 'sha256:9988776655443322',
+};
+
+const baseReport = (patch: Partial<TaskReportData> = {}): TaskReportData => ({
+  taskId: 't-101',
+  title: '修复登录超时后不跳转',
+  specVersion: 1,
+  candidateId: 'c-81b2',
+  l0: '可以合并：检查 12/12 通过，独立审查通过',
+  l1Tags: [
+    { id: 'checks', label: '检查', value: '12/12', tone: 'ok', targetCategory: 'checks' },
+    { id: 'review', label: '独立审查', value: '通过', tone: 'ok', targetCategory: 'review' },
+    { id: 'diff', label: '改动', value: '3 个文件', tone: 'neutral', targetCategory: 'diff' },
+  ],
+  deviations: [],
+  expandedByDefault: false,
+  coordinatorSummary: '修复了会话超时后回跳路径丢失的问题，数字以事实为准。',
+  l2Phases: [
+    { phase: '整理', actor: '协调者', duration: '1 分钟', summary: '契约 v1 已授权' },
+    { phase: '开发', actor: 'Codex', duration: '6 分钟', summary: '候选 c-81b2' },
+    { phase: '审查', actor: 'Claude Code', duration: '3 分钟', summary: '通过' },
+    { phase: '门禁', actor: '系统', duration: '<1 分钟', summary: '通过' },
+  ],
+  durationLabel: '10 分钟',
+  usageLabel: '28k tokens',
+  canEnqueue: true,
+  commitMessage: 'fix(auth): return to previous page after timeout\n\nPreserve returnTo query.',
+  commitTargetBranch: 'main',
+  commitRemote: 'origin',
+  autoPush: true,
+  ...patch,
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('ReportView (Tasks 29.4 & 37.4)', () => {
+  it('collapses L1 as "全部正常" when zero deviations and expands on click', async () => {
+    installService();
+    const user = userEvent.setup();
+    renderWithQuery(<ReportView taskId="t-101" project={project} report={baseReport()} />);
+
+    expect(screen.getByTestId('report-l0')).toHaveTextContent(
+      '可以合并：检查 12/12 通过，独立审查通过',
+    );
+    const collapsed = screen.getByTestId('report-l1-collapsed');
+    expect(collapsed).toHaveTextContent('全部正常');
+    expect(screen.queryByTestId('report-l1-expanded')).not.toBeInTheDocument();
+
+    await user.click(collapsed);
+    expect(screen.getByTestId('report-l1-expanded')).toBeInTheDocument();
+    expect(screen.getByTestId('report-coordinator-summary')).toHaveTextContent('摘要');
+  });
+
+  it('auto-expands L1 with deviation styling when deviations, waivers, or WARN/flaky exist', () => {
+    installService();
+    const report = baseReport({
+      l1Tags: [
+        { id: 'checks', label: '检查', value: '12/12', tone: 'ok' },
+        { id: 'repair', label: '偏差 · 修复', value: '1 轮', tone: 'warn', deviation: true },
+      ],
+      deviations: ['修复 1 轮：审查发现 F-1 跳回丢查询参数'],
+      expandedByDefault: true,
+      reviewerIndependence: 'L3',
+      minReviewerIndependence: 'L2',
+      acceptanceTraceability: {
+        total: 2,
+        covered: 2,
+        items: [
+          {
+            id: 'AC-1',
+            text: '超时后跳转登录页',
+            verifyKind: 'acceptance_test',
+            status: 'pass',
+          },
+          { id: 'AC-2', text: '重新登录后回跳', verifyKind: 'command', status: 'pass' },
+        ],
+      },
+      waivers: [
+        {
+          id: 'w-1',
+          ruleId: 'protected_path',
+          file: 'src/auth/policy.ts',
+          hunkHash: 'abcdef123456',
+          reason: '需要新增回跳白名单校验',
+        },
+      ],
+      gateWarnings: [
+        {
+          ruleId: 'unit-auth',
+          kind: 'flaky',
+          summary: '首次超时，重跑通过',
+          rerunOutcomes: ['FAIL', 'PASS'],
+        },
+        {
+          ruleId: 'mock-in-src',
+          kind: 'WARN',
+          summary: '发现测试替身 helper',
+        },
+      ],
+      redlines: [
+        {
+          id: 'no_scope_creep',
+          verdict: 'pass',
+          evidence: '仅修改认证目录内 3 个文件',
+          file: 'src/auth/redirect.ts',
+          line: 42,
+        },
+        {
+          id: 'no_hardcoding_or_fake',
+          verdict: 'pass',
+          evidence: '无硬编码返回值',
+          file: 'src/auth/session.ts',
+          line: 18,
+        },
+        {
+          id: 'minimal_diff',
+          verdict: 'pass',
+          evidence: '变更精简',
+          file: 'src/auth/redirect.ts',
+          line: 55,
+        },
+        {
+          id: 'resource_and_concurrency_safety',
+          verdict: 'fail',
+          evidence: '并发刷新可能触发竞态',
+          file: 'src/auth/session.ts',
+          line: 88,
+        },
+      ],
+      trailers: sampleTrailers,
+      hookModifiedFiles: ['src/auth/redirect.ts', 'src/auth/session.ts'],
+    });
+
+    renderWithQuery(<ReportView taskId="t-101" project={project} report={report} />);
+
+    // Auto-expanded L1 + deviation styling
+    const l1 = screen.getByTestId('report-l1-expanded');
+    expect(l1).toBeInTheDocument();
+    expect(l1.querySelector('[data-deviation="true"]')).toBeInTheDocument();
+    expect(screen.getByTestId('report-deviations')).toHaveTextContent('修复 1 轮');
+
+    // Hook-modified files
+    expect(screen.getByTestId('report-hook-files')).toHaveTextContent('src/auth/redirect.ts');
+
+    // v0.8 Traceability matrix coverage
+    expect(screen.getByTestId('report-traceability')).toHaveTextContent('覆盖率 2/2（100%）');
+
+    // v0.8 Reviewer independence L3
+    expect(screen.getByTestId('report-independence-badge')).toHaveTextContent('L3 · 异构模型族');
+
+    // v0.8 Waivers & WARN/flaky
+    const waiversBox = screen.getByTestId('report-waivers-warnings');
+    expect(waiversBox).toHaveTextContent('Waiver');
+    expect(waiversBox).toHaveTextContent('flaky');
+    expect(waiversBox).toHaveTextContent('WARN');
+
+    // v0.8 Review 4 redlines with file:line
+    const redlines = screen.getByTestId('report-redlines');
+    expect(redlines).toHaveTextContent('src/auth/redirect.ts:42');
+    expect(redlines).toHaveTextContent('src/auth/session.ts:88');
+    expect(redlines).toHaveTextContent('不通过');
+
+    // v0.8 6-trailer preview
+    const trailers = screen.getByTestId('report-trailers');
+    expect(trailers).toHaveTextContent('Baton-Task: t-101');
+    expect(trailers).toHaveTextContent('Baton-Policy-Hash: sha256:abcdef1234567890');
+    expect(trailers).toHaveTextContent('Baton-Gates-Passed: GATE_1_BOUNDARY');
+    expect(trailers).toHaveTextContent('Baton-Reviewed-By: claude (L3)');
+    expect(trailers).toHaveTextContent('Baton-Tree-Hash: 4b825dc642cb6eb9a060e54bf8d69288fbee4904');
+    expect(trailers).toHaveTextContent('Baton-Evidence-Digest: sha256:9988776655443322');
+  });
+
+  it('lazy-loads L3 only on expand and supports per-category error + retry', async () => {
+    installService();
+    let eventsAttempts = 0;
+    const loader = vi.fn(async (_taskId: string, cat: ReportEvidenceCategory) => {
+      if (cat === 'events') {
+        eventsAttempts += 1;
+        if (eventsAttempts === 1) throw new Error('事件流读取超时');
+        return '22:14:02 gate.passed c-81b2';
+      }
+      return `content-for-${cat}`;
+    });
+
+    const user = userEvent.setup();
+    renderWithQuery(
+      <ReportView taskId="t-101" project={project} report={baseReport()} onLoadEvidence={loader} />,
+    );
+
+    // Not loaded on initial mount
+    expect(loader).not.toHaveBeenCalled();
+
+    // Clicking "查看证据" opens L3 and loads 'diff'
+    await user.click(screen.getByRole('button', { name: '查看证据' }));
+    await waitFor(() => expect(loader).toHaveBeenCalledWith('t-101', 'diff'));
+    expect(await screen.findByText('content-for-diff')).toBeInTheDocument();
+
+    // Switch to 'events' -> first call fails -> shows reason + retry button
+    await user.click(screen.getByRole('tab', { name: '事件' }));
+    const errBox = await screen.findByTestId('report-l3-error');
+    expect(errBox).toHaveTextContent('事件流读取超时');
+
+    // Retry 'events' -> succeeds
+    await user.click(within(errBox).getByRole('button', { name: '重试' }));
+    expect(await screen.findByText('22:14:02 gate.passed c-81b2')).toBeInTheDocument();
+
+    // Switching back to 'diff' uses cache (still 1 call for diff)
+    await user.click(screen.getByRole('tab', { name: '差异' }));
+    expect(screen.getByText('content-for-diff')).toBeInTheDocument();
+    expect(loader.mock.calls.filter(([, c]) => c === 'diff')).toHaveLength(1);
+  });
+
+  it('edits commit message inline and submits merge_enqueue', async () => {
+    const service = installService({
+      merge_enqueue: () => ({ id: 'me-1', state: 'queued' }),
+    });
+    const user = userEvent.setup();
+    renderWithQuery(<ReportView taskId="t-101" project={project} report={baseReport()} />);
+
+    await user.click(screen.getByRole('button', { name: '查看/编辑提交说明' }));
+    const textarea = screen.getByLabelText('提交说明');
+    await user.clear(textarea);
+    await user.type(textarea, 'fix(auth): keep redirect query after relogin');
+
+    await user.click(screen.getByRole('button', { name: '加入合并队列' }));
+    await waitFor(() =>
+      expect(service.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'merge_enqueue',
+          params: expect.objectContaining({
+            projectId: 'p',
+            taskId: 't-101',
+            candidateId: 'c-81b2',
+            commitMessage: 'fix(auth): keep redirect query after relogin',
+          }),
+        }),
+      ),
+    );
+    expect(await screen.findByTestId('report-enqueued-banner')).toBeInTheDocument();
+  });
+
+  it('shows squash commit hash, signing/push status, reverted link, and purged evidence notice', async () => {
+    installService();
+    const onOpenTask = vi.fn();
+    const loader = vi.fn();
+    const user = userEvent.setup();
+    renderWithQuery(
+      <ReportView
+        taskId="t-101"
+        project={project}
+        report={baseReport({
+          canEnqueue: false,
+          squashCommitHash: '5d71c0b',
+          signingStatus: 'signed',
+          pushStatus: 'pushed',
+          reverted: true,
+          revertedByTaskId: 't-revert-9',
+          revertCommitHash: '9a8b7c6',
+          evidencePurged: true,
+          evidencePurgedAt: '2026-12-01',
+        })}
+        onOpenTask={onOpenTask}
+        onLoadEvidence={loader}
+      />,
+    );
+
+    const meta = screen.getByTestId('report-delivery-meta');
+    expect(meta).toHaveTextContent('5d71c0b');
+    expect(meta).toHaveTextContent('已签名');
+    expect(meta).toHaveTextContent('已推送到 origin/main');
+
+    expect(screen.getByTestId('report-reverted-badge')).toHaveTextContent('已撤销');
+    const revertBanner = screen.getByTestId('report-revert-banner');
+    expect(revertBanner).toHaveTextContent('9a8b7c6');
+    await user.click(within(revertBanner).getByRole('button', { name: /查看撤销任务 t-revert-9/ }));
+    expect(onOpenTask).toHaveBeenCalledWith('t-revert-9');
+
+    expect(screen.getByTestId('report-purged-badge')).toHaveTextContent('证据已过期清除');
+    expect(screen.getByTestId('report-purged-notice')).toHaveTextContent('2026-12-01');
+    expect(screen.getByTestId('report-l3-purged')).toHaveTextContent('证据已过期清除');
+    expect(loader).not.toHaveBeenCalled();
+  });
+
+  it('normalizes and renders a live server ReportCard payload from task_report_get', async () => {
+    installService({
+      task_report_get: () => ({
+        taskId: 't-live-1',
+        l0: '已完成 · 检查 4/4 · 可入队合并',
+        l1: [
+          { label: '检查', value: '4/4', sourceRef: 'check:c-1', deviation: false },
+          { label: '修复轮', value: '1', sourceRef: 'attempt:a-2', deviation: true },
+        ],
+        l1Summary: '存在偏差',
+        expandedByDefault: true,
+        deviations: [
+          {
+            kind: 'repair_rounds',
+            label: '修复 1 轮',
+            detail: '审查发现边界条件缺失',
+            sourceRef: 'attempt:a-2',
+          },
+        ],
+        l2: [
+          {
+            phase: 'IMPLEMENT',
+            executor: 'codex',
+            durationMs: 120000,
+            outcome: '候选 c-live-1',
+            sourceRef: 'attempt:a-1',
+          },
+        ],
+        l3: [],
+        summary: { label: '摘要', text: '服务端生成的协调者摘要。' },
+        evidencePurged: false,
+        evidencePurgedNotice: null,
+        v08: {
+          acceptanceTraceability: {
+            total: 2,
+            verified: 2,
+            coverage: 1,
+            items: [
+              { id: 'AC-1', status: 'pass', sourceRef: 'check:c-1' },
+              { id: 'AC-2', status: 'pass', sourceRef: 'review:r-1' },
+            ],
+          },
+          reviewerIndependenceLevel: 'L3',
+          waivers: [
+            {
+              id: 'w-live',
+              ruleId: 'protected_path',
+              file: 'src/core/auth.ts',
+              hunkHash: '1234567890abcdef',
+              reason: '允许调整守卫逻辑',
+            },
+          ],
+          warnAndFlaky: [
+            {
+              ruleId: 'unit-flaky',
+              status: 'PASS',
+              flaky: true,
+              summary: '重试后通过',
+              sourceRef: 'gc:1',
+            },
+          ],
+          redlines: [
+            {
+              id: 'no_scope_creep',
+              verdict: 'pass',
+              evidence: '改动严格限定在范围内',
+              location: 'src/core/auth.ts:77',
+              sourceRef: 'review:r-1',
+            },
+          ],
+          trailerPreview: [
+            'Baton-Task: t-live-1',
+            'Baton-Policy-Hash: sha256:livehash',
+            'Baton-Gates-Passed: GATE_1_BOUNDARY,GATE_2_SEMANTIC,GATE_3_SANDBOX_TEST',
+            'Baton-Reviewed-By: claude (L3)',
+            'Baton-Tree-Hash: 1122334455',
+            'Baton-Evidence-Digest: sha256:digest',
+          ].join('\n'),
+        },
+      }),
+    });
+
+    renderWithQuery(<ReportView taskId="t-live-1" project={project} />);
+
+    expect(await screen.findByTestId('report-l0')).toHaveTextContent(
+      '已完成 · 检查 4/4 · 可入队合并',
+    );
+    expect(screen.getByTestId('report-l1-expanded')).toBeInTheDocument();
+    expect(screen.getByTestId('report-deviations')).toHaveTextContent('修复 1 轮');
+    expect(screen.getByTestId('report-coordinator-summary')).toHaveTextContent(
+      '服务端生成的协调者摘要。',
+    );
+    expect(screen.getByTestId('report-traceability')).toHaveTextContent('覆盖率 2/2（100%）');
+    expect(screen.getByTestId('report-independence-badge')).toHaveTextContent('L3 · 异构模型族');
+    expect(screen.getByTestId('report-waivers-warnings')).toHaveTextContent('protected_path');
+    expect(screen.getByTestId('report-waivers-warnings')).toHaveTextContent('flaky');
+    expect(screen.getByTestId('report-redlines')).toHaveTextContent('src/core/auth.ts:77');
+    expect(screen.getByTestId('report-trailers')).toHaveTextContent('Baton-Task: t-live-1');
+    expect(screen.getByTestId('report-l2')).toHaveTextContent('IMPLEMENT');
+  });
+});
+
+describe('MergeQueueView (Tasks 29.5 & 37.4)', () => {
+  const sampleQueueData = (): MergeQueueData => ({
+    targetBranch: 'main',
+    missionPrompt: { currentTitle: '导出 CSV', nextTitle: '导出 Excel' },
+    enqueueRejections: [
+      { taskId: 't-blocked', taskTitle: '重构缓存层', reason: '前置任务未合并，无法入队' },
+    ],
+    queue: [
+      {
+        id: 'me-1',
+        taskId: 't-1',
+        title: '修复登录超时',
+        state: 'waiting_clean_worktree',
+        worktreePath: '/Users/river/Documents/Baton',
+        suggestedBranch: 'baton/fix-login-timeout',
+        blockingReasons: [
+          { kind: 'dirty_tracked', paths: ['README.md', 'src/app.ts'] },
+          { kind: 'path_collision', paths: ['dist/out.js'] },
+          { kind: 'in_progress_operation', operations: ['rebase'] },
+        ],
+        policyRecheck: {
+          status: 'mismatch',
+          policyHash: 'sha256:111122223333',
+          reason: 'base 策略已更新，需要重新信任',
+        },
+      },
+      {
+        id: 'me-2',
+        taskId: 't-2',
+        title: '导出 CSV',
+        state: 'signing_wait',
+        signingReason: 'SSH Agent 尚未解锁',
+        nextMissionTaskTitle: '导出 Excel',
+        policyRecheck: { status: 'passed', policyHash: 'sha256:abcdef123456' },
+        trailers: sampleTrailers,
+      },
+      {
+        id: 'me-3',
+        taskId: 't-3',
+        title: '清理日志格式',
+        state: 'message_wait',
+        commitMessage: 'Bad commit header',
+        messageHookError: 'commit-msg 钩子要求 Conventional Commits 格式',
+      },
+      {
+        id: 'me-4',
+        taskId: 't-4',
+        title: '优化索引查询',
+        state: 'pushing',
+        remoteName: 'origin',
+      },
+    ],
+    merged: [
+      {
+        id: 'me-10',
+        taskId: 't-10',
+        title: '统一搜索分页参数',
+        state: 'merged',
+        mergedAt: '21:52',
+        commitHash: '5d71c0b',
+        files: ['src/search/index.ts', 'src/search/paging.ts'],
+        signingStatus: 'signed',
+        pushStatus: 'failed',
+        pushError: 'origin/main 拒绝 non-fast-forward',
+        overlappingLaterMerges: [{ title: '搜索排序', files: ['src/search/index.ts'] }],
+        trailers: sampleTrailers,
+        policyRecheck: { status: 'passed', policyHash: 'sha256:abcdef123456' },
+      },
+      {
+        id: 'me-11',
+        taskId: 't-11',
+        title: '补齐审计日志',
+        state: 'merged',
+        mergedAt: '21:30',
+        commitHash: '3f9e2a1',
+        files: ['src/audit/log.ts'],
+        signingStatus: 'signed',
+        pushStatus: 'unpushed',
+      },
+    ],
+  });
+
+  it('renders all queue states, mission prompt, enqueue rejections, policy re-check, and 6 Baton-* trailers', () => {
+    installService();
+    renderWithQuery(<MergeQueueView project={project} data={sampleQueueData()} />);
+
+    // Sequential mission prompt & enqueue rejection reasons
+    expect(screen.getByTestId('mission-sequential-prompt')).toHaveTextContent(
+      '合并「导出 CSV」以启动「导出 Excel」',
+    );
+    expect(screen.getByTestId('enqueue-rejections')).toHaveTextContent('重构缓存层');
+    expect(screen.getByTestId('enqueue-rejections')).toHaveTextContent('前置任务未合并');
+
+    // waiting_clean_worktree blocking reasons
+    const waitBox = screen.getByTestId('worktree-wait-me-1');
+    expect(waitBox).toHaveTextContent('README.md');
+    expect(waitBox).toHaveTextContent('dist/out.js');
+    expect(waitBox).toHaveTextContent('rebase');
+
+    // signing_wait
+    expect(screen.getByTestId('signing-wait-me-2')).toHaveTextContent('等待签名解锁');
+    expect(screen.getByTestId('signing-wait-me-2')).toHaveTextContent('SSH Agent 尚未解锁');
+
+    // message_wait
+    expect(screen.getByTestId('message-wait-me-3')).toHaveTextContent('commit-msg 钩子');
+
+    // pushing disables remove button
+    const pushingRow = screen.getByTestId('merge-entry-me-4');
+    expect(within(pushingRow).getByRole('button', { name: '移出' })).toBeDisabled();
+
+    // v0.8 policy re-check & full 6 Baton-* trailers
+    const rechecks = screen.getAllByTestId('merge-policy-recheck');
+    expect(rechecks[0]).toHaveTextContent('策略哈希不一致');
+    expect(rechecks[1]).toHaveTextContent('策略复核通过');
+
+    const trailers = screen.getAllByTestId('merge-trailers')[0];
+    expect(trailers).toHaveTextContent('Baton-Task: t-101');
+    expect(trailers).toHaveTextContent('Baton-Policy-Hash: sha256:abcdef1234567890');
+    expect(trailers).toHaveTextContent('Baton-Gates-Passed: GATE_1_BOUNDARY');
+    expect(trailers).toHaveTextContent('Baton-Reviewed-By: claude (L3)');
+    expect(trailers).toHaveTextContent('Baton-Tree-Hash: 4b825dc642cb6eb9a060e54bf8d69288fbee4904');
+    expect(trailers).toHaveTextContent('Baton-Evidence-Digest: sha256:9988776655443322');
+  });
+
+  it('handles branch redirect, signing retry, commit_message_resolve, push/retry-push, revert confirmation, and older merges link', async () => {
+    const service = installService({
+      merge_redirect_branch: () => ({ ok: true }),
+      merge_process_next: () => ({ ok: true }),
+      commit_message_resolve: () => ({ ok: true }),
+      merge_revert: () => ({ ok: true }),
+    });
+    const onOpenOlderMerges = vi.fn();
+    const user = userEvent.setup();
+
+    renderWithQuery(
+      <MergeQueueView
+        project={project}
+        data={sampleQueueData()}
+        onOpenOlderMerges={onOpenOlderMerges}
+      />,
+    );
+
+    // 1. Redirect waiting_clean_worktree to separate branch
+    const waitBox = screen.getByTestId('worktree-wait-me-1');
+    await user.click(within(waitBox).getByRole('button', { name: '合并到单独分支，不动 main' }));
+    const branchForm = screen.getByTestId('branch-redirect-form-me-1');
+    await user.click(within(branchForm).getByRole('button', { name: '确认分支' }));
+    await waitFor(() =>
+      expect(service.calls).toContainEqual({
+        method: 'merge_redirect_branch',
+        params: { entryId: 'me-1', newBranch: 'baton/fix-login-timeout' },
+      }),
+    );
+
+    // 2. Retry signing
+    await user.click(
+      within(screen.getByTestId('signing-wait-me-2')).getByRole('button', { name: '重试签名' }),
+    );
+    await waitFor(() =>
+      expect(service.calls).toContainEqual({
+        method: 'merge_process_next',
+        params: { entryId: 'me-2', requireSigning: true },
+      }),
+    );
+
+    // 3. Resolve message_wait -> commit_message_resolve
+    const msgBox = screen.getByTestId('message-wait-me-3');
+    await user.click(within(msgBox).getByRole('button', { name: '编辑提交说明' }));
+    const msgInput = within(msgBox).getByLabelText('编辑提交说明');
+    await user.clear(msgInput);
+    await user.type(msgInput, 'chore(log): clean up legacy log format');
+    await user.click(within(msgBox).getByRole('button', { name: '保存并继续' }));
+    await waitFor(() =>
+      expect(service.calls).toContainEqual(
+        expect.objectContaining({
+          method: 'commit_message_resolve',
+          params: expect.objectContaining({
+            entryId: 'me-3',
+            text: 'chore(log): clean up legacy log format',
+          }),
+        }),
+      ),
+    );
+
+    // 4. Merged push failed -> 重试推送
+    const failedPushBox = screen.getByTestId('push-failed-me-10');
+    expect(failedPushBox).toHaveTextContent('已合并 · 推送失败');
+    await user.click(within(failedPushBox).getByRole('button', { name: '重试推送' }));
+    await waitFor(() =>
+      expect(service.calls).toContainEqual({
+        method: 'merge_process_next',
+        params: { entryId: 'me-10', autoPush: true, remoteName: undefined },
+      }),
+    );
+
+    // 5. Merged unpushed -> 推送
+    const unpushedBox = screen.getByTestId('unpushed-me-11');
+    await user.click(within(unpushedBox).getByRole('button', { name: '推送' }));
+    await waitFor(() =>
+      expect(service.calls).toContainEqual({
+        method: 'merge_process_next',
+        params: { entryId: 'me-11', autoPush: true, remoteName: undefined },
+      }),
+    );
+
+    // 6. Revert merge confirmation dialog & confirm
+    const mergedRow = screen.getByTestId('merged-entry-me-10');
+    await user.click(within(mergedRow).getByRole('button', { name: '撤销合并' }));
+    const revertDialog = screen.getByTestId('revert-confirm-me-10');
+    expect(revertDialog).toHaveTextContent('src/search/index.ts');
+    expect(revertDialog).toHaveTextContent('搜索排序');
+    expect(revertDialog).toHaveTextContent('外部副作用');
+    await user.click(within(revertDialog).getByRole('button', { name: '创建撤销任务' }));
+    await waitFor(() =>
+      expect(service.calls).toContainEqual({
+        method: 'merge_revert',
+        params: { entryId: 'me-10', taskId: 't-10', idempotencyKey: 'revert-me-10' },
+      }),
+    );
+
+    // 7. Older merges link
+    await user.click(screen.getByRole('button', { name: '更早的合并 →' }));
+    expect(onOpenOlderMerges).toHaveBeenCalledTimes(1);
+  });
+});

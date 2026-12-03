@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { cx } from '../cx';
-import { currentNeed, workspaceUrl, type Need } from '../model';
+import { currentNeed, type Need } from '../model';
 import b from '../styles/button.module.css';
 import { Empty } from './Empty';
 import d from './Deck.module.css';
@@ -10,9 +10,10 @@ interface Props {
   projectId: string;
   headingRef: RefObject<HTMLHeadingElement | null>;
   onOpenDraft?: (taskId: string) => void;
+  onOpenTask?: (taskId: string) => void;
 }
 /** The "needs you" stack: one card at a time, "later" sends it to the back. */
-export function NeedsYou({ needs, projectId, headingRef, onOpenDraft }: Props) {
+export function NeedsYou({ needs, projectId, headingRef, onOpenDraft, onOpenTask }: Props) {
   const [deferred, setDeferred] = useState<string[]>([]);
   const list = needs ?? [];
   const live = deferred.filter((id) => list.some((n) => n.id === id));
@@ -50,7 +51,25 @@ export function NeedsYou({ needs, projectId, headingRef, onOpenDraft }: Props) {
                 </div>
                 <p className={d.text}>{card.text}</p>
                 <div className={d.acts}>
-                  <a className={cx(b.primary, b.link)} href={workspaceUrl(projectId, card.task.id)}>
+                  <a
+                    className={cx(b.primary, b.link)}
+                    href={
+                      '/?' +
+                      new URLSearchParams({
+                        project: projectId,
+                        [card.task.status === 'DRAFT' ? 'draft' : 'running']: card.task.id,
+                      })
+                    }
+                    onClick={
+                      onOpenTask
+                        ? (e) => {
+                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                            e.preventDefault();
+                            onOpenTask(card.task.id);
+                          }
+                        : undefined
+                    }
+                  >
                     查看任务
                   </a>
                   {onOpenDraft && card.task.status === 'DRAFT' && (

@@ -147,14 +147,15 @@ describe('needs you', () => {
     await user.click(later);
     expect(screen.getByRole('button', { name: '稍后' })).toHaveFocus();
   });
-  it('links each card to the task in the workspace', async () => {
+  it('links each card to the in-page draft or running view and opens it on click', async () => {
     service = installService();
     service.today = { tasks: threeDrafts().slice(0, 1), requests: [] };
+    const user = userEvent.setup();
     renderApp();
-    expect(await screen.findByRole('link', { name: '查看任务' })).toHaveAttribute(
-      'href',
-      '/workspace?project=p&task=a',
-    );
+    const link = await screen.findByRole('link', { name: '查看任务' });
+    expect(link).toHaveAttribute('href', '/?project=p&draft=a');
+    await user.click(link);
+    expect(await screen.findByTestId('draft-view')).toBeInTheDocument();
   });
   it('opens the notification panel and restores focus to the bell on Escape', async () => {
     service = installService();
@@ -189,7 +190,7 @@ describe('needs you', () => {
   });
 });
 describe('running tasks', () => {
-  it('lists tasks with time, state and a link to the workspace', async () => {
+  it('lists tasks with time, state and in-page links', async () => {
     service = installService();
     service.today = {
       tasks: [task('a', { goal: '加字幕导出', spentMs: 7 * 60000, phase: 'REVIEW' })],
@@ -197,13 +198,13 @@ describe('running tasks', () => {
     };
     renderApp();
     const link = await screen.findByRole('link', { name: /加字幕导出/ });
-    expect(link).toHaveAttribute('href', '/workspace?project=p&task=a');
+    expect(link).toHaveAttribute('href', '/?project=p&running=a');
     expect(link).toHaveTextContent('累计执行 7 分钟');
     expect(link).toHaveTextContent('独立审查 · 进行中');
     expect(screen.getByText('1 个任务')).toBeInTheDocument();
     expect(screen.getByRole('link', { name: '全部任务 →' })).toHaveAttribute(
       'href',
-      '/workspace?project=p',
+      '/?project=p&allTasks=1',
     );
   });
 });

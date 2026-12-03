@@ -291,4 +291,83 @@ describe('cross-project NoticePanel and ProjectSwitcher (R23.1, R23.7, R23.8)', 
     );
     expect(assign).toHaveBeenCalledWith('/?project=q&view=settings&proposal=prop-1');
   });
+
+  it('opens same-project open_question, check_set_proposal, and dependency_cache_proposal in-page without full reload', async () => {
+    const pushSpy = vi.spyOn(history, 'pushState').mockImplementation((_s, _t, url) => {
+      const str = String(url ?? '');
+      const q = str.includes('?') ? str.slice(str.indexOf('?')) : '';
+      (location as { search: string }).search = q;
+    });
+    service = installService({
+      identity: () => ({ id: 'user.local', role: 'owner', projects: ['*'] }),
+      needs_you_list: () => ({
+        items: [
+          {
+            itemId: 'open_question:p:t-draft-1',
+            projectId: 'p',
+            projectName: 'Libitu',
+            taskId: 't-draft-1',
+            kind: 'open_question',
+            summary: '请确认草稿范围',
+            noticeSummary: '[Libitu] 请确认草稿范围',
+            createdAt: 10,
+            link: '/?project=p&task=t-draft-1',
+          },
+          {
+            itemId: 'check_set_proposal:p::prop-1',
+            projectId: 'p',
+            projectName: 'Libitu',
+            taskId: null,
+            kind: 'check_set_proposal',
+            summary: '确认必需检查集合',
+            noticeSummary: '[Libitu] 确认必需检查集合',
+            createdAt: 20,
+            link: '/?project=p&view=settings&proposal=prop-1',
+          },
+          {
+            itemId: 'dependency_cache_proposal:p::npm:hash1',
+            projectId: 'p',
+            projectName: 'Libitu',
+            taskId: null,
+            kind: 'dependency_cache_proposal',
+            summary: '构建依赖缓存',
+            noticeSummary: '[Libitu] 构建依赖缓存',
+            createdAt: 30,
+            link: '/?project=p&view=settings&ecosystem=npm&lockfileHash=hash1',
+          },
+        ],
+        nextCursor: null,
+      }),
+    });
+
+    const user = userEvent.setup();
+    renderApp();
+    await waitForHome();
+
+    const nav = screen.getByRole('navigation', { name: '工作区域' });
+    await user.click(within(nav).getByRole('button', { name: '需要你' }));
+
+    // 1. Clicking draft open_question opens DraftView in-page
+    await user.click(await screen.findByRole('link', { name: /请确认草稿范围/ }));
+    expect(await screen.findByTestId('draft-view')).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+
+    // Go back home and open check_set_proposal -> SettingsView (checks tab)
+    await user.click(screen.getByRole('button', { name: '← 今天' }));
+    await user.click(await screen.findByRole('link', { name: /确认必需检查集合/ }));
+    expect(
+      await screen.findByRole('tab', { name: '检查与提议', selected: true }),
+    ).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+
+    // Go back home and open dependency_cache_proposal -> SettingsView (deps tab)
+    await user.click(screen.getByRole('button', { name: /← 返回/ }));
+    await user.click(await screen.findByRole('link', { name: /构建依赖缓存/ }));
+    expect(
+      await screen.findByRole('tab', { name: '依赖缓存', selected: true }),
+    ).toBeInTheDocument();
+    expect(assign).not.toHaveBeenCalled();
+
+    pushSpy.mockRestore();
+  });
 });

@@ -46,3 +46,15 @@ export type {
   TaskFieldName,
   TaskFieldSources,
 } from '../../server/src/domain/types';
+
+// Batch 4D Web view types (Task 29.8 / 26.6).
+export type { TaskListRow, TasksListResponse, TaskStatusFilter } from './components/AllTasksView';
+export type {
+  CircuitBreakContext,
+  CircuitBreakTaskSummary,
+  DependencyApprovalContext,
+  EscalationItem,
+} from './components/CircuitBreakWaiverView';
+export type { MergeQueueData, MergeQueueEntry } from './components/MergeQueueView';
+export type { TaskReportData } from './components/ReportView';
+export type { RunningTaskDetail } from './components/RunningView';

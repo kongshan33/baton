@@ -39,11 +39,6 @@ const site = {
   'apps/web/dist/assets/style-XyZ.css': 'body{}',
   'apps/web/dist/assets/logo-Q1.svg': '<svg/>',
   'apps/web/dist/assets/notes.txt': 'not an allowed type',
-  'apps/server/src/web/index.html': '<title>workspace</title>',
-  'apps/server/src/web/app.js': 'legacy',
-  'apps/server/src/web/style.css': 'legacy css',
-  'apps/server/src/web/client.js': 'legacy client',
-  'apps/server/src/web/today.js': 'removed page script',
 };
 test('the console page is never cached and carries the right type', async () => {
   await withSite(site, async (get) => {
@@ -109,20 +104,25 @@ test('only known asset types are served, and missing files fall through', async 
     assert.equal(await (await get('/assets/missing-1.js')).text(), 'not static');
   });
 });
-test('the legacy workspace keeps its files and the removed page script is gone', async () => {
+test('removed legacy static routes fall through with 404', async () => {
   await withSite(site, async (get) => {
-    assert.equal(await (await get('/workspace')).text(), '<title>workspace</title>');
-    assert.equal(await (await get('/app.js')).text(), 'legacy');
-    assert.equal(await (await get('/style.css')).text(), 'legacy css');
-    assert.equal(await (await get('/client.js')).text(), 'legacy client');
-    assert.equal((await get('/workspace')).headers.get('cache-control'), 'no-store');
-    for (const gone of ['/today.js', '/today.css', '/today.html']) {
-      assert.equal(await (await get(gone)).text(), 'not static', gone);
+    for (const gone of [
+      '/app.js',
+      '/style.css',
+      '/client.js',
+      '/today.js',
+      '/today.css',
+      '/today.html',
+      '/unknown',
+    ]) {
+      const r = await get(gone);
+      assert.equal(r.status, 404, gone);
+      assert.equal(await r.text(), 'not static', gone);
     }
   });
 });
 test('an unbuilt console answers 503 with the fix, not a broken page', async () => {
-  await withSite({ 'apps/server/src/web/index.html': 'x' }, async (get) => {
+  await withSite({}, async (get) => {
     const r = await get('/');
     assert.equal(r.status, 503);
     assert.equal(r.headers.get('cache-control'), 'no-store');

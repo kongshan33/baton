@@ -1,0 +1,668 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  CircuitBreakWaiverView,
+  type CircuitBreakWaiverViewProps,
+} from './components/CircuitBreakWaiverView';
+import {
+  REVISION_STOP_IN_PROGRESS_MESSAGE,
+  REVISION_VOID_NOTICE,
+  RunningView,
+  type RunningCheckpoint,
+  type RunningTaskDetail,
+} from './components/RunningView';
+import { installService, project } from './test-helpers';
+import type { Task } from './types';
+
+function makeTask(patch: Partial<Task> = {}): Task {
+  return {
+    id: 't-42',
+    projectId: project.id,
+    title: '修复登录超时后不跳转',
+    goal: '修复登录超时后不跳转',
+    scope: 'src/auth/',
+    scopePaths: ['src/auth/redirect.ts', 'src/auth/session.ts'],
+    acceptance: ['超时后跳回原页面', '保留未提交表单'],
+    acceptanceIds: ['AC-1', 'AC-2'],
+    workspace: '/tmp/baton/worktrees/t-42',
+    status: 'RUNNING',
+    phase: 'IMPLEMENT',
+    version: 3,
+    specVersion: 1,
+    authorization: {
+      version: 1,
+      source: 'user',
+      workspaces: ['/tmp/baton/worktrees/t-42'],
+      actions: ['launch'],
+    },
+    activeRun: 'run-1',
+    stopRequested: null,
+    inputSeq: 0,
+    spentMs: 12 * 60_000,
+    accountedAt: Date.now(),
+    maxMs: 90 * 60_000,
+    phaseMs: 30 * 60_000,
+    maxAttempts: 5,
+    repairRounds: 0,
+    maxRepairs: 2,
+    maxUnits: null,
+    units: 0,
+    error: null,
+    reassignments: 0,
+    maxReassignments: 2,
+    repairSwitches: 0,
+    ...patch,
+  };
+}
+
+function makeDetail(patch: Partial<RunningTaskDetail> = {}): RunningTaskDetail {
+  return {
+    task: makeTask(),
+    branch: 'baton/t-42-login-timeout',
+    baseCommit: 'a41c9e2',
+    requests: [],
+    attempts: [],
+    candidates: [{ id: 'c-7f3a', tree: '7f3a91d000', specVersion: 1 }],
+    routingDecisions: [],
+    gateChecks: [],
+    ...patch,
+  };
+}
+
+function renderRunning(
+  detail: RunningTaskDetail,
+  checkpoints: RunningCheckpoint[] = [],
+  extraHandlers: Record<string, (params: Record<string, unknown>) => unknown> = {},
+) {
+  const service = installService({
+    tasks_get: () => detail,
+    checkpoint_list: () => checkpoints,
+    integration_models_list: () => [
+      {
+        integrationId: 'codex',
+        kind: 'codex',
+        version: '0.172.0',
+        modelFamily: 'openai',
+        certifiedDeveloper: true,
+        quotaState: 'ok',
+        models: [{ id: 'gpt-5.3-codex' }],
+        customModelAllowed: true,
+      },
+      {
+        integrationId: 'claude',
+        kind: 'claude',
+        version: '2.1.90',
+        modelFamily: 'anthropic',
+        certifiedDeveloper: true,
+        quotaState: 'ok',
+        models: [{ id: 'claude-sonnet-4-6' }],
+        customModelAllowed: true,
+      },
+    ],
+    ...extraHandlers,
+  });
+
+  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onBack = vi.fn();
+  const onOpenReport = vi.fn();
+  const view = render(
+    <QueryClientProvider client={qc}>
+      <RunningView
+        taskId={detail.task.id}
+        project={project}
+        onBack={onBack}
+        onOpenReport={onOpenReport}
+      />
+    </QueryClientProvider>,
+  );
+  return { ...view, service, onBack, onOpenReport };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('RunningView (Task 29.3 & 37.4)', () => {
+  it('renders branch, worktree, candidate identity, and "无路由记录" when no routing decisions exist', async () => {
+    renderRunning(makeDetail({ routingDecisions: [] }));
+
+    await screen.findByRole('heading', { name: '修复登录超时后不跳转' });
+    const ws = screen.getByTestId('workspace-section');
+    expect(ws).toHaveTextContent('baton/t-42-login-timeout');
+    expect(ws).toHaveTextContent('/tmp/baton/worktrees/t-42');
+    expect(ws).toHaveTextContent('c-7f3a');
+    expect(screen.getByTestId('no-routing-record')).toHaveTextContent('无路由记录');
+  });
+
+  it('highlights routing deviation from user preference and distinguishes repair handoff vs fault reassignment', async () => {
+    renderRunning(
+      makeDetail({
+        task: makeTask({ repairRounds: 1, repairSwitches: 1, reassignments: 1 }),
+        routingDecisions: [
+          {
+            id: 'rd-1',
+            phase: 'IMPLEMENT',
+            chosen: 'dsh',
+            effectiveModel: 'default',
+            requestedPreference: { integrationId: 'codex', model: 'gpt-5.3-codex' },
+            deviatedFromUserChoice: true,
+            deviationReason: 'quota_limited',
+            createdAt: 1000,
+          },
+          {
+            id: 'rd-2',
+            phase: 'REVIEW',
+            chosen: 'claude',
+            deviatedFromUserChoice: false,
+            createdAt: 2000,
+          },
+        ],
+        repairRouting: [
+          {
+            round: 2,
+            action: 'SWITCH_HETEROGENEOUS_DEVELOPER',
+            targetHarness: 'claude',
+            reason: 'same blocking failure repeated',
+          },
+        ],
+        developerHistory: [
+          {
+            integrationId: 'codex',
+            runId: 'run-0',
+            failureKind: 'quota',
+            replacedBy: 'dsh',
+            at: 1000,
+          },
+        ],
+      }),
+    );
+
+    await screen.findByText('已偏离用户指定');
+    const routingSection = screen.getByTestId('routing-section');
+    expect(routingSection).toHaveTextContent('原指定：codex / gpt-5.3-codex');
+    expect(routingSection).toHaveTextContent('原指定工具额度受限');
+    // REPAIR phase has no routing decision
+    expect(routingSection.querySelector('[data-routing-phase="REPAIR"]')).toHaveTextContent(
+      '无路由记录',
+    );
+
+    // Repair handoff vs fault reassignment distinction (37.4)
+    const dist = screen.getByTestId('handoff-vs-reassign');
+    expect(dist).toHaveTextContent('修复换人（质量/审查触发）· 1 次');
+    expect(dist).toHaveTextContent('SWITCH_HETEROGENEOUS_DEVELOPER');
+    expect(dist).toHaveTextContent('故障改派（R4 额度/认证故障）· 1/2 次');
+    expect(dist).toHaveTextContent('codex（quota）→ dsh');
+  });
+
+  it('renders invalid_model recovery card and dispatches use_default and change_model actions', async () => {
+    const user = userEvent.setup();
+    const { service } = renderRunning(
+      makeDetail({
+        task: makeTask({
+          status: 'WAITING_INPUT',
+          error: 'invalid_model: gpt-nonexistent not found',
+          developerPreference: { integrationId: 'codex', model: 'gpt-nonexistent' },
+        }),
+        attempts: [
+          {
+            runId: 'run-bad',
+            phase: 'IMPLEMENT',
+            status: 'stopped',
+            driver: { name: 'codex', version: '0.172.0', provider: null, model: 'gpt-nonexistent' },
+            failureKind: 'invalid_model',
+          },
+        ],
+      }),
+      [],
+      {
+        developer_model_recover: () => ({ ok: true }),
+      },
+    );
+
+    const card = await screen.findByTestId('invalid-model-card');
+    expect(card).toHaveTextContent('gpt-nonexistent');
+
+    await user.click(within(card).getByRole('button', { name: '改回工具默认模型并重试' }));
+    await waitFor(() => {
+      expect(service.calls).toContainEqual({
+        method: 'developer_model_recover',
+        params: { taskId: 't-42', action: 'use_default' },
+      });
+    });
+
+    await user.click(within(card).getByRole('button', { name: '更换开发模型' }));
+    const picker = await screen.findByTestId('change-model-panel');
+    await user.selectOptions(within(picker).getByLabelText('选择开发工具'), 'claude');
+    await user.type(within(picker).getByLabelText('新模型 ID'), 'claude-sonnet-4-6');
+    await user.click(within(picker).getByRole('button', { name: '确认更换并重试' }));
+
+    await waitFor(() => {
+      expect(service.calls).toContainEqual({
+        method: 'developer_model_recover',
+        params: {
+          taskId: 't-42',
+          action: 'change_model',
+          integrationId: 'claude',
+          model: 'claude-sonnet-4-6',
+        },
+      });
+    });
+  });
+
+  it('handles contract revision preview, spec_version N->N+1, REVISION_VOID_NOTICE, and disables cancel during stop_requested window', async () => {
+    const user = userEvent.setup();
+    const previewResponse = {
+      revision: {
+        id: 'rev-1',
+        taskId: 't-42',
+        state: 'pending' as const,
+        baseSpecVersion: 1,
+      },
+      preview: {
+        revisionId: 'rev-1',
+        taskId: 't-42',
+        state: 'pending',
+        voidNotice: REVISION_VOID_NOTICE,
+        specVersion: { from: 1, to: 2 },
+        fieldDiff: {
+          scopePaths: {
+            from: ['src/auth/redirect.ts'],
+            to: ['src/auth/redirect.ts', 'src/auth/legacy.ts'],
+            added: ['src/auth/legacy.ts'],
+            removed: [],
+          },
+        },
+        ineligibleEvidence: {
+          checkRunIds: ['chk-1'],
+          reviewIds: ['rev-9'],
+          approvalIds: [],
+        },
+        requiresStop: true,
+      },
+      previewDigest: 'digest-abc',
+    };
+
+    const { service, unmount } = renderRunning(makeDetail(), [], {
+      contract_revision_create: () => previewResponse,
+      contract_revision_confirm: () => ({ ok: true }),
+    });
+
+    await screen.findByRole('heading', { name: '修复登录超时后不跳转' });
+    await user.click(screen.getByRole('button', { name: '修改契约' }));
+
+    const panel = screen.getByTestId('revision-panel');
+    expect(screen.getByTestId('revision-void-notice')).toHaveTextContent(REVISION_VOID_NOTICE);
+
+    await user.type(within(panel).getByLabelText('新增范围路径'), 'src/auth/legacy.ts');
+    await user.click(within(panel).getByRole('button', { name: '预览修改影响' }));
+
+    const preview = await screen.findByTestId('revision-preview');
+    expect(preview).toHaveTextContent('v1 → v2');
+    expect(preview).toHaveTextContent('检查 chk-1');
+    expect(preview).toHaveTextContent('审查 rev-9');
+
+    await user.click(within(preview).getByRole('button', { name: '确认修改契约' }));
+    await waitFor(() => {
+      expect(service.calls.some((c) => c.method === 'contract_revision_confirm')).toBe(true);
+    });
+    unmount();
+
+    // Now render during stop_requested window: banner shown and "取消修改" disabled with explanation
+    renderRunning(
+      makeDetail({
+        task: makeTask({ stopRequested: 'contract_revision' }),
+        activeRevision: {
+          ...previewResponse,
+          revision: { ...previewResponse.revision, state: 'applying', stopStatus: 'requested' },
+        },
+      }),
+    );
+
+    const banner = await screen.findByTestId('revision-stop-banner');
+    expect(banner).toHaveTextContent('正在停止以应用契约修改');
+    const cancelBtn = screen.getByRole('button', { name: '取消修改' });
+    expect(cancelBtn).toBeDisabled();
+    expect(screen.getByTestId('revision-panel')).toHaveTextContent(
+      REVISION_STOP_IN_PROGRESS_MESSAGE,
+    );
+  });
+
+  it('handles scope violation actions: 扩大范围 and 拒绝扩大 (scope_violation_reject)', async () => {
+    const user = userEvent.setup();
+    const { service } = renderRunning(
+      makeDetail({
+        task: makeTask({ status: 'WAITING_INPUT' }),
+        requests: [
+          {
+            id: 'req-scope',
+            taskId: 't-42',
+            question: '改动超出声明范围：src/auth/legacy.ts',
+            answer: null,
+            status: 'open',
+            specVersion: 1,
+            kind: 'scope_violation',
+            meta: { files: ['src/auth/legacy.ts'] },
+          },
+        ],
+      }),
+      [],
+      {
+        scope_violation_reject: () => ({ ok: true }),
+      },
+    );
+
+    const scopeCard = await screen.findByTestId('scope-violation-card');
+    expect(scopeCard).toHaveTextContent('src/auth/legacy.ts');
+
+    // Expand scope opens revision panel prefilled
+    await user.click(within(scopeCard).getByRole('button', { name: '扩大范围' }));
+    const revPanel = screen.getByTestId('revision-panel');
+    expect(within(revPanel).getByLabelText('新增范围路径')).toHaveValue('src/auth/legacy.ts');
+
+    // Reject scope calls scope_violation_reject
+    await user.click(within(scopeCard).getByRole('button', { name: '拒绝扩大' }));
+    await waitFor(() => {
+      expect(service.calls).toContainEqual({
+        method: 'scope_violation_reject',
+        params: { taskId: 't-42' },
+      });
+    });
+  });
+
+  it('renders turn checkpoints, missing badge, two-point diff comparison, and rollback', async () => {
+    const user = userEvent.setup();
+    const checkpoints: RunningCheckpoint[] = [
+      {
+        taskId: 't-42',
+        n: 1,
+        kind: 'turn',
+        commit: '1111111aaaa',
+        status: 'ok',
+        createdAt: Date.now() - 60_000,
+      },
+      {
+        taskId: 't-42',
+        n: 2,
+        kind: 'turn',
+        commit: null,
+        status: 'missing',
+        reason: 'git write-tree failed',
+        createdAt: Date.now() - 30_000,
+      },
+      {
+        taskId: 't-42',
+        n: 3,
+        kind: 'turn',
+        commit: '3333333cccc',
+        status: 'ok',
+        createdAt: Date.now(),
+      },
+    ];
+
+    const { service } = renderRunning(makeDetail(), checkpoints, {
+      checkpoint_diff: () => ({ diff: '+ export const ok = true;' }),
+      checkpoint_rollback: () => ({ ok: true }),
+    });
+
+    const section = await screen.findByTestId('checkpoints-section');
+    expect(section).toHaveTextContent('检查点缺失');
+    expect(within(section).getByLabelText('选择检查点 #2')).toBeDisabled();
+
+    // Select #1 and #3 to compare
+    await user.click(within(section).getByLabelText('选择检查点 #1'));
+    await user.click(within(section).getByLabelText('选择检查点 #3'));
+    await user.click(within(section).getByRole('button', { name: '比较检查点 #1 → #3' }));
+
+    const diffViewer = await screen.findByTestId('checkpoint-diff-viewer');
+    expect(diffViewer).toHaveTextContent('+ export const ok = true;');
+    expect(service.calls).toContainEqual({
+      method: 'checkpoint_diff',
+      params: { taskId: 't-42', fromCommit: '1111111aaaa', toCommit: '3333333cccc' },
+    });
+
+    // Rollback to checkpoint #1
+    const row1 = section.querySelector('[data-checkpoint="1"]') as HTMLElement;
+    await user.click(within(row1).getByRole('button', { name: '回滚到检查点' }));
+    const confirmDialog = screen.getByRole('alertdialog', { name: '确认回滚到检查点' });
+    await user.click(within(confirmDialog).getByRole('button', { name: '确认回滚' }));
+
+    await waitFor(() => {
+      expect(
+        service.calls.some(
+          (c) =>
+            c.method === 'checkpoint_rollback' &&
+            c.params.taskId === 't-42' &&
+            c.params.targetN === 1,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('renders v0.8 AUTHOR_TESTS phase bar, Gate 1/2/3 live badges, and distinguishes environment ERROR from candidate FAIL', async () => {
+    renderRunning(
+      makeDetail({
+        task: makeTask({ riskLevel: 'high', phase: 'VERIFY' }),
+        authorTests: { enabled: true, status: 'red_verified' },
+        gateChecks: [
+          {
+            id: 'g1',
+            gateLevel: 'GATE_1_BOUNDARY',
+            ruleId: 'scope_guard',
+            status: 'PASS',
+            summary: '边界检查通过',
+          },
+          {
+            id: 'g2',
+            gateLevel: 'GATE_2_SEMANTIC',
+            ruleId: 'ast_suppression',
+            status: 'FAIL',
+            summary: '发现禁止的 @ts-ignore',
+          },
+          {
+            id: 'g3',
+            gateLevel: 'GATE_3_SANDBOX_TEST',
+            ruleId: 'unit_test',
+            status: 'ERROR',
+            errorKind: 'cache_missing',
+            summary: '依赖缓存缺失，未执行测试',
+          },
+        ],
+      }),
+    );
+
+    await screen.findByText('先红测试');
+    expect(screen.getByText('初始必红已校验')).toBeInTheDocument();
+
+    const strip = screen.getByTestId('gate-status-strip');
+    expect(strip.querySelector('[data-gate-level="GATE_1_BOUNDARY"]')).toHaveTextContent('PASS');
+    expect(strip.querySelector('[data-gate-level="GATE_2_SEMANTIC"]')).toHaveTextContent(
+      'FAIL · 候选失败',
+    );
+    expect(strip.querySelector('[data-gate-level="GATE_3_SANDBOX_TEST"]')).toHaveTextContent(
+      'ERROR · 环境错误',
+    );
+    expect(strip.querySelector('[data-gate-level="GATE_3_SANDBOX_TEST"]')).toHaveTextContent(
+      '环境错误（非候选代码失败）：依赖缓存缺失',
+    );
+    expect(screen.getByTestId('error-fail-distinction')).toHaveTextContent(
+      '环境 ERROR（1 项，不归咎于候选代码）',
+    );
+  });
+});
+
+describe('CircuitBreakWaiverView (Task 37.3)', () => {
+  function renderWaiver(props: Partial<CircuitBreakWaiverViewProps> = {}, handlers = {}) {
+    const service = installService({
+      circuit_break_extend: () => ({ extended: true }),
+      circuit_break_handoff: (p) => ({ branch: p.branch }),
+      circuit_break_abandon: () => ({ status: 'FAILED' }),
+      deps_cache_build: () => ({ jobId: 'job-1' }),
+      waiver_issue: () => ({ decisionId: 'dec-w1' }),
+      ...handlers,
+    });
+    const onResolved = vi.fn();
+    const onOpenRevise = vi.fn();
+    const view = render(
+      <CircuitBreakWaiverView
+        taskId="t-42"
+        projectId={project.id}
+        task={{
+          id: 't-42',
+          goal: '修复登录超时',
+          status: 'WAITING_INPUT',
+          specVersion: 2,
+          repairRounds: 2,
+          maxRepairs: 2,
+          circuitBreakExtended: false,
+        }}
+        onResolved={onResolved}
+        onOpenRevise={onOpenRevise}
+        {...props}
+      />,
+    );
+    return { ...view, service, onResolved, onOpenRevise };
+  }
+
+  it('handles all 3 circuit break exits and disables extend when already used once', async () => {
+    const user = userEvent.setup();
+    const { service, unmount } = renderWaiver({
+      circuitBreak: {
+        summary: '连续 2 轮修复仍存在阻塞项 F-1',
+        repairRounds: 2,
+        maxRepairs: 2,
+        alreadyExtended: false,
+      },
+    });
+
+    const card = screen.getByTestId('circuit-break-card');
+    expect(card).toHaveTextContent('高风险 · 计 1 次介入 · 限 1 次');
+
+    // 1. Extend
+    await user.click(within(card).getByRole('button', { name: '追加一轮' }));
+    await waitFor(() => {
+      expect(service.calls.some((c) => c.method === 'circuit_break_extend')).toBe(true);
+    });
+
+    // 2. Handoff
+    const branchInput = within(card).getByLabelText('导出接管分支名');
+    await user.clear(branchInput);
+    await user.type(branchInput, 'baton/manual-t-42');
+    await user.click(within(card).getByRole('button', { name: '导出分支接管' }));
+    await waitFor(() => {
+      expect(service.calls).toContainEqual({
+        method: 'circuit_break_handoff',
+        params: { taskId: 't-42', branch: 'baton/manual-t-42' },
+      });
+    });
+
+    // 3. Abandon
+    await user.click(within(card).getByRole('button', { name: '放弃' }));
+    const confirm = screen.getByRole('alertdialog', { name: '确认放弃任务' });
+    await user.click(within(confirm).getByRole('button', { name: '确认放弃' }));
+    await waitFor(() => {
+      expect(service.calls).toContainEqual({
+        method: 'circuit_break_abandon',
+        params: { taskId: 't-42' },
+      });
+    });
+    unmount();
+
+    // Already extended disables extend button with reason
+    renderWaiver({
+      circuitBreak: {
+        summary: '再次熔断',
+        repairRounds: 3,
+        maxRepairs: 3,
+        alreadyExtended: true,
+      },
+    });
+    expect(screen.getByRole('button', { name: '追加一轮' })).toBeDisabled();
+    expect(screen.getByTestId('circuit-break-card')).toHaveTextContent(
+      '本任务已使用过一次追加机会',
+    );
+  });
+
+  it('approves new dependency SBOM diff and triggers cache rebuild', async () => {
+    const user = userEvent.setup();
+    const { service } = renderWaiver({
+      dependencyApproval: {
+        ecosystem: 'npm',
+        lockfileHash: 'sha256-lock-abc123',
+        sbomDiff: [
+          { name: 'zod', change: 'added', toVersion: '3.24.0', license: 'MIT' },
+          {
+            name: 'vitest',
+            change: 'updated',
+            fromVersion: '2.0.0',
+            toVersion: '2.1.0',
+            dev: true,
+          },
+        ],
+      },
+    });
+
+    const card = screen.getByTestId('dependency-sbom-card');
+    expect(card).toHaveTextContent('zod 3.24.0');
+    expect(card).toHaveTextContent('vitest 2.0.0 → 2.1.0 (dev)');
+
+    await user.click(within(card).getByRole('button', { name: '批准并重建依赖缓存' }));
+    await waitFor(() => {
+      expect(
+        service.calls.some(
+          (c) =>
+            c.method === 'deps_cache_build' &&
+            c.params.projectId === project.id &&
+            c.params.ecosystem === 'npm' &&
+            c.params.lockfileHash === 'sha256-lock-abc123',
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it('issues hunk-bound Waiver (waiver_issue) or opens contract revision on ESCALATE', async () => {
+    const user = userEvent.setup();
+    const { service, onOpenRevise } = renderWaiver({
+      escalations: [
+        {
+          id: 'esc-1',
+          ruleId: 'protected_path_edit',
+          gateLevel: 'GATE_1_BOUNDARY',
+          summary: '修改了受保护的认证中间件',
+          offending: [{ file: 'src/auth/middleware.ts', line: 42, hunkHash: 'hunk-9f8e7d' }],
+        },
+      ],
+    });
+
+    const card = screen.getByTestId('escalate-waiver-card');
+    expect(card).toHaveTextContent('src/auth/middleware.ts:42');
+    expect(card).toHaveTextContent('hunk:hunk-9f8e7d');
+
+    // Test "修改契约并升版" callback
+    await user.click(within(card).getByRole('button', { name: '修改契约并升版' }));
+    expect(onOpenRevise).toHaveBeenCalledWith(['src/auth/middleware.ts']);
+
+    // Test hunk-bound waiver issuance
+    await user.type(
+      within(card).getByLabelText('豁免原因 src/auth/middleware.ts'),
+      '需要补充超时重定向白名单校验',
+    );
+    await user.click(within(card).getByRole('button', { name: '签发 hunk 豁免' }));
+
+    await waitFor(() => {
+      expect(
+        service.calls.some(
+          (c) =>
+            c.method === 'waiver_issue' &&
+            c.params.taskId === 't-42' &&
+            c.params.ruleId === 'protected_path_edit' &&
+            c.params.file === 'src/auth/middleware.ts' &&
+            c.params.hunkHash === 'hunk-9f8e7d' &&
+            c.params.reason === '需要补充超时重定向白名单校验',
+        ),
+      ).toBe(true);
+    });
+    expect(await screen.findByText(/已签发豁免 · dec-w1/)).toBeInTheDocument();
+  });
+});

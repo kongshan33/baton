@@ -27,6 +27,7 @@ interface Props {
   project: ProjectView;
   onBack: () => void;
   onStarted: (taskId: string) => void;
+  onNavigate?: (href: string) => void;
 }
 
 function defaultLinkLabel(reason: StartAvailabilityReason): string {
@@ -40,7 +41,7 @@ function defaultLinkLabel(reason: StartAvailabilityReason): string {
 /**
  * Full Task Formation / Draft View (Tasks 29.2 & 37.4 draft part).
  */
-export function DraftView({ taskId, project, onBack, onStarted }: Props) {
+export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Props) {
   const client = useQueryClient();
   const [talkOpen, setTalkOpen] = useState(false);
   const [manualEditOpen, setManualEditOpen] = useState(false);
@@ -313,7 +314,20 @@ export function DraftView({ taskId, project, onBack, onStarted }: Props) {
                     <span key={i}>
                       {r.text}
                       {r.link && (
-                        <a className={s.reasonLink} href={r.link}>
+                        <a
+                          className={s.reasonLink}
+                          href={r.link}
+                          onClick={
+                            onNavigate
+                              ? (e) => {
+                                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)
+                                    return;
+                                  e.preventDefault();
+                                  onNavigate(r.link!);
+                                }
+                              : undefined
+                          }
+                        >
                           {defaultLinkLabel(r)}
                         </a>
                       )}

@@ -155,7 +155,7 @@ describe('submitting', () => {
   });
 });
 describe('panels', () => {
-  it('lists the agents of the current project only', async () => {
+  it('lists current project agents and other registered agents separately', async () => {
     service = installService();
     const user = userEvent.setup();
     renderApp();
@@ -163,7 +163,8 @@ describe('panels', () => {
     const dialog = await screen.findByRole('dialog', { name: '项目 Agent' });
     expect(await screen.findByText('codex · 0.169.0 · 开发')).toBeInTheDocument();
     expect(screen.getByText('claude · 2.1.90 · 开发、独立审查')).toBeInTheDocument();
-    expect(dialog).not.toHaveTextContent('other');
+    expect(dialog).toHaveTextContent('其他已注册 Agent（未配置到当前项目）');
+    expect(dialog).toHaveTextContent('other · 1 · 开发');
   });
   it('reports an agent lookup failure inside the panel', async () => {
     service = installService({
@@ -181,10 +182,11 @@ describe('panels', () => {
     const user = userEvent.setup();
     renderApp();
     await user.click(await screen.findByRole('button', { name: '设置' }));
-    expect(await screen.findByText('当前项目 · Libitu')).toBeInTheDocument();
-    expect(screen.getByText('本地身份 · owner')).toBeInTheDocument();
+    await user.click(await screen.findByRole('tab', { name: '全局设置' }));
+    const identityLine = await screen.findByText(/当前身份：/);
+    expect(identityLine).toHaveTextContent('owner');
     await user.click(screen.getByRole('button', { name: '退出工作台' }));
-    await waitFor(() => expect(reload).toHaveBeenCalled());
+    expect(await screen.findByText('已退出工作台')).toBeInTheDocument();
     expect(service.other).toContainEqual({ path: '/logout', body: undefined });
   });
   it('keeps the page and shows the reason when sign-out fails', async () => {
@@ -192,6 +194,7 @@ describe('panels', () => {
     const user = userEvent.setup();
     renderApp();
     await user.click(await screen.findByRole('button', { name: '设置' }));
+    await user.click(await screen.findByRole('tab', { name: '全局设置' }));
     const original = fetch;
     vi.stubGlobal('fetch', async (path: string, init?: RequestInit) =>
       path === '/logout'
