@@ -6,7 +6,15 @@ import { Core } from '../core/core.js';
 import { Workspaces } from '../workspace/workspace.js';
 import { Contexts, handoffFacts, validateHandoff } from '../knowledge/context.js';
 import type { Store } from '../store/store.js';
-import type { Attempt, Driver, Integration, Phase, Policy } from '../domain/types.js';
+import type {
+  Attempt,
+  Driver,
+  Integration,
+  Phase,
+  Policy,
+  RepairRoutingDecision,
+  ReviewerIndependence,
+} from '../domain/types.js';
 import type { DraftTask } from './contract.js';
 
 /** P5 form of the router: only reviewer selection. Executor routing arrives with P6. */
@@ -70,6 +78,244 @@ export function selectReviewer(snapshot: ReviewerSnapshot): ReviewerSelection {
   }
   return { chosen, reviewKind: chosen ? 'same_source' : 'independent', excluded };
 }
+export type ReviewerIndependenceLevel = 'L0' | 'L1' | 'L2' | 'L3';
+
+const INDEPENDENCE_RANK: Record<ReviewerIndependenceLevel, number> = {
+  L0: 0,
+  L1: 1,
+  L2: 2,
+  L3: 3,
+};
+
+export interface V08ReviewerOption extends ReviewerOption {
+  /** Model family identifier (e.g. 'claude', 'gpt', 'gemini', 'deepseek', or 'unknown'). */
+  modelFamily?: string;
+}
+
+export interface V08ReviewerSnapshot {
+  /** All integrations/harnesses that have ever written this candidate (initial dev + all repairs). */
+  authors: Array<{ id: string; kind: string; executable: string; modelFamily?: string }>;
+  options: V08ReviewerOption[];
+  minReviewerIndependence?: ReviewerIndependence;
+  sameSourceAllowed?: boolean;
+}
+
+export interface V08ReviewerSelection {
+  chosen: string | null;
+  independenceLevel: ReviewerIndependenceLevel | null;
+  reviewKind: 'independent' | 'same_source';
+  excluded: {
+    id: string;
+    reason: ExclusionReason | 'below_min_independence';
+    independenceLevel: ReviewerIndependenceLevel;
+    missing: string[];
+  }[];
+}
+
+/**
+ * Computes reviewer independence level (R34.1, Property 120):
+ * - L0: same session (never eligible for independent review)
+ * - L1: same harness (fresh session)
+ * - L2: different harness (never wrote candidate), same or unknown model family
+ * - L3: different harness AND different known model family (never wrote candidate)
+ */
+export function computeReviewerIndependence(
+  authors: ReadonlyArray<{ id: string; kind: string; executable: string; modelFamily?: string }>,
+  candidate: { id: string; kind: string; executable: string; modelFamily?: string },
+  sameSession = false,
+): ReviewerIndependenceLevel {
+  if (sameSession) return 'L0';
+  const wroteCandidate = authors.some(
+    (a) =>
+      a.id === candidate.id || a.kind === candidate.kind || a.executable === candidate.executable,
+  );
+  if (wroteCandidate) return 'L1';
+  const candFamily = (candidate.modelFamily ?? 'unknown').trim().toLowerCase();
+  if (!candFamily || candFamily === 'unknown') return 'L2';
+  const authorFamilies = new Set(
+    authors.map((a) => (a.modelFamily ?? 'unknown').trim().toLowerCase()),
+  );
+  if (authorFamilies.has('unknown') || authorFamilies.has(candFamily)) return 'L2';
+  return 'L3';
+}
+
+/**
+ * v0.8 reviewer selection (R34.1, R34.2, Property 120):
+ * - Excludes every harness that has written this candidate (initial developer + all repair authors).
+ * - Enforces `minReviewerIndependence` (default `'L2'`) without silent downgrade.
+ * - Prefers higher independence (`L3` > `L2` > `L1`), preserving user order within each tier.
+ * - Returns `chosen = null` when no verified reviewer satisfies the floor (caller enters WAITING_INPUT).
+ */
+export function selectReviewerV08(snapshot: V08ReviewerSnapshot): V08ReviewerSelection {
+  const minLevel: ReviewerIndependence = snapshot.minReviewerIndependence ?? 'L2';
+  const minRank = INDEPENDENCE_RANK[minLevel];
+  const excluded: V08ReviewerSelection['excluded'] = [];
+  const eligible: Array<{
+    option: V08ReviewerOption;
+    level: ReviewerIndependenceLevel;
+    idx: number;
+  }> = [];
+
+  snapshot.options.forEach((o, idx) => {
+    const level = computeReviewerIndependence(snapshot.authors, o, false);
+    if (!o.verified) {
+      excluded.push({
+        id: o.id,
+        reason: 'role_unverified',
+        independenceLevel: level,
+        missing: o.missing,
+      });
+      return;
+    }
+    if (level === 'L1') {
+      if (minRank > INDEPENDENCE_RANK.L1 || !snapshot.sameSourceAllowed) {
+        excluded.push({
+          id: o.id,
+          reason: 'same_harness',
+          independenceLevel: level,
+          missing: o.missing,
+        });
+        return;
+      }
+    }
+    if (INDEPENDENCE_RANK[level] < minRank) {
+      excluded.push({
+        id: o.id,
+        reason: 'below_min_independence',
+        independenceLevel: level,
+        missing: o.missing,
+      });
+      return;
+    }
+    eligible.push({ option: o, level, idx });
+  });
+
+  if (eligible.length === 0) {
+    return { chosen: null, independenceLevel: null, reviewKind: 'independent', excluded };
+  }
+
+  // Prefer higher independence (L3 > L2 > L1), then original option order.
+  eligible.sort((a, b) => {
+    const rankDiff = INDEPENDENCE_RANK[b.level] - INDEPENDENCE_RANK[a.level];
+    return rankDiff !== 0 ? rankDiff : a.idx - b.idx;
+  });
+
+  const best = eligible[0];
+  return {
+    chosen: best.option.id,
+    independenceLevel: best.level,
+    reviewKind: best.level === 'L1' ? 'same_source' : 'independent',
+    excluded,
+  };
+}
+
+export interface RepairRouteInput {
+  /** Next repair round to execute (1 = first repair, 2 = second repair, >=3 = circuit break unless extended). */
+  round: number;
+  currentDeveloperId: string;
+  currentDeveloperKind: string;
+  /** All harnesses that have already served as reviewer for this task (must be excluded from repair switch). */
+  reviewerHarnesses: readonly string[];
+  /** Whether the current blocking issue fingerprint matches the previous round's blocking issue. */
+  sameBlockingIssue: boolean;
+  /** Fraction of context window used by the current developer session (0..1). */
+  sessionContextRatio: number;
+  sessionHealthy: boolean;
+  /** Repair switches already performed on this task (max 1, separate from R4 fault reassignments). */
+  repairSwitchesUsed: number;
+  /** True when user explicitly granted the one-time circuit-break extra round via Command Center. */
+  circuitBreakExtended?: boolean;
+  /** Preferred developer integration id (e.g. `project.workflow.developer`) when switching harnesses. */
+  preferredDeveloperId?: string | null;
+  /** Available developer options (verified, non-limited quota). */
+  options: Array<ExecutorOption & { kind: string; recentFailures?: number }>;
+}
+
+/**
+ * Pure two-round repair router + circuit breaker (R34.5, R34.6, Property 121):
+ * - round = 1: keep same developer (resume if context <= 60% & healthy, else rebuild same harness).
+ * - round = 2: if same blocking issue persists and repairSwitchesUsed < 1, switch to a heterogeneous
+ *   developer excluding original developer AND all reviewer harnesses; otherwise keep same developer.
+ * - round > 2: CIRCUIT_BREAK (unless one-time Command Center extension granted for round = 3).
+ */
+export function routeRepair(input: RepairRouteInput): RepairRoutingDecision {
+  const excludedHarnesses = Array.from(new Set(input.reviewerHarnesses));
+
+  if (input.round > 2 && !(input.round === 3 && input.circuitBreakExtended)) {
+    return {
+      round: 3,
+      action: 'CIRCUIT_BREAK',
+      reason: 'Two repair rounds failed to resolve blocking issues; circuit breaker triggered',
+      excludedHarnesses,
+    };
+  }
+
+  if (input.round === 1 || (input.round === 3 && input.circuitBreakExtended)) {
+    const canResume = input.sessionHealthy && input.sessionContextRatio <= 0.6;
+    return {
+      round: input.round === 1 ? 1 : 3,
+      action: canResume ? 'RESUME_SAME_DEVELOPER' : 'REBUILD_SAME_HARNESS',
+      reason: canResume
+        ? 'Round 1 repair: resuming same developer session (context <= 60%)'
+        : 'Round 1 repair: rebuilding fresh session on same harness (context > 60% or unhealthy)',
+      excludedHarnesses,
+      targetHarness: input.currentDeveloperId,
+    };
+  }
+
+  // round === 2
+  if (input.sameBlockingIssue && input.repairSwitchesUsed < 1) {
+    const reviewerSet = new Set(excludedHarnesses);
+    const preferredId = input.preferredDeveloperId ?? null;
+    const heterogeneous = [...input.options]
+      .filter(
+        (o) =>
+          o.verified &&
+          o.quota !== 'limited' &&
+          o.id !== input.currentDeveloperId &&
+          o.kind !== input.currentDeveloperKind &&
+          !reviewerSet.has(o.id) &&
+          !reviewerSet.has(o.kind),
+      )
+      .sort((a, b) => {
+        const aFail = a.recentFailures ?? 0;
+        const bFail = b.recentFailures ?? 0;
+        const aUnhealthy = aFail > 0 ? 1 : 0;
+        const bUnhealthy = bFail > 0 ? 1 : 0;
+        if (aUnhealthy !== bUnhealthy) return aUnhealthy - bUnhealthy;
+        const aPref = preferredId && a.id === preferredId ? 0 : 1;
+        const bPref = preferredId && b.id === preferredId ? 0 : 1;
+        if (aPref !== bPref) return aPref - bPref;
+        if (aFail !== bFail) return aFail - bFail;
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      });
+
+    if (heterogeneous.length > 0) {
+      return {
+        round: 2,
+        action: 'SWITCH_HETEROGENEOUS_DEVELOPER',
+        reason:
+          'Round 2 repair: same blocking issue persisted; switching to heterogeneous developer (excluding reviewers)',
+        excludedHarnesses: Array.from(
+          new Set([...excludedHarnesses, input.currentDeveloperId, input.currentDeveloperKind]),
+        ),
+        targetHarness: heterogeneous[0].id,
+      };
+    }
+  }
+
+  const canResume = input.sessionHealthy && input.sessionContextRatio <= 0.6;
+  return {
+    round: 2,
+    action: canResume ? 'RESUME_SAME_DEVELOPER' : 'REBUILD_SAME_HARNESS',
+    reason: input.sameBlockingIssue
+      ? 'Round 2 repair: no eligible heterogeneous developer available (or switch limit reached); keeping same harness'
+      : 'Round 2 repair: new localized issue; keeping same developer',
+    excludedHarnesses,
+    targetHarness: input.currentDeveloperId,
+  };
+}
+
 const REASON: Record<ExclusionReason, string> = {
   author: 'is the author',
   same_harness: 'uses the same harness as the author',
@@ -214,6 +460,235 @@ export interface RoutingDecisionRecord {
 }
 
 export const ROUTER_RULE_VERSION = 'p6-router.v1';
+
+export type FullRejectionReason =
+  | 'role_unverified'
+  | 'quota_limited'
+  | 'no_slot'
+  | 'author_session'
+  | 'failed_this_attempt'
+  | 'same_harness';
+
+export interface IntegrationSnapshot {
+  id: string;
+  kind: Integration['kind'] | string;
+  executable?: string;
+  roleVerified: boolean;
+  quota: 'ok' | 'limited' | 'unknown';
+  runtimeStatus: 'idle' | 'busy' | 'offline';
+  maxConcurrency: number;
+  activeRuns: number;
+  recentVerifiedSuccesses: number;
+  /** Optional active session ids owned by this integration for author_session filtering. */
+  sessionId?: string | null;
+}
+
+export interface FullRouteInput {
+  task: {
+    id: string;
+    phase: Phase;
+    authorIntegrationId?: string | null;
+    authorKind?: string | null;
+    authorExecutable?: string | null;
+    authorSessionId?: string | null;
+    failedIntegrationId?: string | null;
+    preference?: string[];
+    developerPreference?: DeveloperPreference | null;
+    sameSourceAllowed?: boolean;
+  };
+  integrations: IntegrationSnapshot[];
+  ruleVersion?: string;
+}
+
+export interface FullRouteCandidate {
+  id: string;
+  eligible: boolean;
+  scoreParts: {
+    preferredDevTool: number;
+    preferenceRank: number;
+    nonClaudeForClaudeAuthor: number;
+    idlePriority: number;
+    activeRuns: number;
+    recentVerifiedSuccesses: number;
+    integrationId: string;
+  };
+  rejected: FullRejectionReason[];
+}
+
+export interface FullRoutingDecision {
+  chosen: string | null;
+  reviewKind: 'independent' | 'same_source';
+  effectiveModel: string | null;
+  requestedPreference: DeveloperPreference | null;
+  deviatedFromUserChoice: boolean;
+  deviationReason: string | null;
+  candidates: FullRouteCandidate[];
+  ruleVersion: string;
+  inputDigest: string;
+  inputSnapshot: FullRouteInput;
+}
+
+/**
+ * Full deterministic Router (design §4, R2.1～2.2, R2.14, R2.16～2.17, R3.4～3.9, R6.14～6.18;
+ * Properties 9, 10, 113).
+ *
+ * Order-invariant with respect to `input.integrations` ordering, and fully replayable from
+ * `inputSnapshot`.
+ */
+export function routeFull(input: FullRouteInput): FullRoutingDecision {
+  const ruleVersion = input.ruleVersion ?? ROUTER_RULE_VERSION;
+  const isReview = input.task.phase === 'REVIEW';
+  const devPref = isReview ? null : (input.task.developerPreference ?? null);
+  const prefList = input.task.preference ?? [];
+
+  // Canonicalize input snapshot by sorting integrations by id so digest & result are order-invariant.
+  const sortedIntegrations = [...input.integrations].sort((a, b) =>
+    a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+  );
+  const canonicalSnapshot: FullRouteInput = {
+    task: {
+      id: input.task.id,
+      phase: input.task.phase,
+      authorIntegrationId: input.task.authorIntegrationId ?? null,
+      authorKind: input.task.authorKind ?? null,
+      authorExecutable: input.task.authorExecutable ?? null,
+      authorSessionId: input.task.authorSessionId ?? null,
+      failedIntegrationId: input.task.failedIntegrationId ?? null,
+      preference: [...prefList],
+      developerPreference: devPref
+        ? { integrationId: devPref.integrationId, model: devPref.model ?? null }
+        : null,
+      sameSourceAllowed: Boolean(input.task.sameSourceAllowed),
+    },
+    integrations: sortedIntegrations.map((i) => ({ ...i })),
+    ruleVersion,
+  };
+  const inputDigest = hash(JSON.stringify(canonicalSnapshot));
+
+  const authorKind = input.task.authorKind ?? null;
+  const authorExec = input.task.authorExecutable ?? null;
+  const authorId = input.task.authorIntegrationId ?? null;
+  const authorIsClaude =
+    authorKind === 'claude' || authorExec === 'claude' || (authorId?.includes('claude') ?? false);
+
+  const isSameHarness = (i: IntegrationSnapshot): boolean =>
+    (authorId !== null && i.id === authorId) ||
+    (authorKind !== null && i.kind === authorKind) ||
+    (authorExec !== null && i.executable !== undefined && i.executable === authorExec);
+
+  // Base filter pass (everything except same_harness, which depends on whether an independent reviewer exists).
+  const baseRejected = new Map<string, FullRejectionReason[]>();
+  for (const i of sortedIntegrations) {
+    const reasons: FullRejectionReason[] = [];
+    if (!i.roleVerified) reasons.push('role_unverified');
+    if (i.quota === 'limited') reasons.push('quota_limited');
+    if (i.runtimeStatus === 'offline' || i.activeRuns >= i.maxConcurrency) {
+      reasons.push('no_slot');
+    }
+    if (isReview && input.task.authorSessionId && i.sessionId === input.task.authorSessionId) {
+      reasons.push('author_session');
+    }
+    if (input.task.failedIntegrationId && i.id === input.task.failedIntegrationId) {
+      reasons.push('failed_this_attempt');
+    }
+    baseRejected.set(i.id, reasons);
+  }
+
+  let reviewKind: 'independent' | 'same_source' = 'independent';
+  if (isReview) {
+    const hasIndependent = sortedIntegrations.some(
+      (i) => (baseRejected.get(i.id)?.length ?? 0) === 0 && !isSameHarness(i),
+    );
+    if (hasIndependent || !input.task.sameSourceAllowed) {
+      for (const i of sortedIntegrations) {
+        if (isSameHarness(i)) {
+          baseRejected.get(i.id)!.push('same_harness');
+        }
+      }
+      reviewKind = 'independent';
+    } else {
+      // No independent reviewer available and sameSourceAllowed is true -> allow verified same-harness fresh session.
+      const hasSameSource = sortedIntegrations.some(
+        (i) => (baseRejected.get(i.id)?.length ?? 0) === 0 && isSameHarness(i),
+      );
+      reviewKind = hasSameSource ? 'same_source' : 'independent';
+    }
+  }
+
+  const scoreFor = (i: IntegrationSnapshot): FullRouteCandidate['scoreParts'] => {
+    const prefIdx = prefList.indexOf(i.id);
+    return {
+      preferredDevTool: devPref && i.id === devPref.integrationId ? 0 : 1,
+      preferenceRank: prefIdx >= 0 ? prefIdx : Number.MAX_SAFE_INTEGER,
+      nonClaudeForClaudeAuthor: isReview && authorIsClaude && i.kind === 'claude' ? 1 : 0,
+      idlePriority: i.runtimeStatus === 'idle' ? 0 : 1,
+      activeRuns: i.activeRuns,
+      recentVerifiedSuccesses: i.recentVerifiedSuccesses,
+      integrationId: i.id,
+    };
+  };
+
+  const compareScore = (
+    a: FullRouteCandidate['scoreParts'],
+    b: FullRouteCandidate['scoreParts'],
+  ): number => {
+    if (a.preferredDevTool !== b.preferredDevTool) return a.preferredDevTool - b.preferredDevTool;
+    if (a.preferenceRank !== b.preferenceRank) return a.preferenceRank - b.preferenceRank;
+    if (a.nonClaudeForClaudeAuthor !== b.nonClaudeForClaudeAuthor)
+      return a.nonClaudeForClaudeAuthor - b.nonClaudeForClaudeAuthor;
+    if (a.idlePriority !== b.idlePriority) return a.idlePriority - b.idlePriority;
+    if (a.activeRuns !== b.activeRuns) return a.activeRuns - b.activeRuns;
+    if (a.recentVerifiedSuccesses !== b.recentVerifiedSuccesses)
+      return b.recentVerifiedSuccesses - a.recentVerifiedSuccesses;
+    return a.integrationId < b.integrationId ? -1 : a.integrationId > b.integrationId ? 1 : 0;
+  };
+
+  const candidates: FullRouteCandidate[] = sortedIntegrations.map((i) => {
+    const rejected = baseRejected.get(i.id)!;
+    return {
+      id: i.id,
+      eligible: rejected.length === 0,
+      scoreParts: scoreFor(i),
+      rejected,
+    };
+  });
+
+  const eligibleSorted = candidates
+    .filter((c) => c.eligible)
+    .sort((a, b) => compareScore(a.scoreParts, b.scoreParts));
+
+  const chosen = eligibleSorted[0]?.id ?? null;
+
+  let effectiveModel: string | null = null;
+  let deviatedFromUserChoice = false;
+  let deviationReason: string | null = null;
+
+  if (devPref) {
+    if (chosen === devPref.integrationId) {
+      effectiveModel = devPref.model ?? null;
+    } else if (chosen !== null) {
+      effectiveModel = null;
+      deviatedFromUserChoice = true;
+      const rejected = baseRejected.get(devPref.integrationId);
+      deviationReason = rejected?.length
+        ? rejected.join(', ')
+        : 'preferred_integration_unavailable';
+    }
+  }
+
+  return {
+    chosen,
+    reviewKind,
+    effectiveModel,
+    requestedPreference: devPref,
+    deviatedFromUserChoice,
+    deviationReason,
+    candidates,
+    ruleVersion,
+    inputDigest,
+    inputSnapshot: canonicalSnapshot,
+  };
+}
 
 /** Pure routing decision with full input digest and candidate breakdown (design §4, R3.8, R3.9). */
 export function routeDecision(input: {
@@ -454,6 +929,7 @@ export interface ReassignFacts {
   maxReassignments: number;
   failedIntegrationId: string;
   options: ExecutorOption[];
+  developerPreference?: DeveloperPreference | null;
 }
 export type ReassignDecision =
   | { action: 'pending' }
@@ -473,7 +949,11 @@ export function reassignDecision(f: ReassignFacts): ReassignDecision {
       : { action: 'pending' };
   }
   if (f.remainingMs <= 0) return { action: 'fail', reason: 'budget_exhausted' };
-  const r = route({ options: f.options, failedIntegrationId: f.failedIntegrationId });
+  const r = route({
+    options: f.options,
+    failedIntegrationId: f.failedIntegrationId,
+    developerPreference: f.developerPreference,
+  });
   if (f.reassignments >= f.maxReassignments)
     return { action: 'wait_input', reason: 'reassign_limit', route: r };
   if (!r.chosen) return { action: 'wait_input', reason: 'no_eligible', route: r };

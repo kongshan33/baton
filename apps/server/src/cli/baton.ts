@@ -11,6 +11,7 @@ import { doctor } from './doctor.js';
 import { ensureRunning, serviceSummary, stopService } from './lifecycle.js';
 import { logPath, runService } from './service-runner.js';
 import { dataCleanup, memoryDelete, migrateRollback, projectPurge } from './data.js';
+import { verifyCommitOffline } from './verify.js';
 import {
   initialized,
   installRoot,
@@ -26,6 +27,7 @@ const HELP = `Usage: baton [command] [--state <dir>]
   baton stop            Stop the service; refuses while executions are active
   baton logs            Show the service log (--follow to keep reading)
   baton doctor          Check environment, configuration and connection
+  baton verify <commit> Offline read-only verification of Baton commit trailers & Gate 1 rules
   baton serve           Run the service in the foreground (development, system hosting)
   baton memory delete <id>        Delete a knowledge entry (service running)
   baton project purge <project>   Remove a project's knowledge, evidence and messages (service running)
@@ -54,6 +56,9 @@ cancels them and stops only after every execution confirms it stopped writing (3
   logs: 'Usage: baton logs [--follow] [--lines <n>] [--state <dir>]\nRedacted service log.',
   doctor:
     'Usage: baton doctor [--json] [--state <dir>]\nRead-only checks; never calls a model or repairs anything.',
+  verify: `Usage: baton verify <commit> [--base <ref>] [--repo <path>] [--json]
+Offline read-only verification (never starts or connects to Baton_Service).
+Checks Baton commit trailers, tree hash, base .baton/policy.json hash, and Gate 1 rules.`,
   memory:
     'Usage: baton memory delete <id> [--state <dir>]\nPrints the backup retention notice first.',
   project:
@@ -72,6 +77,7 @@ const OPTIONS: Record<string, string[]> = {
   stop: ['--cancel-running'],
   logs: ['--follow', '--lines'],
   doctor: ['--json'],
+  verify: ['--base', '--repo', '--json'],
   serve: ['--port', '--detached'],
   memory: [],
   project: [],
@@ -79,7 +85,13 @@ const OPTIONS: Record<string, string[]> = {
   migrate: ['--backup', '--confirm', '--ticket', '--prepare'],
 };
 /** Commands that take positional arguments after the command name. */
-const ARGUMENTS: Record<string, number> = { memory: 2, project: 2, data: 1, migrate: 1 };
+const ARGUMENTS: Record<string, number> = {
+  memory: 2,
+  project: 2,
+  data: 1,
+  migrate: 1,
+  verify: 1,
+};
 const VALUE_OPTIONS = new Set([
   '--state',
   '--lines',
@@ -87,6 +99,8 @@ const VALUE_OPTIONS = new Set([
   '--backup',
   '--confirm',
   '--ticket',
+  '--base',
+  '--repo',
 ]);
 class UsageError extends Error {}
 function parse(argv: string[]) {
@@ -333,6 +347,27 @@ async function main(argv: string[]) {
   for (const v of Object.keys(values))
     if (v !== '--state' && !OPTIONS[name].includes(v))
       throw new UsageError('unknown option ' + v + ' for ' + name);
+  if (name === 'verify') {
+    if (!args[0])
+      throw new UsageError('usage: baton verify <commit> [--base <ref>] [--repo <path>] [--json]');
+    const repoPath = values['--repo'] ? resolve(values['--repo']) : process.cwd();
+    const res = verifyCommitOffline({
+      repoPath,
+      commit: args[0],
+      baseRef: values['--base'],
+    });
+    if (flags.has('--json')) {
+      json(res.ok, res, res.error ?? (res.ok ? null : 'verification failed'));
+    } else {
+      for (const c of res.checks) {
+        out((c.ok ? 'PASS' : 'FAIL') + '  ' + c.id.padEnd(24) + c.detail);
+      }
+      for (const f of res.gate1Failures) {
+        out('      ' + f.ruleId + ' (' + f.status + '): ' + f.summary);
+      }
+    }
+    return res.ok ? 0 : 1;
+  }
   const state = resolveState(values['--state']);
   // Runtime files (web assets, harness) are resolved from the installation root.
   process.chdir(installRoot());

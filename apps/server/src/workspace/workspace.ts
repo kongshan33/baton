@@ -24,10 +24,12 @@ import {
   Conflict,
   type Candidate,
   type CheckRun,
+  type InputRequest,
   type ReportFormat,
   type Task,
 } from '../domain/types.js';
 import { hash } from '../domain/hash.js';
+import { detectScopeViolations } from '../domain/scope.js';
 import {
   LEGACY_OUTPUT_LIMIT,
   R20_OUTPUT_LIMIT,
@@ -165,9 +167,9 @@ export class Workspaces {
   ) {
     mkdirSync(artifacts, { recursive: true, mode: 0o700 });
   }
-  create(repo: string, destination: string) {
+  create(repo: string, destination: string, ref = 'HEAD') {
     const root = realpathSync(repo);
-    git(root, ['worktree', 'add', '--detach', resolve(destination), 'HEAD']);
+    git(root, ['worktree', 'add', '--detach', resolve(destination), ref]);
     return realpathSync(destination);
   }
   private stopped(t: Task) {
@@ -200,6 +202,14 @@ export class Workspaces {
     const { tree, excluded } = freezeTree(t.workspace, base, dir);
     const archive = resolve(dir, 'candidate.tar');
     git(t.workspace, ['archive', '--format=tar', '-o', archive, tree]);
+    const changedFiles = baseline
+      ? []
+      : git(t.workspace, ['diff', '--name-only', base, tree])
+          .split(/\r?\n/)
+          .map((s) => s.trim())
+          .filter(Boolean);
+    const scopeViolations =
+      !baseline && t.scopePaths?.length ? detectScopeViolations(changedFiles, t.scopePaths) : [];
     const candidate: Candidate = {
       id: randomUUID(),
       taskId,
@@ -207,6 +217,7 @@ export class Workspaces {
       specVersion: t.specVersion,
       tree,
       excluded_generated: excluded,
+      ...(scopeViolations.length ? { scopeViolations } : {}),
       base,
       archive,
       sha256: hash(readFileSync(archive)),
@@ -225,6 +236,33 @@ export class Workspaces {
       if (current.version !== t.version) throw new Conflict('task changed during freeze');
       verifyStopped(current);
       this.core.store.put('candidates', candidate.id, candidate);
+      if (scopeViolations.length > 0) {
+        const now = this.core.now();
+        current.status = 'WAITING_INPUT';
+        current.statusChangedAt = now;
+        current.version++;
+        this.core.store.put('tasks', current.id, current);
+        const req: InputRequest = {
+          id: randomUUID(),
+          taskId: current.id,
+          question: `Candidate modified files outside scope_paths: ${scopeViolations.join(', ')}`,
+          answer: null,
+          status: 'open',
+          specVersion: current.specVersion,
+          kind: 'scope_violation',
+          options: ['expand_scope', 'reject_expansion'],
+          meta: { candidateId: candidate.id, files: scopeViolations },
+        };
+        this.core.store.put('requests', req.id, req);
+        this.core.store.sql(
+          'INSERT INTO events(id,task_id,version,kind,body) VALUES (?,?,?,?,?)',
+          randomUUID(),
+          current.id,
+          current.version,
+          'scope_violation',
+          JSON.stringify({ candidateId: candidate.id, files: scopeViolations }),
+        );
+      }
     });
     return candidate;
   }
@@ -237,10 +275,11 @@ export class Workspaces {
     );
   }
   /**
-   * Runs one trusted check on an immutable candidate snapshot, offline (R20.23, design 15.6).
-   * The snapshot and the mounted dependency cache are read-only; only the temp directory is writable.
-   * When the sandbox or the dependency cache is unavailable the command does not run and the
-   * CheckRun records `failureClass: 'infra'` instead of a failure (R20.24, R20.25).
+   * Runs one trusted check on a disposable extracted candidate snapshot, offline (R20.23, design 15.6).
+   * Only the disposable snapshot directory (`stage/snapshot`, for build/test outputs like `dist/`)
+   * and `temp` are writable; the immutable candidate archive, mounted dependency cache, logs, and
+   * repository remain read-only. When the sandbox or the dependency cache is unavailable the command
+   * does not run and the CheckRun records `failureClass: 'infra'` instead of a failure (R20.24, R20.25).
    */
   check(
     candidateId: string,
@@ -304,6 +343,7 @@ export class Workspaces {
           cwd,
           temp,
           logDir: runLogs,
+          extraWritable: [cwd],
           argv,
           timeoutMs: timeout,
           env: deps.env,

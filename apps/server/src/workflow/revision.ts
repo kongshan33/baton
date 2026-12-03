@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { hash } from '../domain/hash.js';
 import { shortAcceptanceIds, taskAcceptanceIds } from '../domain/acceptance.js';
 import { recordIntervention } from '../store/interventions.js';
+import { planSchedule, Scheduler, syncScopeOverlapBlocks } from './scheduler.js';
 import { normalizeScopePath, type DraftTask } from './contract.js';
 import type { Store } from '../store/store.js';
 import type {
@@ -661,6 +662,17 @@ export function applyRevision(
   };
   if ((qRowAfter?.queue_key ?? null) !== queueKeyBefore) {
     throw new RevisionError(500, 'queue_key_mutated');
+  }
+
+  // Step 9 (R9.8, design §7.1): re-evaluate same-project scope overlaps in the same transaction.
+  if (
+    task.status === 'QUEUED' &&
+    store.db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='blocked_by'").get()
+  ) {
+    const sched = new Scheduler(store, () => now);
+    const snap = sched.snapshot([]);
+    const plan = planSchedule(snap);
+    syncScopeOverlapBlocks(store, plan.scopeOverlapBlocks, now);
   }
 
   // Step 9: re-evaluate scheduling in the same transaction when QUEUED.

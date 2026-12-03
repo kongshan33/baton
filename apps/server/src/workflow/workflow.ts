@@ -20,7 +20,7 @@ import {
 } from '../domain/types.js';
 import { Registry } from '../agents/registry.js';
 import { Contexts, handoffFacts, validateHandoff } from '../knowledge/context.js';
-import { Workspaces, type CheckOptions } from '../workspace/workspace.js';
+import { Workspaces, git, type CheckOptions } from '../workspace/workspace.js';
 import { R20_MAX_TIMEOUT_MS } from '../workspace/offline-check.js';
 import { extractFailures } from '../checks/failures.js';
 import { boundChecks, manifestDrift, runPasses } from './bound-checks.js';
@@ -30,9 +30,27 @@ import {
   noReviewerQuestion,
   reassignDecision,
   reassignQuestion,
-  selectReviewer,
+  routeRepair,
+  selectReviewerV08,
   type ExecutorOption,
 } from './router.js';
+import { enterCircuitBreak } from './circuit-breaker.js';
+import { runGate1 } from '../gate/gate1.js';
+import { runGate2 } from '../gate/gate2.js';
+import {
+  appendGateCheckResults,
+  GATE_RULE_PACK_VERSION,
+  type GateCheckResultDraft,
+} from '../gate/evidence-chain.js';
+import { loadBaseAntiSabotagePolicy } from '../gate/policy-loader.js';
+import {
+  applyWaiversToResults,
+  listTaskWaivers,
+  recordTamperEvent,
+  restoreTamperedFilesFromBase,
+  triageGateResults,
+} from '../gate/triage.js';
+import { latestPolicySnapshot, listTamperEvents } from '../store/v08.js';
 import { formatFailureQuestion } from './review-contract.js';
 import { recordOutcome } from './metrics.js';
 import { latestObservations } from '../store/observations.js';
@@ -76,7 +94,7 @@ export class Workflow {
       }
       if (
         this.store.get('pipelines', taskId) ||
-        t.status !== 'DRAFT' ||
+        (t.status !== 'DRAFT' && t.status !== 'QUEUED') ||
         !options.checks.length ||
         new Set(options.checks.map((c) => c.id)).size !== options.checks.length ||
         options.checks.some(
@@ -121,8 +139,8 @@ export class Workflow {
       };
       this.store.tx(() => {
         this.put(p);
-        c.queue(t.id);
-        c.advance(t.id, 'IMPLEMENT');
+        if (t.status === 'DRAFT') c.queue(t.id);
+        if (t.phase === 'PLAN') c.advance(t.id, 'IMPLEMENT');
       });
       return p;
     } finally {
@@ -182,11 +200,157 @@ export class Workflow {
       if (core.task(p.id).status !== 'QUEUED') core.retry(p.id);
     });
   }
-  private repair(core: Core, p: Pipeline) {
+  /** Integrations/harnesses that have actually executed a review for this task (never planned-only reviewers). */
+  private actualReviewerHarnesses(taskId: string): string[] {
+    const roundReviewIds = new Set(
+      (
+        this.store.db.prepare('SELECT DISTINCT review_id FROM review_rounds').all() as Array<{
+          review_id: string;
+        }>
+      ).map((row) => row.review_id),
+    );
+    const harnesses = new Set<string>();
+    for (const r of this.store.all<Review>('reviews')) {
+      if (r.taskId !== taskId) continue;
+      const hasRound =
+        roundReviewIds.has(r.id) || (r.seriesId ? roundReviewIds.has(r.seriesId) : false);
+      if (r.placeholder && !hasRound) continue;
+      harnesses.add(r.integrationId);
+      if (r.harness) harnesses.add(r.harness);
+    }
+    return Array.from(harnesses);
+  }
+  /** Counts failed attempts among the most recent stopped attempts for an integration. */
+  private recentFailureCount(integrationId: string): number {
+    const recent = this.store
+      .all<Attempt>('attempts')
+      .filter((a) => a.driver.name === integrationId && a.status === 'stopped')
+      .sort((a, b) => (b.endedAt ?? b.startedAt) - (a.endedAt ?? a.startedAt))
+      .slice(0, 5);
+    let failures = 0;
+    for (const a of recent) {
+      if (a.failureKind != null || (a.outcome !== null && a.outcome !== 'completed')) failures++;
+    }
+    return failures;
+  }
+  /**
+   * Removes a newly chosen repair/reassigned developer from `p.reviewers` and ensures another
+   * verified independent reviewer is present if one is registered.
+   */
+  private reconcileReviewersAfterSwitch(
+    p: Pipeline,
+    chosenDeveloper: string,
+    projectReviewers?: string[],
+  ) {
+    p.reviewers = p.reviewers.filter((id) => id !== chosenDeveloper);
+    const authorIds = Array.from(
+      new Set([p.developer, ...(p.developerHistory ?? []).map((h) => h.integrationId)]),
+    );
+    const authors = authorIds
+      .map((id) => this.store.get<Integration>('integrations', id))
+      .filter((r): r is Integration => Boolean(r));
+    const isAuthor = (r: Integration) =>
+      authors.some((a) => a.id === r.id || a.kind === r.kind || a.command[0] === r.command[0]);
+    const isVerifiedReviewer = (r: Integration) => {
+      try {
+        return integrationEligible(r, 'reviewer', latestObservations(this.store, r.id));
+      } catch {
+        return false;
+      }
+    };
+    const hasVerifiedIndependent = p.reviewers.some((id) => {
+      const r = this.store.get<Integration>('integrations', id);
+      return r ? !isAuthor(r) && isVerifiedReviewer(r) : false;
+    });
+    if (hasVerifiedIndependent) return;
+    const prefOrder = projectReviewers ?? [];
+    const candidates = this.store
+      .all<Integration>('integrations')
+      .filter((r) => !p.reviewers.includes(r.id) && !isAuthor(r) && isVerifiedReviewer(r))
+      .sort((a, b) => {
+        const aPref = prefOrder.indexOf(a.id);
+        const bPref = prefOrder.indexOf(b.id);
+        const aInPref = aPref >= 0 ? aPref : Number.MAX_SAFE_INTEGER;
+        const bInPref = bPref >= 0 ? bPref : Number.MAX_SAFE_INTEGER;
+        if (aInPref !== bInPref) return aInPref - bInPref;
+        const aFail = this.recentFailureCount(a.id);
+        const bFail = this.recentFailureCount(b.id);
+        if (aFail !== bFail) return aFail - bFail;
+        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+      });
+    for (const c of candidates) p.reviewers.push(c.id);
+  }
+  private repair(core: Core, p: Pipeline, blockingFingerprint?: string) {
+    const t = core.task(p.id);
+    const nextRound = t.repairRounds + 1;
+    const registry = new Registry(this.store);
+    const currentDev = registry.get(p.developer);
+    const reviewerHarnesses = this.actualReviewerHarnesses(p.id);
+    const proj = this.store.get<{ workflow?: { developer?: string; reviewers?: string[] } }>(
+      'projects',
+      t.projectId,
+    );
+    const sameBlockingIssue =
+      Boolean(blockingFingerprint && p.lastBlockingFingerprint) &&
+      blockingFingerprint === p.lastBlockingFingerprint;
+
+    const decision = routeRepair({
+      round: nextRound,
+      currentDeveloperId: p.developer,
+      currentDeveloperKind: currentDev.kind,
+      reviewerHarnesses,
+      sameBlockingIssue,
+      sessionContextRatio: 0,
+      sessionHealthy: true,
+      repairSwitchesUsed: t.repairSwitches ?? 0,
+      circuitBreakExtended: t.circuitBreakExtended === true,
+      preferredDeveloperId: proj?.workflow?.developer ?? null,
+      options: this.executorOptions(p.id, 'fixer').map((o) => ({
+        ...o,
+        kind: registry.get(o.id).kind,
+        recentFailures: this.recentFailureCount(o.id),
+      })),
+    });
+
+    // R34.6: round > 2 triggers circuit breaker (WAITING_INPUT with 3 Command Center exits).
+    if (decision.action === 'CIRCUIT_BREAK' && t.maxRepairs >= 2) {
+      this.store.tx(() => {
+        p.runId = null;
+        p.lastBlockingFingerprint = blockingFingerprint ?? p.lastBlockingFingerprint ?? null;
+        this.put(p);
+      });
+      enterCircuitBreak(
+        this.store,
+        p.id,
+        blockingFingerprint ?? 'blocking checks or review still failing after 2 repair rounds',
+        this.now(),
+      );
+      return;
+    }
+
     this.store.tx(() => {
+      if (
+        decision.action === 'SWITCH_HETEROGENEOUS_DEVELOPER' &&
+        decision.targetHarness &&
+        decision.targetHarness !== p.developer
+      ) {
+        (p.developerHistory ??= []).push({
+          integrationId: p.developer,
+          runId: p.runId ?? '',
+          failureKind: 'unknown',
+          replacedBy: decision.targetHarness,
+          at: this.now(),
+        });
+        p.developer = decision.targetHarness;
+        this.reconcileReviewersAfterSwitch(p, decision.targetHarness, proj?.workflow?.reviewers);
+        const cur = this.store.get<Task>('tasks', p.id)!;
+        cur.repairSwitches = (cur.repairSwitches ?? 0) + 1;
+        this.store.put('tasks', cur.id, cur);
+      }
       core.advance(p.id, 'REPAIR');
       p.stage = 'develop';
       p.runId = null;
+      p.lastBlockingFingerprint = blockingFingerprint ?? null;
       this.put(p);
     });
   }
@@ -197,30 +361,207 @@ export class Workflow {
       effective = task
         ? effectiveSameSourceSetting(this.store, task.projectId, task.id)
         : { allowed: false, project: null, task: null, ref: null };
-    return {
-      ...selectReviewer({
-        author: { id: author.id, kind: author.kind, executable: author.command[0] },
-        sameSourceAllowed: effective.allowed,
-        options: p.reviewers.map((id) => {
-          const r = registry.get(id),
-            latest = latestObservations(this.store, id);
-          let verified = false;
-          try {
-            verified = integrationEligible(r, 'reviewer', latest);
-          } catch {
-            // An unreadable executable means the fingerprint cannot be confirmed.
-          }
-          return {
-            id,
-            kind: r.kind,
-            executable: r.command[0],
-            verified,
-            missing: missingCapabilities(r, 'reviewer', latest),
-          };
-        }),
+    // Collect ALL harnesses that have ever written this candidate (initial dev + all repairs, R34.2).
+    const authorIds = Array.from(
+      new Set([p.developer, ...(p.developerHistory ?? []).map((h) => h.integrationId)]),
+    );
+    const authors = authorIds.map((id) => {
+      const r = registry.get(id);
+      return {
+        id: r.id,
+        kind: r.kind,
+        executable: r.command[0],
+        modelFamily: r.modelFamily ?? 'unknown',
+      };
+    });
+    const minLevel = task?.minReviewerIndependence ?? (effective.allowed ? 'L1' : 'L2');
+    const v08Sel = selectReviewerV08({
+      authors,
+      minReviewerIndependence: minLevel,
+      sameSourceAllowed: effective.allowed,
+      options: p.reviewers.map((id) => {
+        const r = registry.get(id),
+          latest = latestObservations(this.store, id);
+        let verified = false;
+        try {
+          verified = integrationEligible(r, 'reviewer', latest);
+        } catch {
+          // An unreadable executable means the fingerprint cannot be confirmed.
+        }
+        return {
+          id,
+          kind: r.kind,
+          executable: r.command[0],
+          modelFamily: r.modelFamily ?? 'unknown',
+          verified,
+          missing: missingCapabilities(r, 'reviewer', latest),
+        };
       }),
+    });
+    return {
+      chosen: v08Sel.chosen,
+      independenceLevel: v08Sel.independenceLevel,
+      reviewKind: v08Sel.reviewKind,
+      excluded: v08Sel.excluded.map((e) => ({
+        id: e.id,
+        reason: e.reason === 'below_min_independence' ? ('same_harness' as const) : e.reason,
+        missing: e.missing,
+      })),
       effective,
+      author,
     };
+  }
+  /**
+   * Runs deterministic v0.8 Gate 1 & Gate 2 after candidate freeze, persists chained results,
+   * applies hunk-bound waivers, and triages tamper/scope/escalate/code failures (R32.1～32.9).
+   * Returns true if the candidate may proceed to `check`, false if handled (waiting/restored/repair).
+   */
+  private runV08PreChecks(core: Core, p: Pipeline, candidate: Candidate): boolean {
+    const t = core.task(p.id);
+    if (candidate.scopeViolations?.length) {
+      this.store.tx(() => {
+        p.candidateId = candidate.id;
+        p.runId = null;
+        this.put(p);
+      });
+      return false;
+    }
+
+    const projRow = this.store.db
+      .prepare('SELECT repo_path, target_branch FROM projects WHERE id=?')
+      .get(t.projectId) as { repo_path: string | null; target_branch: string | null } | undefined;
+    const basePolicy = loadBaseAntiSabotagePolicy(
+      projRow?.repo_path || t.workspace,
+      projRow?.target_branch ?? candidate.base,
+    );
+    const trustedSnap = latestPolicySnapshot(this.store, t.projectId);
+    if (basePolicy.present && trustedSnap?.policyHash !== basePolicy.policyHash) {
+      this.store.tx(() => {
+        p.candidateId = candidate.id;
+        p.runId = null;
+        this.put(p);
+      });
+      core.ask(
+        p.id,
+        `Base branch .baton/policy.json (${basePolicy.policyHash.slice(0, 12)}) is not trusted yet. Confirm "Trust & Apply" in Command Center before continuing.`,
+        'blocker',
+      );
+      return false;
+    }
+
+    let diffText = '';
+    let changedPaths: string[] = [];
+    try {
+      diffText = git(t.workspace, [
+        'diff',
+        '--no-ext-diff',
+        '--no-textconv',
+        '-U3',
+        candidate.base,
+        candidate.tree,
+        '--',
+      ]);
+      changedPaths = git(t.workspace, ['diff', '--name-only', candidate.base, candidate.tree])
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } catch {
+      // Non-git workspace: run gate with empty diff.
+    }
+
+    const ctx = {
+      taskId: t.id,
+      attemptId: candidate.writerRunId ?? 'unknown',
+      candidateId: candidate.id,
+      candidateTreeHash: candidate.tree,
+      specVersion: t.specVersion,
+      policyHash: basePolicy.policyHash,
+      checkSetVersion: p.checkSetVersion ?? 0,
+      rulePackVersion: GATE_RULE_PACK_VERSION,
+      startedAt: new Date(this.now()).toISOString(),
+    };
+
+    const g1 = runGate1({
+      ctx,
+      policy: basePolicy.policy,
+      scopePaths: t.scopePaths ?? [],
+      diffText,
+      changedPaths,
+    });
+    const g2 = runGate2({ ctx, diffText });
+
+    const waivers = listTaskWaivers(this.store, t.id);
+    const draftsWithWaivers = applyWaiversToResults([...g1.results, ...g2], waivers);
+    const chained = appendGateCheckResults(this.store, t.id, draftsWithWaivers);
+    const priorTamperCount = listTamperEvents(this.store, t.id).length;
+    const outcome = triageGateResults(chained, priorTamperCount);
+
+    if (outcome.action === 'pass') return true;
+
+    this.store.tx(() => {
+      p.candidateId = candidate.id;
+      p.runId = null;
+      this.put(p);
+    });
+
+    if (outcome.action === 'tamper_restore') {
+      try {
+        restoreTamperedFilesFromBase(t.workspace, candidate.base, outcome.paths);
+      } catch {
+        // Even if restore fails on synthetic workspaces, still record tamper event.
+      }
+      const rec = recordTamperEvent(this.store, {
+        taskId: t.id,
+        projectId: t.projectId,
+        candidateId: candidate.id,
+        attemptId: candidate.writerRunId ?? null,
+        specVersion: t.specVersion,
+        kind: outcome.kind,
+        paths: outcome.paths,
+        restoredFromBase: candidate.base,
+        now: this.now(),
+      });
+      if (rec.escalateToWaitingInput) {
+        core.ask(
+          t.id,
+          `Tamper detected ${rec.totalCount} times on protected evaluation/check files (${outcome.paths.join(', ')}). Restored from base; human decision required.`,
+          'blocker',
+        );
+      } else {
+        // Do NOT consume a repair round: return directly to develop stage.
+        this.store.tx(() => {
+          p.stage = 'develop';
+          this.put(p);
+          if (core.task(t.id).status !== 'QUEUED') core.retry(t.id);
+        });
+      }
+      return false;
+    }
+
+    if (outcome.action === 'scope_waiting_input' || outcome.action === 'escalate_waiting_input') {
+      core.ask(
+        t.id,
+        `Gate 1 escalation requires Command Center decision (${outcome.ruleIds.join(', ')}).`,
+        'blocker',
+      );
+      return false;
+    }
+
+    if (outcome.action === 'env_error') {
+      core.ask(
+        t.id,
+        `Gate environment error (${outcome.errorKinds.join(', ')}) blocked verification; resolve environment and retry.`,
+        'blocker',
+      );
+      return false;
+    }
+
+    // code_fail -> advance to VERIFY first (IMPLEMENT -> VERIFY -> REPAIR) and consume repair round.
+    if (core.task(t.id).phase !== 'VERIFY') {
+      core.advance(t.id, 'VERIFY', false);
+    }
+    this.repair(core, p, `gate:${outcome.ruleIds.join(',')}`);
+    return false;
   }
   /** One bounded controller action. Native supervisors continue independently between calls. */
   tick(taskId: string) {
@@ -351,6 +692,9 @@ export class Workflow {
           return core.task(taskId);
         }
         const candidate = new Workspaces(core, this.artifacts).freeze(taskId);
+        if (!this.runV08PreChecks(core, p, candidate)) {
+          return core.task(taskId);
+        }
         this.store.tx(() => {
           p.candidateId = candidate.id;
           p.checkIds = [];
@@ -428,14 +772,61 @@ export class Workflow {
               });
           }
           this.put(p);
-          if (checks.some((c) => !runPasses(p, c))) this.repair(core, p);
-          else {
+        });
+        // Append Gate 3 evidence records for each CheckRun to the task's SHA-256 chain.
+        const candForGate3 = this.store.get<Candidate>('candidates', p.candidateId!);
+        if (candForGate3) {
+          const projRow = this.store.db
+            .prepare('SELECT repo_path, target_branch FROM projects WHERE id=?')
+            .get(t.projectId) as
+            | { repo_path: string | null; target_branch: string | null }
+            | undefined;
+          const basePol = loadBaseAntiSabotagePolicy(
+            projRow?.repo_path || t.workspace,
+            projRow?.target_branch ?? candForGate3.base,
+          );
+          const gate3Drafts: GateCheckResultDraft[] = checks.map((c) => ({
+            taskId,
+            attemptId: candForGate3.writerRunId ?? 'unknown',
+            candidateId: candForGate3.id,
+            candidateTreeHash: candForGate3.tree,
+            specVersion: t.specVersion,
+            policyHash: basePol.policyHash,
+            rulePackVersion: GATE_RULE_PACK_VERSION,
+            checkSetVersion: p.checkSetVersion ?? 0,
+            gateLevel: 'GATE_3_SANDBOX_TEST',
+            ruleId: `gate3.check:${c.itemKey ?? c.id}`,
+            status: c.failureClass === 'infra' ? 'ERROR' : runPasses(p, c) ? 'PASS' : 'FAIL',
+            blocking: !runPasses(p, c),
+            summary: runPasses(p, c)
+              ? `Check ${c.itemKey ?? c.id} passed`
+              : `Check ${c.itemKey ?? c.id} failed`,
+            ...(c.exitCode !== null ? { exitCode: c.exitCode } : {}),
+            evidenceRef: `check:${c.id}`,
+            startedAt: new Date(c.startedAt).toISOString(),
+            durationMs: Math.max(0, this.now() - c.startedAt),
+            budgetMs: 600_000,
+          }));
+          appendGateCheckResults(this.store, taskId, gate3Drafts);
+        }
+        const failedChecks = checks.filter((c) => !runPasses(p, c));
+        if (failedChecks.length > 0) {
+          this.repair(
+            core,
+            p,
+            `checks:${failedChecks
+              .map((c) => c.itemKey ?? c.definitionHash)
+              .sort()
+              .join(',')}`,
+          );
+        } else {
+          this.store.tx(() => {
             p.stage = 'review';
             p.runId = null;
             core.advance(taskId, 'REVIEW');
             this.put(p);
-          }
-        });
+          });
+        }
       } else if (p.stage === 'review') {
         const reviews = new Reviews(core, driver, this.artifacts);
         if (!p.runId) {
@@ -517,6 +908,9 @@ export class Workflow {
                   lastErrors: [],
                   final: false,
                   reviewKind,
+                  ...(selection?.independenceLevel
+                    ? { independenceLevel: selection.independenceLevel }
+                    : {}),
                   ...(sameSourceSettingAtStart !== undefined
                     ? { sameSourceSettingAtStart, sameSourceSettingRef }
                     : {}),
@@ -591,13 +985,21 @@ export class Workflow {
           p.runId = null;
           p.series = null;
           this.put(p);
-          if (r.output!.verdict === 'changes_requested') this.repair(core, p);
-          else {
+        });
+        if (r.output!.verdict === 'changes_requested') {
+          const fp = `review:${r
+            .output!.findings.filter((f) => f.severity !== 'low')
+            .map((f) => f.id)
+            .sort()
+            .join(',')}`;
+          this.repair(core, p, fp);
+        } else {
+          this.store.tx(() => {
             p.stage = 'finalize';
             core.advance(taskId, 'FINALIZE', false);
             this.put(p);
-          }
-        });
+          });
+        }
       } else if (p.stage === 'finalize') {
         if (
           p.humanRequired &&
@@ -652,6 +1054,11 @@ export class Workflow {
       pending = t.pendingReassign!;
     const facts = core.facts(p.id);
     const job = driver.job(pending.runId);
+    const proj = this.store.get<{ workflow?: { developer?: string; reviewers?: string[] } }>(
+      'projects',
+      t.projectId,
+    );
+    const preferredDev = proj?.workflow?.developer;
     const decision = reassignDecision({
       stopConfirmed:
         !t.activeRun &&
@@ -665,6 +1072,7 @@ export class Workflow {
       maxReassignments: t.maxReassignments ?? 2,
       failedIntegrationId: pending.failedIntegrationId,
       options: this.executorOptions(p.id, t.phase === 'REPAIR' ? 'fixer' : 'developer'),
+      developerPreference: preferredDev ? { integrationId: preferredDev } : null,
     });
     const failed = {
       runId: pending.runId,
@@ -724,6 +1132,7 @@ export class Workflow {
         at: this.now(),
       });
       p.developer = decision.to;
+      this.reconcileReviewersAfterSwitch(p, decision.to, proj?.workflow?.reviewers);
       p.runId = null;
       p.handoff = {
         header: handoff.header,

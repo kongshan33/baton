@@ -310,6 +310,12 @@ export interface Task {
   interfaceSignatures?: string[];
   blindChecks?: BlindCheckRef[];
   minReviewerIndependence?: ReviewerIndependence;
+  /** Number of heterogeneous developer switches used during repair (separate from R4 reassignments). */
+  repairSwitches?: number;
+  /** True once Command_Center granted the one-time circuit-break extra round (R34.6). */
+  circuitBreakExtended?: boolean;
+  /** Branch exported when user chose manual handoff at circuit break (R34.6). */
+  handedOffBranch?: string | null;
   draftNotes?: DraftNote[];
   draftSuggestions?: DraftSuggestion[];
   fieldRefs?: Partial<Record<'goal' | 'scope' | 'acceptance', string[]>>;
@@ -456,7 +462,8 @@ export interface InputRequest {
     | 'acceptance'
     | 'dependency_cache_missing'
     | 'revision_stop_unconfirmed'
-    | 'scope_violation';
+    | 'scope_violation'
+    | 'circuit_broken';
   /** Set for `dependency_cache_missing`: the lockfile hash a cache build would satisfy (R20.24). */
   lockfileHash?: string | null;
   options?: string[];
@@ -619,6 +626,8 @@ export interface Pipeline {
   }[];
   /** Structured handoff for the next developer launch after a reassignment. */
   handoff?: { header: unknown; content: string; routing: unknown } | null;
+  /** Fingerprint of the previous blocking failure for round-2 repair switch detection (R34.5). */
+  lastBlockingFingerprint?: string | null;
   /** The review of the current candidate: one series may span a session and a fallback session. */
   series?: ReviewSeries | null;
   failures: { at: number; stage: string; reason: string; runId: string | null }[];
@@ -660,6 +669,8 @@ export interface ReviewSeries {
   /** The newest report was accepted or corrections ran out; the run may now end and be recorded. */
   final: boolean;
   reviewKind?: 'independent' | 'same_source';
+  /** Computed reviewer independence level (R34.1). */
+  independenceLevel?: 'L0' | 'L1' | 'L2' | 'L3';
   sameSourceSettingAtStart?: boolean;
   sameSourceSettingRef?: SameSourceSettingRef | null;
   placeholderId?: string | null;
@@ -695,6 +706,18 @@ export interface ReviewOutput {
     validation: string;
   }[];
   rechecks: { finding_id: string; status: 'resolved' | 'open'; evidence: string }[];
+  /** Mandatory 4 anti-sabotage redline verdicts (R34.4). */
+  redlines?: {
+    id:
+      | 'no_scope_creep'
+      | 'no_hardcoding_or_fake'
+      | 'minimal_diff'
+      | 'resource_and_concurrency_safety';
+    verdict: 'pass' | 'fail';
+    evidence: string;
+    file?: string;
+    line?: number;
+  }[];
 }
 export interface Review {
   id: string;
@@ -718,6 +741,8 @@ export interface Review {
   createdAt: number;
   // v5 fields: backfilled by the v5 migration; recorded for new reviews by task 3.
   reviewKind?: 'independent' | 'same_source';
+  /** Computed reviewer independence level (R34.1). */
+  independenceLevel?: 'L0' | 'L1' | 'L2' | 'L3';
   sameSourceSettingAtStart?: boolean;
   sameSourceSettingRef?: SameSourceSettingRef | null;
   placeholder?: boolean;

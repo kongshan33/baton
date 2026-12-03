@@ -490,7 +490,11 @@ test('P4 HTTP, CLI and MCP share state; authentication, SSE and background loop'
       .map((x) => JSON.parse(x));
     assert.equal(replies[0].result.protocolVersion, '2025-11-25');
     assert(replies[1].result.tools.some((x: { name: string }) => x.name === 'tasks_submit'));
-    assert.equal(JSON.parse(replies[2].result.content[0].text)[0].id, h.id);
+    assert.ok(
+      JSON.parse(replies[2].result.content[0].text).rows.some(
+        (r: { taskId: string }) => r.taskId === h.id,
+      ),
+    );
     const events = h.app.events(h.owner, 'p');
     assert(events.length);
     assert.deepEqual(h.app.events(h.owner, 'p', events.at(-1)!.cursor), []);

@@ -23,6 +23,7 @@ const WHITELIST = [
   'checks',
   'knownProblems',
   'requiredRechecks',
+  'mandatoryRedlines',
   'formatError',
   'responseContract',
   'bindingReminder',

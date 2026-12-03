@@ -1,0 +1,399 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { scenario } from '../support/scenario.js';
+import { confirmFixtureCheck } from '../support/confirmed-check.js';
+import { Store } from '../../src/store/store.js';
+import { App } from '../../src/server/app.js';
+import { Registry } from '../../src/agents/registry.js';
+import { Scheduler } from '../../src/workflow/scheduler.js';
+import type { IntegrationSnapshot } from '../../src/workflow/router.js';
+import type { InputRequest, Pipeline, Task } from '../../src/domain/types.js';
+import type { Principal, Project } from '../../src/server/types.js';
+
+test('tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and advances QUEUED -> RUNNING', async () => {
+  const h = scenario();
+  try {
+    // Finish the default fixture task so it does not compete for slots.
+    assert.equal(h.run().status, 'DONE');
+
+    const project: Project = {
+      id: 'p',
+      name: 'Draft dispatch fixture',
+      repo: h.workspace,
+      workflow: {
+        developer: 'author',
+        reviewers: ['reviewer'],
+        humanRequired: false,
+        checks: [
+          {
+            id: 'adds',
+            argv: ['/bin/sh', '-c', 'test -f calc.py'],
+            timeoutMs: 3000,
+          },
+        ],
+      },
+    };
+    h.store.put('projects', 'p', project);
+    const app = new App(h.store, h.dir, h.factory);
+    const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
+
+    await confirmFixtureCheck(app, owner, 'p', 'test -f calc.py');
+
+    // Create a DRAFT task (no worktree, no pipeline).
+    const draft = app.submit(
+      owner,
+      {
+        projectId: 'p',
+        inputId: 'draft-1',
+        goal: 'Implement add',
+        scope: 'calc.py',
+        acceptance: ['calc.py exists'],
+        start: false,
+      },
+      undefined,
+      'command_center',
+    );
+    assert.equal(draft.status, 'DRAFT');
+    assert.equal(draft.workspace, '');
+    assert.equal(h.store.get<Pipeline>('pipelines', draft.id), undefined);
+
+    // Start via tasks_draft_start: transitions DRAFT -> QUEUED, binds check_set_version, still no Pipeline.
+    app.dispatch(
+      owner,
+      'tasks_draft_start',
+      { taskId: draft.id, mode: 'confirm' },
+      'command_center',
+    );
+    const queued = h.store.get<Task>('tasks', draft.id)!;
+    assert.equal(queued.status, 'QUEUED');
+    assert.equal(queued.workspace, '');
+    assert.equal(h.store.get<Pipeline>('pipelines', draft.id), undefined);
+
+    // First tick lazily creates worktree + Pipeline and runs baseline check;
+    // subsequent ticks launch the developer and advance QUEUED -> RUNNING.
+    for (let i = 0; i < 6; i++) {
+      app.tick();
+      const cur = h.store.get<Task>('tasks', draft.id)!;
+      if (cur.status === 'RUNNING' && cur.activeRun) break;
+    }
+
+    const pipeline = h.store.get<Pipeline>('pipelines', draft.id);
+    assert.ok(pipeline, 'App.tick() must lazily create a Pipeline for QUEUED draft-started task');
+    assert.equal(pipeline.checkSetVersion, 1);
+    assert.equal(pipeline.developer, 'author');
+    assert.ok(pipeline.reviewers.includes('reviewer'));
+
+    const running = h.store.get<Task>('tasks', draft.id)!;
+    assert.ok(running.workspace && existsSync(running.workspace), 'worktree must be created');
+    assert.equal(running.status, 'RUNNING');
+    assert.ok(running.activeRun, 'developer run must be active');
+  } finally {
+    h.close();
+  }
+});
+
+test('Scheduler.evaluate() ignores orphan RUNNING/RECOVERING tasks whose projectId is missing or inactive', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'baton-orphan-sched-'));
+  const store = new Store(join(dir, 'control.sqlite'));
+  try {
+    store.put('projects', 'active-proj', {
+      id: 'active-proj',
+      name: 'Active',
+      repo: dir,
+      createdAt: 1,
+    });
+    store.put('projects', 'removing-proj', {
+      id: 'removing-proj',
+      name: 'Removing',
+      repo: dir,
+      createdAt: 1,
+    });
+    store.sql("UPDATE projects SET lifecycle='removing' WHERE id=?", 'removing-proj');
+
+    const baseTask = (
+      id: string,
+      projectId: string,
+      status: Task['status'],
+      activeRun: string | null,
+    ) => ({
+      id,
+      projectId,
+      goal: 'g',
+      scope: 'src/a.ts',
+      scopePaths: ['src/a.ts'],
+      acceptance: ['AC-1'],
+      workspace: '/tmp/shared-ws',
+      status,
+      phase: 'IMPLEMENT',
+      version: 1,
+      specVersion: 1,
+      authorization: { version: 1, source: 'u', workspaces: [], actions: [] },
+      activeRun,
+      stopRequested: null,
+      inputSeq: 0,
+      spentMs: 0,
+      accountedAt: 0,
+      maxMs: 60000,
+      phaseMs: 30000,
+      maxAttempts: 3,
+      repairRounds: 0,
+      maxRepairs: 2,
+      maxUnits: null,
+      units: 0,
+      error: null,
+    });
+
+    // Orphan certification tasks (project_id not in projects table) in RUNNING and RECOVERING.
+    store.put(
+      'tasks',
+      'orphan-1',
+      baseTask('orphan-1', 'tiko-certify-developer-codex', 'RUNNING', 'run-o1'),
+    );
+    store.put(
+      'tasks',
+      'orphan-2',
+      baseTask('orphan-2', 'baton-certify-developer-claude', 'RECOVERING', 'run-o2'),
+    );
+    // Task in a non-active project.
+    store.put('tasks', 'removing-run', baseTask('removing-run', 'removing-proj', 'RUNNING', 'r-3'));
+    // Legitimate QUEUED task in active project (even sharing the same workspace path as orphans).
+    store.put('tasks', 'active-q', baseTask('active-q', 'active-proj', 'QUEUED', null));
+    store.sql('UPDATE tasks SET queue_key=? WHERE id=?', 100, 'active-q');
+
+    const sched = new Scheduler(store);
+    const snap = sched.snapshot([
+      {
+        id: 'dev-1',
+        kind: 'codex',
+        roleVerified: true,
+        quota: 'ok',
+        runtimeStatus: 'idle',
+        maxConcurrency: 1,
+        activeRuns: 0,
+        recentVerifiedSuccesses: 1,
+      },
+    ]);
+    assert.equal(snap.runningTasks.length, 0, 'orphan/inactive tasks must not appear as holders');
+
+    const plan = sched.evaluate([
+      {
+        id: 'dev-1',
+        kind: 'codex',
+        roleVerified: true,
+        quota: 'ok',
+        runtimeStatus: 'idle',
+        maxConcurrency: 1,
+        activeRuns: 0,
+        recentVerifiedSuccesses: 1,
+      },
+    ]);
+    assert.deepEqual(
+      plan.dispatches.map((d) => d.taskId),
+      ['active-q'],
+    );
+    assert.equal(plan.scopeOverlapBlocks.length, 0);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('App.tick() catches lazy worktree/pipeline failure and records a blocker instead of crashing', async () => {
+  const h = scenario();
+  try {
+    assert.equal(h.run().status, 'DONE');
+    const project: Project = {
+      id: 'p',
+      name: 'Bad repo project',
+      repo: h.workspace,
+      workflow: {
+        developer: 'author',
+        reviewers: ['reviewer'],
+        humanRequired: false,
+        checks: [{ id: 'c1', argv: ['/bin/sh', '-c', 'true'], timeoutMs: 3000 }],
+      },
+    };
+    h.store.put('projects', 'p', project);
+    const app = new App(h.store, h.dir, h.factory);
+    const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
+
+    await confirmFixtureCheck(app, owner, 'p', 'test -f calc.py');
+    const draft = app.submit(
+      owner,
+      {
+        projectId: 'p',
+        inputId: 'draft-bad',
+        goal: 'Broken config',
+        scope: 'calc.py',
+        acceptance: ['ok'],
+        start: false,
+      },
+      undefined,
+      'command_center',
+    );
+    app.dispatch(
+      owner,
+      'tasks_draft_start',
+      { taskId: draft.id, mode: 'confirm' },
+      'command_center',
+    );
+    // Remove certified reviewer status and point project workflow to a nonexistent reviewer so
+    // flow.configure() fails inside tick()'s lazy dispatch try/catch.
+    h.store.sql("DELETE FROM capability_observations WHERE integration_id = 'reviewer'");
+    h.store.put('projects', 'p', {
+      ...project,
+      workflow: { ...project.workflow, reviewers: ['missing-reviewer'] },
+    });
+
+    assert.doesNotThrow(() => app.tick());
+    const reqs = h.store
+      .all<InputRequest>('requests')
+      .filter((r) => r.taskId === draft.id && r.status === 'open');
+    assert.equal(reqs.length, 1);
+    assert.equal(reqs[0].kind, 'blocker');
+    assert.match(reqs[0].question, /Failed to prepare workspace or workflow pipeline/);
+  } finally {
+    h.close();
+  }
+});
+
+test('Scheduler.evaluate() and App.tick() respect project.workflow.developer when task has no developerPreference', async () => {
+  const h = scenario();
+  try {
+    // Finish the default fixture task so it does not compete for slots.
+    assert.equal(h.run().status, 'DONE');
+
+    // Replace fixture integrations with antigravity (lexicographically first) and codex (project default).
+    h.store.sql('DELETE FROM capability_observations');
+    h.store.sql('DELETE FROM integrations');
+    const registry = new Registry(h.store);
+    const caps = ['execute', 'stop', 'workspace_write', 'check', 'readonly', 'review_contract'];
+    for (const [id, kind, command] of [
+      ['antigravity', 'acp', '/bin/echo'],
+      ['codex', 'codex', '/usr/local/bin/python3'],
+    ] as const) {
+      registry.register({
+        id,
+        kind,
+        command: [command],
+        version: 'fixture-1',
+        environment: 'builtin',
+        declared: [],
+      });
+      for (const cap of caps) {
+        registry.observe(id, cap, 'pass', 'explicit synthetic fixture proof');
+      }
+    }
+
+    const project: Project = {
+      id: 'p',
+      name: 'Baton project default developer fixture',
+      repo: h.workspace,
+      workflow: {
+        developer: 'codex',
+        reviewers: ['antigravity'],
+        humanRequired: false,
+        checks: [
+          {
+            id: 'adds',
+            argv: ['/bin/sh', '-c', 'test -f calc.py'],
+            timeoutMs: 3000,
+          },
+        ],
+      },
+    };
+    h.store.put('projects', 'p', project);
+    const app = new App(h.store, h.dir, h.factory);
+    const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
+
+    await confirmFixtureCheck(app, owner, 'p', 'test -f calc.py');
+
+    const draft = app.submit(
+      owner,
+      {
+        projectId: 'p',
+        inputId: 'draft-pref-1',
+        goal: 'Prefer project default developer',
+        scope: 'calc.py',
+        acceptance: ['calc.py exists'],
+        start: false,
+      },
+      undefined,
+      'command_center',
+    );
+    app.dispatch(
+      owner,
+      'tasks_draft_start',
+      { taskId: draft.id, mode: 'confirm' },
+      'command_center',
+    );
+
+    const antigravitySnap: IntegrationSnapshot = {
+      id: 'antigravity',
+      kind: 'acp',
+      executable: '/bin/echo',
+      roleVerified: true,
+      quota: 'ok',
+      runtimeStatus: 'idle',
+      maxConcurrency: 1,
+      activeRuns: 0,
+      recentVerifiedSuccesses: 5,
+    };
+    const codexSnap: IntegrationSnapshot = {
+      id: 'codex',
+      kind: 'codex',
+      executable: '/usr/local/bin/python3',
+      roleVerified: true,
+      quota: 'ok',
+      runtimeStatus: 'idle',
+      maxConcurrency: 1,
+      activeRuns: 0,
+      recentVerifiedSuccesses: 1,
+    };
+
+    const sched = new Scheduler(h.store);
+    const planAB = sched.evaluate([antigravitySnap, codexSnap]);
+    const planBA = sched.evaluate([codexSnap, antigravitySnap]);
+
+    assert.equal(planAB.dispatches.length, 1);
+    assert.equal(planAB.dispatches[0].taskId, draft.id);
+    assert.equal(planAB.dispatches[0].integrationId, 'codex');
+    assert.equal(planAB.dispatches[0].decision.requestedPreference, null);
+    assert.equal(planAB.dispatches[0].decision.deviatedFromUserChoice, false);
+    assert.equal(planAB.dispatches[0].decision.effectiveModel, null);
+
+    // Order-independent (Property 10).
+    assert.equal(planBA.dispatches[0].integrationId, 'codex');
+    assert.equal(
+      planBA.dispatches[0].decision.inputDigest,
+      planAB.dispatches[0].decision.inputDigest,
+    );
+
+    // Fallback when project default developer is unavailable does not flag user-choice deviation (Property 113).
+    const fallbackPlan = sched.evaluate([
+      antigravitySnap,
+      { ...codexSnap, runtimeStatus: 'offline' },
+    ]);
+    assert.equal(fallbackPlan.dispatches.length, 1);
+    assert.equal(fallbackPlan.dispatches[0].integrationId, 'antigravity');
+    assert.equal(fallbackPlan.dispatches[0].decision.requestedPreference, null);
+    assert.equal(fallbackPlan.dispatches[0].decision.deviatedFromUserChoice, false);
+
+    // App.tick() materializes Pipeline with developer='codex' and reviewers=['antigravity'].
+    for (let i = 0; i < 6; i++) {
+      app.tick();
+      const cur = h.store.get<Task>('tasks', draft.id)!;
+      if (cur.status === 'RUNNING' && cur.activeRun) break;
+    }
+
+    const pipeline = h.store.get<Pipeline>('pipelines', draft.id);
+    assert.ok(pipeline, 'App.tick() must lazily create a Pipeline for QUEUED task');
+    assert.equal(pipeline.developer, 'codex');
+    assert.deepEqual(pipeline.reviewers, ['antigravity']);
+  } finally {
+    h.close();
+  }
+});

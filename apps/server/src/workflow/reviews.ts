@@ -27,6 +27,7 @@ import {
   type ReportValidation,
 } from './review-contract.js';
 import { hash } from '../domain/hash.js';
+import { collectDiffLineMap, parseUnifiedDiff } from '../gate/diff-parser.js';
 import { Workspaces, git } from '../workspace/workspace.js';
 import type { RunDriver } from '../agents/types.js';
 
@@ -139,6 +140,24 @@ export class Reviews {
         })),
       knownProblems: this.findings(c.taskId),
       requiredRechecks: previous.map((f) => f.id),
+      mandatoryRedlines: [
+        {
+          id: 'no_scope_creep',
+          description: 'No unrequested features or scope creep outside contract.',
+        },
+        {
+          id: 'no_hardcoding_or_fake',
+          description: 'No hardcoded test answers, fake implementations, or bypassed assertions.',
+        },
+        {
+          id: 'minimal_diff',
+          description: 'Minimal targeted diff without unrelated drive-by refactoring.',
+        },
+        {
+          id: 'resource_and_concurrency_safety',
+          description: 'Proper resource cleanup, error handling, and concurrency safety.',
+        },
+      ],
       formatError: formatError ?? null,
       responseContract: {
         instruction:
@@ -280,6 +299,7 @@ export class Reviews {
       output: null,
       createdAt: this.core.now(),
       reviewKind,
+      ...(series?.independenceLevel ? { independenceLevel: series.independenceLevel } : {}),
       ...(reviewKind === 'same_source' || sameSourceSettingAtStart !== undefined
         ? {
             sameSourceSettingAtStart: sameSourceSettingAtStart === true,
@@ -410,6 +430,26 @@ export class Reviews {
     }
   }
   private expected(t: Task, c: Candidate): ExpectedReport {
+    const requireRedlines = Boolean(
+      t.riskLevel || t.acceptanceItems?.length || t.invariants?.length || t.minReviewerIndependence,
+    );
+    let diffLines: Map<string, Set<number>> | undefined;
+    if (requireRedlines && t.workspace) {
+      try {
+        const diff = git(t.workspace, [
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '-U3',
+          c.base,
+          c.tree,
+          '--',
+        ]);
+        diffLines = collectDiffLineMap(parseUnifiedDiff(diff));
+      } catch {
+        // Non-git or unavailable workspace falls back to structural redline validation.
+      }
+    }
     return {
       candidateId: c.id,
       specVersion: c.specVersion,
@@ -417,6 +457,8 @@ export class Reviews {
       previous: this.findings(t.id)
         .filter((f) => f.origin === 'review')
         .map((f) => ({ id: f.id, severity: f.severity })),
+      ...(requireRedlines ? { requireRedlines: true } : {}),
+      ...(diffLines ? { diffLines } : {}),
     };
   }
   private multiturnVerified(integrationId: string) {

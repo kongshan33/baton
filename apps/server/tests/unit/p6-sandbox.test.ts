@@ -9,6 +9,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -175,6 +176,83 @@ test(
       void execFileSync;
     } finally {
       d.close();
+    }
+  },
+);
+
+test(
+  'Regression: offline check allows mkdir + file write inside .baton/artifacts/check-*/snapshot while keeping cacheDir and logDir read-only (EPERM)',
+  { skip: !isDarwin, timeout: 30_000 },
+  () => {
+    const base = resolve('work/p0');
+    mkdirSync(base, { recursive: true });
+    const repoRoot = realpathSync(mkdtempSync(join(base, 'p6-sandbox-snap-')));
+    const stateDir = join(repoRoot, '.baton');
+    const artifactsDir = join(stateDir, 'artifacts');
+    const checkStage = join(artifactsDir, 'check-reg01');
+    const stageDir = join(checkStage, 'snapshot');
+    const temp = join(checkStage, 'tmp');
+    const logDir = join(checkStage, 'logs');
+    const cacheDir = join(stateDir, 'deps', 'p', 'npm', 'hash', 'job');
+    for (const d of [stageDir, temp, logDir, cacheDir]) mkdirSync(d, { recursive: true });
+    mkdirSync(join(cacheDir, 'node_modules', 'pkg'), { recursive: true });
+    writeFileSync(join(cacheDir, 'node_modules', 'pkg', 'index.js'), 'module.exports = 1;\n');
+    symlinkSync(join(cacheDir, 'node_modules'), join(stageDir, 'node_modules'), 'dir');
+    chmodSync(cacheDir, 0o555);
+    try {
+      const script = `
+        import assert from 'node:assert/strict';
+        import fs from 'node:fs';
+        import path from 'node:path';
+
+        // 1. mkdir + file write inside nested .baton/artifacts/check-*/snapshot succeeds
+        const distDir = path.join(process.cwd(), 'apps', 'server', 'dist');
+        fs.mkdirSync(distDir, { recursive: true });
+        fs.writeFileSync(path.join(distDir, 'index.js'), 'export const ok = true;\\n');
+
+        // 2. Writing to cacheDir (directly or via symlinked node_modules) still fails with EPERM/EACCES
+        assert.throws(
+          () => fs.writeFileSync(${JSON.stringify(join(cacheDir, 'tamper.txt'))}, 'x'),
+          /EPERM|EACCES/,
+        );
+        assert.throws(
+          () => fs.writeFileSync(path.join(process.cwd(), 'node_modules', 'pkg', 'tamper.js'), 'x'),
+          /EPERM|EACCES/,
+        );
+
+        // 3. Writing to logDir or parent repoRoot outside snapshot still fails with EPERM
+        assert.throws(
+          () => fs.writeFileSync(${JSON.stringify(join(logDir, 'tamper.log'))}, 'x'),
+          /EPERM/,
+        );
+        assert.throws(
+          () => fs.writeFileSync(${JSON.stringify(join(repoRoot, 'tamper.txt'))}, 'x'),
+          /EPERM/,
+        );
+      `;
+      const r = runOfflineCheck({
+        stateDir,
+        cwd: stageDir,
+        temp,
+        logDir,
+        extraWritable: [stageDir],
+        argv: [process.execPath, '--input-type=module', '-e', script],
+        timeoutMs: 15_000,
+      });
+      assert.equal(r.failureClass, null, r.detail ?? r.stderr);
+      assert.equal(r.exitCode, 0, r.stderr);
+      assert.equal(r.cleanup?.quiescent, true);
+      assert.equal(
+        readFileSync(join(stageDir, 'apps', 'server', 'dist', 'index.js'), 'utf8'),
+        'export const ok = true;\n',
+      );
+    } finally {
+      try {
+        chmodSync(cacheDir, 0o755);
+      } catch {
+        // ignore
+      }
+      rmSync(repoRoot, { recursive: true, force: true });
     }
   },
 );

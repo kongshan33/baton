@@ -7,7 +7,7 @@ import { roleVerified } from '../store/observations.js';
 import { recordIntervention } from '../store/interventions.js';
 import { checkSetGate, checkSetState } from '../checks/sets.js';
 import type { Store } from '../store/store.js';
-import type { Integration, Policy, Task } from '../domain/types.js';
+import type { InputRequest, Integration, Policy, Task } from '../domain/types.js';
 
 export type FieldSource = 'coordinator' | 'imported' | 'user' | 'defaulted';
 export const VALID_FIELD_SOURCES = new Set<FieldSource>([
@@ -1552,4 +1552,74 @@ export function draftAnswer(
   now: () => number = Date.now,
 ) {
   return new ContractBuilder(store, artifactsDir, now).answerQuestion(input);
+}
+
+export interface ScopeViolationRejectResult {
+  taskId: string;
+  decisionId: string;
+  specVersion: number;
+  scopePaths: string[];
+}
+
+/**
+ * R9.9: Rejects scope expansion after a `scope_violation` freeze.
+ * Writes an immutable `scope_reject` Decision without modifying `spec_version` or `scope_paths`.
+ */
+export function rejectScopeViolation(
+  store: Store,
+  input: {
+    taskId: string;
+    decidedBy: string;
+    via: 'command_center' | 'cli' | 'mcp' | 'telegram';
+    reason?: string;
+    now?: number;
+  },
+): ScopeViolationRejectResult {
+  const task = store.get<DraftTask>('tasks', input.taskId);
+  if (!task) throw new Error(`task not found: ${input.taskId}`);
+  const decisionId = randomUUID();
+  const createdAt = input.now ?? Date.now();
+  store.tx(() => {
+    const t = store.get<DraftTask>('tasks', input.taskId)!;
+    store.sql(
+      `INSERT INTO decisions(id,task_id,question_id,option_id,kind,decided_by,via,spec_version,created_at,doc)
+       VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      decisionId,
+      t.id,
+      null,
+      'reject_expansion',
+      'scope_reject',
+      input.decidedBy,
+      input.via,
+      t.specVersion,
+      createdAt,
+      JSON.stringify({
+        taskId: t.id,
+        specVersion: t.specVersion,
+        scopePaths: t.scopePaths ?? [],
+        reason: input.reason ?? 'user rejected scope expansion',
+      }),
+    );
+    for (const r of store
+      .all<InputRequest>('requests')
+      .filter((r) => r.taskId === t.id && r.status === 'open' && r.kind === 'scope_violation')) {
+      r.status = 'answered';
+      r.answer = 'reject_expansion';
+      store.put('requests', r.id, r);
+    }
+    store.sql(
+      'INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,?,?,?,?)',
+      `scope.rejected:${decisionId}`,
+      t.projectId,
+      t.id,
+      'scope.rejected',
+      JSON.stringify({ taskId: t.id, decisionId, specVersion: t.specVersion }),
+    );
+  });
+  return {
+    taskId: task.id,
+    decisionId,
+    specVersion: task.specVersion,
+    scopePaths: [...(task.scopePaths ?? [])],
+  };
 }

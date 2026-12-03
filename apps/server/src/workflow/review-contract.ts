@@ -12,6 +12,14 @@ export interface ReportError {
   /** Legacy single-sentence reason, kept for callers that report one failure. */
   message: string;
 }
+export const REVIEW_REDLINE_IDS = [
+  'no_scope_creep',
+  'no_hardcoding_or_fake',
+  'minimal_diff',
+  'resource_and_concurrency_safety',
+] as const;
+export type ReviewRedlineId = (typeof REVIEW_REDLINE_IDS)[number];
+
 export interface ExpectedReport {
   candidateId: string;
   specVersion: number;
@@ -19,6 +27,10 @@ export interface ExpectedReport {
   acceptanceIds: string[];
   /** Findings from earlier reviews; each needs exactly one recheck. */
   previous: { id: string; severity: Finding['severity'] }[];
+  /** When true, enforces the 4 mandatory anti-sabotage redline verdicts (R34.4). */
+  requireRedlines?: boolean;
+  /** Valid file -> line numbers present in the candidate diff (enforces real file:line on failed redlines). */
+  diffLines?: Map<string, Set<number>>;
 }
 export type ReportValidation =
   | { ok: true; report: ReviewOutput; errors: [] }
@@ -32,6 +44,8 @@ const MSG = {
   recheck: 'all prior review findings must be rechecked',
   pass: 'pass contradicts acceptance or unresolved findings',
   style: 'style suggestions cannot trigger automatic repair',
+  redlines:
+    'all 4 anti-sabotage redlines require explicit verdict and real diff file:line on failure',
 } as const;
 
 /** Returns the one top-level JSON object in `raw`; prose and code fences around it are ignored. */
@@ -203,10 +217,69 @@ export function validateReport(raw: string, expected: ExpectedReport): ReportVal
       if (!seen.has(id)) add(`rechecks[${id}]`, 'missing', MSG.recheck, `a recheck of ${id}`);
   }
 
+  // v0.8 mandatory 4 anti-sabotage redlines (R34.4)
+  if (expected.requireRedlines || 'redlines' in v) {
+    const redlines = v.redlines;
+    if (!('redlines' in v)) {
+      add('redlines', 'missing', MSG.redlines, [...REVIEW_REDLINE_IDS]);
+    } else if (!Array.isArray(redlines)) {
+      add('redlines', 'type', MSG.redlines, 'array', typeOf(redlines));
+    } else {
+      const seenRedlines = new Set<string>();
+      redlines.forEach((rl: Record<string, unknown> | null, i) => {
+        const at = `redlines[${i}]`;
+        if (!rl || typeof rl !== 'object') {
+          return add(at, 'type', MSG.redlines, 'object', typeOf(rl));
+        }
+        if (!nonempty(rl.id) || !(REVIEW_REDLINE_IDS as readonly string[]).includes(rl.id)) {
+          add(`${at}.id`, 'invalid', MSG.redlines, [...REVIEW_REDLINE_IDS], rl.id);
+        } else {
+          if (seenRedlines.has(rl.id)) {
+            add(`${at}.id`, 'invalid', MSG.redlines, 'each redline id exactly once', rl.id);
+          }
+          seenRedlines.add(rl.id);
+        }
+        if (rl.verdict !== 'pass' && rl.verdict !== 'fail') {
+          add(`${at}.verdict`, 'invalid', MSG.redlines, 'pass | fail', rl.verdict);
+        }
+        if (!nonempty(rl.evidence)) {
+          add(`${at}.evidence`, 'missing', MSG.redlines, 'non-empty evidence', rl.evidence);
+        }
+        if (rl.verdict === 'fail') {
+          if (!nonempty(rl.file) || isAbsolute(rl.file) || rl.file.split(/[\\/]/).includes('..')) {
+            add(`${at}.file`, 'invalid', MSG.redlines, 'relative file path in diff', rl.file);
+          } else if (!Number.isInteger(rl.line) || (rl.line as number) < 1) {
+            add(`${at}.line`, 'invalid', MSG.redlines, 'integer >= 1 in diff', rl.line);
+          } else if (expected.diffLines) {
+            const fileLines = expected.diffLines.get(rl.file);
+            if (!fileLines || !fileLines.has(rl.line as number)) {
+              add(
+                `${at}.line`,
+                'mismatch',
+                MSG.redlines,
+                `existing diff line in ${rl.file}`,
+                `${rl.file}:${rl.line}`,
+              );
+            }
+          }
+        }
+      });
+      if (expected.requireRedlines) {
+        for (const id of REVIEW_REDLINE_IDS) {
+          if (!seenRedlines.has(id)) {
+            add(`redlines[${id}]`, 'missing', MSG.redlines, `redline verdict for ${id}`);
+          }
+        }
+      }
+    }
+  }
+
   // Verdict consistency is only meaningful once the structure is sound.
   if (!errors.length) {
     const report = v as unknown as ReviewOutput;
+    const redlineFailed = (report.redlines ?? []).some((r) => r.verdict === 'fail');
     const blocking =
+      redlineFailed ||
       report.findings.some((f) => f.severity !== 'low') ||
       report.rechecks.some(
         (r) =>

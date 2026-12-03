@@ -109,8 +109,12 @@ export class Core {
   ) {
     if (status !== t.status && !transitions[t.status].includes(status))
       throw new Conflict(`invalid transition ${t.status} -> ${status}`);
-    if (status !== t.status && (status === 'DONE' || status === 'FAILED'))
-      writeTaskMetrics(this.store, computeTaskMetrics(this.store, t, status, this.now()));
+    if (status !== t.status) {
+      const now = this.now();
+      if (status === 'DONE' || status === 'FAILED')
+        writeTaskMetrics(this.store, computeTaskMetrics(this.store, t, status, now));
+      t.statusChangedAt = now;
+    }
     t.status = status;
     t.version++;
     this.put(t);
@@ -270,7 +274,7 @@ export class Core {
       scope: spec.scope,
       acceptance: spec.acceptance,
       acceptanceIds: shortAcceptanceIds(spec.acceptance),
-      workspace: realpathSync(spec.workspace),
+      workspace: spec.workspace ? realpathSync(spec.workspace) : '',
       status: 'DRAFT',
       phase: 'PLAN',
       version: 1,
@@ -290,6 +294,7 @@ export class Core {
       maxRepairs: spec.maxRepairs ?? 2,
       error: null,
       createdAt: this.now(),
+      statusChangedAt: this.now(),
       stopConfirmTimeoutMs: STOP_CONFIRM_TIMEOUT_MS,
       reassignments: 0,
       maxReassignments: MAX_REASSIGNMENTS,

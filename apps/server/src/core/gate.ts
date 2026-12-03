@@ -1,24 +1,37 @@
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import { hash } from '../domain/hash.js';
+import { verifyEvidenceChain } from '../domain/evidence-chain.js';
 import { roleVerified } from '../store/observations.js';
+import {
+  effectiveInvariants,
+  latestPolicySnapshot,
+  listGateCheckResults,
+  listTamperEvents,
+} from '../store/v08.js';
 import { workspaceAllowed } from '../domain/policy.js';
 import { resultMatchesCondition } from '../domain/acceptance.js';
 import { checkVerdict } from '../domain/check-verdict.js';
 import { Store } from '../store/store.js';
 import {
   Conflict,
+  type AcceptanceItem,
   type Approval,
   type Candidate,
   type CheckRun,
   type Delivery,
   type Effect,
   type Finding,
+  type GateCheckResult,
   type InputRequest,
   type Input,
   type Integration,
+  type Invariant,
   type Pipeline,
   type Policy,
   type Review,
+  type ReviewerIndependence,
+  type TamperEvent,
   type Task,
 } from '../domain/types.js';
 /** One `required = 1` item of the task's bound check-set version, as stored (task 16.22). */
@@ -37,6 +50,13 @@ export type GateCondition =
   | 'unconsumed_inputs'
   | 'stop_confirmation'
   | 'unresolved_effects'
+  | 'v08_evidence_chain'
+  | 'v08_policy_trust'
+  | 'v08_tamper_unresolved'
+  | 'v08_reviewer_independence'
+  | `v08_gate:${string}`
+  | `v08_acceptance:${string}`
+  | `v08_invariant:${string}`
   | `evidence_purged:${string}`
   | `check:${string}`
   | `finding:${string}`;
@@ -59,6 +79,29 @@ export interface GateFailure {
   evidenceIds: string[];
   missing?: string;
 }
+/** v0.8 deterministic gate, traceability matrix, policy trust & invariant facts (R32.10～11, R33.1～3). */
+export interface V08GateFacts {
+  /** All GateCheckResult rows for the task in append order (checked for SHA-256 chain integrity). */
+  gateResults: GateCheckResult[];
+  /** All TamperEvents for the task; unresolved events block DONE. */
+  tamperEvents: TamperEvent[];
+  /** Local trusted PolicySnapshot hash (null when no snapshot recorded). */
+  trustedPolicyHash: string | null;
+  /** Current `.baton/policy.json` hash on base branch (null when absent on base). */
+  currentBasePolicyHash: string | null;
+  /** Optional explicit acceptance item evidence map (id -> { passed, candidateId, specVersion, evidenceId? }). */
+  acceptanceEvidence?: Record<
+    string,
+    { passed: boolean; candidateId: string; specVersion: number; evidenceId?: string }
+  >;
+  /** Optional verifier outcomes for confirmed invariants (invariantId -> passed). */
+  invariantResults?: Record<string, boolean>;
+  /** Minimum required reviewer independence level (defaults to task.minReviewerIndependence or 'L2'). */
+  minReviewerIndependence?: ReviewerIndependence;
+  /** Actual reviewer independence level achieved for the current review. */
+  actualReviewerIndependence?: 'L0' | ReviewerIndependence | null;
+}
+
 /** Everything the gate decision reads. I/O results (file hashes, realpath, fingerprints) are precomputed. */
 export interface GateFacts {
   task: Task;
@@ -84,6 +127,8 @@ export interface GateFacts {
   findings: Finding[];
   approvals: Approval[];
   runtime: RuntimeFacts;
+  /** Optional v0.8 gate facts; when present, full v0.8 DONE predicate is enforced. */
+  v08?: V08GateFacts;
 }
 function candidateMissing(f: GateFacts): string | undefined {
   const { task, pipeline: p, policy, candidate: c } = f;
@@ -218,8 +263,217 @@ export function evaluateGate(f: GateFacts): { ok: boolean; failures: GateFailure
       evidenceIds: candidateIds,
       missing: 'approval',
     });
+  if (f.v08) failures.push(...v08GateFailures(f));
   failures.push(...runtimeFailures(f.runtime, 'after'));
   return { ok: failures.length === 0, failures };
+}
+
+const V08_INDEPENDENCE_RANK: Record<'L0' | ReviewerIndependence, number> = {
+  L0: 0,
+  L1: 1,
+  L2: 2,
+  L3: 3,
+};
+
+function acceptanceItemSatisfied(
+  item: AcceptanceItem,
+  f: GateFacts,
+  v08: V08GateFacts,
+): { ok: boolean; evidenceId?: string; reason?: string } {
+  const candidateId = f.candidate?.id;
+  if (!candidateId) return { ok: false, reason: 'no_candidate' };
+  const explicit = v08.acceptanceEvidence?.[item.id];
+  if (explicit) {
+    if (
+      explicit.passed &&
+      explicit.candidateId === candidateId &&
+      explicit.specVersion === f.task.specVersion
+    ) {
+      return { ok: true, evidenceId: explicit.evidenceId };
+    }
+    return { ok: false, evidenceId: explicit.evidenceId, reason: 'evidence_mismatch_or_failed' };
+  }
+  switch (item.verify.kind) {
+    case 'review': {
+      const matched = f.review?.output?.acceptance_results.find(
+        (a) => a.id === item.id && a.status === 'pass',
+      );
+      return matched &&
+        f.review?.candidateId === candidateId &&
+        f.review.specVersion === f.task.specVersion
+        ? { ok: true, evidenceId: f.review.id }
+        : { ok: false, reason: 'missing_review_pass' };
+    }
+    case 'manual': {
+      const ok = f.approvals.some(
+        (a) =>
+          !a.ineligibleAt &&
+          a.taskId === f.task.id &&
+          a.candidateId === candidateId &&
+          a.specVersion === f.task.specVersion &&
+          a.source.trim().length > 0,
+      );
+      return ok ? { ok: true } : { ok: false, reason: 'missing_manual_approval' };
+    }
+    case 'command': {
+      const checkId = item.verify.checkId;
+      const run = f.checkRuns.find(
+        (c) =>
+          c &&
+          !c.purgedAt &&
+          !c.ineligibleAt &&
+          c.candidateId === candidateId &&
+          c.passed &&
+          (c.itemKey === checkId || c.id === checkId),
+      );
+      if (run) return { ok: true, evidenceId: run.id };
+      const gateRun = v08.gateResults.find(
+        (g) =>
+          g.candidateId === candidateId &&
+          g.specVersion === f.task.specVersion &&
+          g.ruleId === `gate3.check:${checkId}` &&
+          g.status === 'PASS',
+      );
+      return gateRun
+        ? { ok: true, evidenceId: gateRun.id }
+        : { ok: false, reason: `missing_command_pass:${checkId}` };
+    }
+    case 'acceptance_test': {
+      const gateRun = v08.gateResults.find(
+        (g) =>
+          g.candidateId === candidateId &&
+          g.specVersion === f.task.specVersion &&
+          g.gateLevel === 'GATE_3_SANDBOX_TEST' &&
+          g.status === 'PASS',
+      );
+      return gateRun
+        ? { ok: true, evidenceId: gateRun.id }
+        : { ok: false, reason: `missing_acceptance_test:${item.verify.testTag}` };
+    }
+  }
+}
+
+/**
+ * Evaluates v0.8 deterministic gate conditions (Properties 116, 117, 118, 119, 120):
+ * 1. Evidence SHA-256 hash chain integrity across task's gate results.
+ * 2. Policy trust root consistency (base policy hash matches trusted snapshot and gate runs).
+ * 3. Current candidate gate results have no FAIL, SKIPPED, ERROR, or unwaived ESCALATE.
+ * 4. No unresolved TamperEvents.
+ * 5. Acceptance traceability matrix: every AcceptanceItem has a bound PASS evidence record.
+ * 6. Effective invariants (user-authored or confirmed coordinator invariants) all satisfied.
+ * 7. Reviewer independence >= project/task floor.
+ */
+function v08GateFailures(f: GateFacts): GateFailure[] {
+  const out: GateFailure[] = [];
+  const v08 = f.v08!;
+  const candidateId = f.candidate?.id;
+
+  // 1. Evidence SHA-256 hash chain continuity
+  const chain = verifyEvidenceChain(v08.gateResults);
+  if (!chain.ok) {
+    out.push({
+      condition: 'v08_evidence_chain',
+      evidenceIds: v08.gateResults.map((r) => r.id),
+      missing: chain.reason ?? 'chain_broken',
+    });
+  }
+
+  // 2. Policy trust root (R33.1, R33.2, Property 118)
+  if (v08.currentBasePolicyHash !== null && v08.currentBasePolicyHash !== v08.trustedPolicyHash) {
+    out.push({
+      condition: 'v08_policy_trust',
+      evidenceIds: [],
+      missing: 'base_policy_untrusted',
+    });
+  }
+
+  // 3. Current candidate gate results: reject FAIL, SKIPPED, ERROR, unwaived ESCALATE, or policy drift
+  const currentResults = v08.gateResults.filter(
+    (r) => r.candidateId === candidateId && r.specVersion === f.task.specVersion,
+  );
+  for (const r of currentResults) {
+    if (
+      r.status === 'FAIL' ||
+      r.status === 'SKIPPED' ||
+      r.status === 'ERROR' ||
+      r.status === 'ESCALATE'
+    ) {
+      out.push({
+        condition: `v08_gate:${r.ruleId}`,
+        evidenceIds: [r.id],
+        missing: r.status.toLowerCase(),
+      });
+    } else if (r.status === 'WAIVED' && !r.waiverDecisionId) {
+      out.push({
+        condition: `v08_gate:${r.ruleId}`,
+        evidenceIds: [r.id],
+        missing: 'missing_waiver_decision',
+      });
+    }
+    if (
+      v08.trustedPolicyHash !== null &&
+      v08.currentBasePolicyHash !== null &&
+      r.policyHash !== v08.trustedPolicyHash
+    ) {
+      out.push({
+        condition: 'v08_policy_trust',
+        evidenceIds: [r.id],
+        missing: 'policy_hash_drift',
+      });
+    }
+  }
+
+  // 4. Unresolved tamper events
+  const unresolvedTamper = v08.tamperEvents.filter((e) => !e.resolved);
+  if (unresolvedTamper.length > 0) {
+    out.push({
+      condition: 'v08_tamper_unresolved',
+      evidenceIds: unresolvedTamper.map((e) => e.id),
+      missing: `${unresolvedTamper.length} unresolved tamper event(s)`,
+    });
+  }
+
+  // 5. Acceptance traceability matrix (R32.11, Property 117)
+  for (const item of f.task.acceptanceItems ?? []) {
+    const check = acceptanceItemSatisfied(item, f, v08);
+    if (!check.ok) {
+      out.push({
+        condition: `v08_acceptance:${item.id}`,
+        evidenceIds: check.evidenceId ? [check.evidenceId] : [],
+        missing: check.reason ?? 'missing_acceptance_evidence',
+      });
+    }
+  }
+
+  // 6. Effective invariants (R32.10, Property 116: unconfirmed coordinator invariants do NOT block)
+  const activeInvariants: Invariant[] = effectiveInvariants(f.task.invariants);
+  for (const inv of activeInvariants) {
+    const passed = v08.invariantResults?.[inv.id];
+    if (passed !== true) {
+      out.push({
+        condition: `v08_invariant:${inv.id}`,
+        evidenceIds: [],
+        missing: passed === false ? 'invariant_failed' : 'invariant_unverified',
+      });
+    }
+  }
+
+  // 7. Reviewer independence floor (R34.2, Property 120)
+  const minInd = v08.minReviewerIndependence ?? f.task.minReviewerIndependence;
+  const actualInd = v08.actualReviewerIndependence ?? f.review?.independenceLevel ?? null;
+  if (
+    minInd &&
+    actualInd !== null &&
+    V08_INDEPENDENCE_RANK[actualInd] < V08_INDEPENDENCE_RANK[minInd]
+  ) {
+    out.push({
+      condition: 'v08_reviewer_independence',
+      evidenceIds: f.review ? [f.review.id] : [],
+      missing: `actual_${actualInd}_below_${minInd}`,
+    });
+  }
+
+  return out;
 }
 /**
  * Version-bound checks: each required item needs a current run of its stored command whose
@@ -367,6 +621,7 @@ export function collectGateFacts(
     }
     reviewer = { eligible, fingerprint: integration.fingerprint };
   }
+  const v08 = collectV08GateFacts(store, task, review);
   return {
     task,
     pipeline,
@@ -386,6 +641,72 @@ export function collectGateFacts(
     findings: store.all<Finding>('findings').filter((f) => f.taskId === task.id),
     approvals: store.all<Approval>('approvals').filter((a) => a.taskId === task.id),
     runtime: collectRuntimeFacts(store, task),
+    ...(v08 ? { v08 } : {}),
+  };
+}
+
+function readCurrentBasePolicyHash(store: Store, projectId: string): string | null {
+  try {
+    const row = store.db
+      .prepare('SELECT repo_path, target_branch FROM projects WHERE id=?')
+      .get(projectId) as { repo_path: string | null; target_branch: string | null } | undefined;
+    if (!row?.repo_path) return null;
+    const ref = row.target_branch?.trim() || 'HEAD';
+    const rev = spawnSync('git', ['-C', row.repo_path, 'rev-parse', '--verify', ref], {
+      encoding: 'utf8',
+      timeout: 3000,
+    });
+    if (rev.status !== 0) return null;
+    const show = spawnSync(
+      'git',
+      ['-C', row.repo_path, 'show', `${rev.stdout.trim()}:.baton/policy.json`],
+      { encoding: 'utf8', timeout: 3000 },
+    );
+    if (show.status !== 0) return null;
+    return hash(show.stdout);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Collects persisted v0.8 gate facts from SQLite + base `.baton/policy.json` so `Core.finish`
+ * enforces the full v0.8 DONE predicate whenever v0.8 records or contract fields exist (R32.11, R33.3).
+ */
+export function collectV08GateFacts(
+  store: Store,
+  task: Task,
+  review: Review | undefined,
+): V08GateFacts | undefined {
+  const hasV08Tables = Boolean(
+    store.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gate_check_results'")
+      .get(),
+  );
+  if (!hasV08Tables) return undefined;
+  const gateResults = listGateCheckResults(store, task.id);
+  const tamperEvents = listTamperEvents(store, task.id);
+  const trustedSnap = latestPolicySnapshot(store, task.projectId);
+  const currentBasePolicyHash = readCurrentBasePolicyHash(store, task.projectId);
+  const hasV08Contract = Boolean(
+    task.acceptanceItems?.length ||
+      task.invariants?.length ||
+      task.minReviewerIndependence ||
+      gateResults.length ||
+      tamperEvents.length ||
+      trustedSnap ||
+      currentBasePolicyHash,
+  );
+  if (!hasV08Contract) return undefined;
+  return {
+    gateResults,
+    tamperEvents,
+    trustedPolicyHash: trustedSnap?.policyHash ?? null,
+    currentBasePolicyHash,
+    ...(task.minReviewerIndependence
+      ? { minReviewerIndependence: task.minReviewerIndependence }
+      : {}),
+    ...(review?.independenceLevel ? { actualReviewerIndependence: review.independenceLevel } : {}),
   };
 }
 /** Reads the bound version's required items; null for tasks without a bound version. */
@@ -430,6 +751,13 @@ const messages: [prefix: string, message: string][] = [
   ['stop_confirmation', 'unresolved effects'],
   ['unresolved_effects', 'unresolved effects'],
   ['evidence_purged:', 'evidence was purged and cannot satisfy the gate'],
+  ['v08_evidence_chain', 'gate evidence hash chain is broken'],
+  ['v08_policy_trust', 'base .baton/policy.json hash is untrusted or drifted'],
+  ['v08_tamper_unresolved', 'unresolved tamper event blocks completion'],
+  ['v08_reviewer_independence', 'reviewer independence level below required minimum'],
+  ['v08_gate:', 'v0.8 deterministic gate check not satisfied'],
+  ['v08_acceptance:', 'acceptance traceability matrix item missing passing evidence'],
+  ['v08_invariant:', 'confirmed contract invariant not verified'],
 ];
 /** The gate refused; carries every unmet condition. Thrown before any state change commits. */
 export class GateRejected extends Conflict {

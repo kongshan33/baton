@@ -48,11 +48,15 @@ export const HIGH_RISK = {
   wizard_agents_confirm: 'integration_change',
   mission_confirm: 'mission_confirm',
   mission_update_apply: 'mission_confirm',
+  mission_create: 'mission_create',
+  scope_violation_reject: 'scope_violation_reject',
   checkpoint_rollback: 'checkpoint_rollback',
   // v0.8 high-risk operations (R32.5, R32.9, R33.2, R34.6, decision 0023).
   policy_trust: 'policy_trust',
   waiver_issue: 'waiver_issue',
   circuit_break_extend: 'circuit_break_extend',
+  circuit_break_handoff: 'circuit_break_handoff',
+  circuit_break_abandon: 'circuit_break_abandon',
   deps_approve: 'deps_approve',
   // Local channels only; not high-risk operations in the requirements, but they run repository
   // code or use the network (DD-15).

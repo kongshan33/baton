@@ -1,5 +1,13 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  fstatSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  realpathSync,
+} from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Store } from '../store/store.js';
@@ -9,6 +17,8 @@ import {
   terminal,
   type Task,
   type Candidate,
+  type CheckRun,
+  type Decision,
   type InputRequest,
   type Policy,
   type Pipeline,
@@ -27,7 +37,7 @@ import { Contexts } from '../knowledge/context.js';
 import { Workflow } from '../workflow/workflow.js';
 import { ContractBuilder, ContractError, nextBlockingQuestion } from '../workflow/contract.js';
 import { Revisions, RevisionError, applyRevision } from '../workflow/revision.js';
-import { ProposeError, proposeTask } from '../workflow/propose.js';
+import { ProposeError, proposeTask, redactText } from '../workflow/propose.js';
 import {
   SessionError,
   SessionListingCache,
@@ -62,7 +72,17 @@ import {
   revokeProjectCredentials,
 } from './auth.js';
 import { resetLocalCredential, type KeychainBackend } from './access.js';
+import { redact } from './redact.js';
 import { handleNeedsYouList } from './needs-you.js';
+import { tasksList, type StatusFilter } from './task-list.js';
+import {
+  Notifier,
+  getNotificationRules,
+  listNotices,
+  setNotificationRule,
+  type NotificationCategory,
+} from './notify.js';
+import { buildReport, collectReportFacts } from '../workflow/report.js';
 import {
   ProjectBusyError,
   checkRepoAvailability,
@@ -88,6 +108,19 @@ import {
   requireProposeAllowed,
 } from './permissions.js';
 import { getPolicyStatus, trustBasePolicy } from './policy.js';
+import { issueWaiverDecision } from '../gate/triage.js';
+import {
+  circuitBreakAbandon,
+  circuitBreakExtend,
+  circuitBreakHandoff,
+} from '../workflow/circuit-breaker.js';
+import { rejectScopeViolation } from '../workflow/contract.js';
+import { createSequentialMission } from '../workflow/mission.js';
+import { enqueueMerge, processMergeEntry, redirectMergeBranch } from '../workflow/merge.js';
+import { resolveCommitMessageWait } from '../git/message-wait.js';
+import { checkpointRollback, diffCheckpoints, listCheckpoints } from '../workspace/checkpoints.js';
+import { Scheduler } from '../workflow/scheduler.js';
+import type { IntegrationSnapshot } from '../workflow/router.js';
 import { decodeFeedEvent } from './schemas.js';
 import { MemoryAdmin, retention } from './memory.js';
 import { parseStatsRange, statsExport } from '../workflow/metrics.js';
@@ -107,6 +140,43 @@ import {
   type PurgeJob,
   type RetentionCategory,
 } from '../store/retention.js';
+
+const MAX_EVIDENCE_CHARS = 16384;
+const MAX_CHECK_STREAM_BYTES = 4096;
+
+function readTailSafe(filePath: string | undefined, fallback: string, maxBytes: number): string {
+  if (filePath && filePath.trim()) {
+    try {
+      const fd = openSync(filePath, 'r');
+      try {
+        const st = fstatSync(fd);
+        if (st.isFile()) {
+          const size = st.size;
+          if (size === 0) return '';
+          const readLen = Math.min(size, maxBytes);
+          const offset = Math.max(0, size - readLen);
+          const buf = Buffer.alloc(readLen);
+          const n = readSync(fd, buf, 0, readLen, offset);
+          const chunk = buf.subarray(0, n).toString('utf8');
+          return offset > 0 ? `... (showing last ${n} of ${size} bytes)\n${chunk}` : chunk;
+        }
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      // Fall back to inline check stdout/stderr when log file is missing or unreadable.
+    }
+  }
+  if (!fallback) return '';
+  if (fallback.length <= maxBytes) return fallback;
+  return `... (showing last ${maxBytes} of ${fallback.length} chars)\n${fallback.slice(-maxBytes)}`;
+}
+
+function sanitizeEvidence(raw: string, maxChars = MAX_EVIDENCE_CHARS): string {
+  const clean = redact(redactText(raw));
+  if (clean.length <= maxChars) return clean;
+  return `${clean.slice(0, maxChars - 20)}\n... [truncated]`;
+}
 
 const text = (value: unknown, label: string, max = 100000) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max)
@@ -161,6 +231,7 @@ export class App {
   readonly checks: CheckSets;
   readonly trials: CheckTrials;
   readonly caches: DependencyCaches;
+  readonly notifier: Notifier;
   private nextManifestCheck = Date.now() + 60_000;
   private nextRevisionTimeoutCheck = Date.now() + 10_000;
   private watching: Promise<void> | null = null;
@@ -192,6 +263,7 @@ export class App {
     });
     this.trials = new CheckTrials(store);
     this.caches = new DependencyCaches(store, directory);
+    this.notifier = new Notifier(store);
     this.caches.onReady(({ projectId, lockfileHash, jobId }) =>
       this.withCore(projectId, (core) =>
         core.resolveDependencyRequests(projectId, lockfileHash, jobId),
@@ -528,7 +600,12 @@ export class App {
       });
     return state.currentVersion!;
   }
-  private authorizeWorkspaces(core: Core, projectId: string, workspace: string, p: Principal) {
+  private authorizeWorkspaces(
+    core: Core,
+    projectId: string,
+    workspace: string,
+    p: Pick<Principal, 'id'>,
+  ) {
     const policy = core.store.get<Policy>('policies', projectId),
       base = realpathSync(resolve(workspace, '..'));
     if (!policy?.workspaceRoots?.includes(base))
@@ -798,6 +875,205 @@ export class App {
         this.project(p, projectId);
         return trustBasePolicy(this.store, projectId, policyHash, p.id);
       },
+      waiver_issue: ({ principal: p }, a) => {
+        const taskId = text(a.taskId, 'taskId', 200);
+        const t = this.task(p, taskId);
+        const ruleId = text(a.ruleId, 'ruleId', 200);
+        const file = text(a.file, 'file', 500);
+        const hunkHash = text(a.hunkHash, 'hunkHash', 200);
+        const reason = text(a.reason, 'reason', 2000);
+        const idempotencyKey =
+          typeof a.idempotencyKey === 'string' && a.idempotencyKey.trim()
+            ? a.idempotencyKey.trim()
+            : undefined;
+        return issueWaiverDecision(this.store, {
+          taskId: t.id,
+          projectId: t.projectId,
+          specVersion: t.specVersion,
+          ruleId,
+          file,
+          hunkHash,
+          reason,
+          issuedBy: p.id,
+          idempotencyKey,
+        });
+      },
+      circuit_break_extend: ({ principal: p }, a) => {
+        const taskId = text(a.taskId, 'taskId', 200);
+        this.task(p, taskId);
+        const idempotencyKey =
+          typeof a.idempotencyKey === 'string' && a.idempotencyKey.trim()
+            ? a.idempotencyKey.trim()
+            : undefined;
+        try {
+          return circuitBreakExtend(this.store, taskId, p.id, idempotencyKey);
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+      circuit_break_handoff: ({ principal: p }, a) => {
+        const taskId = text(a.taskId, 'taskId', 200);
+        this.task(p, taskId);
+        const branch = typeof a.branch === 'string' ? a.branch : '';
+        try {
+          return circuitBreakHandoff(this.store, taskId, branch, p.id);
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+      circuit_break_abandon: ({ principal: p }, a) => {
+        const taskId = text(a.taskId, 'taskId', 200);
+        this.task(p, taskId);
+        try {
+          return circuitBreakAbandon(this.store, taskId, p.id);
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+      mission_create: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.project(p, projectId);
+        if (!Array.isArray(a.taskIds) || !a.taskIds.every((x) => typeof x === 'string')) {
+          throw new ApiError(400, 'taskIds must be an array of task id strings');
+        }
+        try {
+          return createSequentialMission(this.store, {
+            projectId,
+            taskIds: a.taskIds,
+            promptEnqueue: a.promptEnqueue === true,
+            createdBy: p.id,
+          });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+      scope_violation_reject: ({ principal: p, via }, a) => {
+        const taskId = text(a.taskId, 'taskId', 200);
+        this.task(p, taskId);
+        const reason = typeof a.reason === 'string' ? a.reason : undefined;
+        return rejectScopeViolation(this.store, {
+          taskId,
+          decidedBy: p.id,
+          via: via === 'command_center' || via === 'cli' || via === 'mcp' ? via : 'command_center',
+          reason,
+        });
+      },
+      merge_enqueue: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.project(p, projectId);
+        const taskId = text(a.taskId, 'taskId', 200);
+        const candidateId = text(a.candidateId, 'candidateId', 200);
+        const idempotencyKey = text(a.idempotencyKey, 'idempotencyKey', 200);
+        try {
+          return enqueueMerge(this.store, { projectId, taskId, candidateId, idempotencyKey });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+      merge_redirect_branch: ({ principal: p }, a) => {
+        const entryId = text(a.entryId, 'entryId', 200);
+        const newBranch = text(a.newBranch, 'newBranch', 200);
+        const row = this.store.db
+          .prepare('SELECT project_id FROM merge_entries WHERE id=?')
+          .get(entryId) as { project_id: string } | undefined;
+        if (!row) throw new ApiError(404, 'merge entry not found');
+        const proj = this.project(p, row.project_id);
+        try {
+          return redirectMergeBranch(this.store, { entryId, repoPath: proj.repo, newBranch });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+      merge_process_next: ({ principal: p }, a) => {
+        const entryId = text(a.entryId, 'entryId', 200);
+        const row = this.store.db
+          .prepare('SELECT project_id FROM merge_entries WHERE id=?')
+          .get(entryId) as { project_id: string } | undefined;
+        if (!row) throw new ApiError(404, 'merge entry not found');
+        const proj = this.project(p, row.project_id);
+        try {
+          return processMergeEntry(this.store, {
+            entryId,
+            repoPath: proj.repo,
+            remoteName: typeof a.remoteName === 'string' ? a.remoteName : null,
+            autoPush: a.autoPush === true,
+            requireSigning: a.requireSigning === true,
+          });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+      commit_message_resolve: ({ principal: p }, a) => {
+        const msgText = text(a.text, 'text', 20_000);
+        const idempotencyKey = text(a.idempotencyKey, 'idempotencyKey', 200);
+        let ref: { taskId: string } | { entryId: string };
+        let repoPath: string;
+        if (typeof a.taskId === 'string' && a.taskId.trim()) {
+          const t = this.task(p, a.taskId.trim());
+          repoPath = this.project(p, t.projectId).repo;
+          ref = { taskId: t.id };
+        } else if (typeof a.entryId === 'string' && a.entryId.trim()) {
+          const eid = a.entryId.trim();
+          const row = this.store.db
+            .prepare('SELECT project_id FROM merge_entries WHERE id=?')
+            .get(eid) as { project_id: string } | undefined;
+          if (!row) throw new ApiError(404, 'merge entry not found');
+          repoPath = this.project(p, row.project_id).repo;
+          ref = { entryId: eid };
+        } else {
+          throw new ApiError(400, 'taskId or entryId is required');
+        }
+        const res = resolveCommitMessageWait(this.store, {
+          ref,
+          repoPath,
+          text: msgText,
+          idempotencyKey,
+        });
+        if (!res.ok) throw new ApiError(res.status, res.error, undefined, { output: res.output });
+        return res;
+      },
+      checkpoint_list: ({ principal: p }, a) => {
+        const taskId = text(a.taskId, 'taskId', 200);
+        this.task(p, taskId);
+        return listCheckpoints(this.store, taskId);
+      },
+      checkpoint_diff: ({ principal: p }, a) => {
+        const taskId = text(a.taskId, 'taskId', 200);
+        const t = this.task(p, taskId);
+        const fromCommit = text(a.fromCommit, 'fromCommit', 100);
+        const toCommit = text(a.toCommit, 'toCommit', 100);
+        return { diff: diffCheckpoints(t.workspace, fromCommit, toCommit) };
+      },
+      checkpoint_rollback: ({ principal: p }, a) => {
+        const taskId = text(a.taskId, 'taskId', 200);
+        this.task(p, taskId);
+        const targetN = Number(a.targetN);
+        if (!Number.isInteger(targetN) || targetN < 1) {
+          throw new ApiError(400, 'targetN must be a positive integer');
+        }
+        const idempotencyKey =
+          typeof a.idempotencyKey === 'string' && a.idempotencyKey.trim()
+            ? a.idempotencyKey.trim()
+            : undefined;
+        try {
+          return checkpointRollback(this.store, {
+            taskId,
+            targetN,
+            actor: p.id,
+            idempotencyKey,
+          });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
       review_settings_get: ({ principal: p }, a) => {
         const projectId = text(a.projectId, 'projectId', 200);
         this.project(p, projectId);
@@ -889,22 +1165,28 @@ export class App {
         }
       },
       agents_list: ({ principal: p }) => {
-        const allowed = new Set(
-          this.store
-            .all<Project>('projects')
-            .filter((r) => hasProjectAccess(p, r.id))
-            .flatMap((r) => [r.workflow.developer, ...r.workflow.reviewers]),
+        const integrations = this.store.all<{ id: string; kind: string; version: string }>(
+          'integrations',
         );
-        return this.store
-          .all<{ id: string; kind: string; version: string }>('integrations')
-          .filter((r) => allowed.has(r.id))
-          .map((r) => ({
-            id: r.id,
-            kind: r.kind,
-            version: r.version,
-            developer: new Registry(this.store).eligible(r.id, 'developer'),
-            reviewer: new Registry(this.store).eligible(r.id, 'reviewer'),
-          }));
+        const visible =
+          p.role === 'owner'
+            ? integrations
+            : (() => {
+                const allowed = new Set(
+                  this.store
+                    .all<Project>('projects')
+                    .filter((r) => hasProjectAccess(p, r.id))
+                    .flatMap((r) => [r.workflow.developer, ...r.workflow.reviewers]),
+                );
+                return integrations.filter((r) => allowed.has(r.id));
+              })();
+        return visible.map((r) => ({
+          id: r.id,
+          kind: r.kind,
+          version: r.version,
+          developer: new Registry(this.store).eligible(r.id, 'developer'),
+          reviewer: new Registry(this.store).eligible(r.id, 'reviewer'),
+        }));
       },
       project_purge: ({ principal: p }, a) => {
         owner(p);
@@ -956,8 +1238,11 @@ export class App {
     };
     return {
       tasks_submit: ({ principal: p, via }, a) => this.submit(p, a, undefined, via),
-      today_get: ({ principal: p, via }, a) => {
-        const tasks: Task[] = this.dispatch(p, 'tasks_list', a, via);
+      today_get: ({ principal: p }, a) => {
+        projectAccess(p, a.projectId);
+        const tasks: Task[] = this.store
+          .all<Task>('tasks')
+          .filter((t) => t.projectId === a.projectId && (!p.taskIds || p.taskIds.includes(t.id)));
         const active = tasks.filter((t) => !terminal.has(t.status));
         const ids = new Set(active.map((t) => t.id));
         const visible = new Set(tasks.map((t) => t.id));
@@ -996,11 +1281,55 @@ export class App {
         };
         return view;
       },
-      tasks_list: ({ principal: p }, a) => {
-        projectAccess(p, a.projectId);
-        return this.store
-          .all<Task>('tasks')
-          .filter((t) => t.projectId === a.projectId && (!p.taskIds || p.taskIds.includes(t.id)));
+      tasks_list: ({ principal: p }, a) =>
+        tasksList(this.store, p, {
+          projectId: a.projectId,
+          query: typeof a.query === 'string' ? a.query : undefined,
+          statusFilter: a.statusFilter as StatusFilter | undefined,
+          cursor: typeof a.cursor === 'string' ? a.cursor : undefined,
+          limit: typeof a.limit === 'number' ? a.limit : undefined,
+          timeZone: typeof a.timeZone === 'string' ? a.timeZone : undefined,
+        }),
+      task_report_get: ({ principal: p }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        const facts = collectReportFacts(this.store, t.id);
+        if (!facts) throw new ApiError(404, 'task missing');
+        return buildReport(facts);
+      },
+      task_evidence_get: ({ principal: p }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        const category = text(a.category, 'category', 64).trim().toLowerCase();
+        return this.buildTaskEvidence(t, category);
+      },
+      notices_list: ({ principal: p }, a) => {
+        const projectId =
+          typeof a.projectId === 'string' && a.projectId.trim() ? a.projectId.trim() : null;
+        if (projectId) projectAccess(p, projectId);
+        const limit = typeof a.limit === 'number' ? a.limit : undefined;
+        return {
+          notices: listNotices(this.store, {
+            projectId,
+            allowedProjects: (id) => hasProjectAccess(p, id),
+            limit,
+          }),
+        };
+      },
+      notification_rules_get: ({ principal: p }) => {
+        owner(p);
+        return getNotificationRules(this.store);
+      },
+      notification_rules_set: ({ principal: p }, a) => {
+        owner(p);
+        const category = text(a.category, 'category', 64) as NotificationCategory;
+        if (!a.channels || typeof a.channels !== 'object' || Array.isArray(a.channels)) {
+          throw new ApiError(400, 'channels object required');
+        }
+        try {
+          return setNotificationRule(this.store, category, a.channels);
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(400, e.message);
+          throw e;
+        }
       },
       tasks_get: ({ principal: p }, a) => {
         const t = this.task(p, a.taskId);
@@ -1761,11 +2090,148 @@ export class App {
         ...this.store.all<PurgeJob>('purge_jobs').filter((j) => j.status !== 'done'),
       ].map((j) => j.projectId),
     );
+    // Run cross-project Scheduler.evaluate() to update blocked_by(scope_overlap) and determine
+    // which QUEUED tasks may be dispatched this tick without violating caps or overlaps (R9.1～9.8, R23.4).
+    const activeProjectIds = new Set(
+      (
+        this.store.db.prepare("SELECT id FROM projects WHERE lifecycle='active'").all() as Array<{
+          id: string;
+        }>
+      ).map((r) => r.id),
+    );
+    const activeRunsByInt = new Map<string, number>();
+    for (const p of this.store.all<Pipeline>('pipelines')) {
+      const t = this.store.get<Task>('tasks', p.id);
+      if (t?.activeRun && activeProjectIds.has(t.projectId)) {
+        const activeInt =
+          p.stage === 'review' ? (p.series?.integrationId ?? p.developer) : p.developer;
+        activeRunsByInt.set(activeInt, (activeRunsByInt.get(activeInt) ?? 0) + 1);
+      }
+    }
+    const liveIntegrations: IntegrationSnapshot[] = this.store
+      .all<Integration>('integrations')
+      .map((i) => {
+        const active = activeRunsByInt.get(i.id) ?? 0;
+        return {
+          id: i.id,
+          kind: i.kind,
+          executable: i.command[0],
+          roleVerified: true,
+          quota: 'ok',
+          runtimeStatus: active > 0 ? 'busy' : 'idle',
+          maxConcurrency: 4,
+          activeRuns: active,
+          recentVerifiedSuccesses: 0,
+        };
+      });
+    const schedulePlan =
+      !this.draining && liveIntegrations.length > 0
+        ? new Scheduler(this.store).evaluate(liveIntegrations)
+        : null;
+    const allowedQueued = schedulePlan
+      ? new Set(schedulePlan.dispatches.map((d) => d.taskId))
+      : null;
+
+    // Lazily materialize worktree + Pipeline for QUEUED tasks started via tasks_draft_start.
+    if (!this.draining) {
+      const registry = new Registry(this.store);
+      const allIntegrations = this.store.all<Integration>('integrations');
+      for (const t of this.store.all<Task>('tasks')) {
+        if (t.status !== 'QUEUED' || t.activeRun) continue;
+        if (this.store.get<Pipeline>('pipelines', t.id)) continue;
+        if (blocked.has(t.projectId)) continue;
+        if (!isProjectSchedulable(this.store, t.projectId)) continue;
+        if (allowedQueued && !allowedQueued.has(t.id)) continue;
+        try {
+          const project = this.store.get<Project>('projects', t.projectId);
+          if (!project) throw new Error(`Project missing: ${t.projectId}`);
+          const projectRow = readProjectRow(this.store, t.projectId);
+          const repo = projectRow?.repoPath || project.repo;
+          let ref = 'HEAD';
+          if (projectRow?.targetBranch) {
+            try {
+              git(repo, ['rev-parse', '--verify', projectRow.targetBranch]);
+              ref = projectRow.targetBranch;
+            } catch {
+              ref = 'HEAD';
+            }
+          }
+          this.withCore(t.projectId, (c) => {
+            const wsRoot = resolve(this.directory, 'workspaces', project.id);
+            const hasValidWorktree = (() => {
+              if (!t.workspace || !existsSync(t.workspace)) return false;
+              try {
+                const realWs = realpathSync(t.workspace);
+                const realRoot = existsSync(wsRoot) ? realpathSync(wsRoot) : wsRoot;
+                if (!realWs.startsWith(realRoot + '/') && realWs !== realRoot) return false;
+                const common = (cwd: string) =>
+                  realpathSync(resolve(cwd, git(cwd, ['rev-parse', '--git-common-dir'])));
+                return common(realWs) === common(repo);
+              } catch {
+                return false;
+              }
+            })();
+            let ws = t.workspace;
+            if (!hasValidWorktree) {
+              ws = resolve(wsRoot, t.id);
+              mkdirSync(resolve(ws, '..'), { recursive: true });
+              if (!existsSync(ws)) {
+                new Workspaces(c, resolve(this.directory, 'artifacts')).create(repo, ws, ref);
+              }
+              const fresh = c.task(t.id);
+              fresh.workspace = ws;
+              this.store.put('tasks', t.id, fresh);
+            }
+            this.authorizeWorkspaces(c, t.projectId, ws, { id: 'scheduler' });
+          });
+          const dispatch = schedulePlan?.dispatches.find((d) => d.taskId === t.id);
+          const developer =
+            (dispatch?.integrationId && registry.eligible(dispatch.integrationId, 'developer')
+              ? dispatch.integrationId
+              : null) ||
+            project.workflow?.developer ||
+            dispatch?.integrationId;
+          if (!developer) {
+            throw new Error('No developer integration available for queued task');
+          }
+          const certifiedReviewers = allIntegrations
+            .filter((i) => i.id !== developer && registry.eligible(i.id, 'reviewer'))
+            .map((i) => i.id);
+          const reviewers =
+            certifiedReviewers.length > 0
+              ? certifiedReviewers
+              : (project.workflow?.reviewers ?? []);
+          this.flow.configure(t.id, {
+            developer,
+            reviewers,
+            checks: project.workflow?.checks ?? [],
+            humanRequired: project.workflow?.humanRequired ?? false,
+          });
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          this.withCore(t.projectId, (c) => {
+            if (
+              !terminal.has(c.task(t.id).status) &&
+              !c.facts(t.id).requests.some((r) => r.status === 'open')
+            )
+              c.ask(
+                t.id,
+                `Failed to prepare workspace or workflow pipeline for queued task: ${detail}`,
+                'blocker',
+              );
+          });
+        }
+      }
+    }
+
     for (const p of this.store.all<Pipeline>('pipelines')) {
       const t = this.store.get<Task>('tasks', p.id)!;
       if (blocked.has(t.projectId)) continue;
       if (this.draining && !t.activeRun) continue;
       if (!t.activeRun && !isProjectSchedulable(this.store, t.projectId)) continue;
+      if (t.status === 'QUEUED' && !t.activeRun && allowedQueued && !allowedQueued.has(t.id)) {
+        continue;
+      }
       if (!terminal.has(t.status) || t.activeRun) {
         try {
           this.flow.tick(t.id);
@@ -1785,5 +2251,236 @@ export class App {
       }
     }
     this.syncEvents();
+  }
+
+  private buildTaskEvidence(t: Task, category: string): { content: string; purged?: boolean } {
+    const supported = new Set(['diff', 'checks', 'review', 'routing', 'turns', 'events', 'audit']);
+    if (!supported.has(category)) {
+      throw new ApiError(400, `unknown evidence category: ${category}`);
+    }
+
+    const projectPurged = Boolean(
+      this.store.db.prepare('SELECT 1 FROM purge_markers WHERE project_id=?').get(t.projectId),
+    );
+    const facts = collectReportFacts(this.store, t.id);
+    if (!facts) throw new ApiError(404, 'task missing');
+    const itemPurged =
+      Boolean(facts.checks?.some((c) => c.purgedAt != null)) ||
+      Boolean(facts.reviews?.some((r) => r.purgedAt != null)) ||
+      Boolean(facts.candidates?.some((c) => c.purgedAt != null));
+    if (projectPurged || itemPurged) {
+      return { content: '证据已过期清除。', purged: true };
+    }
+
+    let raw = '';
+    if (category === 'diff') {
+      const candidates = [...(facts.candidates ?? [])].sort((a, b) => a.createdAt - b.createdAt);
+      if (candidates.length === 0) {
+        raw = `暂无候选快照（状态：${t.status}，阶段：${t.phase}）。`;
+      } else {
+        const cand = candidates.at(-1)!;
+        const lines: string[] = [
+          `Candidate: ${cand.id} (spec v${cand.specVersion}${cand.purpose ? `, ${cand.purpose}` : ''})`,
+          `Tree: ${cand.tree}`,
+          `Base: ${cand.base}`,
+        ];
+        if (cand.excluded_generated?.length) {
+          lines.push(`Excluded generated: ${cand.excluded_generated.join(', ')}`);
+        }
+        if (cand.scopeViolations?.length) {
+          lines.push(`Scope violations: ${cand.scopeViolations.join(', ')}`);
+        }
+        const project = this.store.get<Project>('projects', t.projectId);
+        const cwd =
+          t.workspace && existsSync(t.workspace)
+            ? t.workspace
+            : project?.repo && existsSync(project.repo)
+              ? project.repo
+              : null;
+        if (cwd && cand.base && cand.tree) {
+          try {
+            const stat = git(cwd, ['diff', '--stat', cand.base, cand.tree]);
+            if (stat) lines.push('', '--- diffstat ---', stat);
+            const patch = git(cwd, ['diff', '--unified=3', cand.base, cand.tree]);
+            if (patch) lines.push('', '--- diff ---', patch);
+          } catch {
+            // Git objects may be unavailable for synthetic or cleaned-up worktrees.
+          }
+        }
+        if (candidates.length > 1) {
+          lines.push(
+            '',
+            `All candidates (${candidates.length}): ${candidates.map((c) => `${c.id.slice(0, 8)}@${c.tree.slice(0, 8)}`).join(', ')}`,
+          );
+        }
+        raw = lines.join('\n');
+      }
+    } else if (category === 'checks') {
+      const checks = [...(facts.checks ?? [])].sort((a, b) => a.startedAt - b.startedAt);
+      if (checks.length === 0) {
+        raw = '暂无检查记录。';
+      } else {
+        const sections: string[] = [];
+        const perStreamLimit = Math.max(
+          512,
+          Math.min(MAX_CHECK_STREAM_BYTES, Math.floor(MAX_EVIDENCE_CHARS / (checks.length * 2))),
+        );
+        for (const c of checks as CheckRun[]) {
+          const lines: string[] = [
+            `[${c.passed ? 'PASS' : 'FAIL'}] ${c.itemKey ?? c.id} (id=${c.id}, exit=${c.exitCode ?? 'null'}${c.failureClass ? `, failureClass=${c.failureClass}` : ''}${c.infraReason ? `, infraReason=${c.infraReason}` : ''})`,
+          ];
+          if (c.argv?.length) lines.push(`cmd: ${c.argv.join(' ')}`);
+          if (c.error) lines.push(`error: ${c.error}`);
+          const stdout = readTailSafe(c.logs?.stdout?.path, c.stdout ?? '', perStreamLimit).trim();
+          const stderr = readTailSafe(c.logs?.stderr?.path, c.stderr ?? '', perStreamLimit).trim();
+          if (stdout) lines.push('--- stdout ---', stdout);
+          if (stderr) lines.push('--- stderr ---', stderr);
+          sections.push(lines.join('\n'));
+        }
+        raw = sections.join('\n\n');
+      }
+    } else if (category === 'review') {
+      const reviews = [...(facts.reviews ?? [])].sort((a, b) => a.createdAt - b.createdAt);
+      if (reviews.length === 0) {
+        raw = '暂无审查记录。';
+      } else {
+        const sections: string[] = [];
+        for (const r of reviews) {
+          const level =
+            r.independenceLevel ??
+            (r.reviewKind === 'same_source' ? 'L1' : r.independent ? 'L2' : 'L1');
+          const lines: string[] = [
+            `Review ${r.id} · integration=${r.integrationId}${r.model ? ` (${r.model})` : ''} · kind=${r.reviewKind ?? (r.independent ? 'independent' : 'same_source')} · independence=${level} · valid=${r.valid}`,
+          ];
+          if (r.output?.verdict) lines.push(`Verdict: ${r.output.verdict}`);
+          if (r.error) lines.push(`Error: ${r.error}`);
+          if (r.output?.redlines?.length) {
+            lines.push('Redlines:');
+            for (const rl of r.output.redlines) {
+              const loc = rl.file ? ` (${rl.file}${rl.line != null ? `:${rl.line}` : ''})` : '';
+              lines.push(`  [${rl.verdict}] ${rl.id}${loc}: ${rl.evidence}`);
+            }
+          }
+          if (r.output?.findings?.length) {
+            lines.push('Findings:');
+            for (const f of r.output.findings) {
+              lines.push(
+                `  [${f.severity}] ${f.id} ${f.path}:${f.line} — ${f.trigger} | ${f.impact}`,
+              );
+            }
+          }
+          if (r.output?.acceptance_results?.length) {
+            lines.push('Acceptance:');
+            for (const ar of r.output.acceptance_results) {
+              lines.push(`  [${ar.status}] ${ar.id}: ${ar.evidence}`);
+            }
+          }
+          if (r.output?.rechecks?.length) {
+            lines.push('Rechecks:');
+            for (const rc of r.output.rechecks) {
+              lines.push(`  [${rc.status}] ${rc.finding_id}: ${rc.evidence}`);
+            }
+          }
+          sections.push(lines.join('\n'));
+        }
+        raw = sections.join('\n\n');
+      }
+    } else if (category === 'routing' || category === 'turns') {
+      const pipeline = this.store.get<Pipeline>('pipelines', t.id);
+      const routing = facts.routingDecisions ?? [];
+      const attempts = facts.attempts ?? [];
+      const sections: string[] = [];
+
+      if (category === 'turns' && attempts.length > 0) {
+        const lines = ['--- attempts ---'];
+        for (const a of attempts) {
+          const dur = a.endedAt != null ? `${Math.max(0, a.endedAt - a.startedAt)}ms` : 'running';
+          lines.push(
+            `[${a.phase}] run=${a.runId} driver=${a.driver.name}${a.driver.model ? `/${a.driver.model}` : ''} status=${a.status}${a.outcome ? ` outcome=${a.outcome}` : ''} dur=${dur}${a.failureKind ? ` failure=${a.failureKind}` : ''}${a.launchReason ? ` reason=${a.launchReason}` : ''}`,
+          );
+        }
+        sections.push(lines.join('\n'));
+      }
+
+      if (routing.length > 0) {
+        const lines = ['--- routing_decisions ---'];
+        for (const rd of routing) {
+          const parts = [`[${rd.phase}] id=${rd.id}`, `chosen=${rd.chosenIntegrationId ?? 'none'}`];
+          if (rd.preferredIntegrationId) parts.push(`preferred=${rd.preferredIntegrationId}`);
+          if (rd.deviatedFromUserChoice) parts.push('deviated=true');
+          if (rd.preferredModel) parts.push(`preferredModel=${rd.preferredModel}`);
+          if (rd.effectiveModel) parts.push(`effectiveModel=${rd.effectiveModel}`);
+          lines.push(parts.join(' · '));
+        }
+        sections.push(lines.join('\n'));
+      }
+
+      if (pipeline?.developerHistory?.length) {
+        const lines = ['--- developer_history ---'];
+        for (const h of pipeline.developerHistory) {
+          lines.push(
+            `${h.integrationId} (run=${h.runId}, failure=${h.failureKind}) -> ${h.replacedBy}`,
+          );
+        }
+        sections.push(lines.join('\n'));
+      }
+
+      if (pipeline?.failures?.length) {
+        const lines = ['--- pipeline_failures ---'];
+        for (const f of pipeline.failures) {
+          lines.push(`[${f.stage}]${f.runId ? ` run=${f.runId}` : ''} ${f.reason}`);
+        }
+        sections.push(lines.join('\n'));
+      }
+
+      raw =
+        sections.length > 0
+          ? sections.join('\n\n')
+          : category === 'turns'
+            ? '暂无执行回合记录。'
+            : '暂无路由与改派记录。';
+    } else {
+      // 'events' | 'audit'
+      const sections: string[] = [];
+      const events = (facts.events ?? []).slice(-50);
+      if (events.length > 0) {
+        const lines = ['--- events ---'];
+        for (const e of events) {
+          const bodyStr = e.body ? JSON.stringify(e.body) : '';
+          const clipped = bodyStr.length > 240 ? `${bodyStr.slice(0, 237)}...` : bodyStr;
+          lines.push(`#${e.cursor ?? e.id} [${e.kind}] ${clipped}`);
+        }
+        sections.push(lines.join('\n'));
+      }
+
+      const decisionRows = this.store.db
+        .prepare('SELECT doc FROM decisions WHERE task_id=? ORDER BY created_at')
+        .all(t.id) as { doc: string }[];
+      if (decisionRows.length > 0) {
+        const lines = ['--- decisions ---'];
+        for (const row of decisionRows) {
+          const d = JSON.parse(String(row.doc)) as Decision;
+          lines.push(
+            `[${d.kind}] by=${d.decidedBy} via=${d.via} v${d.specVersion}${d.text ? `: ${d.text}` : ''}`,
+          );
+        }
+        sections.push(lines.join('\n'));
+      }
+
+      const gateChecks = facts.gateChecks ?? [];
+      if (gateChecks.length > 0) {
+        const lines = ['--- gate_check_results ---'];
+        for (const gc of gateChecks) {
+          lines.push(
+            `[${gc.status}] ${gc.gateLevel} ${gc.ruleId}${gc.flaky ? ' (flaky)' : ''} · ${gc.summary} · sha256=${gc.evidenceSha256.slice(0, 12)} prev=${gc.prevEvidenceHash.slice(0, 12)}`,
+          );
+        }
+        sections.push(lines.join('\n'));
+      }
+
+      raw = sections.length > 0 ? sections.join('\n\n') : '暂无事件与审计记录。';
+    }
+
+    return { content: sanitizeEvidence(raw) };
   }
 }

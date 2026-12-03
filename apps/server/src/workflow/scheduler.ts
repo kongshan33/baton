@@ -1,0 +1,379 @@
+import { randomUUID } from 'node:crypto';
+import type { Phase, Task } from '../domain/types.js';
+import type { Store } from '../store/store.js';
+import {
+  routeFull,
+  type DeveloperPreference,
+  type FullRoutingDecision,
+  type IntegrationSnapshot,
+} from './router.js';
+import { overlap } from './scope.js';
+
+export const DEFAULT_PROJECT_MAX_PARALLEL = 2;
+
+export interface SchedulerProjectState {
+  id: string;
+  lifecycle: 'importing' | 'active' | 'removing' | 'removed';
+  repoStatus: 'ok' | 'unavailable';
+  maxParallel: number | null;
+  defaultDeveloper?: string | null;
+}
+
+export interface SchedulerHolderTask {
+  id: string;
+  projectId: string;
+  scopePaths: string[];
+  workspace?: string | null;
+}
+
+export interface SchedulerQueuedTask {
+  id: string;
+  projectId: string;
+  phase: Phase;
+  queueKey: number;
+  scopePaths: string[];
+  workspace?: string | null;
+  developerPreference?: DeveloperPreference | null;
+  failedIntegrationId?: string | null;
+  /** Active non-overlap blocking reasons (`waiting_merge` or `predecessor_terminated`). */
+  blockedReasons: Array<'waiting_merge' | 'predecessor_terminated'>;
+}
+
+export interface SchedulerSnapshot {
+  projects: Record<string, SchedulerProjectState>;
+  integrations: IntegrationSnapshot[];
+  runningTasks: SchedulerHolderTask[];
+  queuedTasks: SchedulerQueuedTask[];
+  ruleVersion?: string;
+}
+
+export interface ScopeOverlapBlock {
+  taskId: string;
+  projectId: string;
+  refTaskId: string;
+  paths: string[];
+}
+
+export interface PlannedDispatch {
+  taskId: string;
+  projectId: string;
+  integrationId: string;
+  decision: FullRoutingDecision;
+}
+
+export interface SchedulePlan {
+  dispatches: PlannedDispatch[];
+  scopeOverlapBlocks: ScopeOverlapBlock[];
+  skipped: Array<{
+    taskId: string;
+    reason:
+      | 'project_inactive'
+      | 'repo_unavailable'
+      | 'waiting_merge'
+      | 'predecessor_terminated'
+      | 'project_max_parallel'
+      | 'workspace_busy'
+      | 'scope_overlap'
+      | 'no_slot_or_eligible';
+  }>;
+}
+
+/**
+ * Pure cross-project scheduler (design §10 & §18, R9.1～9.8, R19.20, R23.4～23.5, R23.16;
+ * Properties 32, 51, 69).
+ *
+ * - Traverses QUEUED tasks globally in ascending `(queueKey, id)` order.
+ * - Shares Integration concurrency slots across all active projects.
+ * - Enforces per-project `maxParallel ?? 2`.
+ * - Checks `scope_paths` overlap ONLY against active holders in the SAME `projectId`.
+ * - Never provides a force-parallel bypass.
+ */
+export function planSchedule(snapshot: SchedulerSnapshot): SchedulePlan {
+  const dispatches: PlannedDispatch[] = [];
+  const scopeOverlapBlocks: ScopeOverlapBlock[] = [];
+  const skipped: SchedulePlan['skipped'] = [];
+
+  // Mutable copies of per-project holders and per-integration slot usage.
+  const holdersByProject = new Map<string, SchedulerHolderTask[]>();
+  const busyWorkspaces = new Set<string>();
+  for (const r of snapshot.runningTasks) {
+    const proj = snapshot.projects[r.projectId];
+    if (!proj || proj.lifecycle !== 'active') continue;
+    const list = holdersByProject.get(r.projectId) ?? [];
+    list.push({ ...r });
+    holdersByProject.set(r.projectId, list);
+    if (r.workspace) busyWorkspaces.add(r.workspace);
+  }
+
+  const integrations: IntegrationSnapshot[] = snapshot.integrations.map((i) => ({ ...i }));
+
+  const ordered = [...snapshot.queuedTasks].sort((a, b) => {
+    if (a.queueKey !== b.queueKey) return a.queueKey - b.queueKey;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+
+  for (const task of ordered) {
+    const proj = snapshot.projects[task.projectId];
+    if (!proj || proj.lifecycle !== 'active') {
+      skipped.push({ taskId: task.id, reason: 'project_inactive' });
+      continue;
+    }
+    if (proj.repoStatus !== 'ok') {
+      skipped.push({ taskId: task.id, reason: 'repo_unavailable' });
+      continue;
+    }
+    if (task.blockedReasons.includes('predecessor_terminated')) {
+      skipped.push({ taskId: task.id, reason: 'predecessor_terminated' });
+      continue;
+    }
+    if (task.blockedReasons.includes('waiting_merge')) {
+      skipped.push({ taskId: task.id, reason: 'waiting_merge' });
+      continue;
+    }
+
+    const projectHolders = holdersByProject.get(task.projectId) ?? [];
+    const projectCap = proj.maxParallel ?? DEFAULT_PROJECT_MAX_PARALLEL;
+
+    // Always detect same-project scope overlap before checking caps so blocked_by is accurate.
+    const overlaps: ScopeOverlapBlock[] = [];
+    if (task.scopePaths.length > 0) {
+      for (const h of projectHolders) {
+        if (h.scopePaths.length === 0) continue;
+        const ov = overlap(task.scopePaths, h.scopePaths);
+        if (ov.overlap) {
+          overlaps.push({
+            taskId: task.id,
+            projectId: task.projectId,
+            refTaskId: h.id,
+            paths: ov.paths,
+          });
+        }
+      }
+    }
+    if (overlaps.length > 0) {
+      scopeOverlapBlocks.push(...overlaps);
+      skipped.push({ taskId: task.id, reason: 'scope_overlap' });
+      continue;
+    }
+
+    if (projectHolders.length >= projectCap) {
+      skipped.push({ taskId: task.id, reason: 'project_max_parallel' });
+      continue;
+    }
+
+    if (task.workspace && busyWorkspaces.has(task.workspace)) {
+      skipped.push({ taskId: task.id, reason: 'workspace_busy' });
+      continue;
+    }
+
+    const projectPreference =
+      !task.developerPreference && task.phase !== 'REVIEW' && proj.defaultDeveloper
+        ? [proj.defaultDeveloper]
+        : undefined;
+
+    const decision = routeFull({
+      task: {
+        id: task.id,
+        phase: task.phase,
+        preference: projectPreference,
+        developerPreference: task.developerPreference ?? null,
+        failedIntegrationId: task.failedIntegrationId ?? null,
+      },
+      integrations,
+      ruleVersion: snapshot.ruleVersion,
+    });
+
+    if (!decision.chosen) {
+      skipped.push({ taskId: task.id, reason: 'no_slot_or_eligible' });
+      continue;
+    }
+
+    // Reserve slot & project holder for remaining queued tasks in this pass.
+    const chosenInt = integrations.find((i) => i.id === decision.chosen)!;
+    chosenInt.activeRuns += 1;
+    if (chosenInt.activeRuns >= chosenInt.maxConcurrency) {
+      chosenInt.runtimeStatus = 'busy';
+    }
+    projectHolders.push({
+      id: task.id,
+      projectId: task.projectId,
+      scopePaths: [...task.scopePaths],
+      workspace: task.workspace ?? null,
+    });
+    holdersByProject.set(task.projectId, projectHolders);
+    if (task.workspace) busyWorkspaces.add(task.workspace);
+
+    dispatches.push({
+      taskId: task.id,
+      projectId: task.projectId,
+      integrationId: decision.chosen,
+      decision,
+    });
+  }
+
+  return { dispatches, scopeOverlapBlocks, skipped };
+}
+
+/**
+ * Syncs `blocked_by(reason_type = 'scope_overlap')` rows in SQLite to match the latest
+ * `SchedulePlan` (clears resolved overlaps, inserts newly detected ones).
+ */
+export function syncScopeOverlapBlocks(
+  store: Store,
+  blocks: readonly ScopeOverlapBlock[],
+  now = Date.now(),
+) {
+  const activeKey = new Set(blocks.map((b) => `${b.taskId}::${b.refTaskId}`));
+  const existing = store.db
+    .prepare(
+      "SELECT id, task_id, ref_task_id FROM blocked_by WHERE reason_type='scope_overlap' AND cleared_at IS NULL",
+    )
+    .all() as Array<{ id: string; task_id: string; ref_task_id: string }>;
+
+  const existingKeys = new Set<string>();
+  for (const row of existing) {
+    const k = `${row.task_id}::${row.ref_task_id}`;
+    if (!activeKey.has(k)) {
+      store.sql('UPDATE blocked_by SET cleared_at=? WHERE id=?', now, row.id);
+    } else {
+      existingKeys.add(k);
+    }
+  }
+  for (const b of blocks) {
+    const k = `${b.taskId}::${b.refTaskId}`;
+    if (existingKeys.has(k)) continue;
+    store.sql(
+      `INSERT INTO blocked_by(id,task_id,reason_type,ref_task_id,paths,ref_terminal_status,created_at,cleared_at)
+       VALUES (?,?,?,?,?,?,?,NULL)`,
+      randomUUID(),
+      b.taskId,
+      'scope_overlap',
+      b.refTaskId,
+      JSON.stringify(b.paths),
+      null,
+      now,
+    );
+  }
+}
+
+/**
+ * Builds a `SchedulerSnapshot` from the SQLite store + live integration snapshots, then runs
+ * `planSchedule` and persists updated `blocked_by(scope_overlap)` rows inside a single transaction.
+ */
+export class Scheduler {
+  constructor(
+    readonly store: Store,
+    readonly now: () => number = Date.now,
+  ) {}
+
+  snapshot(integrations: IntegrationSnapshot[]): SchedulerSnapshot {
+    const projects: Record<string, SchedulerProjectState> = {};
+    const projectRows = this.store.db
+      .prepare('SELECT id, lifecycle, repo_status, max_parallel, doc FROM projects')
+      .all() as Array<{
+      id: string;
+      lifecycle: SchedulerProjectState['lifecycle'];
+      repo_status: SchedulerProjectState['repoStatus'];
+      max_parallel: number | null;
+      doc: string | null;
+    }>;
+    for (const r of projectRows) {
+      let defaultDeveloper: string | null = null;
+      if (r.doc) {
+        try {
+          const parsed = JSON.parse(r.doc) as { workflow?: { developer?: unknown } };
+          if (typeof parsed?.workflow?.developer === 'string' && parsed.workflow.developer.trim()) {
+            defaultDeveloper = parsed.workflow.developer.trim();
+          }
+        } catch {
+          // Ignore malformed project doc; treat as no default developer.
+        }
+      }
+      projects[r.id] = {
+        id: r.id,
+        lifecycle: r.lifecycle ?? 'active',
+        repoStatus: r.repo_status ?? 'ok',
+        maxParallel: r.max_parallel ?? null,
+        defaultDeveloper,
+      };
+    }
+
+    const activeBlocks = this.store.db
+      .prepare(
+        "SELECT task_id, reason_type FROM blocked_by WHERE cleared_at IS NULL AND reason_type IN ('waiting_merge','predecessor_terminated')",
+      )
+      .all() as Array<{ task_id: string; reason_type: 'waiting_merge' | 'predecessor_terminated' }>;
+    const blocksByTask = new Map<string, Array<'waiting_merge' | 'predecessor_terminated'>>();
+    for (const b of activeBlocks) {
+      const list = blocksByTask.get(b.task_id) ?? [];
+      list.push(b.reason_type);
+      blocksByTask.set(b.task_id, list);
+    }
+
+    const qKeyRows = this.store.db.prepare('SELECT id, queue_key FROM tasks').all() as Array<{
+      id: string;
+      queue_key: number | null;
+    }>;
+    const queueKeys = new Map(qKeyRows.map((r) => [r.id, r.queue_key]));
+
+    const ownershipTasks = new Set(
+      (
+        this.store.db.prepare('SELECT task_id FROM ownership').all() as Array<{ task_id: string }>
+      ).map((r) => r.task_id),
+    );
+
+    const runningTasks: SchedulerHolderTask[] = [];
+    const queuedTasks: SchedulerQueuedTask[] = [];
+
+    for (const t of this.store.all<Task>('tasks')) {
+      const proj = projects[t.projectId];
+      if (!proj || proj.lifecycle !== 'active') continue;
+      const scopePaths = t.scopePaths ?? [];
+      if (t.status === 'RUNNING' || t.activeRun || ownershipTasks.has(t.id)) {
+        runningTasks.push({
+          id: t.id,
+          projectId: t.projectId,
+          scopePaths,
+          workspace: t.workspace || null,
+        });
+      } else if (t.status === 'QUEUED') {
+        queuedTasks.push({
+          id: t.id,
+          projectId: t.projectId,
+          phase: t.phase,
+          queueKey: queueKeys.get(t.id) ?? t.queueKey ?? t.createdAt ?? 0,
+          scopePaths,
+          workspace: t.workspace || null,
+          developerPreference: t.developerPreference ?? null,
+          failedIntegrationId: t.pendingReassign?.failedIntegrationId ?? null,
+          blockedReasons: blocksByTask.get(t.id) ?? [],
+        });
+      }
+    }
+
+    return { projects, integrations, runningTasks, queuedTasks };
+  }
+
+  evaluate(
+    integrations: IntegrationSnapshot[],
+    onDispatch?: (dispatch: PlannedDispatch) => void,
+  ): SchedulePlan {
+    let plan!: SchedulePlan;
+    this.store.tx(() => {
+      const snap = this.snapshot(integrations);
+      plan = planSchedule(snap);
+      syncScopeOverlapBlocks(this.store, plan.scopeOverlapBlocks, this.now());
+      if (onDispatch) {
+        for (const d of plan.dispatches) onDispatch(d);
+      }
+    });
+    return plan;
+  }
+
+  tick(
+    integrations: IntegrationSnapshot[],
+    onDispatch?: (dispatch: PlannedDispatch) => void,
+  ): SchedulePlan {
+    return this.evaluate(integrations, onDispatch);
+  }
+}
