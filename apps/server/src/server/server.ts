@@ -1,18 +1,28 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, createHash } from 'node:crypto';
 import { Auth, owner } from './auth.js';
-import { DEFAULT_OPEN_CODE_TTL_MS, OpenCodeStore, isAllowedHostOrigin, redact } from './access.js';
+import {
+  DEFAULT_OPEN_CODE_TTL_MS,
+  OpenCodeStore,
+  isAllowedHostOrigin,
+  redact,
+  type OpenCodeOptions,
+} from './access.js';
 import { ApiError, type Principal } from './types.js';
 import { App } from './app.js';
 import { identityOf, viaOf } from './permissions.js';
 import { PROTOCOL_VERSION, type Lifecycle } from './discovery.js';
 import { serveStatic } from './static.js';
-async function body(req: IncomingMessage) {
+import { menubarStatus } from './menubar-status.js';
+import { selectProject } from '../projects/projects.js';
+import type { NotificationChannel } from './notify.js';
+async function body(req: IncomingMessage, options: { allowEmpty?: boolean } = {}) {
   let data = '';
   for await (const chunk of req) {
     data += chunk.toString();
     if (Buffer.byteLength(data) > 262144) throw new ApiError(413, 'request too large');
   }
+  if (options.allowEmpty && !data.trim()) return {};
   try {
     return JSON.parse(data);
   } catch {
@@ -65,6 +75,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
     if (lifecycle === 'running') log('stop requested; draining');
     lifecycle = 'draining';
     app.draining = true;
+    app.emitServiceEvent('service.status', { draining: true });
     const failures = cancelRunning ? app.cancelActiveExecutions() : [];
     for (const f of failures) log('cancel not confirmed for task ' + f.taskId + ': ' + f.reason);
     return { status: 'stopping', activeExecutions: active, cancelFailures: failures.length };
@@ -102,9 +113,9 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
     );
   }
   /** Single-use, short-lived link that signs the browser in without showing a token. */
-  function createOpenLink(p: Principal) {
+  function createOpenLink(p: Principal, linkOptions: OpenCodeOptions = {}) {
     owner(p);
-    const { code, expiresAt } = openCodes.issue(p);
+    const { code, expiresAt } = openCodes.issue(p, linkOptions);
     return { url: origin + '/open?code=' + code, expiresAt };
   }
   /** The service answers as 127.0.0.1 and as localhost on the same port (R15.8). */
@@ -140,10 +151,18 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
         return;
       }
       if (req.method === 'GET' && url.pathname === '/open') {
-        const redeemed = openCodes.redeem(url.searchParams.get('code') ?? '');
+        const redeemed = openCodes.redeemWithTarget(url.searchParams.get('code') ?? '');
         if (!redeemed) throw new ApiError(401, 'open link expired or already used');
-        startSession(res, auth.current(redeemed));
-        res.writeHead(302, { Location: '/', 'Cache-Control': 'no-store' });
+        const currentPrincipal = auth.current(redeemed.principal);
+        if (redeemed.selectProjectId) {
+          try {
+            selectProject(app.store, redeemed.selectProjectId);
+          } catch {
+            // Still redirect even if the project was removed or unavailable.
+          }
+        }
+        startSession(res, currentPrincipal);
+        res.writeHead(302, { Location: redeemed.redirectTo || '/', 'Cache-Control': 'no-store' });
         res.end();
         return;
       }
@@ -174,7 +193,66 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
         // an MCP bridge or an agent cannot (R15.3).
         if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
           throw new ApiError(403, 'local credential required');
-        json(res, 200, createOpenLink(p));
+        const payload = await body(req, { allowEmpty: true });
+        const resolved = app.resolveExchangeTarget(p, {
+          projectId: typeof payload.projectId === 'string' ? payload.projectId : undefined,
+          taskId: typeof payload.taskId === 'string' ? payload.taskId : undefined,
+          itemId: typeof payload.itemId === 'string' ? payload.itemId : undefined,
+          target: typeof payload.target === 'string' ? payload.target : undefined,
+        });
+        json(res, 200, createOpenLink(p, resolved));
+        return;
+      }
+      if (req.method === 'GET' && url.pathname === '/menubar/status') {
+        if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
+          throw new ApiError(403, 'local credential required');
+        owner(p);
+        const { body: statusBody, etag } = menubarStatus(
+          app.store,
+          p,
+          app.activeExecutions(),
+          lifecycle === 'draining',
+        );
+        if (req.headers['if-none-match'] === etag) {
+          res.writeHead(304, {
+            ETag: etag,
+            'Cache-Control': 'private, no-cache',
+            Vary: 'Authorization',
+          });
+          res.end();
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'private, no-cache',
+          Vary: 'Authorization',
+          ETag: etag,
+        });
+        res.end(JSON.stringify(statusBody));
+        return;
+      }
+      const receiptMatch =
+        req.method === 'POST' ? /^\/notices\/([^/]+)\/receipt$/.exec(url.pathname) : null;
+      if (receiptMatch) {
+        if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
+          throw new ApiError(403, 'local credential required');
+        owner(p);
+        const noticeId = decodeURIComponent(receiptMatch[1]!);
+        const b = await body(req);
+        const channel = b.channel as NotificationChannel;
+        const status = b.status;
+        if (channel !== 'desktop' && channel !== 'in_app' && channel !== 'telegram') {
+          throw new ApiError(400, 'invalid notification channel');
+        }
+        if (status !== 'sent' && status !== 'failed' && status !== 'unknown') {
+          throw new ApiError(400, 'invalid receipt status');
+        }
+        const updated = app.notifier.recordReceipt(noticeId, channel, {
+          status,
+          error: typeof b.error === 'string' ? b.error : null,
+          receipt: b.receipt && typeof b.receipt === 'object' ? b.receipt : null,
+        });
+        json(res, 200, updated);
         return;
       }
       if (req.method === 'POST' && (url.pathname === '/shutdown' || url.pathname === '/stop')) {
@@ -197,8 +275,42 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
         return;
       }
       if (req.method === 'GET' && url.pathname === '/events') {
-        const projectId = url.searchParams.get('projectId') ?? '';
+        const scope = url.searchParams.get('scope');
         let cursor = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0);
+        if (scope === 'service') {
+          if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
+            throw new ApiError(403, 'local credential required');
+          const initial = app.serviceEvents(p, cursor, { strictCursor: true });
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream',
+            'Cache-Control': 'no-cache',
+            Connection: 'keep-alive',
+          });
+          res.write(': connected\n\n');
+          for (const e of initial) {
+            res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
+            cursor = e.cursor;
+          }
+          streams.add(res);
+          const timer = setInterval(() => {
+            try {
+              const current = principal(req);
+              for (const e of app.serviceEvents(current, cursor)) {
+                res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
+                cursor = e.cursor;
+              }
+              res.write(': heartbeat\n\n');
+            } catch {
+              res.end();
+            }
+          }, 500);
+          res.on('close', () => {
+            clearInterval(timer);
+            streams.delete(res);
+          });
+          return;
+        }
+        const projectId = url.searchParams.get('projectId') ?? '';
         app.events(p, projectId, cursor, { strictCursor: true });
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',

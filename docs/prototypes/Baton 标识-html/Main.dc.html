@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Baton 标识</title>
+<script src="./vendor/react.js"></script>
+<script src="./vendor/react-dom.js"></script>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@600&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width:1280px;height:1000px;box-sizing:border-box;padding:56px;background:#F5F5F5;font-family:Inter,'PingFang SC','Noto Sans SC',system-ui,sans-serif;color:#1A1A1A;display:flex;flex-direction:column;gap:24px">
+<h1 style="margin:0;font-size:28px;font-weight:600;letter-spacing:-0.01em">Baton 标识</h1>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px">
+<div style="height:340px;box-sizing:border-box;background:#fff;border:1px solid #E5E5E5;border-radius:16px;padding:24px;display:flex;flex-direction:column;justify-content:space-between">
+<span style="font-size:13px;color:#5C5C5C">主标识</span>
+<div style="display:flex;justify-content:center"><svg width="200" height="200" viewBox="0 0 64 64" role="img" aria-label="Baton"><rect width="64" height="64" rx="18" fill="#1A1A1A"></rect><g stroke="#fff" stroke-width="8" stroke-linecap="round"><line x1="13" y1="30" x2="22" y2="39"></line><line x1="34" y1="41" x2="51" y2="24"></line></g></svg></div>
+<span style="font-size:12px;color:#5C5C5C">对勾 = 通过质检；断口 = 交接</span>
+</div>
+<div style="height:340px;box-sizing:border-box;background:#fff;border:1px solid #E5E5E5;border-radius:16px;padding:24px;display:flex;flex-direction:column;justify-content:space-between">
+<span style="font-size:13px;color:#5C5C5C">仅图形</span>
+<div style="display:flex;justify-content:center"><svg width="200" height="200" viewBox="0 0 64 64" role="img" aria-label="Baton"><g stroke="#1A1A1A" stroke-width="8" stroke-linecap="round"><line x1="13" y1="30" x2="22" y2="39"></line><line x1="34" y1="41" x2="51" y2="24"></line></g></svg></div>
+<span style="font-size:12px;color:#5C5C5C">用于文档、终端 banner、favicon 之外的场合</span>
+</div>
+<div style="height:340px;box-sizing:border-box;background:#1A1A1A;border-radius:16px;padding:24px;display:flex;flex-direction:column;justify-content:space-between">
+<span style="font-size:13px;color:#D4D4D4">深色背景</span>
+<div style="display:flex;justify-content:center"><svg width="200" height="200" viewBox="0 0 64 64" role="img" aria-label="Baton"><rect width="64" height="64" rx="18" fill="#fff"></rect><g stroke="#1A1A1A" stroke-width="8" stroke-linecap="round"><line x1="13" y1="30" x2="22" y2="39"></line><line x1="34" y1="41" x2="51" y2="24"></line></g></svg></div>
+<span style="font-size:12px;color:#D4D4D4">反白：白底块 + 墨色对勾</span>
+</div>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:24px">
+<div style="height:200px;box-sizing:border-box;background:#fff;border:1px solid #E5E5E5;border-radius:16px;padding:24px;display:flex;align-items:center;gap:16px">
+<svg width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Baton"><rect width="64" height="64" rx="18" fill="#1A1A1A"></rect><g stroke="#fff" stroke-width="8" stroke-linecap="round"><line x1="13" y1="30" x2="22" y2="39"></line><line x1="34" y1="41" x2="51" y2="24"></line></g></svg>
+<span style="font-size:48px;font-weight:600;letter-spacing:-0.02em;line-height:1">Baton</span>
+</div>
+<div style="height:200px;box-sizing:border-box;background:#fff;border:1px solid #E5E5E5;border-radius:16px;padding:24px;display:flex;align-items:center;gap:16px">
+<svg width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Baton"><rect width="64" height="64" rx="18" fill="#1A1A1A"></rect><g stroke="#fff" stroke-width="8" stroke-linecap="round"><line x1="13" y1="30" x2="22" y2="39"></line><line x1="34" y1="41" x2="51" y2="24"></line></g></svg>
+<div style="display:flex;flex-direction:column;gap:6px">
+<span style="font-size:36px;font-weight:600;letter-spacing:-0.02em;line-height:1">Baton</span>
+<span style="font-size:14px;color:#5C5C5C">自带质检流水线的编码 Agent 交付工具</span>
+</div>
+</div>
+</div>
+<div style="box-sizing:border-box;background:#fff;border:1px solid #E5E5E5;border-radius:16px;padding:24px;display:flex;align-items:flex-end;gap:40px">
+<span style="font-size:13px;color:#5C5C5C;align-self:flex-start">缩小测试</span>
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px"><svg width="96" height="96" viewBox="0 0 64 64" role="img" aria-label="Baton"><rect width="64" height="64" rx="18" fill="#1A1A1A"></rect><g stroke="#fff" stroke-width="8" stroke-linecap="round"><line x1="13" y1="30" x2="22" y2="39"></line><line x1="34" y1="41" x2="51" y2="24"></line></g></svg><span style="font-size:11px;color:#5C5C5C">96</span></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px"><svg width="48" height="48" viewBox="0 0 64 64" role="img" aria-label="Baton"><rect width="64" height="64" rx="18" fill="#1A1A1A"></rect><g stroke="#fff" stroke-width="8" stroke-linecap="round"><line x1="13" y1="30" x2="22" y2="39"></line><line x1="34" y1="41" x2="51" y2="24"></line></g></svg><span style="font-size:11px;color:#5C5C5C">48</span></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px"><svg width="32" height="32" viewBox="0 0 64 64" role="img" aria-label="Baton"><rect width="64" height="64" rx="18" fill="#1A1A1A"></rect><g stroke="#fff" stroke-width="8" stroke-linecap="round"><line x1="13" y1="30" x2="22" y2="39"></line><line x1="34" y1="41" x2="51" y2="24"></line></g></svg><span style="font-size:11px;color:#5C5C5C">32</span></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px"><svg width="22" height="22" viewBox="0 0 64 64" role="img" aria-label="Baton"><rect width="64" height="64" rx="18" fill="#1A1A1A"></rect><g stroke="#fff" stroke-width="8" stroke-linecap="round"><line x1="13" y1="30" x2="22" y2="39"></line><line x1="34" y1="41" x2="51" y2="24"></line></g></svg><span style="font-size:11px;color:#5C5C5C">22</span></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:8px"><svg width="16" height="16" viewBox="0 0 64 64" role="img" aria-label="Baton"><rect width="64" height="64" rx="18" fill="#1A1A1A"></rect><g stroke="#fff" stroke-width="8" stroke-linecap="round"><line x1="13" y1="30" x2="22" y2="39"></line><line x1="34" y1="41" x2="51" y2="24"></line></g></svg><span style="font-size:11px;color:#5C5C5C">16</span></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1000}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

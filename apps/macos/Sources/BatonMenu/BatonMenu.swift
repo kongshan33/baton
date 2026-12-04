@@ -19,6 +19,10 @@ struct BatonMenu: App {
         case .status:
           Text(statusText)
           if model.status.activeRuns > 0 { Text("休眠期间任务暂停") }
+          if shouldShowNotificationWarning(model.notificationPermission) {
+            Text("系统通知未开启")
+            Button("打开系统设置") { model.openNotificationSettings() }
+          }
           if model.mismatch {
             Button("重启服务") { model.perform { try await model.stop(restart: true) } }
           }
@@ -42,7 +46,7 @@ struct BatonMenu: App {
         }
       }.disabled(model.busy)
     } label: {
-      Image(systemName: model.available ? iconState(model.status).rawValue : "questionmark.circle")
+      Image(nsImage: menuBarIcon(available: model.available, status: model.status))
     }
   }
 }

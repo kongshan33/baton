@@ -1,0 +1,3 @@
+[mcp_servers.baton]
+command = "/Users/river/.nvm/versions/node/v24.15.0/bin/node"
+args = ["/Users/river/Documents/Baton/apps/server/dist/cli/mcp.js","http://127.0.0.1:4870","/Users/river/Documents/Baton/.baton/tokens/user.baton.token"]

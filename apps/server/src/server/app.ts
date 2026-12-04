@@ -81,7 +81,9 @@ import {
   listNotices,
   setNotificationRule,
   type NotificationCategory,
+  type NotifyEventInput,
 } from './notify.js';
+import { listNeedsYou } from './needs-you.js';
 import { buildReport, collectReportFacts } from '../workflow/report.js';
 import {
   ProjectBusyError,
@@ -222,6 +224,25 @@ export interface AppOptions {
   gitRunner?: GitProbeRunner;
 }
 
+export const SERVICE_FEED_SCOPE = '__service__';
+
+const AUTO_NOTIFY_EVENT_KINDS = new Set([
+  'input.requested',
+  'scope_violation',
+  'merge_conflict',
+  'merge_waiting_clean_worktree',
+  'commit_message.wait',
+  'circuit_broken',
+  'predecessor_terminated',
+  'acceptance.required',
+  'project.repo_unavailable',
+  'task.done',
+  'task.failed',
+  'merge.merged',
+  'merge.failed',
+  'push.failed',
+]);
+
 export class App {
   readonly flow: Workflow;
   readonly contracts: ContractBuilder;
@@ -234,6 +255,7 @@ export class App {
   readonly notifier: Notifier;
   private nextManifestCheck = Date.now() + 60_000;
   private nextRevisionTimeoutCheck = Date.now() + 10_000;
+  private nextNoticeTimeoutCheck = Date.now() + 5_000;
   private watching: Promise<void> | null = null;
   private readonly handlers = new Map<string, RpcHandler>();
   private readonly credentialResetListeners = new Set<(principalId: string) => void>();
@@ -419,49 +441,236 @@ export class App {
       JSON.stringify(data),
     );
   }
+  emitServiceEvent(
+    kind: 'service.status' | 'notice.deliver',
+    data: unknown = {},
+    source: string = randomUUID(),
+  ) {
+    this.store.sql(
+      'INSERT OR IGNORE INTO feed(source,project_id,task_id,kind,doc) VALUES (?,?,?,?,?)',
+      source,
+      SERVICE_FEED_SCOPE,
+      null,
+      kind,
+      JSON.stringify(data),
+    );
+  }
+  /**
+   * Routes a notable event through Notifier (R14) and emits SSE `notice.deliver` for desktop
+   * deliveries to the macOS menu bar shell (R31.16).
+   */
+  dispatchNotice(input: NotifyEventInput) {
+    const deliveries = this.notifier.notify(input);
+    for (const d of deliveries) {
+      if (d.channel !== 'desktop' || d.state !== 'pending') continue;
+      const prepared = this.notifier.prepareDesktopDelivery(d.noticeId);
+      if (prepared?.ok) {
+        this.emitServiceEvent('notice.deliver', prepared.payload, 'notice.deliver:' + d.noticeId);
+      }
+    }
+    if (deliveries.length > 0) {
+      this.emitServiceEvent('service.status', {}, 'service.status:notice:' + input.sourceEventId);
+    }
+    return deliveries;
+  }
+  /**
+   * Resolves a safe same-origin redirect path and project switch for `/exchange` (R31.17, R23.8).
+   */
+  resolveExchangeTarget(
+    p: Principal,
+    input: { projectId?: string; taskId?: string; itemId?: string; target?: string } = {},
+  ): { redirectTo: string; selectProjectId?: string } {
+    const projectId =
+      typeof input.projectId === 'string' && input.projectId.trim() ? input.projectId.trim() : '';
+    const taskId =
+      typeof input.taskId === 'string' && input.taskId.trim() ? input.taskId.trim() : '';
+    const itemId =
+      typeof input.itemId === 'string' && input.itemId.trim() ? input.itemId.trim() : '';
+    const rawTarget =
+      typeof input.target === 'string' && input.target.trim() ? input.target.trim() : '';
+
+    if (projectId) {
+      projectAccess(p, projectId);
+    }
+
+    if (
+      rawTarget &&
+      rawTarget.startsWith('/') &&
+      !rawTarget.startsWith('//') &&
+      !/[\r\n]/.test(rawTarget)
+    ) {
+      let targetProject = projectId;
+      try {
+        const parsed = new URL(rawTarget, 'http://127.0.0.1');
+        const fromQuery = parsed.searchParams.get('project');
+        if (fromQuery) {
+          projectAccess(p, fromQuery);
+          if (!targetProject) targetProject = fromQuery;
+        } else if (targetProject) {
+          parsed.searchParams.set('project', targetProject);
+          return {
+            redirectTo: parsed.pathname + parsed.search,
+            selectProjectId: targetProject,
+          };
+        }
+      } catch {
+        return { redirectTo: '/' };
+      }
+      return {
+        redirectTo: rawTarget,
+        ...(targetProject ? { selectProjectId: targetProject } : {}),
+      };
+    }
+
+    if (itemId) {
+      const needs = listNeedsYou(this.store, { limit: 200 }).items;
+      const matched = needs.find(
+        (n) => n.itemId === itemId && (!projectId || n.projectId === projectId),
+      );
+      if (matched && hasProjectAccess(p, matched.projectId)) {
+        const params = new URLSearchParams({ project: matched.projectId });
+        if (matched.taskId) {
+          const task = this.store.get<Task>('tasks', matched.taskId);
+          if (task?.status === 'DRAFT' || matched.kind === 'open_question') {
+            params.set('draft', matched.taskId);
+          } else if (
+            matched.kind === 'human_acceptance' ||
+            (task &&
+              (task.status === 'DONE' || task.status === 'FAILED' || task.status === 'CANCELLED'))
+          ) {
+            params.set('report', matched.taskId);
+          } else {
+            params.set('running', matched.taskId);
+          }
+          return { redirectTo: '/?' + params.toString(), selectProjectId: matched.projectId };
+        }
+        if (matched.link.startsWith('/') && !matched.link.startsWith('//')) {
+          return { redirectTo: matched.link, selectProjectId: matched.projectId };
+        }
+        return { redirectTo: '/?' + params.toString(), selectProjectId: matched.projectId };
+      }
+    }
+
+    if (projectId) {
+      const params = new URLSearchParams({ project: projectId });
+      if (taskId) {
+        const task = this.store.get<Task>('tasks', taskId);
+        if (task && task.projectId === projectId) {
+          if (task.status === 'DRAFT') params.set('draft', task.id);
+          else if (
+            task.status === 'DONE' ||
+            task.status === 'FAILED' ||
+            task.status === 'CANCELLED'
+          )
+            params.set('report', task.id);
+          else params.set('running', task.id);
+        } else {
+          params.set('running', taskId);
+        }
+      }
+      return { redirectTo: '/?' + params.toString(), selectProjectId: projectId };
+    }
+
+    return { redirectTo: '/' };
+  }
   syncEvents() {
     const prior = this.store.get<{ cursor: number }>('service_meta', 'events')?.cursor ?? 0;
     const rows = this.store.db
       .prepare('SELECT * FROM events WHERE cursor>? ORDER BY cursor LIMIT 1000')
       .all(prior);
+    const toNotify: NotifyEventInput[] = [];
     this.store.tx(() => {
       for (const e of rows) {
         const t = this.store.get<Task>('tasks', String(e.task_id));
-        if (t)
+        if (t) {
+          const kind = String(e.kind);
           this.emit(
             t.projectId,
-            String(e.kind),
+            kind,
             { taskId: t.id, coreCursor: Number(e.cursor), status: t.status },
             t.id,
             'core:' + e.cursor,
           );
+          if (AUTO_NOTIFY_EVENT_KINDS.has(kind)) {
+            const proj = this.store.get<Project>('projects', t.projectId);
+            let todoId: string | null = null;
+            let summary = t.goal;
+            try {
+              const payload = JSON.parse(String(e.payload ?? '{}')) as Record<string, unknown>;
+              if (typeof payload.requestId === 'string') todoId = payload.requestId;
+              else if (typeof payload.todoId === 'string') todoId = payload.todoId;
+              if (typeof payload.question === 'string' && payload.question.trim()) {
+                summary = payload.question.trim();
+              } else if (typeof payload.reason === 'string' && payload.reason.trim()) {
+                summary = `${t.goal}：${payload.reason.trim()}`;
+              }
+            } catch {
+              // ignore non-JSON payload
+            }
+            toNotify.push({
+              sourceEventId: 'core:' + e.cursor,
+              eventKind: kind,
+              projectId: t.projectId,
+              projectName: proj?.name ?? t.projectId,
+              taskId: t.id,
+              summary,
+              todoId,
+              taskVersion: t.version,
+            });
+          }
+        }
       }
-      if (rows.length)
-        this.store.put('service_meta', 'events', { cursor: Number(rows.at(-1)!.cursor) });
+      if (rows.length) {
+        const lastCursor = Number(rows.at(-1)!.cursor);
+        this.store.put('service_meta', 'events', { cursor: lastCursor });
+        this.emitServiceEvent('service.status', {}, 'service.status:core:' + lastCursor);
+      }
     });
+    for (const input of toNotify) {
+      this.dispatchNotice(input);
+    }
+  }
+  private checkFeedCursor(after: number) {
+    if (after <= 0) return;
+    const row = this.store.db
+      .prepare('SELECT MIN(cursor) AS minCursor, MAX(cursor) AS maxCursor FROM feed')
+      .get() as { minCursor: number | null; maxCursor: number | null };
+    const seqRow = this.store.db
+      .prepare("SELECT seq FROM sqlite_sequence WHERE name='feed'")
+      .get() as { seq?: number } | undefined;
+    const metaFloor = this.store.get<{ cursor: number }>('service_meta', 'feed_floor')?.cursor ?? 0;
+    const seq = Number(seqRow?.seq ?? 0);
+    const maxCursor = row.maxCursor != null ? Number(row.maxCursor) : 0;
+    const currentCursor = Math.max(maxCursor, seq, metaFloor);
+    const floor = Math.max(metaFloor, row.minCursor != null ? Number(row.minCursor) - 1 : seq);
+    if (after < floor || after > currentCursor)
+      throw new ApiError(410, 'event cursor out of retention range', 'cursor_expired', {
+        cursor: currentCursor,
+      });
+  }
+  serviceEvents(p: Principal, after = 0, options: { strictCursor?: boolean } = {}) {
+    owner(p);
+    if (identityOf(p) !== 'user') throw new ApiError(403, 'local user required');
+    if (!Number.isSafeInteger(after) || after < 0) throw new ApiError(400, 'invalid cursor');
+    this.syncEvents();
+    if (options.strictCursor) this.checkFeedCursor(after);
+    return this.store.db
+      .prepare('SELECT * FROM feed WHERE project_id=? AND cursor>? ORDER BY cursor LIMIT 500')
+      .all(SERVICE_FEED_SCOPE, after)
+      .map((e) => {
+        const payload = JSON.parse(String(e.doc)) as Record<string, unknown>;
+        return {
+          cursor: Number(e.cursor),
+          kind: String(e.kind),
+          ...payload,
+        };
+      });
   }
   events(p: Principal, projectId: string, after = 0, options: { strictCursor?: boolean } = {}) {
     projectAccess(p, projectId);
     if (!Number.isSafeInteger(after) || after < 0) throw new ApiError(400, 'invalid cursor');
     this.syncEvents();
-    if (options.strictCursor && after > 0) {
-      const row = this.store.db
-        .prepare('SELECT MIN(cursor) AS minCursor, MAX(cursor) AS maxCursor FROM feed')
-        .get() as { minCursor: number | null; maxCursor: number | null };
-      const seqRow = this.store.db
-        .prepare("SELECT seq FROM sqlite_sequence WHERE name='feed'")
-        .get() as { seq?: number } | undefined;
-      const metaFloor =
-        this.store.get<{ cursor: number }>('service_meta', 'feed_floor')?.cursor ?? 0;
-      const seq = Number(seqRow?.seq ?? 0);
-      const maxCursor = row.maxCursor != null ? Number(row.maxCursor) : 0;
-      const currentCursor = Math.max(maxCursor, seq, metaFloor);
-      const floor = Math.max(metaFloor, row.minCursor != null ? Number(row.minCursor) - 1 : seq);
-      if (after < floor || after > currentCursor)
-        throw new ApiError(410, 'event cursor out of retention range', 'cursor_expired', {
-          cursor: currentCursor,
-        });
-    }
+    if (options.strictCursor) this.checkFeedCursor(after);
     return this.store.db
       .prepare(
         'SELECT * FROM feed WHERE project_id=? AND cursor>?' +
@@ -2074,6 +2283,10 @@ export class App {
       if (Date.now() >= this.nextRevisionTimeoutCheck) {
         this.nextRevisionTimeoutCheck = Date.now() + 10_000;
         this.revisions.checkStopTimeouts();
+      }
+      if (Date.now() >= this.nextNoticeTimeoutCheck) {
+        this.nextNoticeTimeoutCheck = Date.now() + 5_000;
+        this.notifier.reconcileTimeouts(Date.now());
       }
       this.memories.drain();
       this.drainPurges();

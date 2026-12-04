@@ -104,21 +104,32 @@ struct Service {
     .trimmingCharacters(in: .whitespacesAndNewlines)
   }
 
-  func request(_ instance: Instance, _ path: String, body: [String: Bool]? = nil) throws
-    -> URLRequest
-  {
+  func request(_ instance: Instance, _ path: String) throws -> URLRequest {
     guard instance.protocolVersion == Self.version || path == "stop" else {
       throw Failure("协议版本不一致")
     }
     guard try recorded() == instance else { throw Failure("服务实例已变化，请刷新") }
     var request = URLRequest(url: instance.url.appendingPathComponent(path), timeoutInterval: 5)
     request.setValue("Bearer " + (try token()), forHTTPHeaderField: "Authorization")
-    if let body {
-      request.httpMethod = "POST"
-      request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-      request.httpBody = try JSONEncoder().encode(body)
-    }
     return request
+  }
+
+  func request<T: Encodable>(_ instance: Instance, _ path: String, body: T) throws -> URLRequest {
+    var req = try request(instance, path)
+    req.httpMethod = "POST"
+    req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    req.httpBody = try JSONEncoder().encode(body)
+    return req
+  }
+
+  func reportReceipt(_ instance: Instance, noticeId: String, receipt: NoticeReceipt) async throws {
+    let encodedId =
+      noticeId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? noticeId
+    let req = try request(instance, "notices/\(encodedId)/receipt", body: receipt)
+    let (_, http) = try await send(req)
+    guard (200..<300).contains(http.statusCode) else {
+      throw Failure("回报通知回执失败（HTTP \(http.statusCode)）")
+    }
   }
 
   func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
@@ -127,9 +138,15 @@ struct Service {
     return (data, http)
   }
 
+  enum StreamEvent: Sendable {
+    case reset
+    case status(id: String?)
+    case noticeDeliver(id: String?, notice: DesktopNotice)
+  }
+
   func events(
     _ instance: Instance, after cursor: String?,
-    consume: @escaping @MainActor (String?) async throws -> Void
+    consume: @escaping @MainActor (StreamEvent) async throws -> Void
   ) async throws {
     guard try await health() == instance else { throw Failure("订阅前服务实例已变化") }
     var req = try request(instance, "events")
@@ -139,24 +156,30 @@ struct Service {
     let (bytes, response) = try await session.bytes(for: req)
     let code = (response as? HTTPURLResponse)?.statusCode
     if code == 410 {
-      try await consume(nil)
+      try await consume(.reset)
       return
     }
     guard code == 200 else { throw Failure("无法订阅服务状态") }
-    try await consume(cursor)  // Close the snapshot-to-subscription gap after every reconnect.
+    try await consume(.status(id: cursor))  // Close the snapshot-to-subscription gap after every reconnect.
     var id: String?
-    struct Event: Decodable { let kind: String }
+    struct EventHeader: Decodable { let kind: String }
     // The Baton stream sends one JSON data line per event.
     for try await line in bytes.lines {
       try Task.checkCancellation()
       if line.hasPrefix("id:") {
         id = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
       }
-      if line.hasPrefix("data:"),
-        try JSONDecoder().decode(Event.self, from: Data(line.dropFirst(5).utf8)).kind
-          == "service.status"
-      {
-        try await consume(id)
+      if line.hasPrefix("data:") {
+        let payload = Data(line.dropFirst(5).utf8)
+        let header = try JSONDecoder().decode(EventHeader.self, from: payload)
+        if header.kind == "service.status" {
+          try await consume(.status(id: id))
+        } else if header.kind == "notice.deliver",
+          let notice = try? JSONDecoder().decode(DesktopNotice.self, from: payload),
+          notice.channel == "desktop"
+        {
+          try await consume(.noticeDeliver(id: id, notice: notice))
+        }
       }
     }
   }

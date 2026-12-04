@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="Baton">
+  <rect width="64" height="64" rx="18" fill="#1A1A1A" />
+  <g stroke="#fff" stroke-width="8" stroke-linecap="round">
+    <line x1="13" y1="30" x2="22" y2="39" />
+    <line x1="34" y1="41" x2="51" y2="24" />
+  </g>
+</svg>

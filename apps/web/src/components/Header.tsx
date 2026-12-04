@@ -34,10 +34,12 @@ export function Header({
   return (
     <header className={s.top}>
       <div className={s.brand}>
-        <svg width="22" height="22" viewBox="0 0 72 72" aria-hidden="true">
-          <rect x="8" y="14" width="56" height="50" rx="22" fill="#1A1A1A" />
-          <ellipse cx="26" cy="38" rx="7" ry="8" fill="#fff" />
-          <ellipse cx="46" cy="38" rx="7" ry="8" fill="#fff" />
+        <svg width="22" height="22" viewBox="0 0 64 64" aria-hidden="true">
+          <rect width="64" height="64" rx="18" fill="#1A1A1A" />
+          <g stroke="#fff" strokeWidth="8" strokeLinecap="round">
+            <line x1="13" y1="30" x2="22" y2="39" />
+            <line x1="34" y1="41" x2="51" y2="24" />
+          </g>
         </svg>
         Baton
         {project && (

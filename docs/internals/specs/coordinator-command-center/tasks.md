@@ -1024,12 +1024,12 @@
     - macOS 15.8.1：`kill -9` 服务后自动拉起且对账无重复写入；有真实 harness 执行时退出 Baton 的确认与 draining；关闭浏览器后任务继续；开启自启后注销重新登录自动启动、关闭后不再启动；结果写 `docs/reports/p7/`
     - _Requirements: R31.3, R31.4, R31.11, R31.13_
 
-- [ ] 34. macOS 菜单栏版 P7b：系统通知（R31.16～31.18；在 P6.3 之后）
-  - [ ] 34.1 桌面通知渠道
-    - Notifier 的 desktop 渠道改为经 SSE `notice.deliver` 交给外壳；外壳用 `UNUserNotificationCenter` 投递并回报 receipt；30 秒无回报记 unknown；权限未授予时菜单提示并可打开系统设置
+- [ ] 34. macOS 菜单栏版 P7b：系统通知（R31.16～31.18；在 P6.3 之后；2026-12-04 完成 34.1～34.2 实现与自动测试/应用包构建校验；34.3 本机桌面交互演练未运行）
+  - [x] 34.1 桌面通知渠道
+    - Notifier 的 desktop 渠道改为经 SSE `notice.deliver` 交给外壳（`apps/server/src/server/notify.ts`、`app.ts`、`server.ts` 接入 `GET /events?scope=service`、`GET /menubar/status` 与 `POST /notices/:id/receipt`，30 秒无回报由 `App.tick()` 记 `unknown`，正文脱敏去代码与 diff）；外壳（`apps/macos/Sources/BatonCore/Notifications.swift`、`BatonMenu/Notifications.swift`、`Service.swift`、`Controller.swift`、`BatonMenu.swift`）用 `UNUserNotificationCenter` 投递并回报 receipt；权限未授予或不可用时菜单提示“系统通知未开启”并提供“打开系统设置”入口，应用内渠道照常
     - _Requirements: R31.16, R31.18, R14.1, R14.3_
-  - [ ] 34.2 点击通知打开处理界面
-    - 通知携带 itemId 与 projectId，点击后经 `/exchange` 打开对应页面，跨项目先切换
+  - [x] 34.2 点击通知打开处理界面
+    - 通知 `userInfo` 携带 `itemId`、`projectId`、`taskId` 与安全相对路径 `target`，点击后经 `POST /exchange` 生成一次性 `/open?code=...` 链接；服务端兑换时跨项目先执行 `selectProject` 切换项目并 302 重定向到对应处理页面（拒绝非相对/开放重定向）
     - _Requirements: R31.17, R23.8_
   - [ ] 34.3 本机演练（真实环境证据）
     - “需要你”触发系统通知、点击打开、拒绝通知权限后应用内照常、通知内容不含凭据与代码；记录未签名构建上的限制

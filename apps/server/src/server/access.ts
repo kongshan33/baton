@@ -175,8 +175,22 @@ export function resetLocalCredential(
  * Single-use, short-lived browser exchange code store (R15.3, R15.4, R15.5).
  * Only SHA-256 hashes of codes are retained in memory; raw codes are never stored.
  */
+export interface OpenCodeOptions {
+  redirectTo?: string;
+  selectProjectId?: string;
+}
+
+export interface RedeemedOpenCode {
+  principal: Principal;
+  redirectTo: string;
+  selectProjectId?: string;
+}
+
 export class OpenCodeStore {
-  private readonly entries = new Map<string, { principal: Principal; expiresAt: number }>();
+  private readonly entries = new Map<
+    string,
+    { principal: Principal; expiresAt: number; redirectTo: string; selectProjectId?: string }
+  >();
   constructor(
     private readonly ttlMs: number = DEFAULT_OPEN_CODE_TTL_MS,
     private readonly now: () => number = Date.now,
@@ -187,21 +201,41 @@ export class OpenCodeStore {
   private sweep(at: number) {
     for (const [key, entry] of this.entries) if (entry.expiresAt < at) this.entries.delete(key);
   }
-  issue(principal: Principal) {
+  issue(principal: Principal, options: OpenCodeOptions = {}) {
     const at = this.now();
     this.sweep(at);
     const code = randomBytes(32).toString('base64url');
     const expiresAt = at + this.ttlMs;
-    this.entries.set(this.digest(code), { principal, expiresAt });
+    const rawTarget = options.redirectTo;
+    const redirectTo =
+      typeof rawTarget === 'string' &&
+      rawTarget.startsWith('/') &&
+      !rawTarget.startsWith('//') &&
+      !/[\r\n]/.test(rawTarget)
+        ? rawTarget
+        : '/';
+    this.entries.set(this.digest(code), {
+      principal,
+      expiresAt,
+      redirectTo,
+      ...(options.selectProjectId ? { selectProjectId: options.selectProjectId } : {}),
+    });
     return { code, expiresAt };
   }
-  redeem(code: string): Principal | null {
+  redeemWithTarget(code: string): RedeemedOpenCode | null {
     if (!code) return null;
     const key = this.digest(code);
     const entry = this.entries.get(key);
     this.entries.delete(key);
     if (!entry || entry.expiresAt < this.now()) return null;
-    return entry.principal;
+    return {
+      principal: entry.principal,
+      redirectTo: entry.redirectTo,
+      ...(entry.selectProjectId ? { selectProjectId: entry.selectProjectId } : {}),
+    };
+  }
+  redeem(code: string): Principal | null {
+    return this.redeemWithTarget(code)?.principal ?? null;
   }
   clear(principalId?: string) {
     if (!principalId) {

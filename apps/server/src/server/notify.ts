@@ -11,6 +11,7 @@ import {
 } from '../domain/types.js';
 import { formatNoticeSummary } from '../projects/projects.js';
 import type { Store } from '../store/store.js';
+import { redact } from './redact.js';
 
 export type NotificationCategory = 'needs_you' | 'completed' | 'failed' | 'info';
 export type NotificationChannel = 'in_app' | 'desktop' | 'telegram';
@@ -92,6 +93,93 @@ export type ChannelSendResult =
   | { ok: false; timeout?: false; error: string };
 
 export type ChannelSender = (delivery: NoticeDeliveryDoc) => ChannelSendResult;
+
+export interface DesktopNoticePayload {
+  noticeId: string;
+  channel: 'desktop';
+  category: NotificationCategory;
+  title: string;
+  body: string;
+  projectId: string;
+  taskId: string;
+  itemId: string;
+  target: string;
+}
+
+export interface ReceiptInput {
+  status: 'sent' | 'failed' | 'unknown';
+  error?: string | null;
+  receipt?: Receipt | null;
+}
+
+/** Node title for system notifications (R31.16). */
+export function notificationTitle(category: NotificationCategory): string {
+  switch (category) {
+    case 'needs_you':
+      return '需要你';
+    case 'completed':
+      return '已完成';
+    case 'failed':
+      return '执行失败';
+    case 'info':
+      return '通知';
+  }
+}
+
+/**
+ * Strips secrets/tokens, code blocks, diff hunks, and newlines so system notifications only carry
+ * a single concise conclusion sentence (R31.16).
+ */
+export function sanitizeNotificationBody(text: string, maxLen = 160): string {
+  let s = redact(String(text ?? ''));
+  // Remove fenced code blocks completely
+  s = s.replace(/```[\s\S]*?```/g, ' ');
+  // Remove inline backtick code snippets that look like commands/code
+  s = s.replace(/`[^`]{16,}`/g, ' ');
+  // Remove git diff headers / hunk markers and +/- diff lines
+  s = s
+    .split(/\r?\n/)
+    .filter((line) => {
+      const trimmed = line.trim();
+      if (!trimmed) return false;
+      if (/^(diff --git|index [0-9a-f]+\.\.[0-9a-f]+|--- |(\+\+\+ )|@@ )/.test(trimmed)) {
+        return false;
+      }
+      if (/^[+-]{1}\s*\S/.test(line) && !trimmed.startsWith('- ')) return false;
+      return true;
+    })
+    .join(' ');
+  s = s.replace(/\s+/g, ' ').trim();
+  if (s.length > maxLen) s = s.slice(0, maxLen - 1).trimEnd() + '…';
+  return s;
+}
+
+/** Resolves a safe same-origin target path for clicking a notice (R31.17, R23.8). */
+export function resolveNoticeTarget(
+  store: Store,
+  delivery: Pick<NoticeDeliveryDoc, 'projectId' | 'taskId' | 'todoId' | 'category'>,
+): { itemId: string; projectId: string; taskId: string; target: string } {
+  const itemId = delivery.todoId || delivery.taskId;
+  const params = new URLSearchParams({ project: delivery.projectId });
+  const task = store.get<Task>('tasks', delivery.taskId);
+  if (task) {
+    if (task.status === 'DRAFT') {
+      params.set('draft', task.id);
+    } else if (task.status === 'DONE' || task.status === 'FAILED' || task.status === 'CANCELLED') {
+      params.set('report', task.id);
+    } else {
+      params.set('running', task.id);
+    }
+  } else if (delivery.taskId) {
+    params.set('running', delivery.taskId);
+  }
+  return {
+    itemId,
+    projectId: delivery.projectId,
+    taskId: delivery.taskId,
+    target: '/?' + params.toString(),
+  };
+}
 
 /** Deterministic notice_id: sha256(source_event_id + ':' + channel) (R14.2, Property 40). */
 export function computeNoticeId(sourceEventId: string, channel: NotificationChannel): string {
@@ -206,7 +294,8 @@ export class Notifier {
     const category = input.category ?? classifyEventCategory(input.eventKind);
     const rules = getNotificationRules(this.store)[category];
     const enabledChannels = CHANNELS.filter((ch) => rules[ch]);
-    const summary = formatNoticeSummary(input.projectName, input.summary);
+    const cleanSummary = sanitizeNotificationBody(input.summary) || notificationTitle(category);
+    const summary = formatNoticeSummary(input.projectName, cleanSummary);
     const ts = input.now ?? this.now();
 
     return this.store.tx(() => {
@@ -350,6 +439,88 @@ export class Notifier {
     return this.updateDeliveryState(delivery, 'failed', now, {
       sentAt: now,
       error: res.error,
+    });
+  }
+
+  /**
+   * Prepares a pending desktop delivery for SSE `notice.deliver` dispatch (R31.16).
+   * Suppresses before dispatch when the todo or task version is already stale (R14.4).
+   */
+  prepareDesktopDelivery(
+    noticeId: string,
+    now = this.now(),
+  ): { ok: true; payload: DesktopNoticePayload } | { ok: false; suppressedReason: string } | null {
+    const row = this.store.db
+      .prepare("SELECT doc FROM notice_deliveries WHERE notice_id = ? AND channel = 'desktop'")
+      .get(noticeId) as { doc: string } | undefined;
+    if (!row) return null;
+    const delivery = JSON.parse(String(row.doc)) as NoticeDeliveryDoc;
+    if (delivery.state === 'sent' || delivery.state === 'suppressed') return null;
+
+    const staleReason = checkStaleSuppression(this.store, delivery);
+    if (staleReason !== null) {
+      this.updateDeliveryState(delivery, 'suppressed', now, { suppressedReason: staleReason });
+      return { ok: false, suppressedReason: staleReason };
+    }
+
+    if (delivery.sentAt == null) {
+      this.updateDeliveryState(delivery, 'pending', now, { sentAt: now });
+    }
+
+    const resolved = resolveNoticeTarget(this.store, delivery);
+    return {
+      ok: true,
+      payload: {
+        noticeId: delivery.noticeId,
+        channel: 'desktop',
+        category: delivery.category,
+        title: notificationTitle(delivery.category),
+        body: sanitizeNotificationBody(delivery.summary),
+        projectId: resolved.projectId,
+        taskId: resolved.taskId,
+        itemId: resolved.itemId,
+        target: resolved.target,
+      },
+    };
+  }
+
+  /**
+   * Records a delivery receipt reported by an external shell (e.g. macOS menu bar app via
+   * `POST /notices/:id/receipt`, R31.16, R31.18, R14.3).
+   */
+  recordReceipt(
+    noticeId: string,
+    channel: NotificationChannel,
+    input: ReceiptInput,
+    now = this.now(),
+  ): NoticeDeliveryDoc {
+    if (!CHANNELS.includes(channel)) {
+      throw new Conflict(`unknown notification channel: ${channel}`);
+    }
+    const row = this.store.db
+      .prepare('SELECT doc FROM notice_deliveries WHERE notice_id = ? AND channel = ?')
+      .get(noticeId, channel) as { doc: string } | undefined;
+    if (!row) throw new Conflict(`notice delivery not found: ${noticeId}:${channel}`);
+    const delivery = JSON.parse(String(row.doc)) as NoticeDeliveryDoc;
+    if (delivery.state === 'suppressed') return delivery;
+    if (delivery.state === 'sent' && input.status === 'sent') return delivery;
+
+    if (input.status === 'sent') {
+      return this.updateDeliveryState(delivery, 'sent', now, {
+        sentAt: delivery.sentAt ?? now,
+        receipt: input.receipt ?? { proof: `${channel}:sent:${now}` },
+        error: null,
+      });
+    }
+    if (input.status === 'unknown') {
+      return this.updateDeliveryState(delivery, 'unknown', now, {
+        sentAt: delivery.sentAt ?? now,
+        error: input.error ?? 'delivery_unknown',
+      });
+    }
+    return this.updateDeliveryState(delivery, 'failed', now, {
+      sentAt: delivery.sentAt ?? now,
+      error: input.error ?? 'delivery_failed',
     });
   }
 

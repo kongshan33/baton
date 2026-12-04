@@ -10,8 +10,10 @@ final class Controller: ObservableObject {
   @Published var login = false
   @Published var mismatch = false
   @Published var available = false
+  @Published var notificationPermission: NotificationPermission = .unknown
   private let service = Result { try Service() }
   private let agent = SMAppService.agent(plistName: "dev.baton.service.plist")
+  private var notifications: NotificationManager?
   private var instance: Instance?
   private var pending: Instance?
   private var quitAfterStop = false
@@ -34,11 +36,19 @@ final class Controller: ObservableObject {
       instance = try? JSONDecoder().decode(Instance.self, from: data)
     }
     login = SMAppService.mainApp.status == .enabled
+    notifications = NotificationManager { [weak self] target in
+      self?.perform {
+        try await self?.open(target: target)
+      }
+    }
     wake = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didWakeNotification,
       object: nil, queue: .main
     ) { [weak self] _ in Task { @MainActor in await self?.backgroundRefresh() } }
     Task {
+      if let mgr = notifications {
+        notificationPermission = await mgr.currentPermission()
+      }
       await backgroundRefresh()
       if login && available && instance == nil && pending == nil {
         perform { try await self.start() }
@@ -117,19 +127,37 @@ final class Controller: ObservableObject {
     available = true
     message = nil
     if status.draining { pending = current }
+    if let mgr = notifications {
+      notificationPermission = await mgr.currentPermission()
+    }
     if stream == nil {
       stream = Task {
         var cursor: String?
         var retrySeconds = 1
         while !Task.isCancelled {
           do {
-            try await api.events(current, after: cursor) { id in
+            try await api.events(current, after: cursor) { event in
               try Task.checkCancellation()
               guard self.instance == current, !self.busy else { throw CancellationError() }
-              if id == nil { self.etag = nil }
-              try await self.refresh()
-              cursor = id
-              retrySeconds = 1
+              switch event {
+              case .reset:
+                self.etag = nil
+                try await self.refresh()
+                cursor = nil
+                retrySeconds = 1
+              case .status(let id):
+                try await self.refresh()
+                cursor = id
+                retrySeconds = 1
+              case .noticeDeliver(let id, let notice):
+                if let mgr = self.notifications {
+                  let (receipt, permission) = await mgr.deliver(notice)
+                  self.notificationPermission = permission
+                  try? await api.reportReceipt(current, noticeId: notice.noticeId, receipt: receipt)
+                }
+                cursor = id
+                retrySeconds = 1
+              }
             }
           } catch { /* Reconnect from the last successfully refreshed event. */  }
           guard !Task.isCancelled else { return }
@@ -184,17 +212,22 @@ final class Controller: ObservableObject {
     try await refresh()
   }
 
-  func open() async throws {
+  func open(target: NotificationClickTarget? = nil) async throws {
     try await start()
     let api = try service.get()
     guard let instance, !mismatch else { throw Failure("服务不可用") }
-    let (data, http) = try await api.send(api.request(instance, "exchange", body: [:]))
+    let payload = exchangeRequestBody(for: target)
+    let (data, http) = try await api.send(api.request(instance, "exchange", body: payload))
     struct Exchange: Decodable { let url: URL }
     guard http.statusCode == 200,
       let url = try? JSONDecoder().decode(Exchange.self, from: data).url,
       url.scheme == "http", url.host == "127.0.0.1", url.port == instance.url.port,
       url.user == nil, url.password == nil, url.path == "/open", NSWorkspace.shared.open(url)
     else { throw Failure("无法打开 Baton") }
+  }
+
+  func openNotificationSettings() {
+    _ = NSWorkspace.shared.open(systemNotificationSettingsURL())
   }
 
   private func confirmed(_ count: Int) -> Bool {

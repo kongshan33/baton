@@ -1,0 +1,84 @@
+import Foundation
+import Testing
+
+@testable import BatonCore
+
+@Test func notificationWarningVisibility() {
+  #expect(shouldShowNotificationWarning(.denied))
+  #expect(shouldShowNotificationWarning(.unavailable))
+  #expect(!shouldShowNotificationWarning(.authorized))
+  #expect(!shouldShowNotificationWarning(.notDetermined))
+  #expect(!shouldShowNotificationWarning(.unknown))
+}
+
+@Test func notificationUserInfoAndExchangePayloadRoundTrip() {
+  let notice = DesktopNotice(
+    noticeId: "n-123",
+    channel: "desktop",
+    category: "needs_you",
+    title: "需要你",
+    body: "[Beta] 请确认是否扩大修改范围",
+    projectId: "proj-2",
+    taskId: "task-9",
+    itemId: "req-42",
+    target: "/?project=proj-2&running=task-9"
+  )
+  let info = notificationUserInfo(for: notice)
+  let parsed = parseNotificationClickTarget(from: info)
+  #expect(
+    parsed
+      == NotificationClickTarget(
+        projectId: "proj-2",
+        itemId: "req-42",
+        taskId: "task-9",
+        target: "/?project=proj-2&running=task-9"
+      ))
+  let body = exchangeRequestBody(for: parsed)
+  #expect(body["projectId"] == "proj-2")
+  #expect(body["itemId"] == "req-42")
+  #expect(body["taskId"] == "task-9")
+  #expect(body["target"] == "/?project=proj-2&running=task-9")
+  #expect(exchangeRequestBody(for: nil).isEmpty)
+}
+
+@Test func unsafeNotificationTargetsAreDropped() {
+  for bad in ["https://evil.com/x", "//evil.com/x", "/ok\r\nX-Injected: 1"] {
+    #expect(!isSafeRelativeTarget(bad))
+    let notice = DesktopNotice(
+      noticeId: "n-bad",
+      category: "needs_you",
+      title: "需要你",
+      body: "[Alpha] test",
+      projectId: "proj-1",
+      itemId: "req-1",
+      target: bad
+    )
+    let info = notificationUserInfo(for: notice)
+    #expect(info["target"] == nil)
+    let parsed = parseNotificationClickTarget(from: [
+      "projectId": "proj-1",
+      "itemId": "req-1",
+      "target": bad,
+    ])
+    #expect(parsed?.target == nil)
+  }
+}
+
+@Test func sanitizeNotificationTextRemovesCodeDiffAndTokens() {
+  let raw = """
+    [Alpha] Failed with Bearer secret_token_abcdef123456
+    ```swift
+    let apiKey = "sk-1234567890abcdef"
+    ```
+    diff --git a/file.swift b/file.swift
+    @@ -1,3 +1,3 @@
+    Please review the failure.
+    """
+  let clean = sanitizeNotificationText(raw)
+  #expect(!clean.contains("secret_token_abcdef123456"))
+  #expect(!clean.contains("sk-1234567890abcdef"))
+  #expect(!clean.contains("diff --git"))
+  #expect(!clean.contains("@@ -1,3"))
+  #expect(clean.contains("Please review the failure."))
+  #expect(systemNotificationSettingsURL().scheme == "x-apple.systempreferences")
+}
