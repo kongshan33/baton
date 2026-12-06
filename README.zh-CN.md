@@ -1,0 +1,193 @@
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/baton-logo-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/baton-logo.svg" />
+  <img alt="Baton" src="docs/assets/baton-logo.svg" width="248" />
+</picture>
+
+<h3>本地优先、程序化门禁驱动的多 Coding Agent 协调器</h3>
+
+<p>
+  在隔离的 Git worktree 中把开发任务交给多个 coding agent，只在有可验证证据时交付。
+</p>
+
+<p>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-1A1A1A.svg?style=flat-square" /></a>
+  <img alt="Node.js >=24.15.0 <25" src="https://img.shields.io/badge/node-%3E%3D24.15%20%3C25-1A1A1A.svg?style=flat-square" />
+  <img alt="Local-First" src="https://img.shields.io/badge/architecture-local--first-1A1A1A.svg?style=flat-square" />
+  <img alt="ACP Compatible" src="https://img.shields.io/badge/protocol-ACP%20%2B%20MCP-1A1A1A.svg?style=flat-square" />
+</p>
+
+<p>
+  <a href="README.md">English</a> · <strong>简体中文</strong>
+</p>
+
+</div>
+
+---
+
+## 为什么做 Baton？
+
+在终端里跑一个 coding agent 很容易；但当你要把真实仓库的开发任务交给多个 Agent 自主推进，同时防止越界改动、自写自审、静默降级或破坏性提交时，仅靠提示词和 Agent 自评远远不够。
+
+**Baton** 是一个本地优先的多 Agent 协调器，运行在你现有的 coding agent 之上（内置 **Claude Code**、**Codex**、**DSH** 适配器，并支持接入任意兼容 **ACP 协议** 的 Agent，如 Antigravity、Devin 等）。Baton 基于持久化 SQLite 控制内核，用确定性程序控制业务状态、权限边界、必需检查与验收门禁，而不是把判断交给提示词。
+
+---
+
+## 核心特性
+
+- **契约先行的任务编排** — 通过只读协调者起草结构化任务契约（目标、`scope_paths` 修改范围、验收条件、不变量与风险级别），也支持从本机已有 Agent 会话导入讨论，确认后再进入写操作。
+- **多 Agent 舰队与 ACP 接入** — 内置 Claude Code、Codex、DSH 适配器，支持通过指挥台添加任意 ACP Agent，并按运行时指纹执行连接探测与角色能力认证。
+- **三道程序化防雷门禁** — Gate 1/2/3 覆盖范围越界检测、必需检查、篡改恢复、hunk 级豁免（Waiver）、可选的 `snapshot_replay` 与 `sql_explain` 门禁插件，以及高危先红测试锁定（`AUTHOR_TESTS`）与宿主盲测支持（需先通过沙箱实测认证才可开启）。
+- **独立跨 Harness 审查与熔断** — 审查派单自动排除作者所属 harness（`L0`–`L3` 独立性分级），强制只读边界与结构化审查契约；失败时自动分流，支持二修换人与三不过熔断三出口。
+- **证据链与离线验签** — 以 `base` 分支 `.baton/policy.json` 为策略信任根，构建 SHA-256 证据链并写入结构化 Git Commit Trailers，支持无守护进程的离线命令 `baton verify <commit>` 随时核验。
+- **安全交付闭环** — 每次尝试运行在独立 Git worktree 中，支持回合检查点与可撤销回滚；合并队列提供只读预演、Conventional Commits 消息、不跳过 Git 钩子、无提示 GPG 签名（`gpg-nopin`）与只快进推送。
+- **统一本地指挥台与 macOS 菜单栏** — 提供 React Web 指挥台（四步导入向导、Agent 舰队页、检查与策略设置、SSE 实时任务流、合并队列）、运维 CLI（`baton`）、MCP 网关，以及原生 Swift macOS 菜单栏外壳与系统通知。
+
+---
+
+## 工作流程
+
+```mermaid
+flowchart LR
+    U["用户 (Web / CLI / MCP / 菜单栏)"] --> C["契约与范围形成"]
+    C --> K["SQLite 控制内核与调度器"]
+    K --> D["开发 Harness (独立 Git Worktree)"]
+    D --> G["程序化门禁 (范围 · 检查 · 插件)"]
+    G --> R["独立审查者 (跨 Harness 只读边界)"]
+    R --> E["SHA-256 证据链与合并队列"]
+    E --> V["Git Commit Trailers + baton verify"]
+```
+
+1. **形成契约**：明确允许修改的路径（`scope_paths`）、验收标准与必需检查。
+2. **隔离执行**：受监管的 Python worker 在独立 Git worktree 中启动指定 Agent，全程跟踪进程树并在结束或取消时确认停写。
+3. **检查与独立审查**：冻结候选版本，执行必需检查并派给经过认证的独立审查者；失败时在有限轮次内修复、换人或触发熔断。
+4. **凭证据交付**：仅通过全部程序化门禁的候选可进入合并队列，最终提交附带可离线核验的证据 Trailer。
+
+---
+
+## 快速开始
+
+### 环境要求
+
+- **Node.js** `>=24.15.0 <25`
+- **Git**（本机常规配置）
+- **Python 3**（用于受监管的 harness worker；环境配置见 [packages/harness/SETUP.md](packages/harness/SETUP.md)）
+- **macOS**（推荐；Seatbelt 沙箱与原生菜单栏应用依赖 macOS）
+- 至少一个已在本机完成登录认证的 coding agent CLI（Claude Code、Codex、DSH 或任意 ACP Agent）
+
+### 安装与构建
+
+```bash
+git clone https://github.com/kongshan33/baton.git
+cd baton
+
+# 安装依赖（不执行生命周期脚本）
+npm ci --ignore-scripts
+
+# 构建服务端、CLI 与 Web 指挥台
+npm run build
+
+# 可选：安装全局 `baton` 命令
+npm link -w @baton/server
+```
+
+> 也可以直接在仓库内通过 `npm run baton -- <命令>` 运行 CLI。
+
+### 启动指挥台
+
+```bash
+# 启动或连接本地后台服务，并在浏览器中打开 Web 指挥台
+baton
+```
+
+首次打开后，按浏览器的四步 **导入向导** 完成配置：
+1. 选择本地 Git 仓库。
+2. 自动探测并试跑候选必需检查（可选构建依赖缓存）。
+3. 核对识别出的提交规则与待导入项目知识。
+4. 确认并进入指挥台。
+
+如需接入新的 ACP Agent，点击顶栏 **Agent** → **添加 ACP Agent**，填写启动命令与需要透传的环境变量名（不填值），保存后即可在本机运行连接探测与角色认证。
+
+无界面初始化与真实 harness 认证流程请参见 [packages/harness/SETUP.md](packages/harness/SETUP.md)、[P3 使用说明](docs/reports/p3/README.md) 与 [P4 使用说明](docs/reports/p4/README.md)。
+
+---
+
+## CLI 命令参考
+
+状态目录按以下顺序解析：`--state` → `BATON_STATE_DIR` → 当前 Git 主工作树根目录下的 `.baton`。
+
+| 命令 | 说明 |
+| --- | --- |
+| `baton`、`baton open [--no-menubar]` | 启动或连接后台服务（如已构建匹配的 macOS 菜单栏应用则一并拉起），并在浏览器打开 Web 指挥台 |
+| `baton start [--no-menubar]` | 仅启动后台服务，关闭终端或浏览器后继续运行 |
+| `baton status [--json]` | 查看服务健康状态、未结束任务、待答问题与执行中数量（不启动服务） |
+| `baton stop [--cancel-running]` | 停止服务；有执行中任务时默认拒绝，加 `--cancel-running` 后取消并等待停写确认再关闭 |
+| `baton logs [--follow]` | 查看脱敏后的服务日志 |
+| `baton doctor [--json]` | 检查 Node、Git、监管 Python、配置与服务记录（不调用模型） |
+| `baton serve [--no-menubar]` | 前台运行服务，`Ctrl-C` 遵循与 `baton stop` 相同的安全停服规则 |
+| `baton verify <commit>` | 无守护进程离线核验提交的 Baton Evidence Trailers 与证据链 |
+| `baton memory delete <id>` | 在服务运行时删除一条知识条目 |
+| `baton project purge <project>` | 暂停项目执行，确认停写后清除该项目的知识、索引、快照与证据 |
+| `baton data cleanup` | 立即按保留策略清理过期数据 |
+| `baton migrate rollback --backup <file>` | 两阶段带票据的离线数据库迁移回滚（详见 [P6.1 说明](docs/reports/p6/README.md)） |
+
+---
+
+## 仓库结构
+
+| 目录 | 说明 |
+| --- | --- |
+| [`apps/server/`](apps/server/) | 控制内核、SQLite 存储、防雷门禁引擎、Git 交付闭环、HTTP/SSE/MCP 服务与 `baton` CLI（`@baton/server`） |
+| [`apps/web/`](apps/web/) | React + TypeScript + CSS Modules Web 指挥台（`@baton/web`） |
+| [`apps/macos/`](apps/macos/) | 原生 Swift macOS 菜单栏应用与系统通知集成（[说明](apps/macos/README.md)） |
+| [`packages/harness/`](packages/harness/) | Python 进程树监管器、harness 适配器、ACP 运行时、Seatbelt 沙箱与探测脚本（[说明](packages/harness/README.md)） |
+| [`docs/`](docs/) | 产品规格、架构文档、技术设计、决策记录、原型与各阶段验收报告（[文档索引](docs/README.md)） |
+
+---
+
+## 安全与信任边界
+
+Baton 明确区分「已程序化强制的边界」与「不宣称的保证」：
+
+- **不存储模型凭据**：各 harness 自行管理登录态；Baton 不保存模型 API Key、不复制认证文件，并对日志与通知中的敏感信息做脱敏处理。
+- **worktree 不等于安全沙箱**：Git worktree 只做文件与分支隔离，不构成操作系统级权限隔离；Baton 不防御以本机用户权限运行的恶意代码。
+- **失败关闭的交付原则**：不自动合并到远程分支、不强制推送、不跳过 Git 钩子；无法确认执行者停写时，拒绝冻结候选或释放工作区。
+- **已验证与真实环境限制透明记录**：自动化测试覆盖、真实 harness 认证状态以及剩余真实环境受限项（如 macOS Seatbelt 沙箱实测认证与桌面通知交互演练）均如实记录在 [PROJECT.md](PROJECT.md) 与 [`docs/reports/`](docs/reports/)。
+
+安全漏洞报告请见 [SECURITY.md](SECURITY.md)。
+
+---
+
+## 开发与测试
+
+```bash
+# 全量 TypeScript 类型检查 + Prettier 格式检查
+npm run check
+
+# 全量测试：前端构建 + 服务端单元测试 + Chrome 端到端测试 + Web Vitest
+npm test
+
+# Python harness 监管器与沙箱单元测试
+npm run test:harness
+
+# 前端开发监听构建
+npm run dev:web
+```
+
+> **提示**：以 `live:*` 开头的脚本会调用真实模型并消耗额度，请仅在 `work/p0/` 隔离仓库中按 [packages/harness/SETUP.md](packages/harness/SETUP.md) 说明运行。
+
+---
+
+## 文档与参与贡献
+
+- **项目现状与路线图**：[PROJECT.md](PROJECT.md) · [TASK.md](TASK.md) · [交付顺序](docs/internals/roadmap.md) · [决策索引](DECISIONS.md)
+- **规格与架构**：[产品规格](docs/internals/product-spec.md) · [系统架构](docs/internals/architecture.md) · [技术设计](docs/internals/specs/coordinator-command-center/design.md)
+- **参与贡献**：提交 PR 前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [AGENTS.md](AGENTS.md)。
+
+---
+
+## 开源协议
+
+基于 [MIT License](LICENSE) 开源。
