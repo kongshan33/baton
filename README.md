@@ -15,21 +15,23 @@
 
 macOS 菜单栏应用已提供本机构建入口，完整运行依赖 P7a 服务接线。见 [构建与集成说明](apps/macos/README.md)。
 
-先用 `npm run live:certify -- --state <state-dir>` 注册并认证 Integration（会调用模型，见 [P3 使用说明](docs/reports/p3/README.md)），按 [P4 使用说明](docs/reports/p4/README.md) 执行 `npm run ui -- init <state-dir> <config.json>`，然后执行 `npm run build`。在仓库里用 `npm run baton -- <命令>`（或 `npm link` 后直接用 `baton`）：
+先用 `npm run live:certify -- --state <state-dir>` 注册并认证 Integration（会调用模型，见 [P3 使用说明](docs/reports/p3/README.md)），按 [P4 使用说明](docs/reports/p4/README.md) 执行 `npm run ui -- init <state-dir> <config.json>`，然后执行 `npm run build` 与 `npm link -w @baton/server` 安装全局 `baton` 命令（也可在仓库内用 `npm run baton -- <命令>`）：
 
 | 命令 | 作用 |
 | --- | --- |
-| `baton`、`baton open` | 启动或连接后台服务，在浏览器中打开已登录的 Web 指挥台 |
-| `baton start` | 只启动后台服务；关闭浏览器或终端后继续运行 |
+| `baton`、`baton open [--no-menubar]` | 启动或连接后台服务（若已构建匹配的 macOS 菜单栏应用则同时在后台拉起），在浏览器中打开已登录的 Web 指挥台 |
+| `baton start [--no-menubar]` | 只启动后台服务（若已构建匹配的 macOS 菜单栏应用则同时在后台拉起）；关闭浏览器或终端后继续运行 |
 | `baton status [--json]` | 服务状态、未结束任务、待答问题与执行中数量；不启动服务 |
 | `baton stop [--cancel-running]` | 停止服务；有执行中的任务时默认拒绝，加选项则先取消并等待停写确认 |
 | `baton logs [--follow]` | 脱敏后的服务日志 |
 | `baton doctor [--json]` | 检查 Node、Git、监管 Python、配置与服务记录；不调用模型 |
-| `baton serve` | 前台运行，Ctrl-C 与 `baton stop` 规则相同 |
+| `baton serve [--no-menubar]` | 前台运行（同时拉起匹配的 macOS 菜单栏应用），Ctrl-C 与 `baton stop` 规则相同 |
 | `baton memory delete <id>` | 删除一条知识（服务运行中）；先打印备份保留说明 |
 | `baton project purge <project>` | 暂停项目执行，确认停写后清除该项目的知识、索引、快照、证据与消息正文 |
 | `baton data cleanup` | 立即按保留期限清理过期数据（默认每 24 小时自动运行） |
 | `baton migrate rollback --backup <file> [--prepare] [--confirm <digest>] [--ticket <ticket>]` | 运行中用 `--prepare` 取得 10 分钟一次性票据并停服，停服后凭票据撤销 v4→v5 迁移，见 [P6.1 说明](docs/reports/p6/README.md) |
+
+在指挥台顶栏选择 **Agent** 查看舰队。要接入新的 ACP 工具，选择 **添加 ACP Agent**，填写启动命令并勾选角色。环境变量只填名称。保存后会在本机执行连接检查与角色认证，认证可能消耗模型额度。卡片会显示认证结果和失败步骤，可在原卡片重试。
 
 状态目录依次取 `--state`、`BATON_STATE_DIR`、当前 Git 主工作树根目录下的 `.baton`。未初始化时命令只提示配置步骤，不会自动授权或调用模型。任务的起草、回答、审查与验收在 Web 中完成。设计与验证范围见决策 [0015](docs/decisions/0015-web-first-cli.md)；真实浏览器一次性链接登录与关闭终端后存活已实测（见 [31.5 报告](docs/reports/p6/cli-live.md)），真实 harness 执行中的取消停止仍待演练。
 

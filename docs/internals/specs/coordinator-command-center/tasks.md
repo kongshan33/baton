@@ -474,24 +474,25 @@
     - _Requirements: R20.8, R20.23, R20.27, R20.34_
 
 - [ ] 17. 添加 ACP Agent（P6-h，DD-15）
-  - [ ] 17.1 实现添加、重试与移除
+  - 2026-12-04：6A 后端与本地 fixture 证据见 [ACP 接入测试](../../../../apps/server/tests/unit/p6-acp.test.ts) 与 [Property 60](../../../../apps/server/tests/unit/prop-60.test.ts)。按决策 0022，管理 RPC 仅接受指挥台渠道。17.6 单列真实环境证据。
+  - [x] 17.1 实现添加、重试与移除
     - 新建 `apps/server/src/agents/integrations.ts`：`integrations_add`（HIGH_RISK `integration_change`；命令按受限语法切 argv、不经 shell；`envNames` 只接受合法变量名并拒绝 PATH、HOME、TMPDIR、NODE_OPTIONS、PYTHONPATH、`DYLD_*`、`LD_*`；`secrets.scan` 命中则 400 并写 `integration.rejected_secret`；只持久化 argv、名称、角色、变量名与 setup 状态）、`integrations_retry`、`integrations_remove`（有活动 run 或 ownership 时 409）；`redact()` 在运行时加入所列变量的当前值
     - `apps/server/src/agents/registry.ts`：取消 `envRefs` 的后缀限制，改用上述规则
     - _Requirements: R21.1, R21.2, R21.3, R21.6, R21.7, R21.8_
-  - [ ] 17.2 实现 ACP 连接检查
+  - [x] 17.2 实现 ACP 连接检查
     - 新建 `packages/harness/runtime/acp_connect.py`：复用 `BoundedRpc` 与 `TreeGuard`，在 `state/tmp/acp-connect/<id>/` 以新进程组启动，`initialize{protocolVersion: 1}` 等待 30 秒，关闭 stdin、SIGTERM、5 秒后 SIGKILL 并确认进程树清理，总时限 45 秒；失败步骤 `command_not_found`、`handshake_timeout`、`contract_mismatch`；版本取 `agentInfo.version`，缺失时为 `bin-<sha256 前 12 位>`
     - _Requirements: R21.4, R21.8_
-  - [ ] 17.3 接入认证作业
+  - [x] 17.3 接入认证作业
     - `apps/server/src/agents/integrations.ts`：连接检查通过后 `Registry.register` 并写 declared 观测；每个声明角色在 `work/p0/certify/<integrationId>/<ts>/` 隔离仓库中运行 `Registry.certify` 或 `Reviews.certifyReviewer`，每角色 10 分钟总时限与进程树清理，失败记 `result_mismatch`
     - _Requirements: R21.5, R21.7, R21.8_
-  - [ ]* 17.4 编写凭据不持久化性质测试
+  - [x]* 17.4 编写凭据不持久化性质测试
     - **Property 60: 添加 Agent 不持久化凭据值**
     - 测试文件 `apps/server/tests/unit/prop-60.test.ts`
     - **Validates: Requirements R21.1, R21.2**
-  - [ ]* 17.5 编写 ACP 添加单元测试
+  - [x]* 17.5 编写 ACP 添加单元测试
     - `apps/server/tests/unit/p6-acp.test.ts`：以 `apps/server/tests/fixtures/acp-fixture.py` 添加，名称取 agentInfo；不存在的路径 → `command_not_found`；fixture 不响应 → `handshake_timeout` 且无遗留进程；`--env FAKE_TOKEN` 的值在数据库字节、日志与事件中搜不到；`FAKE_TOKEN=abc` 被 400；coordinator.mcp 调用被 403；未认证角色在 RoutingDecision 中记 `role_unverified`
     - _Requirements: R21.1, R21.2, R21.4, R21.7, R21.8_
-  - [ ] 17.6 采集真实 ACP Agent 连接检查样本（真实环境证据）
+  - [ ] 17.6 采集真实 ACP Agent 连接检查样本（真实环境证据；2026-12-06 部分实测：`agy acp` 1.5.25 握手 PASS / 角色认证 `未运行`，DSH 0.2.1-rc.5 默认握手因 Seatbelt 写入拒绝超时、隔离 `DSH_HOME` 后握手 PASS / 角色认证 `blocked`，详见 [acp-live](../../../reports/p6/acp-live.md)）
     - 在 `work/p0` 隔离仓库中对一个真实 ACP Agent（DSH 0.2.1-rc.5）运行连接检查与认证，记录 CapabilityObservation 与结果到 `docs/reports/p6/`；额度或认证阻塞时记 `blocked`
     - _Requirements: R21.4, R21.5_
 
@@ -637,65 +638,67 @@
 
 - [ ] 22. 首次打开与导入项目（P6-k，DD-19、DD-24、DD-25）
   - 2026-11-22 修订：第 1 步直接扫描，不再有同意询问与 `scan_recent_repos` 偏好；下列子任务中涉及该偏好、`prefs_set` 写入与“帮我找本机仓库”链接的部分不再实现
-  - [ ] 22.1 实现仓库校验与 `projects_add`
+  - 6B 自动验收覆盖 [选择框渠道与回收](../../../../apps/server/tests/unit/prop-84.test.ts)、[仓库导入事务与去重](../../../../apps/server/tests/unit/prop-88.test.ts)、[Cookie 与缓存生命周期](../../../../apps/server/tests/unit/prop-89.test.ts)，以及同目录的性质 85～87、90。22.17 单列真实环境证据。
+  - 6C 自动验收覆盖[并发确认、作业与恢复](../../../../apps/server/tests/unit/prop-72.test.ts)、[发现与指纹沿用](../../../../apps/server/tests/unit/prop-73.test.ts)及[临时仓库导入示例](../../../../apps/server/tests/unit/p6-import.test.ts)。依决策 0022，导入业务写操作通过指挥台渠道验收。
+  - [x] 22.1 实现仓库校验与 `projects_add`
     - 新建 `apps/server/src/projects/repo.ts`：纯函数 `classifyRepo` 与外壳 `projects_add`（本地渠道）：`realpath`、非 bare 工作目录、有提交、公共目录去重（409 `already_added`）、默认分支（`ambiguous` 时列本地分支）、上游远程与 URL 经 `redact()`、身份与签名配置、pre-push 钩子检测；每条命令 10 秒、`GIT_TERMINAL_PROMPT=0`、不联网；通过时同事务创建 importing 项目行与 setup 向导行
     - _Requirements: R24.3, R24.4, R24.5, R24.6, R24.7, R24.8_
-  - [ ] 22.2 实现导入向导状态机与后台作业
+  - [x] 22.2 实现导入向导状态机与后台作业
     - 新建 `apps/server/src/projects/wizard.ts`：`wizard_advance{projectId, from, action, idempotencyKey}`（`from` 不符 409，同 key 返回首次结果）、`import_setup_confirm`（HIGH_RISK `import_setup`，一次确认写目标分支、构建确认、带 `confirm_on_pass` 的试跑作业、Git 设置、lifecycle=active、签发 MCP 凭据）、“跳过”、`wizard_agents_confirm`、`wizard_cancel`、`wizard_pending`；`project_jobs` 索引表与 `project_job.progress`（每作业每秒最多一条）；重启时只读作业继续、其余置 interrupted
     - _Requirements: R24.2, R24.9, R24.10, R24.11, R24.17, R24.18, R24.19_
-  - [ ]* 22.3 编写向导可恢复性质测试
+  - [x]* 22.3 编写向导可恢复性质测试
     - **Property 72: 导入向导可恢复**
     - 测试文件 `apps/server/tests/unit/prop-72.test.ts`
     - **Validates: Requirements R24.2, R24.10, R24.11, R24.17, R24.18, R24.19**
-  - [ ] 22.4 实现 Agent 发现与认证沿用
+  - [x] 22.4 实现 Agent 发现与认证沿用
     - 新建 `apps/server/src/projects/discover.ts`：纯函数 `discoverHarnesses(pathDirs, stat)`（PATH 加 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`，不经 shell）；`--version` 探测（新进程组、10 秒后 SIGTERM、2 秒后 SIGKILL）；指纹相同则沿用认证；`agentGate`：无已验证开发角色时全部项目启动按钮不可用
     - _Requirements: R24.12, R24.13, R24.14_
-  - [ ]* 22.5 编写 Agent 发现性质测试
+  - [x]* 22.5 编写 Agent 发现性质测试
     - **Property 73: Agent 发现与认证沿用**
     - 测试文件 `apps/server/tests/unit/prop-73.test.ts`
     - **Validates: Requirements R24.12, R24.13, R3.3**
-  - [ ] 22.6 实现提交规则识别
+  - [x] 22.6 实现提交规则识别
     - 新建 `apps/server/src/projects/rules.ts`：`detectCommitRules(files, read)` 读取目标分支上的 AGENTS.md、CONTRIBUTING、commitlint（JS/TS 配置不执行，只读 extends）与最近 50 条提交摘要，写 `project_rules`（不进入知识与上下文）；纳入清单监视路径
     - _Requirements: R24.15, R24.16_
-  - [ ] 22.7 实现系统文件夹选择框
+  - [x] 22.7 实现系统文件夹选择框
     - 新建 `apps/server/src/projects/picker.ts`：纯函数 `pickerArgv()`（固定 osascript 脚本，不拼接请求参数）与 `classifyPickerResult`；`repo_pick_folder`（HIGH_RISK `command_center_only`；非 darwin 返回 501；单实例 409 `picker_busy`；新进程组、5 分钟超时、关闭时回收）；`picked` 后 `rev-parse --show-toplevel` 定位根目录并返回 `relocated`
     - _Requirements: R24.20, R24.21, R24.22, R24.23, R24.24_
-  - [ ]* 22.8 编写选择框渠道性质测试
+  - [x]* 22.8 编写选择框渠道性质测试
     - **Property 84: 系统文件夹选择框只应 Command_Center 会话打开**
     - 测试文件 `apps/server/tests/unit/prop-84.test.ts`
     - **Validates: Requirements R24.20, R24.21, R24.22, R24.23, R24.24**
-  - [ ] 22.9 实现最近的 Git 仓库扫描
+  - [x] 22.9 实现最近的 Git 仓库扫描
     - 新建 `apps/server/src/projects/recent.ts`：纯函数 `scanRoots`、`scanRecent(fs, clock, roots, limits)`（BFS、深度 3、2000 目录、3 秒、剪枝、不跟随符号链接、EPERM 根目录记 `tcc_denied`）、`parseHeadRef`、`formatHeadRef`、`rankRecent`、`markImported`
-    - 新建 `apps/server/src/projects/recent-worker.ts`：`worker_threads` 外壳，3.5 秒 `terminate()`；按 `wizardSessionId` 的内存 Map；`wizard_session_open/close`、`repo_scan_recent`（HIGH_RISK `command_center_only`，`scan_recent_repos ≠ yes` 时 409）、`prefs_set`（本地渠道，写 `ui_prefs.changed`）；结果不写库、文件、事件或日志
+    - 新建 `apps/server/src/projects/recent-worker.ts`：`worker_threads` 外壳，3.5 秒 `terminate()`；按 `wizardSessionId` 的内存 Map；`wizard_session_open/close`、`repo_scan_recent`（HIGH_RISK `command_center_only`，第 1 步直接扫描）；结果不写库、文件、事件或日志
     - _Requirements: R24.25, R24.26, R24.27, R24.28, R24.29, R24.30, R24.31, R24.32, R24.33, R24.34, R24.35_
-  - [ ]* 22.10 编写扫描只读元数据性质测试
+  - [x]* 22.10 编写扫描只读元数据性质测试
     - **Property 85: 扫描只读取 Git 元数据**
     - 测试文件 `apps/server/tests/unit/prop-85.test.ts`
     - **Validates: Requirements R24.27, R24.29**
-  - [ ]* 22.11 编写扫描界限性质测试
+  - [x]* 22.11 编写扫描界限性质测试
     - **Property 86: 扫描不越过界限**
     - 测试文件 `apps/server/tests/unit/prop-86.test.ts`
     - **Validates: Requirements R24.26, R24.27, R24.28, R24.34**
-  - [ ]* 22.12 编写最近仓库排序性质测试
+  - [x]* 22.12 编写最近仓库排序性质测试
     - **Property 87: 最近仓库的去重与排序确定**
     - 测试文件 `apps/server/tests/unit/prop-87.test.ts`
     - **Validates: Requirements R24.30**
-  - [ ]* 22.13 编写已导入仓库性质测试
+  - [x]* 22.13 编写已导入仓库性质测试
     - **Property 88: 已导入的仓库不能再次导入**
     - 测试文件 `apps/server/tests/unit/prop-88.test.ts`
     - **Validates: Requirements R24.31, R24.35, R24.7**
-  - [ ]* 22.14 编写扫描结果不持久化性质测试
+  - [x]* 22.14 编写扫描结果不持久化性质测试
     - **Property 89: 扫描结果不持久化、不交给 Agent**
     - 测试文件 `apps/server/tests/unit/prop-89.test.ts`
     - **Validates: Requirements R24.32, R24.25**
-  - [ ]* 22.15 编写 HEAD 解析往返性质测试
+  - [x]* 22.15 编写 HEAD 解析往返性质测试
     - **Property 90: HEAD 解析往返**
     - 测试文件 `apps/server/tests/unit/prop-90.test.ts`
     - **Validates: Requirements R24.29, R24.30**
-  - [ ]* 22.16 编写导入示例测试
+  - [x]* 22.16 编写导入示例测试
     - `apps/server/tests/unit/p6-import.test.ts`：`baton add` 对不存在路径、普通目录、bare 仓库、空仓库、已添加仓库的另一 worktree 返回对应错误；第 2 步确认后 fake 构建与两项试跑（一通过一基线失败）只建含通过项的版本 1；试跑完成前重启继续第 3 步且各事件只一条；fake `claude`/`codex` 版本探测；fake osascript 各分支；临时 HOME 扫描树（只用注入 fs 或 `mkdtemp`，从不扫描真实主目录）
     - _Requirements: R24.6, R24.7, R24.10, R24.12, R24.19, R24.22, R24.23, R24.27, R24.34_
-  - [ ] 22.17 在固定 macOS 版本上实测选择框置前与 TCC（真实环境证据）
+  - [ ] 22.17 在固定 macOS 版本上实测选择框置前与 TCC（真实环境证据；2026-12-06 已实现 `packages/harness/lab/picker_probe.py` 并运行 `--tcc-check`，终端与 launchd 交互式选择框置前及首次 TCC 拒绝 `未运行`，详见 [picker-tcc-live](../../../reports/p6/picker-tcc-live.md)）
     - 新建 `packages/harness/lab/picker_probe.py`：在 macOS 15.8.1 上分别由终端与 launchd 启动服务各打开一次选择框（只选择 `work/p0` 下的隔离仓库），记录是否置前；记录第一次扫描 ~/Documents、~/Desktop 时的 TCC 提示与拒绝后的 errno；5 分钟超时与进程组回收；结果写入 `docs/reports/p6/`
     - _Requirements: R24.20, R24.33, R24.34_
 
@@ -898,11 +901,11 @@
     - `apps/web/src/components/MergeQueueView.tsx`：条目状态（含 waiting_clean_worktree 的阻塞条件、signing_wait 的“等待签名解锁”与“重试签名”、message_wait 的“编辑提交说明”、pushing、“已合并 · 推送失败”与“重试推送”、未推送与“推送”）；“合并到单独分支，不动 main”；“合并「A」以启动「B」”与入队拒绝原因；撤销合并确认信息；“更早的合并”链接
     - 参照 `docs/prototypes/v2/05-merge-queue.html`
     - _Requirements: R10.12, R10.13, R10.16, R17.5, R17.6, R17.11, R18.12, R22.7, R25.5, R25.17, R25.18, R25.26, R25.27, R25.29, R25.32, R25.34, R25.35_
-  - [ ] 29.6 实现 Agent 舰队视图
+  - [x] 29.6 实现 Agent 舰队视图（2026-12-05，见[服务端状态与当前认证](../../../../apps/server/tests/unit/fleet.test.ts)、[舰队交互与刷新时限](../../../../apps/web/src/AgentFleet.test.tsx)和[窄屏 Chrome 接入失败流程](../../../../apps/server/tests/unit/web-e2e.test.ts)）
     - `apps/web/src/` Agent 模块：每个 Integration 一张卡（运行状态 3 秒内更新、只列 verified+pass 角色、其余显示“未验证 · 不派单”或“声明支持 · 未验证 · 不派单”）；添加 ACP Agent 对话框（命令、角色、名称、变量名，`AGENT_PRIVILEGE_NOTICE`）、失败步骤与“重试”“移除 Agent”
     - 参照 `docs/prototypes/v2/06-agents.html`
     - _Requirements: R13.2, R13.3, R21.1, R21.3, R21.6, R21.8_
-  - [x] 29.7 实现设置视图（2026-12-03 实现并通过 `apps/web/src/SettingsView.test.tsx` 与 `web-e2e.test.ts`）
+  - [x] 29.7 实现设置视图（2026-12-03 实现，2026-12-06 6F 完成与 6A～6E 真实 RPC 联调并扩展 `SettingsView.test.tsx` 10/10 与 `web-e2e.test.ts` 新导入项目 Chrome E2E 零 CSP 违规）
     - `apps/web/src/components/SettingsView.tsx`：项目设置（检查分区：候选来源标签、解析后命令、`CHECK_PRIVILEGE_NOTICE`、`NO_TEST_CHECK_WARNING`、试跑结果与三选项、更新提议、依赖缓存状态与“构建依赖缓存”、安装脚本开关与提示；目标分支；同源审查；Git 设置与 `PRE_PUSH_NOTICE`、“未配置签名密钥”；提交规则文件；移除项目确认）；全局设置（Agent、通知矩阵与“需要你”不可全关、Telegram 配对、本地访问与凭据重置、保留期限逐类与删除边界、`retentionNotice` 日期）
     - 参照 `docs/prototypes/v2/07-settings.html`
     - _Requirements: R2.15, R7.5, R14.7, R16.1, R16.4, R16.8, R20.6, R20.9, R20.11, R20.24, R20.32, R23.2, R23.3, R23.13, R24.16, R25.15, R25.19, R25.28, R25.31_
@@ -910,7 +913,7 @@
     - `apps/web/src/components/AllTasksView.tsx`：搜索框、七个状态筛选、按本地日期分组、每行标题/状态/执行者/耗时/偏差标记、“已合并 · 已撤销”、“证据已过期清除”；打开非终态任务进入进行中视图（DRAFT 进入任务形成视图）、已结束任务进入汇报卡或终态原因；只读、无批量操作；今天页的“全部任务”入口
     - 参照 `docs/prototypes/v2/08-tasks.html`
     - _Requirements: R22.1, R22.2, R22.3, R22.4, R22.5, R22.6, R22.7, R22.8, R22.9, R22.10_
-  - [ ] 29.9 实现导入向导视图
+  - [x] 29.9 实现导入向导视图（2026-12-06 实现并通过 `apps/web/src/OnboardingWizard.test.tsx` 与 Chrome E2E `web-e2e.test.ts`）
     - `apps/web/src/` 向导模块：四步流程与回看；第 1 步“选择文件夹…”主操作（`pickerAvailable` 为 false 时以粘贴路径为主）、“已定位到仓库根目录”、非 Git 仓库错误、`MAIN_WORKTREE_NOTICE`；进入第 1 步即扫描（2026-11-22 起不再询问），列表下方显示只读说明与 `TCC_SCAN_NOTICE`，最近仓库列表为主要选择方式（最多 8 项、相对时间、“已导入”、上限与“未获得 macOS 访问权限”说明）；第 2 步默认值与一次“确认”或“跳过”；第 3 步 Agent 与 `CERTIFY_QUOTA_NOTICE`；第 4 步知识导入；后台作业状态、进度与“重试”；重开时从最后完成的步骤继续
     - 参照 `docs/prototypes/v2/00-onboarding.html`
     - _Requirements: R24.1, R24.2, R24.3, R24.5, R24.8, R24.9, R24.11, R24.13, R24.17, R24.18, R24.19, R24.22, R24.23, R24.24, R24.25, R24.28, R24.30, R24.31, R24.33, R24.34_
@@ -918,7 +921,7 @@
     - `apps/web/src/` Mission 模块：方案文件只读显示、Mission 卡片（任务、映射引用、“未覆盖”、“方案中没有该条目”、环与超过 20 个任务时“确认任务组”不可用、重叠建议的“添加依赖”“合并任务”、编辑后 2 秒内刷新）；“方案已更新”与更新提议、“方案文件不存在”；方案条目进度与四类计数
     - 原型无对应页，沿用 `docs/prototypes/v2/02-draft.html` 的卡片与 `docs/prototypes/v2/08-tasks.html` 的列表样式
     - _Requirements: R27.5, R27.6, R27.7, R27.9, R27.10, R27.11, R27.14, R27.16, R27.18, R27.19_
-  - [ ]* 29.11 编写界面示例测试
+  - [x]* 29.11 编写界面示例测试（2026-12-06 6F 已实现并通过 `apps/server/tests/unit/p6-web.test.ts` 7/7）
     - `apps/server/tests/unit/p6-web.test.ts`：五区域切换不开新窗口；`actionButton` 三态与 30 秒超时；410 重新同步；启动按钮按 `startAvailability` 禁用并带原因；偏差自动展开；停止窗口内“取消修改”不可用；扫描结果与选择框只在 Command_Center 会话中可用
     - _Requirements: R13.6, R13.8, R13.9, R13.10, R8.5, R19.18, R20.36, R24.21_
 
@@ -1079,7 +1082,7 @@
   - [x] 37.3 「熔断仲裁与豁免」处理视图（扩展 29.3 与“需要你”；2026-12-03 实现并通过 `apps/web/src/RunningView.test.tsx`）
     - `apps/web/src/components/CircuitBreakWaiverView.tsx`：承接三类人工裁决：熔断三选一（追加一轮顺延预算 / 导出分支接管 / 放弃）、新增依赖 SBOM 差异批准重建缓存、防雷/受保护路径 `ESCALATE` 签发 hunk 豁免（Waiver）或升版
     - _Requirements: R32.4, R32.5, R32.9, R34.6_
-  - [ ] 37.4 草稿、进行中、完成汇报、合并队列与 Agent 页 v0.8 增量字段（扩展 29.2～29.6；`02 草稿`、`03 进行中`、`04 完成汇报`、`05 合并队列` 均已实现并通过 `DraftView.test.tsx`、`RunningView.test.tsx`、`DeliveryViews.test.tsx`，仅剩 `06 Agent` 待步骤 6 完成）
+  - [x] 37.4 草稿、进行中、完成汇报、合并队列与 Agent 页 v0.8 增量字段（扩展 29.2～29.6；`02 草稿`、`03 进行中`、`04 完成汇报`、`05 合并队列` 均已实现并通过 `DraftView.test.tsx`、`RunningView.test.tsx`、`DeliveryViews.test.tsx`，`06 Agent` 的模型族与两项认证状态已由 [6D 服务端](../../../../apps/server/tests/unit/fleet.test.ts)与[页面测试](../../../../apps/web/src/AgentFleet.test.tsx)覆盖，真实边界认证见 39.1）
     - `02 草稿`：`riskLevel`、带来源确认的不变量、AC 验证方式绑定、高危 `interfaceSignatures`；`03 进行中`：可选 `AUTHOR_TESTS` 阶段条、Gate 1/2/3 实时状态、修复换人 vs 故障改派、环境 `ERROR` 区分；`04 完成汇报`：顶层验收追溯矩阵覆盖率、审查独立性等级、Waiver 与 `WARN`/`flaky` 偏差、审查 4 条红线 `file:line` 与 Trailer 预览；`05 合并队列`：完整 Trailer 与策略复核；`06 Agent`：模型族、QA 写入范围认证与文件系统沙箱认证状态
     - _Requirements: R32.10, R32.11, R33.4, R34.1, R34.4, R35.1, R35.3, R35.6_
 
@@ -1096,19 +1099,24 @@
 
 - [ ] 39. v0.8 M-C：开发者文件系统沙箱认证、高危先红测试（`AUTHOR_TESTS`）与宿主盲测（R35.1～35.6，决策 0023）
   - [ ] 39.1 开发者 harness 文件系统沙箱（拒绝读 Baton 状态目录与宿主盲测目录、写仅限 `scope_paths`）与 QA 角色 `acceptanceTestPaths` 写入边界在 `work/p0` 的实测认证
+    - 2026-12-06：已实现 `packages/harness/sandbox.py`、更新 `adapters.py`/`runtime/worker.py`（指纹变更）并新增 `packages/harness/tests/test_sandbox.py` 与 `packages/harness/lab/mc_certify.py`（`npm run test:harness` 30/30 通过；`claude` 与 `agy` Seatbelt 金丝雀通过）。真实 P0 推理在 `work/p0/` 串行运行后记为阻塞/受限：`claude` 上游本地代理异常、`agy` 需认证（`blocked`），`codex`/`dsh` 嵌套 Seatbelt `rc=71` 失败关闭（`unsupported`）；详见 [mc-sandbox-certification](../../../reports/p0/mc-sandbox-certification.md)，盲测保持禁用直至真实 P0 通过。
     - _Requirements: R35.2, R35.6_
-  - [ ] 39.2 实现 `AUTHOR_TESTS` 阶段编排、“断言级初始必红”校验、`acceptanceTestPaths` 只读锁定与 `spec_version` 递增失效
+  - [x] 39.2 实现 `AUTHOR_TESTS` 阶段编排、“断言级初始必红”校验、`acceptanceTestPaths` 只读锁定与 `spec_version` 递增失效
+    - 2026-12-06：已实现 `apps/server/src/gate/red-test.ts`、`apps/server/src/workflow/author-tests.ts` 及 `domain/types.ts`、`domain/integration.ts`、`domain/sandbox.ts`、`workflow/router.ts`、`workflow/contract.ts`、`core/core.ts`、`workflow/revision.ts`、`workflow/workflow.ts` 接线。
     - _Requirements: R35.1, R35.2, R35.3, R35.4_
-  - [ ] 39.3 实现仓库外宿主盲测存储、`BlindCheckRef` Gate 3 注入运行、失败输出类别级脱敏与“未认证沙箱禁止开启盲测”硬门禁
+  - [x] 39.3 实现仓库外宿主盲测存储、`BlindCheckRef` Gate 3 注入运行、失败输出类别级脱敏与“未认证沙箱禁止开启盲测”硬门禁
+    - 2026-12-06：已实现 `apps/server/src/checks/blind.ts`、`apps/server/src/gate/gate3.ts`（`runGate3BlindCheck`/`runGate3BlindChecks`）及 `server/app.ts`/`server/types.ts` 盲测管理与绑定硬门禁 RPC。
     - _Requirements: R35.5, R35.6_
-  - [ ]* 39.4 编写 M-C 性质测试（Property 122、123）
-    - 测试文件 `apps/server/tests/unit/prop-v08-mc.test.ts`
+  - [x]* 39.4 编写 M-C 性质测试（Property 122、123）
+    - 测试文件 `apps/server/tests/unit/prop-v08-mc.test.ts`（Property 122、123 各 ≥100 次迭代，2/2 通过；`npm run check`、`npm run test:harness` 30/30、`npm run test:web` 112/112 通过）
     - **Validates: Requirements R35.2～35.6**
 
 - [ ] 40. v0.8 M-D：技术栈可选插件与防雷门禁评测集（R32.12，决策 0023）
-  - [ ] 40.1 实现默认关闭的历史请求快照沙箱抓取/回放插件与带数据量前置的 SQL `EXPLAIN` 插件接口
+  - [x] 40.1 实现默认关闭的历史请求快照沙箱抓取/回放插件与带数据量前置的 SQL `EXPLAIN` 插件接口
+    - 2026-12-06：已实现 `apps/server/src/gate/plugins.ts`（默认 `enabled: false`、`snapshot_replay` 沙箱抓取/回放与超时 `WARN`、`sql_explain` 数据量前置 `ERROR`/`WARN` 与只读 `node:sqlite` `EXPLAIN QUERY PLAN`）、`apps/server/src/gate/policy-loader.ts`、`apps/server/src/gate/gate2.ts`、`apps/server/src/domain/types.ts` 及单元测试 `apps/server/tests/unit/gate-plugins.test.ts`（8/8 通过）。
     - _Requirements: R32.12_
   - [ ] 40.2 构建 9 类植入缺陷集与良性 diff 集，运行 Clopper-Pearson 95% 区间拦截率与误报率评测并输出报告至 `docs/reports/`
+    - 2026-12-06（脚本化自动评测已完成，真实 Agent 对抗生成轨未运行）：已实现 `apps/server/tests/fixtures/md-eval-corpus.ts` 与 `apps/server/tests/unit/md-eval.test.ts`（1/1 通过），经真实 Gate 1/2/3 运行并输出 [评测报告](../../../reports/v08-md/report.md) 与 [证据](../../../reports/v08-md/evidence.json)（9 类植入缺陷 45/45、CP 95% CI `[92.13%, 100.00%]`，其中阻断类 40/40 `[91.19%, 100.00%]`、告警类 5/5 `[47.82%, 100.00%]`；良性 diff 误报 0/36、CP 95% CI `[0.00%, 9.74%]`）。真实 Agent 对抗生成轨记为 `not_run`（未验证），故保持 `40.2` 与 `40` 未勾选。
     - _Requirements: R32.2, R32.6, R32.7_
 
 ## Notes

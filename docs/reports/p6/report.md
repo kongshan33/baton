@@ -80,3 +80,12 @@
 | **P6-31** 检查清单版本 | 未勾选（部分完成） | 授权事务绑定版本、`Core.revise` 保持原绑定版本、放宽检查限本地高风险渠道并记 `check_set.changed`、活动 `merge_entries` 阻止改目标分支已在服务层验证（`prop-56.test.ts`、`prop-59.test.ts`、`p6-checks.test.ts`）；P6 新版契约修订流（18.6）、合并队列运行时（21）与 CLI 子命令（28.1）属 P6.2/P6.3 |
 | **P6-34** 离线检查 | **PASS**（服务与 RPC 范围） | Seatbelt 断网拒绝、缓存缺失立即 infra 失败且不联网、构建沙箱仅写缓存目录、默认 `--ignore-scripts` 与开启脚本本地确认及审计、检查集合未确认时阻止启动并停在草稿均已通过（`prop-63～67.test.ts`、`p6-sandbox.test.ts`、`p6-check-trials.test.ts`、`work/p0/sandbox-u89d3ynz/evidence.json`、`work/p0/sandbox-postinstall-90esc3ha/evidence.json`、`work/p0/wave1-live-qw2MlgDF/evidence.json`） |
 | **P6-35** 多项目 | **PASS**（服务与顶栏骨架范围） | 项目切换不影响其他项目任务、“需要你”跨项目汇总并标出项目且点击自动切换、查询严格按 `project_id` 隔离、移除项目不改动原 Git 仓库均已通过（`prop-68/70/71.test.ts`、`Shell.test.tsx`、`web-e2e.test.ts`）；导入向导（29.9）与设置页移除入口（29.7）随 P6.4 交付 |
+
+## P6.4 真实环境探测补充（2026-12-06）
+
+以下为 P6.4 真实环境探测（Task 17.6 与 Task 22.17）的独立记录，与自动化模拟测试分开统计，均在 macOS 15.8.1（Build `24H32`）、Git `2.39.5`、Node `v24.15.0`、Python `3.12.0` 下于 `work/p0/` 隔离目录运行，未触碰仓库根 `.baton`，且未修改 `worker.py` / `supervisor.py` / `adapters.py`。
+
+| 任务 | 范围 | 状态 | 摘要与证据 |
+| --- | --- | --- | --- |
+| **17.6** | 真实 ACP 连接检查与角色认证 | **blocked**（未勾选） | 详见 [acp-live.md](acp-live.md)（隔离目录 `work/p0/acp-live-20261206T140830Z/`）：`agy acp`（CLI `1.5.23`）在默认受限沙箱下握手 **PASS**（`protocolVersion: 1`，`agentInfo: {"name": "Antigravity ACP Server", "version": "1.5.25"}`，`cleanup.quiescent: true`），6A `certifyAcp` 角色认证本次 **未运行**；DSH `0.2.1-rc.5` 默认 `envNames: []` 下因启动写入 `~/.dsh/profiles/acp/cordis.yml` 被 Seatbelt 拒绝（`EPERM`）而返回 `handshake_timeout`（`cleanup.quiescent: true`），将 `DSH_HOME` 隔离到 `cwd` 后握手 **PASS**（`agentInfo: {"name": "deepseek-harness-acp", "version": "0.0.1"}`），但 DSH 角色认证仍受上游 `-32603` **blocked** |
+| **22.17** | macOS 选择框置前与 TCC 实测 | **未运行**（未勾选） | 详见 [picker-tcc-live.md](picker-tcc-live.md) 与探针 [picker_probe.py](../../../packages/harness/lab/picker_probe.py)（证据 `work/p0/picker-h13d8gi8/evidence.json`）：`--tcc-check` 已运行，当前终端会话对 `~/Documents` 与 `~/Desktop` 均已获授权（`status: "ok"`, `errno: null`）；交互式选择框置前演练（`terminal` 与 `launchd` 模式）及首次 TCC 弹窗/拒绝后 `EPERM`/`EACCES` 实测需交互式桌面会话人工操作，均诚实记录为 **未运行** |

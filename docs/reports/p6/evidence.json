@@ -107,5 +107,70 @@
     "P6-31": "partial_open_revision_and_merge_queue_waves",
     "P6-34": "pass_service_scope",
     "P6-35": "pass_service_scope"
+  },
+  "p6_4": {
+    "date": "2026-12-06",
+    "environment": {
+      "os": "macOS 15.8.1",
+      "build": "24H32",
+      "platform": "darwin",
+      "git": "git version 2.39.5 (Apple Git-154)",
+      "node": "v24.15.0",
+      "python": "3.12.0 (work/p0/venv/bin/python)",
+      "dshCliVersion": "0.2.1-rc.5",
+      "agyCliVersion": "1.5.23"
+    },
+    "real": {
+      "acpLiveProbe": {
+        "task": "17.6",
+        "status": "blocked",
+        "reportPath": "docs/reports/p6/acp-live.md",
+        "stageDir": "work/p0/acp-live-20261206T140830Z",
+        "dsh": {
+          "cliVersion": "0.2.1-rc.5",
+          "defaultHandshake": {
+            "status": "fail",
+            "error": "handshake_timeout",
+            "cause": "EPERM writing ~/.dsh/profiles/acp/cordis.yml under write_deny_profile([cwd])",
+            "quiescent": true
+          },
+          "isolatedDshHomeHandshake": {
+            "status": "pass",
+            "protocolVersion": 1,
+            "agentInfo": { "name": "deepseek-harness-acp", "version": "0.0.1" },
+            "quiescent": true
+          },
+          "roleCertification": "blocked_upstream_-32603"
+        },
+        "agy": {
+          "cliVersion": "1.5.23",
+          "defaultHandshake": {
+            "status": "pass",
+            "protocolVersion": 1,
+            "agentInfo": { "name": "Antigravity ACP Server", "version": "1.5.25" },
+            "quiescent": true
+          },
+          "roleCertification6A": "not_run",
+          "priorLiveCertifyReference": "work/p0/certify-2026-12-03T15-09-24-042Z/acceptance.json"
+        }
+      },
+      "pickerTccProbe": {
+        "task": "22.17",
+        "status": "not_run",
+        "scriptPath": "packages/harness/lab/picker_probe.py",
+        "reportPath": "docs/reports/p6/picker-tcc-live.md",
+        "evidencePath": "work/p0/picker-h13d8gi8/evidence.json",
+        "tccCheck": {
+          "status": "completed_granted_context",
+          "documents": { "exists": true, "status": "ok", "errno": null },
+          "desktop": { "exists": true, "status": "ok", "errno": null },
+          "firstPromptAndDenialErrno": "not_run"
+        },
+        "interactiveFrontmost": {
+          "terminal": "not_run",
+          "launchd": "not_run"
+        }
+      }
+    }
   }
 }
