@@ -1,3 +1,4 @@
+import { redactIntegrationValues } from '../domain/secrets.js';
 /** Replaces login codes, bearer values, session cookies and known token values with a placeholder. */
 export function redact(text: string, secrets: string[] = []) {
   let out = text
@@ -10,5 +11,5 @@ export function redact(text: string, secrets: string[] = []) {
     const encoded = encodeURIComponent(s);
     if (encoded !== s) out = out.split(encoded).join('[REDACTED]');
   }
-  return out;
+  return redactIntegrationValues(out);
 }

@@ -70,27 +70,16 @@ test(
   },
 );
 test(
-  'the token form signs in when no link is used, and a wrong token is refused',
+  'opening the local loopback URL enters the console directly without a token form',
   options,
   async () => {
     await withFixture('busy', async (f) => {
       const context = await browser.newContext();
       const { page, problems } = await open(context);
       await page.goto(f.host.url);
-      await page.getByRole('heading', { name: '连接本地工作台' }).waitFor();
-      await page.getByLabel('本地访问令牌').fill('not-the-token');
-      await page.getByRole('button', { name: '连接工作台' }).click();
-      await page
-        .getByRole('alert')
-        .filter({ hasText: /credential|invalid|authentication/i })
-        .waitFor();
-      await page.getByLabel('本地访问令牌').fill(f.token);
-      await page.getByRole('button', { name: '连接工作台' }).click();
       await page.getByRole('heading', { name: /今天交给 Baton 什么/ }).waitFor();
-      assert.deepEqual(
-        problems.filter((p) => !/401|403/.test(p)),
-        [],
-      );
+      assert.equal(await page.getByLabel('本地访问令牌').count(), 0);
+      assert.deepEqual(problems, []);
       await context.close();
     });
   },
@@ -183,30 +172,67 @@ test('Escape closes the confirmation dialog and the panels', options, async () =
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Agent', exact: true }).click();
-    const agentDialog = page.getByRole('dialog', { name: '项目 Agent' });
+    await page.getByRole('button', { name: '添加 ACP Agent' }).click();
+    const agentDialog = page.getByRole('dialog', { name: '添加 ACP Agent' });
     await agentDialog.waitFor();
     await page.keyboard.press('Escape');
     await agentDialog.waitFor({ state: 'hidden' });
     await context.close();
   });
 });
-test('the Agent panel lists agents and sign-out returns to the login form', options, async () => {
-  await withFixture('busy', async (f) => {
-    const context = await browser.newContext();
-    const { page, problems } = await open(context);
-    await page.goto(f.link());
-    await page.getByRole('button', { name: 'Agent', exact: true }).click();
-    await page.getByRole('dialog', { name: '项目 Agent' }).waitFor();
-    await page.getByRole('button', { name: '关闭' }).click();
-    await page.getByRole('button', { name: '设置' }).click();
-    await page.getByRole('tab', { name: '全局设置' }).click();
-    await page.getByRole('button', { name: '退出工作台' }).click();
-    await page.getByRole('heading', { name: '连接本地工作台' }).waitFor();
-    assert.deepEqual(
-      problems.filter((p) => !/401/.test(p)),
-      [],
-    );
-    await context.close();
+test(
+  'the Agent panel lists agents and sign-out reconnects without a token form',
+  options,
+  async () => {
+    await withFixture('busy', async (f) => {
+      const context = await browser.newContext();
+      const { page, problems } = await open(context);
+      await page.goto(f.link());
+      await page.getByRole('button', { name: 'Agent', exact: true }).click();
+      await page.getByRole('heading', { name: 'Agent 舰队' }).waitFor();
+      await page.getByRole('article').first().waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('view'), 'agents');
+      await page.getByRole('button', { name: '设置' }).click();
+      await page.getByRole('tab', { name: '全局设置' }).click();
+      await page.getByRole('button', { name: '退出工作台' }).click();
+      await page.getByRole('heading', { name: '设置' }).waitFor();
+      assert.equal(await page.getByLabel('本地访问令牌').count(), 0);
+      assert.deepEqual(
+        problems.filter((p) => !/401/.test(p)),
+        [],
+      );
+      await context.close();
+    });
+  },
+);
+test('mobile fleet adds a missing ACP command and removes the failed setup', options, async () => {
+  await withFixture('empty', async (f) => {
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 844 },
+      reducedMotion: 'reduce',
+    });
+    try {
+      const { page, problems } = await open(context);
+      await page.goto(f.link());
+      await page.getByRole('button', { name: 'Agent', exact: true }).click();
+      await page.getByRole('button', { name: '添加 ACP Agent' }).click();
+      const dialog = page.getByRole('dialog', { name: '添加 ACP Agent' });
+      await dialog.getByLabel('启动命令').fill('/baton-no-such-fleet-command');
+      await dialog.getByLabel('独立审查').check();
+      await dialog.getByLabel('名称（可选）', { exact: true }).fill('连接测试');
+      await dialog.getByRole('button', { name: '保存并检查连接' }).click();
+      const card = page.getByRole('article', { name: '连接测试' });
+      await card.getByText('连接检查失败 · 命令未找到').waitFor();
+      assert.equal(await card.getByText('声明支持 · 未验证 · 不派单').count(), 1);
+      const bounds = await card.boundingBox();
+      assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
+      await card.getByRole('button', { name: '移除 Agent' }).click();
+      await card.getByRole('button', { name: '确认移除' }).click();
+      await card.waitFor({ state: 'detached' });
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+    }
   });
 });
 test('a project switch loads that project', options, async () => {
@@ -271,3 +297,114 @@ test('with reduced motion requested, nothing keeps animating', options, async ()
     await context.close();
   });
 });
+test(
+  'onboarding wizard imports a repo end-to-end, resumes after reload, shows agent gate & quota notice, with zero CSP violations',
+  options,
+  async () => {
+    await withFixture('onboarding', async (f) => {
+      const context = await browser.newContext({ locale: 'zh-CN' });
+      try {
+        const { page, problems } = await open(context);
+        await page.goto(f.link());
+
+        // Step 1: opens automatically for wildcard owner with 0 projects, scans immediately without consent
+        await page.getByRole('heading', { name: '选一个 Git 仓库' }).waitFor();
+        const repoBtn = page.getByRole('button', { name: /demo-repo/ });
+        await repoBtn.waitFor({ timeout: 10000 });
+        await repoBtn.click();
+
+        // Step 2: 项目设置 -> confirm once
+        await page.getByRole('heading', { name: '项目设置' }).waitFor();
+        const confirmBtn = page.getByRole('button', { name: '确认，开始准备' });
+        await confirmBtn.waitFor();
+        await page.waitForFunction(
+          () => {
+            const btns = Array.from(document.querySelectorAll('button'));
+            const b = btns.find((el) => el.textContent?.includes('确认，开始准备'));
+            return Boolean(b && !b.disabled);
+          },
+          undefined,
+          { timeout: 10000 },
+        );
+        await confirmBtn.click();
+
+        // Step 3: Agent -> shows no verified developer warning and CERTIFY_QUOTA_NOTICE
+        await page.getByRole('heading', { name: 'Agent' }).waitFor();
+        await page.getByText('认证会调用真实模型并消耗额度').waitFor();
+        await page
+          .getByText(
+            '至少一个 Agent 的开发角色通过认证，才能启动任务；无已验证开发角色时启动按钮不可用',
+          )
+          .waitFor();
+
+        // Reload page -> resumes at Step 3 (Agent)
+        await page.reload();
+        await page.getByText('接着上次的进度：第 3 步「Agent」').waitFor({ timeout: 10000 });
+        await page.getByRole('heading', { name: 'Agent' }).waitFor();
+
+        // Step 3 -> Step 4 (知识)
+        await page.getByRole('button', { name: '跳过' }).click();
+        await page.getByRole('heading', { name: '项目知识（可选）' }).waitFor();
+        await page.getByText('README.md').waitFor();
+        await page.getByText('导入后先标为待验证 / proposed').first().waitFor();
+
+        // Step 4 -> Completion ready view -> Console
+        await page.getByRole('button', { name: '完成' }).click();
+        await page.getByRole('heading', { name: 'demo-repo 准备好了' }).waitFor();
+        await page.getByRole('button', { name: '交代第一个任务' }).click();
+        await page.getByRole('heading', { name: /今天交给 Baton 什么/ }).waitFor();
+
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  },
+);
+test(
+  'settings view shows newly imported project checks and policy & blind-check prerequisite gate with zero CSP violations',
+  options,
+  async () => {
+    await withFixture('settings', async (f) => {
+      const context = await browser.newContext({ locale: 'zh-CN' });
+      try {
+        const { page, problems } = await open(context);
+        await page.goto(f.link());
+        await page
+          .getByRole('heading', { name: /今天交给 Baton 什么/ })
+          .waitFor({ timeout: 10000 });
+
+        // Open SettingsView
+        await page.getByRole('button', { name: '设置' }).click();
+        await page.getByTestId('settings-view').waitFor();
+
+        // Checks tab: candidate source, resolved command, confirmed version v1
+        await page.getByText('来自 package.json').waitFor({ timeout: 10000 });
+        await page.getByText('→ node -e "process.exit(0)"').waitFor();
+        await page.getByText('v1', { exact: true }).waitFor();
+
+        // Policy & Blind Checks tab (Task 37.2)
+        await page.getByRole('tab', { name: '策略与盲测' }).click();
+        const hashEl = page.getByTestId('policy-active-hash');
+        await hashEl.waitFor({ timeout: 10000 });
+        const policyHash = (await hashEl.innerText()).trim();
+        assert.ok(policyHash && policyHash !== '未配置', `expected policy hash, got ${policyHash}`);
+        await page.getByText('tests/eval/**').waitFor();
+        await page.getByText('src/core/**').waitFor();
+        await page.getByText('tests/acceptance/**').waitFor();
+        assert.equal((await page.getByTestId('policy-independence').innerText()).trim(), 'L3');
+        await page.getByText('blind-smoke').waitFor();
+
+        // Blind checks prerequisite gate when developer filesystem sandbox is uncertified
+        const blindCard = page.getByTestId('blind-checks-card');
+        const blindBtn = blindCard.getByRole('button', { name: /宿主盲测/ });
+        assert.equal(await blindBtn.isDisabled(), true);
+        await page.getByTestId('blind-checks-prereq').waitFor();
+
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  },
+);

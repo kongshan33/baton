@@ -11,7 +11,11 @@ import {
 } from '../domain/types.js';
 import { appendObservation, latestObservation, roleVerified } from '../store/observations.js';
 import { hash } from '../domain/hash.js';
-import { integrationSignature, type Role } from '../domain/integration.js';
+import {
+  integrationSignature,
+  validEnvironmentReference,
+  type Role,
+} from '../domain/integration.js';
 export class Registry {
   constructor(readonly store: Store) {}
   register(config: IntegrationConfig): Integration {
@@ -27,7 +31,7 @@ export class Registry {
       throw new Conflict('invalid integration config');
     if (config.kind !== 'acp' && config.command.length !== 1)
       throw new Conflict('builtin profiles accept one executable; use ACP for custom argv');
-    if (config.envRefs?.some((v) => !/^[A-Z][A-Z0-9_]*_(API_KEY|AUTH_TOKEN|BASE_URL)$/.test(v)))
+    if (config.envRefs?.some((v) => !validEnvironmentReference(v)))
       throw new Conflict('invalid environment reference');
     const command = [realpathSync(config.command[0]), ...config.command.slice(1)];
     const fingerprint = Registry.signature({ ...config, command });
@@ -76,7 +80,10 @@ export class Registry {
     return integrationSignature(c);
   }
   get(id: string) {
-    const r = this.store.get<Integration>('integrations', id);
+    // Stopped pipelines still need the original author identity for independent review.
+    const r =
+      this.store.get<Integration>('integrations', id) ??
+      this.store.get<Integration>('service_meta', 'retired-integration:' + id);
     if (!r) throw new Conflict('integration missing');
     return r;
   }

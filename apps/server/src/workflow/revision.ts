@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { invalidateSpecBoundMcArtifacts } from '../core/core.js';
 import { hash } from '../domain/hash.js';
 import { shortAcceptanceIds, taskAcceptanceIds } from '../domain/acceptance.js';
 import { recordIntervention } from '../store/interventions.js';
@@ -579,6 +580,7 @@ export function applyRevision(
       ineligibleApprovalIds.push(a.id);
     }
   }
+  const mcInvalidation = invalidateSpecBoundMcArtifacts(store, task, task.specVersion, now);
   writeTaskEvent(store, task, 'evidence.ineligible', {
     revisionId: rev.id,
     fromSpecVersion: prevSpecVersion,
@@ -586,7 +588,21 @@ export function applyRevision(
     checkRunIds: ineligibleCheckIds,
     reviewIds: ineligibleReviewIds,
     approvalIds: ineligibleApprovalIds,
+    ...mcInvalidation,
   });
+  if (
+    mcInvalidation.lockInvalidated ||
+    mcInvalidation.redEvidenceInvalidated ||
+    mcInvalidation.invalidatedBlindResultIds.length > 0 ||
+    mcInvalidation.requiresAuthorTestsRerun
+  ) {
+    writeTaskEvent(store, task, 'author_tests.invalidated', {
+      revisionId: rev.id,
+      fromSpecVersion: prevSpecVersion,
+      toSpecVersion: task.specVersion,
+      ...mcInvalidation,
+    });
+  }
 
   // Step 6: supersede unresolved InputRequests from old specVersion.
   for (const req of store.all<InputRequest>('requests')) {

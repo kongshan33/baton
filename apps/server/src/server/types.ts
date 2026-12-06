@@ -1,6 +1,7 @@
 import type {
   AcceptanceItem,
   Assumption,
+  BlindCheckRef,
   Decision,
   DraftNote,
   DraftSuggestion,
@@ -148,7 +149,16 @@ export interface NeedsYouListView {
 export interface AgentView {
   id: string;
   kind: string;
-  version: string;
+  version?: string;
+  runtimeStatus: 'idle' | 'busy' | 'blocked' | 'quota_limited' | 'offline';
+  modelFamily?: string;
+  qaWriteScopeCertified: boolean;
+  filesystemSandboxCertified: boolean;
+  roles: ('developer' | 'reviewer')[];
+  setupId?: string;
+  name?: string;
+  status?: 'checking' | 'certifying' | 'ready' | 'connection_failed' | 'certification_failed';
+  failedStep?: string;
   developer: boolean;
   reviewer: boolean;
 }
@@ -279,6 +289,7 @@ export interface DraftView {
   invariants: Invariant[];
   acceptanceItems: AcceptanceItem[];
   interfaceSignatures: string[];
+  blindChecks?: BlindCheckRef[];
   minReviewerIndependence: ReviewerIndependence;
 }
 export interface LocalSessionSummary {
@@ -292,4 +303,37 @@ export interface LocalSessionSummary {
 export interface TasksEventsView {
   events: Array<{ cursor: number; kind: string; [key: string]: unknown }>;
   nextCursor: number;
+}
+
+// v0.8 M-C Host-external Blind Check API types (Task 39.3, R35.1, R35.5, R35.6).
+export interface BlindCheckEligibilityView {
+  projectId: string;
+  allowed: boolean;
+  code?:
+    | 'risk_level_not_high'
+    | 'no_candidate_developer_harnesses'
+    | 'uncertified_developer_sandbox'
+    | 'invalid_blind_check_ref';
+  error?: string;
+  certifiedHarnesses: string[];
+  uncertifiedHarnesses: Array<{ id: string; kind?: string; version?: string; missing: string[] }>;
+}
+export interface BlindCheckListView {
+  projectId: string;
+  refs: BlindCheckRef[];
+}
+export interface BlindCheckRegisterResult {
+  projectId: string;
+  ref: BlindCheckRef;
+}
+export interface BlindCheckValidateResult extends BlindCheckEligibilityView {
+  valid: boolean;
+  refs: BlindCheckRef[];
+  missingRefs?: string[];
+  hashMismatchRefs?: string[];
+}
+export interface BlindCheckBindResult {
+  bound: true;
+  taskId: string;
+  blindChecks: BlindCheckRef[];
 }

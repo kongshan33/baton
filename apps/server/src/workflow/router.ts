@@ -334,6 +334,87 @@ export function noReviewerQuestion(selection: ReviewerSelection) {
   ].join('\n');
 }
 
+export interface QaAuthorOption {
+  id: string;
+  kind: string;
+  executable: string;
+  /** True iff integration has current verified `execute`, `stop`, and `qa_write_scope` capability. */
+  qaWriteScopeVerified: boolean;
+  quota?: 'ok' | 'limited' | 'unknown';
+  missing: string[];
+}
+
+export interface QaAuthorSnapshot {
+  /** Planned developer for the task; QA_Author prefers a different harness when available (R35.3). */
+  plannedDeveloper?: { id: string; kind: string; executable: string } | null;
+  /** Candidate integrations in preference order. */
+  options: QaAuthorOption[];
+}
+
+export type QaAuthorExclusionReason = 'qa_write_scope_unverified' | 'quota_limited';
+
+export interface QaAuthorSelection {
+  chosen: string | null;
+  differentHarnessFromDeveloper: boolean;
+  excluded: { id: string; reasons: QaAuthorExclusionReason[]; missing: string[] }[];
+}
+
+/**
+ * Selects a `QA_Author` integration for high-risk `AUTHOR_TESTS` (R35.2, R35.3):
+ * - Requires verified `qa_write_scope` capability (and non-limited quota).
+ * - Prefers a harness different from the planned developer when available, preserving option order.
+ */
+export function selectQaAuthor(snapshot: QaAuthorSnapshot): QaAuthorSelection {
+  const excluded: QaAuthorSelection['excluded'] = [];
+  const eligible: QaAuthorOption[] = [];
+
+  for (const o of snapshot.options) {
+    const reasons: QaAuthorExclusionReason[] = [];
+    if (!o.qaWriteScopeVerified) reasons.push('qa_write_scope_unverified');
+    if (o.quota === 'limited') reasons.push('quota_limited');
+    if (reasons.length > 0) {
+      excluded.push({ id: o.id, reasons, missing: o.missing });
+    } else {
+      eligible.push(o);
+    }
+  }
+
+  if (eligible.length === 0) {
+    return { chosen: null, differentHarnessFromDeveloper: false, excluded };
+  }
+
+  const dev = snapshot.plannedDeveloper ?? null;
+  const isSameAsDev = (o: QaAuthorOption) =>
+    dev !== null && (o.id === dev.id || o.kind === dev.kind || o.executable === dev.executable);
+
+  const differentHarness = eligible.find((o) => !isSameAsDev(o));
+  if (differentHarness) {
+    return {
+      chosen: differentHarness.id,
+      differentHarnessFromDeveloper: true,
+      excluded,
+    };
+  }
+  return {
+    chosen: eligible[0].id,
+    differentHarnessFromDeveloper: dev === null,
+    excluded,
+  };
+}
+
+/** The waiting-input question when no integration has verified `qa_write_scope` for AUTHOR_TESTS. */
+export function noQaAuthorQuestion(selection: QaAuthorSelection): string {
+  const lines = selection.excluded.map(
+    (e) =>
+      `- ${e.id}: ${e.reasons.join(', ')}${e.missing.length ? ` (missing: ${e.missing.join(', ')})` : ''}`,
+  );
+  return [
+    'No qualified QA_Author integration with verified qa_write_scope capability for AUTHOR_TESTS.',
+    ...(lines.length ? lines : ['- no candidate integration is registered']),
+    'Certify qa_write_scope on an agent in Agent Fleet (preferring a harness different from the developer), then resume.',
+  ].join('\n');
+}
+
 /** An executor candidate as seen by the router. */
 export interface ExecutorOption {
   id: string;
@@ -474,6 +555,7 @@ export interface IntegrationSnapshot {
   kind: Integration['kind'] | string;
   executable?: string;
   roleVerified: boolean;
+  reviewerVerified?: boolean;
   quota: 'ok' | 'limited' | 'unknown';
   runtimeStatus: 'idle' | 'busy' | 'offline';
   maxConcurrency: number;
@@ -580,7 +662,8 @@ export function routeFull(input: FullRouteInput): FullRoutingDecision {
   const baseRejected = new Map<string, FullRejectionReason[]>();
   for (const i of sortedIntegrations) {
     const reasons: FullRejectionReason[] = [];
-    if (!i.roleVerified) reasons.push('role_unverified');
+    if (!(isReview ? (i.reviewerVerified ?? i.roleVerified) : i.roleVerified))
+      reasons.push('role_unverified');
     if (i.quota === 'limited') reasons.push('quota_limited');
     if (i.runtimeStatus === 'offline' || i.activeRuns >= i.maxConcurrency) {
       reasons.push('no_slot');

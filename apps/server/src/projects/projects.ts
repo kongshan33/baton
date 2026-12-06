@@ -478,6 +478,15 @@ function projectNotices(store: Store, projects: ProjectRow[]) {
     UNION ALL
     SELECT project_id, lockfile_hash AS id, 'dependency_cache_proposal', ecosystem, created_at
     FROM dependency_caches WHERE state='proposed'
+    UNION ALL
+    SELECT t.project_id, t.id, 'check_trial_' || t.result, t.item_key, t.created_at
+    FROM check_trials t
+    WHERE t.result IN ('baseline_fail','timeout')
+      AND EXISTS (SELECT 1 FROM project_jobs p JOIN check_trial_jobs j ON j.id=p.ref_id, json_each(j.doc,'$.items') i
+                  WHERE p.project_id=t.project_id AND p.kind='trial' AND json_extract(i.value,'$.id')=t.id)
+      AND t.rowid=(SELECT latest.rowid FROM check_trials latest WHERE latest.project_id=t.project_id
+                   AND latest.item_key=t.item_key ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1)
+      AND NOT EXISTS (SELECT 1 FROM check_set_items i WHERE i.project_id=t.project_id AND i.trial_id=t.id)
     ORDER BY created_at, project_id, kind, id`,
     )
     .all();
@@ -491,6 +500,9 @@ function projectNotices(store: Store, projects: ProjectRow[]) {
     if (kind === 'check_set_proposal') {
       params.set('proposal', id);
       summary = '确认必需检查集合';
+    } else if (kind.startsWith('check_trial_')) {
+      params.set('trial', id);
+      summary = `${row.ecosystem} 试跑${kind === 'check_trial_timeout' ? '超时' : '基线失败'}`;
     } else {
       params.set('ecosystem', String(row.ecosystem));
       params.set('lockfileHash', id);
@@ -615,10 +627,28 @@ export type GitProbeRunner = (
 ) => { status: number | null; stdout: string; stderr: string };
 
 export const defaultGitProbeRunner: GitProbeRunner = (repoPath, args) => {
+  // A service started inside a Git hook may inherit overrides for a different repository.
+  const env = { ...process.env };
+  for (const name of [
+    'GIT_DIR',
+    'GIT_COMMON_DIR',
+    'GIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    'GIT_NAMESPACE',
+  ])
+    delete env[name];
   const r = spawnSync('git', ['-C', repoPath, ...args], {
     encoding: 'utf8',
     timeout: 10_000,
-    env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+    env: {
+      ...env,
+      GIT_ALLOW_PROTOCOL: '',
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_OPTIONAL_LOCKS: '0',
+      GIT_NO_LAZY_FETCH: '1',
+    },
   });
   return { status: r.status, stdout: r.stdout ?? '', stderr: r.stderr ?? '' };
 };

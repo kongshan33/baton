@@ -84,3 +84,82 @@ export function buildProfile(root: string, options: BuildProfileOptions = {}): s
   }
   return lines.join('\n');
 }
+
+export interface QaAuthorProfileOptions {
+  /** Resolved directories/paths within `acceptanceTestPaths` (plus required temp dirs) where QA_Author may write. */
+  writable: string[];
+  /** Directories denied for reading (e.g. Baton state dir, host blind-check dir). */
+  denyRead?: string[];
+}
+
+/**
+ * Pure SBPL profile for `QA_Author` execution during `AUTHOR_TESTS` (R35.2, R35.3):
+ * restricts filesystem writes strictly to the resolved `acceptanceTestPaths` and `/dev/null`.
+ */
+export function qaAuthorProfile(options: QaAuthorProfileOptions): string {
+  const seen = new Set<string>();
+  const subpaths: string[] = [];
+  for (const dir of options.writable) {
+    if (!dir || dir === '/dev/null' || seen.has(dir)) continue;
+    seen.add(dir);
+    subpaths.push(`(subpath ${sbplString(dir)})`);
+  }
+  const allowWrite = ['(literal "/dev/null")', ...subpaths].join(' ');
+  const lines = [
+    '(version 1)',
+    '(allow default)',
+    '(deny file-write*)',
+    `(allow file-write* ${allowWrite})`,
+  ];
+  if (options.denyRead?.length) {
+    const denyReads = options.denyRead.map((p) => `(subpath ${sbplString(p)})`).join(' ');
+    lines.push(`(deny file-read* ${denyReads})`);
+  }
+  return lines.join('\n');
+}
+
+export interface DeveloperSandboxProfileOptions {
+  /** Writable scope paths / worktree directories for the developer. */
+  writable: string[];
+  /** Locked paths (e.g. read-only locked `acceptanceTestPaths`) explicitly denied for writing. */
+  readOnlyPaths?: string[];
+  /** Host-external secrets/state/blind-check directories denied for reading (R35.5, R35.6). */
+  denyRead?: string[];
+}
+
+/**
+ * Pure SBPL profile for sandboxed developer execution (R35.3, R35.6):
+ * denies reading Baton state & host blind-check directories, restricts writes to `writable`,
+ * and explicitly denies writes to read-only locked `acceptanceTestPaths`.
+ */
+export function developerSandboxProfile(options: DeveloperSandboxProfileOptions): string {
+  const seen = new Set<string>();
+  const subpaths: string[] = [];
+  for (const dir of options.writable) {
+    if (!dir || dir === '/dev/null' || seen.has(dir)) continue;
+    seen.add(dir);
+    subpaths.push(`(subpath ${sbplString(dir)})`);
+  }
+  const allowWrite = ['(literal "/dev/null")', ...subpaths].join(' ');
+  const lines = [
+    '(version 1)',
+    '(allow default)',
+    '(deny file-write*)',
+    `(allow file-write* ${allowWrite})`,
+  ];
+  if (options.readOnlyPaths?.length) {
+    const denyWrites = options.readOnlyPaths
+      .filter(Boolean)
+      .map((p) => `(subpath ${sbplString(p)})`)
+      .join(' ');
+    if (denyWrites) lines.push(`(deny file-write* ${denyWrites})`);
+  }
+  if (options.denyRead?.length) {
+    const denyReads = options.denyRead
+      .filter(Boolean)
+      .map((p) => `(subpath ${sbplString(p)})`)
+      .join(' ');
+    if (denyReads) lines.push(`(deny file-read* ${denyReads})`);
+  }
+  return lines.join('\n');
+}

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { realpathSync } from 'node:fs';
+import { chmodSync, existsSync, realpathSync, statSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { Store } from '../store/store.js';
 import { MAX_REASSIGNMENTS, STOP_CONFIRM_TIMEOUT_MS } from '../store/migrations.js';
 import {
@@ -30,6 +31,8 @@ import {
   type InputRequest,
   type Notice,
   type Gate,
+  type GateCheckResult,
+  type Pipeline,
 } from '../domain/types.js';
 
 const transitions: Record<Status, Status[]> = {
@@ -43,10 +46,139 @@ const transitions: Record<Status, Status[]> = {
   FAILED: [],
   CANCELLED: [],
 };
-const phases: Phase[] = ['PLAN', 'IMPLEMENT', 'VERIFY', 'REVIEW', 'REPAIR', 'FINALIZE'];
+const phases: Phase[] = [
+  'PLAN',
+  'AUTHOR_TESTS',
+  'IMPLEMENT',
+  'VERIFY',
+  'REVIEW',
+  'REPAIR',
+  'FINALIZE',
+];
 const reassignable = (k: FailureKind | undefined) => k === 'quota' || k === 'auth';
 export type RevisionStopPath = 'running_stopped' | 'recovering_stopped' | 'waiting_retry_stopped';
 export type RevisionStopHandler = (task: Task, revisionId: string, path: RevisionStopPath) => void;
+
+export interface SpecInvalidationReport {
+  lockInvalidated: boolean;
+  redEvidenceInvalidated: boolean;
+  invalidatedBlindResultIds: string[];
+  invalidatedGateResultIds: string[];
+  requiresAuthorTestsRerun: boolean;
+}
+
+/**
+ * Invalidates previously locked red acceptance tests, red-light evidence, and blind check results
+ * when a post-start contract revision increments `spec_version` (R35.4, Property 122).
+ * Must be called inside the caller's active `Store.tx`.
+ */
+export function invalidateSpecBoundMcArtifacts(
+  store: Store,
+  task: Task,
+  newSpecVersion: number,
+  now: number = Date.now(),
+): SpecInvalidationReport {
+  let lockInvalidated = false;
+  let redEvidenceInvalidated = false;
+
+  if (task.authorTestsLock && !task.authorTestsLock.invalidatedAt) {
+    if (task.workspace) {
+      for (const entry of task.authorTestsLock.lockedFiles) {
+        const abs = resolve(task.workspace, entry.path);
+        if (existsSync(abs) && statSync(abs).isFile()) {
+          try {
+            chmodSync(abs, 0o644);
+          } catch {
+            // Best-effort unlock.
+          }
+        }
+      }
+    }
+    task.authorTestsLock = {
+      ...task.authorTestsLock,
+      invalidatedAt: now,
+      invalidatedBySpecVersion: newSpecVersion,
+    };
+    lockInvalidated = true;
+  }
+
+  if (task.redTestEvidence && !task.redTestEvidence.invalidatedAt) {
+    task.redTestEvidence = {
+      ...task.redTestEvidence,
+      invalidatedAt: now,
+      invalidatedBySpecVersion: newSpecVersion,
+    };
+    redEvidenceInvalidated = true;
+  }
+
+  const invalidatedBlindResultIds: string[] = [];
+  const invalidatedGateResultIds: string[] = [];
+  const hasGateTable = Boolean(
+    store.db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gate_check_results'")
+      .get(),
+  );
+  if (hasGateTable) {
+    const rows = store.db
+      .prepare(
+        'SELECT id, doc FROM gate_check_results WHERE task_id=? AND spec_version < ? ORDER BY rowid',
+      )
+      .all(task.id, newSpecVersion) as Array<{ id: string; doc: string }>;
+    for (const row of rows) {
+      const parsed = JSON.parse(String(row.doc)) as GateCheckResult;
+      if (parsed.invalidatedAt) continue;
+      parsed.invalidatedAt = now;
+      parsed.invalidatedBySpecVersion = newSpecVersion;
+      store.sql('UPDATE gate_check_results SET doc=? WHERE id=?', JSON.stringify(parsed), row.id);
+      invalidatedGateResultIds.push(row.id);
+      if (parsed.ruleId.startsWith('gate3.blind:')) {
+        invalidatedBlindResultIds.push(row.id);
+      }
+    }
+  }
+
+  const requiresAuthorTestsRerun = task.riskLevel === 'high' && Boolean(task.authorTestsEnabled);
+
+  const pipeline = store.get<Pipeline>('pipelines', task.id);
+  if (pipeline) {
+    if (pipeline.authorTestsLock && !pipeline.authorTestsLock.invalidatedAt) {
+      pipeline.authorTestsLock = {
+        ...pipeline.authorTestsLock,
+        invalidatedAt: now,
+        invalidatedBySpecVersion: newSpecVersion,
+      };
+      lockInvalidated = true;
+    }
+    if (pipeline.redTestEvidence && !pipeline.redTestEvidence.invalidatedAt) {
+      pipeline.redTestEvidence = {
+        ...pipeline.redTestEvidence,
+        invalidatedAt: now,
+        invalidatedBySpecVersion: newSpecVersion,
+      };
+      redEvidenceInvalidated = true;
+    }
+    if (requiresAuthorTestsRerun) {
+      pipeline.stage = 'author_tests';
+      pipeline.qaRunId = null;
+      pipeline.runId = null;
+      pipeline.candidateId = null;
+      pipeline.specVersion = newSpecVersion;
+    }
+    store.put('pipelines', pipeline.id, pipeline);
+  }
+
+  if (requiresAuthorTestsRerun && task.phase !== 'PLAN') {
+    task.phase = 'AUTHOR_TESTS';
+  }
+
+  return {
+    lockInvalidated,
+    redEvidenceInvalidated,
+    invalidatedBlindResultIds,
+    invalidatedGateResultIds,
+    requiresAuthorTestsRerun,
+  };
+}
 
 export class Core {
   constructor(
@@ -552,11 +684,23 @@ export class Core {
         r.status = 'superseded';
         this.store.put('requests', r.id, r);
       }
+      const inv = invalidateSpecBoundMcArtifacts(this.store, t, t.specVersion, this.now());
       this.change(t, t.status, 'spec.revised', {
         goal: t.goal,
         scope: t.scope,
         acceptance: t.acceptance,
       });
+      if (
+        inv.lockInvalidated ||
+        inv.redEvidenceInvalidated ||
+        inv.invalidatedBlindResultIds.length > 0 ||
+        inv.requiresAuthorTestsRerun
+      ) {
+        this.event(t, 'author_tests.invalidated', {
+          specVersion: t.specVersion,
+          ...inv,
+        });
+      }
       if (t.activeRun) this.stop(t, 'revision');
     });
   }
@@ -1203,7 +1347,8 @@ export class Core {
       if (!['RUNNING', 'QUEUED'].includes(t.status) || t.activeRun || !phases.includes(phase))
         throw new Conflict('phase requires stopped attempt');
       const next: Record<Phase, Phase[]> = {
-        PLAN: ['IMPLEMENT'],
+        PLAN: ['AUTHOR_TESTS', 'IMPLEMENT'],
+        AUTHOR_TESTS: ['IMPLEMENT'],
         IMPLEMENT: ['VERIFY'],
         VERIFY: ['REVIEW', 'REPAIR'],
         REVIEW: ['REPAIR', 'FINALIZE'],

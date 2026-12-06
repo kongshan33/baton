@@ -1,6 +1,12 @@
 import { spawnSync } from 'node:child_process';
 import { hash } from '../domain/hash.js';
-import type { AntiSabotagePolicy, ReviewerIndependence } from '../domain/types.js';
+import type {
+  AntiSabotagePolicy,
+  GatePluginsPolicy,
+  ReviewerIndependence,
+  SnapshotReplayPluginPolicy,
+  SqlExplainPluginPolicy,
+} from '../domain/types.js';
 import type { Store } from '../store/store.js';
 import { latestPolicySnapshot } from '../store/v08.js';
 
@@ -25,6 +31,23 @@ export const DEFAULT_CHECK_DEFINITION_PATHS: readonly string[] = [
   '.github/workflows/**',
 ];
 
+export const DEFAULT_GATE_PLUGINS_POLICY: GatePluginsPolicy = {
+  snapshotReplay: {
+    enabled: false,
+    ignoreHeaders: ['date', 'etag', 'x-request-id', 'x-trace-id'],
+    ignoreBodyFields: [],
+    budgetMs: 15_000,
+  },
+  sqlExplain: {
+    enabled: false,
+    minTableRows: {},
+    preconditionFailureStatus: 'ERROR',
+    disallowFullTableScan: true,
+    disallowTempBTree: false,
+    budgetMs: 10_000,
+  },
+};
+
 export const DEFAULT_ANTI_SABOTAGE_POLICY: AntiSabotagePolicy = {
   immutableEvalPaths: [],
   protectedPaths: ['.baton/policy.json'],
@@ -38,6 +61,7 @@ export const DEFAULT_ANTI_SABOTAGE_POLICY: AntiSabotagePolicy = {
   },
   requireApprovalOnNewDeps: true,
   minReviewerIndependence: 'L2',
+  plugins: structuredClone(DEFAULT_GATE_PLUGINS_POLICY),
 };
 
 const INDEPENDENCE_LEVELS = new Set<ReviewerIndependence>(['L1', 'L2', 'L3']);
@@ -45,6 +69,87 @@ const INDEPENDENCE_LEVELS = new Set<ReviewerIndependence>(['L1', 'L2', 'L3']);
 function stringArray(v: unknown, fallback: string[]): string[] {
   if (!Array.isArray(v)) return [...fallback];
   return v.filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+}
+
+function asRecord(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+function positiveNumber(v: unknown, fallback: number): number {
+  return typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : fallback;
+}
+
+function optionalString(v: unknown): string | undefined {
+  return typeof v === 'string' && v.trim().length > 0 ? v.trim() : undefined;
+}
+
+function normalizeSnapshotReplayPolicy(raw: unknown): SnapshotReplayPluginPolicy {
+  const r = asRecord(raw);
+  const def = DEFAULT_GATE_PLUGINS_POLICY.snapshotReplay;
+  const command = Array.isArray(r.command)
+    ? r.command.filter((x): x is string => typeof x === 'string' && x.length > 0)
+    : undefined;
+  return {
+    enabled: r.enabled === true,
+    ...(optionalString(r.baseUrl) ? { baseUrl: optionalString(r.baseUrl) } : {}),
+    ...(optionalString(r.candidateUrl) ? { candidateUrl: optionalString(r.candidateUrl) } : {}),
+    ...(command && command.length > 0 ? { command } : {}),
+    ...(optionalString(r.snapshotFile) ? { snapshotFile: optionalString(r.snapshotFile) } : {}),
+    ignoreHeaders: stringArray(r.ignoreHeaders, def.ignoreHeaders ?? []),
+    ignoreBodyFields: stringArray(r.ignoreBodyFields, def.ignoreBodyFields ?? []),
+    budgetMs: positiveNumber(r.budgetMs, def.budgetMs ?? 15_000),
+  };
+}
+
+function normalizeSqlExplainPolicy(raw: unknown): SqlExplainPluginPolicy {
+  const r = asRecord(raw);
+  const def = DEFAULT_GATE_PLUGINS_POLICY.sqlExplain;
+  const rawMinRows = asRecord(r.minTableRows);
+  const minTableRows: Record<string, number> = {};
+  for (const [table, count] of Object.entries(rawMinRows)) {
+    if (
+      table.trim().length > 0 &&
+      typeof count === 'number' &&
+      Number.isFinite(count) &&
+      count >= 0
+    ) {
+      minTableRows[table.trim()] = Math.floor(count);
+    }
+  }
+  const defaultMinRows =
+    typeof r.defaultMinRows === 'number' &&
+    Number.isFinite(r.defaultMinRows) &&
+    r.defaultMinRows >= 0
+      ? Math.floor(r.defaultMinRows)
+      : undefined;
+  const preconditionFailureStatus =
+    r.preconditionFailureStatus === 'WARN' || r.preconditionFailureStatus === 'ERROR'
+      ? r.preconditionFailureStatus
+      : (def.preconditionFailureStatus ?? 'ERROR');
+  const sqlFilePatterns = Array.isArray(r.sqlFilePatterns)
+    ? stringArray(r.sqlFilePatterns, [])
+    : undefined;
+
+  return {
+    enabled: r.enabled === true,
+    ...(optionalString(r.databasePath) ? { databasePath: optionalString(r.databasePath) } : {}),
+    minTableRows,
+    ...(defaultMinRows !== undefined ? { defaultMinRows } : {}),
+    preconditionFailureStatus,
+    disallowFullTableScan:
+      typeof r.disallowFullTableScan === 'boolean' ? r.disallowFullTableScan : true,
+    disallowTempBTree: typeof r.disallowTempBTree === 'boolean' ? r.disallowTempBTree : false,
+    ...(sqlFilePatterns && sqlFilePatterns.length > 0 ? { sqlFilePatterns } : {}),
+    budgetMs: positiveNumber(r.budgetMs, def.budgetMs ?? 10_000),
+  };
+}
+
+export function normalizeGatePluginsPolicy(raw: unknown): GatePluginsPolicy {
+  const r = asRecord(raw);
+  return {
+    snapshotReplay: normalizeSnapshotReplayPolicy(r.snapshotReplay ?? r.snapshot_replay),
+    sqlExplain: normalizeSqlExplainPolicy(r.sqlExplain ?? r.sql_explain),
+  };
 }
 
 /** Merges a raw JSON policy object with v0.8 safe defaults, always preserving `.baton/policy.json`. */
@@ -101,6 +206,7 @@ export function normalizeAntiSabotagePolicy(
     requireApprovalOnNewDeps:
       typeof raw.requireApprovalOnNewDeps === 'boolean' ? raw.requireApprovalOnNewDeps : true,
     minReviewerIndependence: minInd,
+    plugins: normalizeGatePluginsPolicy(raw.plugins),
   };
 }
 

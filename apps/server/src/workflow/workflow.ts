@@ -27,6 +27,7 @@ import { boundChecks, manifestDrift, runPasses } from './bound-checks.js';
 import { Reviews } from './reviews.js';
 import { effectiveSameSourceSetting } from './review-settings.js';
 import {
+  noQaAuthorQuestion,
   noReviewerQuestion,
   reassignDecision,
   reassignQuestion,
@@ -34,6 +35,14 @@ import {
   selectReviewerV08,
   type ExecutorOption,
 } from './router.js';
+import {
+  buildQaAuthorContext,
+  resolveTaskAcceptanceTestPaths,
+  selectQaAuthorForTask,
+  shouldRunAuthorTests,
+  verifyAndLockAuthorTests,
+} from './author-tests.js';
+import { validateAuthorTestsPreconditions } from './contract.js';
 import { enterCircuitBreak } from './circuit-breaker.js';
 import { runGate1 } from '../gate/gate1.js';
 import { runGate2 } from '../gate/gate2.js';
@@ -79,6 +88,8 @@ export class Workflow {
     taskId: string,
     options: Pick<Pipeline, 'developer' | 'reviewers' | 'checks' | 'humanRequired'> & {
       maxInfraRetries?: number;
+      qaAuthor?: string | null;
+      authorTestsCheck?: CheckDefinition | null;
     },
   ) {
     const d = this.drivers(options.developer),
@@ -115,6 +126,18 @@ export class Workflow {
       const registry = new Registry(this.store);
       registry.get(options.developer);
       for (const id of options.reviewers) registry.get(id);
+      if (options.qaAuthor) registry.get(options.qaAuthor);
+      const authorTestsPre = validateAuthorTestsPreconditions({
+        riskLevel: t.riskLevel,
+        authorTestsEnabled: t.authorTestsEnabled,
+        interfaceSignatures: t.interfaceSignatures,
+        blindChecks: t.blindChecks,
+      });
+      if (!authorTestsPre.ok) throw new Conflict(authorTestsPre.message);
+      const runAuthorTests = shouldRunAuthorTests(t);
+      const acceptanceTestPaths = runAuthorTests
+        ? resolveTaskAcceptanceTestPaths(this.store, t)
+        : undefined;
       const p: Pipeline = {
         id: taskId,
         ...options,
@@ -122,7 +145,17 @@ export class Workflow {
         specVersion: t.specVersion,
         policyVersion: c.facts(taskId).currentPolicy!.version,
         inputSeq: t.inputSeq,
-        stage: 'develop',
+        stage: runAuthorTests ? 'author_tests' : 'develop',
+        ...(runAuthorTests
+          ? {
+              qaAuthor: options.qaAuthor ?? null,
+              qaRunId: null,
+              acceptanceTestPaths,
+              authorTestsCheck: options.authorTestsCheck ?? options.checks[0] ?? null,
+              authorTestsLock: null,
+              redTestEvidence: null,
+            }
+          : {}),
         candidateId: null,
         runId: null,
         reviewId: null,
@@ -140,7 +173,7 @@ export class Workflow {
       this.store.tx(() => {
         this.put(p);
         if (t.status === 'DRAFT') c.queue(t.id);
-        if (t.phase === 'PLAN') c.advance(t.id, 'IMPLEMENT');
+        if (t.phase === 'PLAN') c.advance(t.id, runAuthorTests ? 'AUTHOR_TESTS' : 'IMPLEMENT');
       });
       return p;
     } finally {
@@ -481,9 +514,22 @@ export class Workflow {
       startedAt: new Date(this.now()).toISOString(),
     };
 
+    const effectivePolicy =
+      t.authorTestsLock && !t.authorTestsLock.invalidatedAt
+        ? {
+            ...basePolicy.policy,
+            immutableEvalPaths: Array.from(
+              new Set([
+                ...basePolicy.policy.immutableEvalPaths,
+                ...t.authorTestsLock.acceptanceTestPaths,
+              ]),
+            ),
+          }
+        : basePolicy.policy;
+
     const g1 = runGate1({
       ctx,
-      policy: basePolicy.policy,
+      policy: effectivePolicy,
       scopePaths: t.scopePaths ?? [],
       diffText,
       changedPaths,
@@ -567,11 +613,15 @@ export class Workflow {
   tick(taskId: string) {
     const p = this.get(taskId);
     const selection = p.stage === 'review' ? this.selection(p) : null;
+    const qaSelection =
+      p.stage === 'author_tests' ? selectQaAuthorForTask(this.store, p.developer) : null;
     // A running series keeps its reviewer even if the preference order or eligibility changes.
     const integration =
       p.stage === 'review'
         ? (p.series?.integrationId ?? selection?.chosen ?? p.developer)
-        : p.developer;
+        : p.stage === 'author_tests'
+          ? (p.qaAuthor ?? qaSelection?.chosen ?? p.developer)
+          : p.developer;
     const driver = this.drivers(integration),
       core = new Core(this.store, driver, this.now);
     try {
@@ -613,7 +663,132 @@ export class Workflow {
         );
         return core.task(taskId);
       }
-      if (p.stage === 'develop') {
+      if (p.stage === 'author_tests') {
+        const pre = validateAuthorTestsPreconditions({
+          riskLevel: t.riskLevel,
+          authorTestsEnabled: t.authorTestsEnabled,
+          interfaceSignatures: t.interfaceSignatures,
+          blindChecks: t.blindChecks,
+        });
+        if (!pre.ok) {
+          core.ask(taskId, pre.message, 'blocker');
+          return core.task(taskId);
+        }
+        const acceptanceTestPaths = p.acceptanceTestPaths?.length
+          ? p.acceptanceTestPaths
+          : resolveTaskAcceptanceTestPaths(this.store, t);
+        if (!p.qaRunId) {
+          const chosenQa = p.qaAuthor
+            ? new Registry(this.store).eligible(p.qaAuthor, 'qa_author')
+              ? p.qaAuthor
+              : null
+            : (qaSelection?.chosen ?? null);
+          if (!chosenQa) {
+            core.ask(
+              taskId,
+              noQaAuthorQuestion(qaSelection ?? selectQaAuthorForTask(this.store, p.developer)),
+              'blocker',
+            );
+            return core.task(taskId);
+          }
+          driver.context = buildQaAuthorContext(t, acceptanceTestPaths);
+          driver.execution = { workspace: t.workspace, role: 'developer' };
+          this.store.tx(() => {
+            core.launch(taskId);
+            p.qaAuthor = chosenQa;
+            p.qaRunId = core.task(taskId).activeRun;
+            p.runId = p.qaRunId;
+            p.acceptanceTestPaths = acceptanceTestPaths;
+            this.put(p);
+          });
+          core.step();
+          return core.task(taskId);
+        }
+        const j = driver.job(p.qaRunId);
+        const quiescentConfirmed =
+          driver.inspect(p.qaRunId) === 'stopped' && Boolean(j?.success) && !j?.cancelled;
+        if (!quiescentConfirmed) {
+          this.failure(core, p, j?.error ?? 'QA_Author execution failed or stop unconfirmed');
+          return core.task(taskId);
+        }
+        let changedPaths: string[] = [];
+        try {
+          const statusOut = git(t.workspace, ['status', '--porcelain', '-uall']);
+          changedPaths = statusOut
+            .split(/\r?\n/)
+            .filter((line) => line.length >= 4)
+            .map((line) => line.slice(3).trim())
+            .filter(Boolean);
+        } catch {
+          changedPaths = [];
+        }
+        const ws = new Workspaces(core, this.artifacts);
+        const qaCandidate = ws.freeze(taskId, true);
+        const redCheckDef = p.authorTestsCheck ?? p.checks[0];
+        const started = this.now();
+        const redCheck = ws.check(
+          qaCandidate.id,
+          redCheckDef.argv,
+          Math.min(redCheckDef.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
+          this.checkOptions(p, redCheckDef),
+        );
+        core.charge(taskId, Math.max(0, this.now() - started));
+        if (terminal.has(core.task(taskId).status)) return core.task(taskId);
+        if (redCheck.failureClass === 'infra') return this.waitForInfra(core, p, redCheck);
+
+        const verified = verifyAndLockAuthorTests({
+          task: t,
+          workspace: t.workspace,
+          qaIntegrationId: p.qaAuthor ?? integration,
+          qaRunId: p.qaRunId,
+          acceptanceTestPaths,
+          changedPaths,
+          quiescentConfirmed,
+          redTestRun: {
+            argv: redCheckDef.argv,
+            exitCode: redCheck.exitCode,
+            stdout: redCheck.stdout,
+            stderr: redCheck.stderr,
+          },
+          now: this.now(),
+        });
+        if (!verified.ok) {
+          this.store.tx(() => {
+            if (verified.evidence) {
+              const latest = core.task(taskId);
+              latest.redTestEvidence = verified.evidence;
+              this.store.put('tasks', latest.id, latest);
+              p.redTestEvidence = verified.evidence;
+            }
+            p.qaRunId = null;
+            p.runId = null;
+            this.put(p);
+          });
+          core.ask(taskId, verified.message, 'blocker');
+          return core.task(taskId);
+        }
+        this.store.tx(() => {
+          const latest = core.task(taskId);
+          latest.authorTestsLock = verified.lock;
+          latest.redTestEvidence = verified.evidence;
+          this.store.put('tasks', latest.id, latest);
+          p.authorTestsLock = verified.lock;
+          p.redTestEvidence = verified.evidence;
+          p.qaRunId = null;
+          p.runId = null;
+          p.stage = 'develop';
+          this.put(p);
+          core.advance(taskId, 'IMPLEMENT');
+        });
+        core.note(taskId, 'author_tests.locked', {
+          specVersion: t.specVersion,
+          qaIntegrationId: verified.lock.qaIntegrationId,
+          acceptanceTestPaths: verified.lock.acceptanceTestPaths,
+          lockedFiles: verified.lock.lockedFiles.map((f) => f.path),
+          redEvidenceId: verified.evidence.id,
+        });
+        return core.task(taskId);
+      } else if (p.stage === 'develop') {
         if (!p.runId) {
           if (
             !new Registry(this.store).eligible(

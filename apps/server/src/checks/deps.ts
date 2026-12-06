@@ -20,6 +20,7 @@
  * in `../workspace/check-deps.ts` so `Workspaces.check` can use them; they are re-exported here.
  */
 import { execFile, spawnSync } from 'node:child_process';
+import { publishJobProgress } from '../store/project-jobs.js';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -396,7 +397,7 @@ export class DependencyCaches {
   }
 
   /** deps_get: current lockfile hashes on the target branch, cache rows, proposals, switch value. */
-  get(projectId: string): DependencyStatus {
+  get(projectId: string, previewBranch?: string): DependencyStatus {
     const p = this.project(projectId);
     const rows = this.store.db
       .prepare(
@@ -412,7 +413,7 @@ export class DependencyCaches {
       caches,
       lastLogRef: caches.find((c) => c.logRef)?.logRef ?? null,
     };
-    const rev = p.repo ? this.targetRevision(p.repo, p.targetBranch) : undefined;
+    const rev = p.repo ? this.targetRevision(p.repo, previewBranch ?? p.targetBranch) : undefined;
     if (!rev) return { ...status, error: 'target_revision_unavailable' };
     status.targetRevision = rev;
     for (const ecosystem of ['npm', 'uv'] as const) {
@@ -461,6 +462,8 @@ export class DependencyCaches {
   }
 
   private emit(projectId: string, kind: string, data: unknown) {
+    if (data && typeof data === 'object' && 'jobId' in data && typeof data.jobId === 'string')
+      publishJobProgress(this.store, data.jobId, this.now());
     this.store.sql(
       'INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,?,?,?,?)',
       `${kind}:${randomUUID()}`,
@@ -480,6 +483,7 @@ export class DependencyCaches {
       idempotencyKey: string;
     },
     actor: DependencyActor,
+    queuedJobId?: string,
   ): {
     jobId: string;
     existing: boolean;
@@ -535,7 +539,7 @@ export class DependencyCaches {
           "SELECT id, ref_id FROM project_jobs WHERE project_id=? AND kind='deps_build' AND json_extract(progress,'$.idempotencyKey')=?",
         )
         .get(projectId, idempotencyKey) as { id: string; ref_id: string } | undefined;
-      if (prior) {
+      if (prior && prior.id !== queuedJobId) {
         const r = this.store.db
           .prepare('SELECT * FROM dependency_caches WHERE job_id=?')
           .get(prior.id) as CacheRowRaw | undefined;
@@ -560,7 +564,7 @@ export class DependencyCaches {
           ecosystem: building.ecosystem,
         };
       const scripts = this.project(projectId).allowScripts;
-      const jobId = randomUUID();
+      const jobId = queuedJobId ?? randomUUID();
       const now = this.now();
       const row = existingRow();
       if (!row) {
@@ -593,16 +597,26 @@ export class DependencyCaches {
           key,
         );
       }
-      this.store.sql(
-        `INSERT INTO project_jobs(id, project_id, kind, ref_id, state, progress, created_at, updated_at)
+      if (queuedJobId) {
+        const claimed = this.store.sql(
+          "UPDATE project_jobs SET state='running',progress=json_set(progress,'$.phase','preparing'),updated_at=? WHERE project_id=? AND id=? AND kind='deps_build' AND state='queued' AND ref_id=?",
+          now,
+          projectId,
+          queuedJobId,
+          ecosystem + ':' + key,
+        );
+        if (!claimed.changes) throw new DependencyCacheError('conflict', 'queued build changed');
+      } else
+        this.store.sql(
+          `INSERT INTO project_jobs(id, project_id, kind, ref_id, state, progress, created_at, updated_at)
          VALUES (?,?,'deps_build',?,'running',?,?,?)`,
-        jobId,
-        projectId,
-        `${ecosystem}:${key}`,
-        JSON.stringify({ idempotencyKey, phase: 'preparing' }),
-        now,
-        now,
-      );
+          jobId,
+          projectId,
+          `${ecosystem}:${key}`,
+          JSON.stringify({ idempotencyKey, phase: 'preparing' }),
+          now,
+          now,
+        );
       this.emit(projectId, 'dependency_cache.build_started', {
         jobId,
         by: actor.by,
@@ -790,6 +804,7 @@ export class DependencyCaches {
         "UPDATE project_jobs SET progress=json_set(progress,'$.phase','dispatched') WHERE id=?",
         jobId,
       );
+      publishJobProgress(this.store, jobId, this.now());
       if (this.cancelled.has(jobId)) {
         rmSync(outputDir, { recursive: true, force: true });
         return fail('cancelled');

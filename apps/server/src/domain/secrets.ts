@@ -49,3 +49,21 @@ export function scan(
   if (local.some((v) => text.includes(v))) found.add('local_credential');
   return [...found];
 }
+
+/** Keep references only, resolving rotated credentials at each redaction. */
+const integrationEnvNames = new Set<string>();
+export function protectEnvironmentReferences(names: readonly string[]) {
+  for (const name of names) integrationEnvNames.add(name);
+}
+export function redactIntegrationValues(text: string) {
+  for (const name of integrationEnvNames) {
+    const value = process.env[name];
+    if (value)
+      text = text
+        .split(value)
+        .join('[REDACTED]')
+        .split(encodeURIComponent(value))
+        .join('[REDACTED]');
+  }
+  return text;
+}

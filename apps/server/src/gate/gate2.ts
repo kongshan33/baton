@@ -1,6 +1,8 @@
+import type { AntiSabotagePolicy } from '../domain/types.js';
 import { parseUnifiedDiff, type DiffFile } from './diff-parser.js';
 import { GATE_RULE_PACK_VERSION, type GateCheckResultDraft } from './evidence-chain.js';
 import type { GateRunContext } from './gate1.js';
+import { runGate2Plugins, type Gate2PluginRuntime } from './plugins.js';
 
 export interface StaticCheckOutcome {
   tool: 'typecheck' | 'lint';
@@ -18,6 +20,10 @@ export interface Gate2Input {
   testFileContents?: readonly string[];
   /** Optional incremental typecheck / lint outcomes from sandbox runners. */
   staticChecks?: readonly StaticCheckOutcome[];
+  /** Optional project policy (`.baton/policy.json`); activates opt-in Gate 2 plugins when enabled (R32.12). */
+  policy?: AntiSabotagePolicy;
+  /** Optional runtime executors/databases/fixtures for enabled Gate 2 plugins. */
+  pluginRuntime?: Gate2PluginRuntime;
   /** Thresholds for diff hygiene warnings. */
   deletionWarnRatio?: number;
   whitespaceWarnRatio?: number;
@@ -191,6 +197,16 @@ export function runGate2(input: Gate2Input): GateCheckResultDraft[] {
       budgetMs,
     ),
   );
+
+  // 4. Optional tech-stack plugins (M-D, R32.12; default-off, zero impact when disabled)
+  const pluginResults = runGate2Plugins({
+    ctx: input.ctx,
+    diffText: input.diffText,
+    parsedDiff: parsed,
+    policy: input.policy,
+    runtime: input.pluginRuntime,
+  });
+  results.push(...pluginResults);
 
   const durationMs = input.elapsedMs ?? Date.now() - t0;
   for (const r of results) {

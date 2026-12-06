@@ -1,0 +1,132 @@
+import { spawn } from 'node:child_process';
+import { accessSync, constants, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, isAbsolute, join } from 'node:path';
+import { fileHash } from '../domain/file-hash.js';
+import { Registry } from '../agents/registry.js';
+import type { Integration, IntegrationConfig } from '../domain/types.js';
+export const CERTIFY_QUOTA_NOTICE = '认证会调用真实模型并消耗额度';
+const kinds = ['claude', 'codex', 'dsh'] as const;
+export type HarnessKind = (typeof kinds)[number];
+export interface DiscoveredHarness {
+  kind: HarnessKind;
+  path: string;
+  config: IntegrationConfig;
+  fingerprint: string;
+  reportedVersion: string | null;
+  developer: boolean;
+  reviewer: boolean;
+}
+export function discoverHarnesses(
+  dirs: readonly string[],
+  executable: (path: string) => boolean,
+): { kind: HarnessKind; path: string }[] {
+  return kinds.flatMap((kind) => {
+    for (const dir of dirs) {
+      if (!isAbsolute(dir)) continue;
+      const path = join(dir, kind);
+      if (executable(path)) return [{ kind, path } as const];
+    }
+    return [];
+  });
+}
+export const searchDirs = () => [
+  ...(process.env.PATH ?? '').split(delimiter),
+  join(homedir(), '.local/bin'),
+  '/opt/homebrew/bin',
+  '/usr/local/bin',
+];
+type Kill = (pid: number, options: { graceMs: number }) => Promise<{ killed: boolean }>;
+async function version(path: string, kill: Kill) {
+  const child = spawn(path, ['--version'], {
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { PATH: process.env.PATH, HOME: homedir(), LANG: process.env.LANG },
+  });
+  let output = '';
+  const append = (chunk: Buffer) => {
+    if (output.length < 8192) output = (output + chunk.toString()).slice(0, 8192);
+  };
+  child.stdout.on('data', append);
+  child.stderr.on('data', append);
+  const closed = new Promise<number | null>((resolve) => {
+    child.once('error', () => resolve(null));
+    child.once('close', resolve);
+  });
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), 10_000);
+  });
+  try {
+    const code = await Promise.race([closed, deadline]);
+    // A clean exit of the leader can leave descendants in its detached group.
+    if (child.pid && !(await kill(child.pid, { graceMs: 2000 })).killed)
+      throw new Error('probe_stop_unconfirmed');
+    return code === 0 ? output.match(/\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?/)?.[0] : undefined;
+  } finally {
+    clearTimeout(timer);
+    child.stdout.destroy();
+    child.stderr.destroy();
+  }
+}
+export async function discover(
+  registry: Registry,
+  kill: Kill,
+  dirs = searchDirs(),
+): Promise<DiscoveredHarness[]> {
+  const paths = discoverHarnesses(dirs, (p) => {
+    try {
+      accessSync(p, constants.X_OK);
+      return statSync(p).isFile();
+    } catch {
+      return false;
+    }
+  });
+  return Promise.all(
+    paths.map(async (h) => {
+      const binary = realpathSync(h.path),
+        before = fileHash(binary),
+        reported = await version(binary, kill);
+      if (fileHash(binary) !== before) throw new Error('binary_changed');
+      const registered = registry.store
+        .all<Integration>('integrations')
+        .filter((i) => !i.removed && i.kind === h.kind);
+      const old =
+        registered.find((i) => i.command[0] === binary) ?? registered.find((i) => i.id === h.kind);
+      const config: IntegrationConfig = {
+        ...(old ?? {}),
+        id: old?.id ?? h.kind,
+        kind: h.kind,
+        command: [binary],
+        version: reported ?? 'bin-' + before.slice(0, 12),
+        environment: old?.environment ?? (h.kind === 'dsh' ? 'dsh' : 'builtin'),
+        declared: old?.declared ?? [
+          'execute',
+          'stop',
+          'workspace_write',
+          'check',
+          'readonly',
+          'review_contract',
+        ],
+      };
+      const fingerprint = Registry.signature(config);
+      const matches = !!old && old.fingerprint === fingerprint;
+      return {
+        kind: h.kind,
+        path: binary,
+        config,
+        fingerprint,
+        reportedVersion: reported ?? null,
+        developer: matches && registry.eligible(config.id, 'developer'),
+        reviewer: matches && registry.eligible(config.id, 'reviewer'),
+      };
+    }),
+  );
+}
+export function agentGate(registry: Registry) {
+  return registry.store
+    .all<Integration>('integrations')
+    .some((i) => registry.eligible(i.id, 'developer'))
+    ? { ok: true as const }
+    : { ok: false as const, reason: '没有已验证开发角色的 Agent', link: '/agents' };
+}

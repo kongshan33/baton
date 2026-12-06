@@ -78,6 +78,17 @@ export class Auth {
     if (!found) throw new ApiError(401, 'credential revoked');
     return found;
   }
+  /** Local human owner credential used for direct loopback browser sessions. */
+  localOwner(): Principal | null {
+    const rows = JSON.parse(
+      readFileSync(resolve(this.directory, 'auth.json'), 'utf8'),
+    ) as Principal[];
+    return (
+      rows.find(
+        (p) => p.role === 'owner' && identityOf(p) === 'user' && channelOf(p) === 'local',
+      ) ?? null
+    );
+  }
 }
 export function hasProjectAccess(p: Principal, projectId: string): boolean {
   return (p.role === 'owner' && p.projects.includes('*')) || p.projects.includes(projectId);

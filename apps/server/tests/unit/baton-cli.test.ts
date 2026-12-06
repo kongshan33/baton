@@ -395,3 +395,53 @@ test('draining scheduler advances existing runs but launches nothing new', () =>
     h.close();
   }
 });
+test('start launches matching macOS menu bar app and respects --no-menubar / state mismatch', async () => {
+  const dir = initializedState();
+  const appDir = resolve(mkdtempSync(resolve(base(), 'menubar-app-')), 'Baton.app');
+  mkdirSync(resolve(appDir, 'Contents'), { recursive: true });
+  const writePlist = (statePath: string) =>
+    writeFileSync(
+      resolve(appDir, 'Contents/Info.plist'),
+      `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>BatonStateDirectory</key>
+<string>${statePath}</string>
+</dict></plist>`,
+    );
+  try {
+    writePlist(dir);
+    const launched = baton(['start', '--state', dir], {
+      BATON_MENUBAR_APP: appDir,
+      BATON_MENUBAR_LAUNCHER: '/usr/bin/true',
+    });
+    assert.equal(launched.code, 0, launched.err);
+    assert.match(launched.out, /menubar started/);
+
+    const skippedFlag = baton(['start', '--no-menubar', '--state', dir], {
+      BATON_MENUBAR_APP: appDir,
+      BATON_MENUBAR_LAUNCHER: '/usr/bin/true',
+    });
+    assert.equal(skippedFlag.code, 0, skippedFlag.err);
+    assert.doesNotMatch(skippedFlag.out, /menubar started/);
+
+    const failedLauncher = baton(['start', '--state', dir], {
+      BATON_MENUBAR_APP: appDir,
+      BATON_MENUBAR_LAUNCHER: '/usr/bin/false',
+    });
+    assert.equal(failedLauncher.code, 0, failedLauncher.err);
+    assert.match(failedLauncher.err, /could not start menu bar app/);
+
+    writePlist(freshPath());
+    const mismatch = baton(['start', '--state', dir], {
+      BATON_MENUBAR_APP: appDir,
+      BATON_MENUBAR_LAUNCHER: '/usr/bin/false',
+    });
+    assert.equal(mismatch.code, 0, mismatch.err);
+    assert.doesNotMatch(mismatch.out, /menubar started/);
+    assert.doesNotMatch(mismatch.err, /could not start menu bar app/);
+
+    assert.equal(baton(['stop', '--state', dir]).code, 0);
+  } finally {
+    await cleanup(dir);
+  }
+});

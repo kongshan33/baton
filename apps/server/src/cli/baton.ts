@@ -9,6 +9,7 @@ import { redact } from '../server/redact.js';
 import { openBrowser } from './browser.js';
 import { doctor } from './doctor.js';
 import { ensureRunning, serviceSummary, stopService } from './lifecycle.js';
+import { launchMenubar, type MenubarLaunchResult } from './menubar.js';
 import { logPath, runService } from './service-runner.js';
 import { dataCleanup, memoryDelete, migrateRollback, projectPurge } from './data.js';
 import { verifyCommitOffline } from './verify.js';
@@ -44,11 +45,12 @@ Options:
 Tasks are drafted, answered, reviewed and accepted in the Web console.
 Developer entries (npm run native, workflow, ui, fake, mcp) are unchanged.`;
 const COMMAND_HELP: Record<string, string> = {
-  open: `Usage: baton open [--print-url] [--state <dir>]
-Start the service if needed, then sign the browser in with a one-time link (60 s, single use).
---print-url  Print the login link instead of opening a browser.`,
+  open: `Usage: baton open [--print-url] [--no-menubar] [--state <dir>]
+Start the service (and macOS menu bar app if built) if needed, then sign the browser in with a one-time link (60 s, single use).
+--print-url   Print the login link instead of opening a browser.
+--no-menubar  Do not launch the macOS menu bar app.`,
   start:
-    'Usage: baton start [--state <dir>]\nStart the background service and wait until it is healthy.',
+    'Usage: baton start [--no-menubar] [--state <dir>]\nStart the background service (and macOS menu bar app if built) and wait until it is healthy.',
   status: 'Usage: baton status [--json] [--state <dir>]\nRead-only; never starts the service.',
   stop: `Usage: baton stop [--cancel-running] [--state <dir>]
 Stop the service. With active executions it refuses unless --cancel-running is given, which
@@ -67,18 +69,18 @@ Checks Baton commit trailers, tree hash, base .baton/policy.json hash, and Gate 
   migrate: `Usage: baton migrate rollback --backup <file> [--prepare] [--confirm <digest>] [--ticket <ticket>] [--state <dir>]
 Prepare while the service is running to obtain a 10-minute rollback ticket and stop the service,
 then run offline with --confirm and --ticket. The v5 database is kept beside the backup.`,
-  serve: `Usage: baton serve [--port <n>] [--state <dir>]
-Run in the foreground. Ctrl-C stops like \`baton stop\`: refused while executions are active.`,
+  serve: `Usage: baton serve [--port <n>] [--no-menubar] [--state <dir>]
+Run in the foreground (and launch the macOS menu bar app if built). Ctrl-C stops like \`baton stop\`: refused while executions are active.`,
 };
 const OPTIONS: Record<string, string[]> = {
-  open: ['--print-url'],
-  start: [],
+  open: ['--print-url', '--no-menubar'],
+  start: ['--no-menubar'],
   status: ['--json'],
   stop: ['--cancel-running'],
   logs: ['--follow', '--lines'],
   doctor: ['--json'],
   verify: ['--base', '--repo', '--json'],
-  serve: ['--port', '--detached'],
+  serve: ['--port', '--detached', '--no-menubar'],
   memory: [],
   project: [],
   data: [],
@@ -173,24 +175,28 @@ function describe(state: ServiceState) {
       return 'pid ' + state.discovery.pid + ' is alive but not answering (' + state.reason + ')';
   }
 }
-async function start(dir: string) {
+async function start(dir: string, options: { menubar?: boolean } = {}) {
   const r = await ensureRunning(dir);
   if (!r.ok)
     throw new Failure(
       'could not start Baton: ' + r.reason + (r.state ? '; ' + describe(r.state) : ''),
       r.state?.status === 'running' ? 'baton status' : 'baton doctor',
     );
-  return r;
+  const menubar: MenubarLaunchResult = await launchMenubar(dir, {
+    disabled: options.menubar === false,
+  });
+  return { ...r, menubar };
 }
-async function open(dir: string, print: boolean) {
+async function open(dir: string, print: boolean, menubar: boolean) {
   needInitialized(dir);
-  const r = await start(dir);
+  const r = await start(dir, { menubar });
   const link = await requestOpenLink(r.state.discovery.url, ownerTokenFile(dir));
   if (print) {
     out(link.url);
     err('one-time login link, valid for 60 seconds');
     return 0;
   }
+  if (r.menubar.status === 'failed') err('note: could not start menu bar app: ' + r.menubar.reason);
   if (!(await openBrowser(link.url)))
     throw new Failure(
       'could not open a browser; the service keeps running at ' + r.state.discovery.url,
@@ -373,15 +379,18 @@ async function main(argv: string[]) {
   process.chdir(installRoot());
   switch (name) {
     case 'open':
-      return open(needState(state), flags.has('--print-url'));
+      return open(needState(state), flags.has('--print-url'), !flags.has('--no-menubar'));
     case 'start': {
       const dir = needState(state);
       needInitialized(dir);
-      const r = await start(dir);
+      const r = await start(dir, { menubar: !flags.has('--no-menubar') });
       out(
         (r.started ? 'Baton started at ' : 'Baton is already running at ') + r.state.discovery.url,
       );
       out('state   ' + dir);
+      if (r.menubar.status === 'launched') out('menubar started');
+      else if (r.menubar.status === 'failed')
+        err('note: could not start menu bar app: ' + r.menubar.reason);
       out('next    baton open');
       return 0;
     }
@@ -432,7 +441,11 @@ async function main(argv: string[]) {
       const port = values['--port'] === undefined ? undefined : Number(values['--port']);
       if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535))
         throw new UsageError('--port must be 0-65535');
-      return runService(dir, { port, detached: flags.has('--detached') });
+      return runService(dir, {
+        port,
+        detached: flags.has('--detached'),
+        menubar: !flags.has('--detached') && !flags.has('--no-menubar'),
+      });
     }
   }
   return 2;

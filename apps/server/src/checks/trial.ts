@@ -23,7 +23,7 @@ interface TrialTarget {
   revision: string;
   manifestDigest: string;
 }
-interface TrialInput {
+export interface TrialInput {
   key: string;
   resolvedCommand: string;
   reportFormat: ReportFormat;
@@ -43,6 +43,7 @@ export interface TrialJob {
   items: TrialItem[];
   state: 'running' | 'completed' | 'interrupted';
   createdAt: number;
+  confirmOnPass?: ConfirmOnPassOptions;
 }
 interface TrialResult {
   result: 'pass' | 'baseline_fail' | 'timeout' | 'infra' | 'interrupted';
@@ -52,10 +53,22 @@ interface TrialResult {
   lockfileHash?: string;
   suggestion?: string;
 }
-interface TrialOptions {
+export interface TrialOptions {
   run?: typeof runOfflineCheckAsync;
   onMissing?: PrepareCheckDepsOptions['onMissing'];
   minTimeoutMs?: number;
+  /** Synchronous post-completion hook; the wizard runs checks_confirm for passing items here. */
+  onItemCompleted?: (job: TrialJob) => void;
+  onJobCompleted?: (job: TrialJob) => void;
+}
+
+/** Passed to `start` when a trial job enables its passing items once the job completes (R24.10). */
+export interface ConfirmOnPassOptions {
+  decisionId: string;
+  /** Item keys to enable when their trial result is a quiescent pass. */
+  keys: string[];
+  by: string;
+  via: string;
 }
 
 function watchSuggestion(command: string) {
@@ -170,11 +183,23 @@ export class CheckTrials {
     }
     return failures;
   }
-  start(projectId: string, target: TrialTarget, items: TrialInput[]) {
+  start(
+    projectId: string,
+    target: TrialTarget,
+    items: TrialInput[],
+    confirm?: ConfirmOnPassOptions,
+  ) {
     if (!/^[\w.-]+$/.test(projectId) || projectId === '.' || projectId === '..')
       throw new Error('invalid trial project');
+    if (
+      confirm &&
+      (new Set(confirm.keys).size !== confirm.keys.length ||
+        confirm.keys.some((key) => !items.some((i) => i.key === key)))
+    )
+      throw new Error('invalid trial confirm');
     this.recover(projectId);
     const active = this.active(projectId);
+    if (active && confirm) throw new Error('trial_already_running');
     if (active) return active;
     if (!items.length || new Set(items.map((i) => i.key)).size !== items.length)
       throw new Error('invalid trial items');
@@ -199,6 +224,7 @@ export class CheckTrials {
       },
       state: 'running',
       createdAt: Date.now(),
+      confirmOnPass: confirm,
       items: items.map((item) => {
         const timeoutMs = item.timeoutMs ?? R20_DEFAULT_TIMEOUT_MS;
         const minTimeout = this.options.minTimeoutMs ?? R20_MIN_TIMEOUT_MS;
@@ -224,13 +250,17 @@ export class CheckTrials {
             return;
           }
           await this.execute(saved, item);
+          this.options.onItemCompleted?.(saved);
           if (item.phase !== 'done' || this.cancelled.has(saved.id)) {
             this.interrupt(saved);
             return;
           }
         }
-        saved.state = 'completed';
-        this.save(saved);
+        this.store.tx(() => {
+          saved.state = 'completed';
+          this.save(saved);
+          this.options.onJobCompleted?.(saved);
+        });
       })
       .finally(() => {
         this.running.delete(job.id);
@@ -363,6 +393,7 @@ export class CheckTrials {
   private interrupt(job: TrialJob) {
     job.state = 'interrupted';
     this.save(job);
+    this.options.onJobCompleted?.(job);
     for (const item of job.items) {
       if (item.phase === 'done') continue;
       if (item.phase === 'stopped') {

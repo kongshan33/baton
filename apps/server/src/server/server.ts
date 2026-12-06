@@ -55,8 +55,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
   const log = (line: string) => options.log?.(redact(line));
   const unsubReset = app.onCredentialReset((principalId) => {
     openCodes.clear(principalId);
-    for (const [key, entry] of sessions)
-      if (entry.principal.id === principalId) sessions.delete(key);
+    for (const [key, entry] of sessions) if (entry.principal.id === principalId) forgetSession(key);
   });
   const unsubStop = app.onStopRequested(() => {
     requestStop(false);
@@ -90,19 +89,38 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
       typeof header === 'string' ? header : undefined,
     );
   }
-  function principal(req: IncomingMessage) {
-    const header = req.headers.authorization;
-    if (header?.startsWith('Bearer ')) return auth.principal(header.slice(7));
-    const cookie = (req.headers.cookie ?? '')
+  function forgetSession(key: string) {
+    sessions.delete(key);
+    app.recentSessions.forget(key);
+  }
+  function cookieKey(req: IncomingMessage) {
+    const token = (req.headers.cookie ?? '')
       .split(';')
       .map((s) => s.trim())
       .find((s) => s.startsWith('baton_session='))
       ?.slice('baton_session='.length);
-    const session = cookie ? sessions.get(sessionKey(cookie)) : undefined;
+    return token ? sessionKey(token) : undefined;
+  }
+  function principal(req: IncomingMessage) {
+    const header = req.headers.authorization;
+    if (header?.startsWith('Bearer ')) return auth.principal(header.slice(7));
+    const key = cookieKey(req);
+    const session = key ? sessions.get(key) : undefined;
     if (!session || session.expires < now()) throw new ApiError(401, 'login required');
     if (req.method === 'POST' && !origins().includes(req.headers.origin ?? ''))
       throw new ApiError(403, 'origin required for cookie mutations');
     return auth.current(session.principal);
+  }
+  function hasActiveSession(req: IncomingMessage) {
+    const key = cookieKey(req);
+    const session = key ? sessions.get(key) : undefined;
+    if (!session || session.expires < now()) return false;
+    try {
+      auth.current(session.principal);
+      return true;
+    } catch {
+      return false;
+    }
   }
   function startSession(res: ServerResponse, p: Principal) {
     const cookie = randomBytes(32).toString('base64url');
@@ -166,7 +184,22 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
         res.end();
         return;
       }
-      if (req.method === 'GET' && serveStatic(url.pathname, res)) return;
+      if (req.method === 'GET') {
+        if ((url.pathname === '/' || url.pathname === '/workspace') && !hasActiveSession(req)) {
+          const local = auth.localOwner();
+          if (local) startSession(res, local);
+        }
+        if (serveStatic(url.pathname, res)) return;
+      }
+      if (req.method === 'POST' && url.pathname === '/session') {
+        if (!origins().includes(req.headers.origin ?? ''))
+          throw new ApiError(403, 'same-origin session required');
+        const local = auth.localOwner();
+        if (!local) throw new ApiError(401, 'no local owner credential');
+        startSession(res, local);
+        json(res, 200, { id: local.id, role: local.role });
+        return;
+      }
       if (req.method === 'POST' && url.pathname === '/login') {
         if (!origins().includes(req.headers.origin ?? ''))
           throw new ApiError(403, 'same-origin login required');
@@ -178,12 +211,8 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
       }
       const p = principal(req);
       if (req.method === 'POST' && url.pathname === '/logout') {
-        const cookie = (req.headers.cookie ?? '')
-          .split(';')
-          .map((s) => s.trim())
-          .find((s) => s.startsWith('baton_session='))
-          ?.slice('baton_session='.length);
-        if (cookie) sessions.delete(sessionKey(cookie));
+        const key = cookieKey(req);
+        if (key) forgetSession(key);
         res.setHeader('Set-Cookie', 'baton_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
         json(res, 200, { loggedOut: true });
         return;
@@ -269,7 +298,13 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
       }
       if (req.method === 'POST' && url.pathname === '/api') {
         const b = await body(req);
-        const result = await app.dispatch(p, b.method, b.params ?? {}, via(req, p));
+        const result = await app.dispatch(
+          p,
+          b.method,
+          b.params ?? {},
+          via(req, p),
+          req.headers.authorization ? undefined : cookieKey(req),
+        );
         app.syncEvents();
         json(res, 200, result);
         return;
@@ -370,6 +405,8 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
   origin = 'http://127.0.0.1:' + address.port;
   const timer = setInterval(() => {
     try {
+      for (const [key, entry] of sessions) if (entry.expires <= now()) forgetSession(key);
+      app.recentSessions.expire();
       app.tick();
       if (lifecycle === 'draining' && !app.activeExecutions().length) {
         log('all executions stopped; closing');
@@ -391,6 +428,8 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
     unsubStop();
     clearInterval(timer);
     app.draining = true;
+    app.recentSessions.clear();
+    await app.folderPicker.close();
     await app.finishBackgroundWork();
     for (const r of streams) r.end();
     await new Promise<void>((ok) => server.close(() => ok()));

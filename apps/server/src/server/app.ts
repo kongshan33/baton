@@ -1,3 +1,12 @@
+import { addProject, ImportError, readRepoSetup } from '../projects/repo.js';
+import { defaultGitProbeRunner } from '../projects/projects.js';
+import { refreshRules } from '../projects/rules.js';
+import { ImportWizard, WizardError, type CertifyFn } from '../projects/wizard.js';
+import { RecentSessions } from '../projects/recent-sessions.js';
+import { markImported } from '../projects/recent.js';
+import { FolderPicker } from '../projects/picker.js';
+import { agentGate, discover, type DiscoveredHarness } from '../projects/discover.js';
+import { killGroup } from '../coordinator/invoke.js';
 import { randomUUID } from 'node:crypto';
 import {
   closeSync,
@@ -25,14 +34,18 @@ import {
   type Review,
   type Finding,
 } from '../domain/types.js';
+import { Integrations, IntegrationError } from '../agents/integrations.js';
+import { certifyAcp } from '../workflow/acp-certification.js';
 import { Registry } from '../agents/registry.js';
 import { CheckSets, checkSetState, checkSetGate } from '../checks/sets.js';
-import { CheckTrials } from '../checks/trial.js';
-import { DependencyCaches } from '../checks/deps.js';
+import { CheckTrials, type TrialOptions } from '../checks/trial.js';
+import { DependencyCaches, type DependencyCachesOptions } from '../checks/deps.js';
 import type { Integration } from '../domain/types.js';
+import { fleetAgents } from './fleet.js';
 import { checkHandlers } from './check-handlers.js';
 import { hash } from '../domain/hash.js';
 import { Workspaces, git } from '../workspace/workspace.js';
+import { gitIdentityGate } from '../git/commit.js';
 import { Contexts } from '../knowledge/context.js';
 import { Workflow } from '../workflow/workflow.js';
 import { ContractBuilder, ContractError, nextBlockingQuestion } from '../workflow/contract.js';
@@ -69,6 +82,7 @@ import {
   projectAccess,
   manage,
   owner,
+  issueProjectMcpCredentials,
   revokeProjectCredentials,
 } from './auth.js';
 import { resetLocalCredential, type KeychainBackend } from './access.js';
@@ -88,6 +102,7 @@ import { buildReport, collectReportFacts } from '../workflow/report.js';
 import {
   ProjectBusyError,
   checkRepoAvailability,
+  readAllProjectRows,
   finalizeRemovingProject,
   isProjectSchedulable,
   listProjects,
@@ -110,6 +125,14 @@ import {
   requireProposeAllowed,
 } from './permissions.js';
 import { getPolicyStatus, trustBasePolicy } from './policy.js';
+import {
+  checkBlindCheckHardGate,
+  deleteBlindCheck,
+  listBlindChecks,
+  registerBlindCheck,
+  validateBlindCheckBinding,
+  type BlindCheckDefinition,
+} from '../checks/blind.js';
 import { issueWaiverDecision } from '../gate/triage.js';
 import {
   circuitBreakAbandon,
@@ -209,7 +232,12 @@ export const mcpMethods = [
   'external_tools_call',
 ] as const;
 
+function requireCookieSession(key?: string) {
+  if (!key) throw new ApiError(403, 'command center session required', 'channel_not_allowed');
+  return key;
+}
 export interface RpcContext {
+  cookieSession?: string;
   principal: Principal;
   via: Via;
   method: string;
@@ -218,10 +246,22 @@ export type RpcHandler = (ctx: RpcContext, args: Record<string, any>) => unknown
 export type RpcHandlerMap = Record<string, RpcHandler>;
 
 export interface AppOptions {
+  recentSessions?: RecentSessions;
+  folderPicker?: FolderPicker;
   /** Optional keychain adapter for local credential reset (injectable in tests). */
   keychain?: KeychainBackend;
   /** Optional read-only git probe runner for repo availability and removal previews (injectable in tests). */
   gitRunner?: GitProbeRunner;
+  /** Trial runner options, including the confirm-on-pass completion hook (injectable in tests). */
+  trialOptions?: TrialOptions;
+  /** Dependency build options, including the fake build runner (injectable in tests). */
+  cacheOptions?: DependencyCachesOptions;
+  /** Harness certification runner; defaults to the isolated ACP/builtin probe. */
+  certify?: CertifyFn;
+  /** Harness discovery; defaults to PATH plus homebrew dirs with `--version` probes. */
+  discover?: (registry: Registry) => Promise<DiscoveredHarness[]>;
+  /** Per-project MCP credential issuer; defaults to writing coordinator/user token files. */
+  issueCredentials?: (directory: string, projectId: string) => void;
 }
 
 export const SERVICE_FEED_SCOPE = '__service__';
@@ -249,9 +289,13 @@ export class App {
   readonly revisions: Revisions;
   readonly sessionCache: SessionListingCache;
   readonly memories: MemoryAdmin;
+  readonly recentSessions: RecentSessions;
+  readonly folderPicker: FolderPicker;
+  readonly integrations: Integrations;
   readonly checks: CheckSets;
   readonly trials: CheckTrials;
   readonly caches: DependencyCaches;
+  readonly wizard: ImportWizard;
   readonly notifier: Notifier;
   private nextManifestCheck = Date.now() + 60_000;
   private nextRevisionTimeoutCheck = Date.now() + 10_000;
@@ -270,6 +314,9 @@ export class App {
     readonly drivers: DriverFactory,
     options: AppOptions = {},
   ) {
+    this.recentSessions = options.recentSessions ?? new RecentSessions();
+    this.folderPicker = options.folderPicker ?? new FolderPicker(killGroup, redact);
+    this.integrations = new Integrations(new Registry(store), directory, certifyAcp);
     this.keychain = options.keychain;
     this.gitRunner = options.gitRunner;
     this.flow = new Workflow(store, drivers, resolve(directory, 'artifacts'));
@@ -283,8 +330,31 @@ export class App {
           .all<Integration>('integrations')
           .flatMap((i) => [i.command[0], basename(i.command[0])]),
     });
-    this.trials = new CheckTrials(store);
-    this.caches = new DependencyCaches(store, directory);
+    this.trials = new CheckTrials(store, {
+      ...options.trialOptions,
+      onItemCompleted: (job) => {
+        this.wizard.onTrialProgress(job);
+        options.trialOptions?.onItemCompleted?.(job);
+      },
+      onJobCompleted: (job) => {
+        this.wizard.onTrialCompleted(job);
+        options.trialOptions?.onJobCompleted?.(job);
+      },
+    });
+    this.caches = new DependencyCaches(store, directory, options.cacheOptions);
+    this.wizard = new ImportWizard(store, {
+      checks: this.checks,
+      trials: this.trials,
+      caches: this.caches,
+      directory,
+      gitRunner: options.gitRunner,
+      draining: () => this.draining,
+      discover: options.discover ?? ((registry) => discover(registry, killGroup)),
+      certify: options.certify ?? certifyAcp,
+      issueCredentials:
+        options.issueCredentials ??
+        ((dir, projectId) => issueProjectMcpCredentials(dir, projectId)),
+    });
     this.notifier = new Notifier(store);
     this.caches.onReady(({ projectId, lockfileHash, jobId }) =>
       this.withCore(projectId, (core) =>
@@ -353,6 +423,9 @@ export class App {
   activeExecutions() {
     return [
       ...this.activeTaskExecutions(),
+      ...this.integrations
+        .activeJobs()
+        .map((id) => ({ id: 'acp:' + id, projectId: '', runId: null })),
       ...this.trials.activeJobs().map((j) => ({
         id: 'trial:' + j.id,
         projectId: j.projectId,
@@ -363,6 +436,7 @@ export class App {
         projectId: b.projectId,
         runId: null,
       })),
+      ...this.wizard.activeJobs(),
     ];
   }
   /** Requests cancellation of every active execution; failures leave the execution counted as active. */
@@ -380,6 +454,8 @@ export class App {
           reason: error instanceof Error ? error.message : 'cancel failed',
         });
       }
+    this.integrations.cancelAll();
+    this.wizard.cancelAll();
     failures.push(...this.trials.cancelAll(), ...this.caches.cancelAll());
     return failures;
   }
@@ -424,6 +500,29 @@ export class App {
     } finally {
       d.close();
     }
+  }
+  /**
+   * Start-availability gates shared by `tasks_get` and `tasks_draft_start` (R24.14): a missing
+   * verified developer integration or missing Git identity disables both start buttons, and the
+   * authorization transaction applies the same predicate.
+   */
+  private startGates(projectId: string) {
+    const row = readProjectRow(this.store, projectId);
+    const agent = agentGate(new Registry(this.store));
+    const identity = row?.repoPath ? gitIdentityGate(row.repoPath) : undefined;
+    return {
+      agent: agent.ok
+        ? undefined
+        : { ...agent, link: '/?' + new URLSearchParams({ project: projectId, view: 'agents' }) },
+      gitIdentity:
+        identity && !identity.ok
+          ? {
+              ok: false as const,
+              reason: `缺少 Git 身份：${identity.missing.join('、')}`,
+              link: `/settings/projects/${encodeURIComponent(projectId)}/git`,
+            }
+          : undefined,
+    };
   }
   emit(
     projectId: string,
@@ -960,6 +1059,7 @@ export class App {
     method: string,
     a: Record<string, any> = {},
     via: Via = defaultVia(p),
+    cookieSession?: string,
   ): any {
     if (
       !a ||
@@ -994,6 +1094,25 @@ export class App {
       }
     }
     requireHighRisk(this.store, ctx, method, a, relaxation);
+    if (
+      this.draining &&
+      [
+        'integrations_add',
+        'integrations_retry',
+        'repo_pick_folder',
+        'wizard_session_open',
+        'repo_scan_recent',
+        'projects_add',
+        'import_setup_confirm',
+        'wizard_agents_confirm',
+        'wizard_detect',
+        'wizard_agents_discover',
+        'wizard_certify_retry',
+        'wizard_trial_retry',
+        'wizard_advance',
+      ].includes(method)
+    )
+      throw new ApiError(409, 'service is draining');
     if (method === 'baton_propose_task') requireProposeAllowed(this.store, ctx, a);
     if ((ANSWER_METHODS as readonly string[]).includes(method))
       requireAnswerer(this.store, ctx, method, a);
@@ -1006,8 +1125,20 @@ export class App {
     const handler = this.handlers.get(method);
     if (!handler) throw new ApiError(404, 'unknown operation');
     try {
-      return handler({ principal: p, via, method }, a);
+      const result = handler({ principal: p, via, method, cookieSession }, a);
+      if (result instanceof Promise)
+        return result.catch((error) => {
+          if (error instanceof WizardError)
+            throw new ApiError(error.status, error.message, error.code, error.details);
+          throw error;
+        });
+      return result;
     } catch (err) {
+      if (err instanceof ImportError)
+        throw new ApiError(err.status, err.message, err.code, err.details);
+      if (err instanceof WizardError)
+        throw new ApiError(err.status, err.message, err.code, err.details);
+      if (err instanceof IntegrationError) throw new ApiError(err.status, err.message);
       if (
         err instanceof ContractError ||
         err instanceof RevisionError ||
@@ -1071,6 +1202,40 @@ export class App {
       },
     };
   }
+  private requireCommandCenterUser(
+    p: Principal,
+    via: Via,
+    method: string,
+    projectId: string,
+    taskId: string | null = null,
+  ) {
+    if (identityOf(p) === 'user' && via === 'command_center') return;
+    this.store.tx(() =>
+      this.store.sql(
+        'INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,?,?,?,?)',
+        `permission.denied:${randomUUID()}`,
+        projectId,
+        taskId,
+        'permission.denied',
+        JSON.stringify({
+          via,
+          identity: identityOf(p),
+          principalId: p.id,
+          operation: method,
+          method,
+        }),
+      ),
+    );
+    throw new ApiError(
+      403,
+      `channel_not_allowed: ${method} requires Command Center (identity=user, channel=command_center); please confirm in the Command Center`,
+    );
+  }
+  private requireNonAgentPrincipal(p: Principal, method: string) {
+    if (p.role === 'developer' || p.role === 'reviewer') {
+      throw new ApiError(403, `${method} is not permitted for execution agents`);
+    }
+  }
   private projectHandlers(): RpcHandlerMap {
     return {
       policy_status: ({ principal: p }, a) => {
@@ -1083,6 +1248,166 @@ export class App {
         const policyHash = text(a.policyHash, 'policyHash', 200);
         this.project(p, projectId);
         return trustBasePolicy(this.store, projectId, policyHash, p.id);
+      },
+      blind_checks_eligibility: ({ principal: p }, a) => {
+        this.requireNonAgentPrincipal(p, 'blind_checks_eligibility');
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.project(p, projectId);
+        const riskLevel =
+          a.riskLevel === 'standard' || a.riskLevel === 'high' ? a.riskLevel : 'high';
+        const candidateDeveloperIds = Array.isArray(a.candidateDeveloperIds)
+          ? a.candidateDeveloperIds.filter((x): x is string => typeof x === 'string')
+          : undefined;
+        const gate = checkBlindCheckHardGate(this.store, {
+          projectId,
+          riskLevel,
+          candidateDeveloperIds,
+        });
+        return { projectId, ...gate };
+      },
+      blind_checks_list: ({ principal: p }, a) => {
+        this.requireNonAgentPrincipal(p, 'blind_checks_list');
+        const projectId = text(a.projectId, 'projectId', 200);
+        const proj = this.project(p, projectId);
+        const row = readProjectRow(this.store, projectId);
+        const repoPath = row?.repoPath ?? proj.repo;
+        return {
+          projectId,
+          refs: listBlindChecks(this.directory, projectId, { repoPath }),
+        };
+      },
+      blind_checks_register: ({ principal: p, via }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.requireCommandCenterUser(p, via, 'blind_checks_register', projectId);
+        const proj = this.project(p, projectId);
+        const candidateDeveloperIds = Array.isArray(a.candidateDeveloperIds)
+          ? a.candidateDeveloperIds.filter((x): x is string => typeof x === 'string')
+          : undefined;
+        const gate = checkBlindCheckHardGate(this.store, {
+          projectId,
+          riskLevel: 'high',
+          candidateDeveloperIds,
+        });
+        if (!gate.allowed) {
+          throw new ApiError(
+            409,
+            gate.error ?? 'blind checks blocked by sandbox certification hard gate',
+            gate.code,
+            {
+              certifiedHarnesses: gate.certifiedHarnesses,
+              uncertifiedHarnesses: gate.uncertifiedHarnesses,
+            },
+          );
+        }
+        const row = readProjectRow(this.store, projectId);
+        const repoPath = row?.repoPath ?? proj.repo;
+        const def: BlindCheckDefinition = {
+          id: text(a.id, 'id', 128),
+          argv: Array.isArray(a.argv) ? a.argv : [],
+          ...(typeof a.script === 'string' ? { script: a.script } : {}),
+          ...(Array.isArray(a.cases) ? { cases: a.cases } : {}),
+          ...(Array.isArray(a.secretLiterals) ? { secretLiterals: a.secretLiterals } : {}),
+          ...(typeof a.defaultCategory === 'string' ? { defaultCategory: a.defaultCategory } : {}),
+          ...(typeof a.timeoutMs === 'number' ? { timeoutMs: a.timeoutMs } : {}),
+          ...(a.perturbation && typeof a.perturbation === 'object'
+            ? { perturbation: a.perturbation }
+            : {}),
+        };
+        try {
+          const res = registerBlindCheck(this.directory, projectId, def, { repoPath });
+          return { projectId, ref: res.ref };
+        } catch (e) {
+          throw new ApiError(400, e instanceof Error ? e.message : 'invalid blind check');
+        }
+      },
+      blind_checks_delete: ({ principal: p, via }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.requireCommandCenterUser(p, via, 'blind_checks_delete', projectId);
+        const proj = this.project(p, projectId);
+        const row = readProjectRow(this.store, projectId);
+        const repoPath = row?.repoPath ?? proj.repo;
+        const id = text(a.id, 'id', 128);
+        try {
+          const deleted = deleteBlindCheck(this.directory, projectId, id, { repoPath });
+          return { projectId, id, deleted };
+        } catch (e) {
+          throw new ApiError(400, e instanceof Error ? e.message : 'invalid blind check id');
+        }
+      },
+      blind_checks_validate: ({ principal: p }, a) => {
+        this.requireNonAgentPrincipal(p, 'blind_checks_validate');
+        const taskId = typeof a.taskId === 'string' && a.taskId.trim() ? a.taskId.trim() : null;
+        const t = taskId ? this.task(p, taskId) : null;
+        const projectId = t ? t.projectId : text(a.projectId, 'projectId', 200);
+        const proj = this.project(p, projectId);
+        const row = readProjectRow(this.store, projectId);
+        const repoPath = row?.repoPath ?? proj.repo;
+        const riskLevel =
+          a.riskLevel === 'standard' || a.riskLevel === 'high'
+            ? a.riskLevel
+            : (t?.riskLevel ?? 'standard');
+        const blindChecks = Array.isArray(a.blindChecks) ? a.blindChecks : (t?.blindChecks ?? []);
+        const candidateDeveloperIds = Array.isArray(a.candidateDeveloperIds)
+          ? a.candidateDeveloperIds.filter((x): x is string => typeof x === 'string')
+          : undefined;
+        const validation = validateBlindCheckBinding(this.store, this.directory, {
+          projectId,
+          repoPath,
+          riskLevel,
+          blindChecks,
+          candidateDeveloperIds,
+        });
+        return { projectId, ...validation };
+      },
+      blind_checks_bind: ({ principal: p, via }, a) => {
+        const taskId = text(a.taskId, 'taskId', 200);
+        const t = this.task(p, taskId);
+        this.requireCommandCenterUser(p, via, 'blind_checks_bind', t.projectId, t.id);
+        const proj = this.project(p, t.projectId);
+        const row = readProjectRow(this.store, t.projectId);
+        const repoPath = row?.repoPath ?? proj.repo;
+        if (!Array.isArray(a.blindChecks)) {
+          throw new ApiError(400, 'blindChecks must be an array of BlindCheckRef');
+        }
+        const candidateDeveloperIds = Array.isArray(a.candidateDeveloperIds)
+          ? a.candidateDeveloperIds.filter((x): x is string => typeof x === 'string')
+          : undefined;
+        if (a.blindChecks.length > 0) {
+          const validation = validateBlindCheckBinding(this.store, this.directory, {
+            projectId: t.projectId,
+            repoPath,
+            riskLevel: t.riskLevel ?? 'standard',
+            blindChecks: a.blindChecks,
+            candidateDeveloperIds,
+          });
+          if (!validation.valid) {
+            throw new ApiError(
+              409,
+              validation.error ?? 'blind check binding rejected',
+              validation.code,
+              {
+                certifiedHarnesses: validation.certifiedHarnesses,
+                uncertifiedHarnesses: validation.uncertifiedHarnesses,
+                ...(validation.missingRefs ? { missingRefs: validation.missingRefs } : {}),
+                ...(validation.hashMismatchRefs
+                  ? { hashMismatchRefs: validation.hashMismatchRefs }
+                  : {}),
+              },
+            );
+          }
+          this.contracts.updateDraftFields({
+            taskId: t.id,
+            patch: { blindChecks: validation.refs },
+            source: 'user',
+          });
+          return { bound: true, taskId: t.id, blindChecks: validation.refs };
+        }
+        this.contracts.updateDraftFields({
+          taskId: t.id,
+          patch: { blindChecks: [] },
+          source: 'user',
+        });
+        return { bound: true, taskId: t.id, blindChecks: [] };
       },
       waiver_issue: ({ principal: p }, a) => {
         const taskId = text(a.taskId, 'taskId', 200);
@@ -1373,29 +1698,174 @@ export class App {
           throw e;
         }
       },
-      agents_list: ({ principal: p }) => {
-        const integrations = this.store.all<{ id: string; kind: string; version: string }>(
-          'integrations',
+      wizard_session_open: ({ cookieSession }) => ({
+        wizardSessionId: this.recentSessions.open(requireCookieSession(cookieSession)),
+        pickerAvailable: this.folderPicker.available(),
+        macOS: process.platform === 'darwin',
+      }),
+      wizard_session_close: ({ cookieSession }, a) => {
+        this.recentSessions.get(requireCookieSession(cookieSession), a.wizardSessionId);
+        this.recentSessions.close(a.wizardSessionId);
+        return { closed: true };
+      },
+      repo_scan_recent: async ({ cookieSession }, a) => {
+        try {
+          const result = await this.recentSessions.recent(
+            requireCookieSession(cookieSession),
+            a.wizardSessionId,
+            a.rescan === true,
+          );
+          return { ...result, items: markImported(result.items, readAllProjectRows(this.store)) };
+        } catch (e) {
+          if (e instanceof ImportError) throw new ApiError(e.status, e.code, e.code);
+          throw e;
+        }
+      },
+      repo_pick_folder: async ({ cookieSession }) => {
+        requireCookieSession(cookieSession);
+        try {
+          return await this.folderPicker.pick();
+        } catch (e) {
+          if (e instanceof ImportError) throw new ApiError(e.status, e.code, e.code);
+          throw e;
+        }
+      },
+      projects_add: ({ cookieSession }, a) => {
+        const owner = requireCookieSession(cookieSession);
+        if (a.wizardSessionId !== undefined) this.recentSessions.get(owner, a.wizardSessionId);
+        const result = addProject(this.store, a.path);
+        if (result.setup.branch) void this.wizard.detect(result.projectId, result.setup.branch);
+        if (a.wizardSessionId) this.recentSessions.close(a.wizardSessionId);
+        return result;
+      },
+      wizard_get: ({ principal: p }, a) => {
+        this.project(p, a.projectId);
+        const review = this.wizard.review(a.projectId);
+        const row = readProjectRow(this.store, a.projectId)!;
+        return {
+          ...review,
+          projectId: row.id,
+          name: row.name,
+          root: row.repoPath,
+          setup: readRepoSetup(row.repoPath!, row.targetBranch ?? undefined),
+        };
+      },
+      wizard_detect: async ({ principal: p }, a) => {
+        this.project(p, a.projectId);
+        const preview = await this.wizard.preview(a.projectId, a.branch);
+        return {
+          ...preview,
+          setup: readRepoSetup(readProjectRow(this.store, a.projectId)!.repoPath!, preview.branch),
+        };
+      },
+      wizard_trial_retry: ({ principal: p }, a) => {
+        this.project(p, a.projectId);
+        return this.wizard.retryTrial(a.projectId, a.jobId);
+      },
+      wizard_agents_discover: ({ principal: p }, a) => {
+        this.project(p, a.projectId);
+        return this.wizard.discoverAgents(a.projectId);
+      },
+      wizard_certify_retry: ({ principal: p }, a) => {
+        this.project(p, a.projectId);
+        return this.wizard.retryCertify(a.projectId, a.jobId);
+      },
+      wizard_knowledge_options: ({ principal: p }, a) => {
+        this.project(p, a.projectId);
+        return this.wizard.knowledge(a.projectId);
+      },
+      wizard_pending: ({ principal: p }) =>
+        this.wizard.pending().filter((w) => hasProjectAccess(p, w.projectId)),
+      wizard_advance: ({ principal: p, via }, a) => {
+        this.project(p, a.projectId);
+        return this.wizard.advance(
+          a.projectId,
+          a.from,
+          a.action,
+          a.idempotencyKey,
+          {
+            by: p.id,
+            via,
+            identity: identityOf(p),
+          },
+          a.paths,
         );
-        const visible =
+      },
+      import_setup_confirm: ({ principal: p, via }, a) => {
+        this.project(p, a.projectId);
+        return this.wizard.confirmSetup(
+          a.projectId,
+          {
+            branch: a.branch,
+            items: a.items,
+            ecosystems: a.ecosystems,
+            proposalId: a.proposalId,
+            pushRemote: a.pushRemote,
+            pushAfterMerge: a.pushAfterMerge,
+            requireSigning: a.requireSigning,
+            signRetrySeconds: a.signRetrySeconds,
+            idempotencyKey: a.idempotencyKey,
+          },
+          { by: p.id, via, identity: identityOf(p) },
+        );
+      },
+      wizard_agents_confirm: ({ principal: p, via }, a) => {
+        this.project(p, a.projectId);
+        return this.wizard.confirmAgents(
+          a.projectId,
+          {
+            kinds: a.kinds,
+            idempotencyKey: a.idempotencyKey,
+          },
+          { by: p.id, via, identity: identityOf(p) },
+        );
+      },
+      wizard_cancel: ({ principal: p, via }, a) => {
+        this.project(p, a.projectId);
+        return this.wizard.cancel(a.projectId, { by: p.id, via, identity: identityOf(p) });
+      },
+      project_jobs_list: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.project(p, projectId);
+        return this.wizard.jobs(projectId);
+      },
+      git_settings_set: ({ principal: p, via }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.project(p, projectId);
+        return this.wizard.setGitSettings(
+          projectId,
+          {
+            pushRemote: a.pushRemote,
+            pushAfterMerge: a.pushAfterMerge,
+            requireSigning: a.requireSigning,
+            signRetrySeconds: a.signRetrySeconds,
+          },
+          { by: p.id, via, identity: identityOf(p) },
+        );
+      },
+      integrations_add: ({ via }, a) => this.integrations.add(a, via),
+      integrations_retry: (_ctx, a) => this.integrations.retry(a.integrationId),
+      integrations_remove: async (_ctx, a) => {
+        try {
+          return await this.integrations.remove(a.integrationId);
+        } catch (error) {
+          if (error instanceof IntegrationError) throw new ApiError(error.status, error.message);
+          throw error;
+        }
+      },
+      agents_list: ({ principal: p, via }) => {
+        const allowed =
           p.role === 'owner'
-            ? integrations
-            : (() => {
-                const allowed = new Set(
-                  this.store
-                    .all<Project>('projects')
-                    .filter((r) => hasProjectAccess(p, r.id))
-                    .flatMap((r) => [r.workflow.developer, ...r.workflow.reviewers]),
-                );
-                return integrations.filter((r) => allowed.has(r.id));
-              })();
-        return visible.map((r) => ({
-          id: r.id,
-          kind: r.kind,
-          version: r.version,
-          developer: new Registry(this.store).eligible(r.id, 'developer'),
-          reviewer: new Registry(this.store).eligible(r.id, 'reviewer'),
-        }));
+            ? undefined
+            : new Set(
+                this.store
+                  .all<Project>('projects')
+                  .filter((r) => hasProjectAccess(p, r.id))
+                  .flatMap((r) => [r.workflow.developer, ...r.workflow.reviewers]),
+              );
+        const setups =
+          via === 'command_center' && p.role === 'owner' ? this.integrations.list() : [];
+        return fleetAgents(this.store, setups, allowed);
       },
       project_purge: ({ principal: p }, a) => {
         owner(p);
@@ -1744,7 +2214,7 @@ export class App {
             text: String(r.text),
             at: Number(r.at),
           }));
-        const avail = this.contracts.availability(t.id);
+        const avail = this.contracts.availability(t.id, this.startGates(t.projectId));
         return {
           task: t,
           fieldSources: t.fieldSources ?? {},
@@ -1792,6 +2262,7 @@ export class App {
           invariants: t.invariants ?? [],
           acceptanceItems: t.acceptanceItems ?? [],
           interfaceSignatures: t.interfaceSignatures ?? [],
+          blindChecks: t.blindChecks ?? [],
           minReviewerIndependence: t.minReviewerIndependence ?? 'L2',
         };
       },
@@ -1840,9 +2311,27 @@ export class App {
       },
       draft_edit: ({ principal: p }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
+        const patch = (a.patch ?? a) as Record<string, unknown>;
+        if (Array.isArray(patch.blindChecks) && patch.blindChecks.length > 0) {
+          const effectiveRisk =
+            patch.riskLevel === 'standard' || patch.riskLevel === 'high'
+              ? patch.riskLevel
+              : (t.riskLevel ?? 'standard');
+          const gate = checkBlindCheckHardGate(this.store, {
+            projectId: t.projectId,
+            riskLevel: effectiveRisk,
+            blindChecks: patch.blindChecks,
+          });
+          if (!gate.allowed) {
+            throw new ApiError(409, gate.error ?? 'blind checks rejected by hard gate', gate.code, {
+              certifiedHarnesses: gate.certifiedHarnesses,
+              uncertifiedHarnesses: gate.uncertifiedHarnesses,
+            });
+          }
+        }
         return this.contracts.updateDraftFields({
           taskId: t.id,
-          patch: a.patch ?? a,
+          patch,
           source: 'user',
         });
       },
@@ -1900,12 +2389,26 @@ export class App {
       },
       tasks_draft_start: ({ principal: p, via }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
+        if (t.blindChecks && t.blindChecks.length > 0) {
+          const gate = checkBlindCheckHardGate(this.store, {
+            projectId: t.projectId,
+            riskLevel: t.riskLevel ?? 'standard',
+            blindChecks: t.blindChecks,
+          });
+          if (!gate.allowed) {
+            throw new ApiError(409, gate.error ?? 'blind checks rejected by hard gate', gate.code, {
+              certifiedHarnesses: gate.certifiedHarnesses,
+              uncertifiedHarnesses: gate.uncertifiedHarnesses,
+            });
+          }
+        }
         const res = this.contracts.startDraft({
           taskId: t.id,
           mode: a.mode ?? 'confirm',
           decidedBy: p.id,
           via: via as 'command_center' | 'cli',
           idempotencyKey: typeof a.idempotencyKey === 'string' ? a.idempotencyKey : undefined,
+          extraGates: this.startGates(t.projectId),
         });
         closeDraftSession(this.store, t.id);
         return res;
@@ -2236,6 +2739,7 @@ export class App {
   async recoverChecks() {
     this.trials.recover();
     await this.caches.recover();
+    await this.wizard.recoverJobs();
     for (const row of this.store.db
       .prepare(
         "SELECT DISTINCT p.id AS projectId, d.lockfile_hash AS lockfileHash,d.job_id AS jobId FROM requests r JOIN tasks t ON t.id=json_extract(r.doc,'$.taskId') JOIN projects p ON p.id=json_extract(t.doc,'$.projectId') JOIN dependency_caches d ON d.project_id=p.id AND d.lockfile_hash=json_extract(r.doc,'$.lockfileHash') WHERE json_extract(r.doc,'$.status')='open' AND json_extract(r.doc,'$.kind')='dependency_cache_missing' AND d.state='ready'",
@@ -2254,7 +2758,14 @@ export class App {
     await this.watching;
   }
   async finishBackgroundWork() {
-    await Promise.allSettled([this.watching, this.trials.drain(), this.caches.drain()]);
+    await Promise.allSettled([
+      this.watching,
+      this.trials.drain(),
+      this.caches.drain(),
+      this.integrations.drain(),
+      this.wizard.drain(),
+    ]);
+    await this.trials.drain();
   }
   tick() {
     if (!this.draining) {
@@ -2268,6 +2779,20 @@ export class App {
             if (this.draining) break;
             try {
               await this.checks.watch(String(id));
+              const imported = this.store.db
+                .prepare(
+                  "SELECT p.repo_path AS repo, p.target_branch AS branch FROM projects p JOIN import_wizards w ON w.project_id=p.id WHERE p.id=? AND p.lifecycle='active'",
+                )
+                .get(id);
+              if (imported?.repo && imported.branch) {
+                const git = defaultGitProbeRunner(String(imported.repo), [
+                  'rev-parse',
+                  '--verify',
+                  `refs/heads/${imported.branch}^{commit}`,
+                ]);
+                if (git.status === 0)
+                  refreshRules(this.store, String(id), String(imported.repo), git.stdout.trim());
+              }
             } catch (error) {
               this.store.put('service_meta', 'manifest_watch_error:' + id, {
                 at: Date.now(),
@@ -2321,6 +2846,7 @@ export class App {
         activeRunsByInt.set(activeInt, (activeRunsByInt.get(activeInt) ?? 0) + 1);
       }
     }
+    const registry = new Registry(this.store);
     const liveIntegrations: IntegrationSnapshot[] = this.store
       .all<Integration>('integrations')
       .map((i) => {
@@ -2329,7 +2855,8 @@ export class App {
           id: i.id,
           kind: i.kind,
           executable: i.command[0],
-          roleVerified: true,
+          roleVerified: registry.eligible(i.id, 'developer'),
+          reviewerVerified: registry.eligible(i.id, 'reviewer'),
           quota: 'ok',
           runtimeStatus: active > 0 ? 'busy' : 'idle',
           maxConcurrency: 4,
@@ -2347,7 +2874,6 @@ export class App {
 
     // Lazily materialize worktree + Pipeline for QUEUED tasks started via tasks_draft_start.
     if (!this.draining) {
-      const registry = new Registry(this.store);
       const allIntegrations = this.store.all<Integration>('integrations');
       for (const t of this.store.all<Task>('tasks')) {
         if (t.status !== 'QUEUED' || t.activeRun) continue;

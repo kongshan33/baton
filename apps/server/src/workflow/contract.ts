@@ -65,6 +65,7 @@ export interface DraftTask extends Task {
   interfaceSignatures?: string[];
   blindChecks?: BlindCheckRef[];
   minReviewerIndependence?: ReviewerIndependence;
+  authorTestsEnabled?: boolean;
   queueKey?: number | null;
   nextLaunch?: { reason: 'contract_revision'; revisionId: string; specVersion: number } | null;
 }
@@ -254,6 +255,10 @@ export interface DraftAvailabilityInput {
   scopePaths?: string[];
   acceptance?: string[];
   openQuestions?: readonly OpenQuestionDoc[];
+  riskLevel?: RiskLevel;
+  authorTestsEnabled?: boolean;
+  interfaceSignatures?: readonly string[];
+  blindChecks?: readonly BlindCheckRef[];
 }
 
 export interface StartAvailabilityGates {
@@ -335,7 +340,7 @@ export function startAvailability(
 
   if (gates.agent && !gates.agent.ok) {
     const r: StartReason = {
-      code: 'agent_unready',
+      code: 'no_verified_developer',
       message: gates.agent.reason,
       settingsLink: gates.agent.link ?? '/settings/agents',
     };
@@ -353,10 +358,86 @@ export function startAvailability(
     defaultsReasons.push(r);
   }
 
+  const riskLevel = draft.riskLevel ?? 'standard';
+  if (draft.authorTestsEnabled) {
+    if (riskLevel !== 'high') {
+      const r: StartReason = {
+        code: 'author_tests_requires_high_risk',
+        field: 'riskLevel',
+        message: '仅高危任务（riskLevel = high）允许启用 AUTHOR_TESTS 阶段',
+      };
+      confirmReasons.push(r);
+      defaultsReasons.push(r);
+    } else {
+      const validSigs = (draft.interfaceSignatures ?? []).filter(
+        (s) => typeof s === 'string' && s.trim().length > 0,
+      );
+      if (validSigs.length === 0) {
+        const r: StartReason = {
+          code: 'missing_field',
+          field: 'interfaceSignatures',
+          message: '开启 AUTHOR_TESTS 前必须声明接口签名（interfaceSignatures）',
+        };
+        confirmReasons.push(r);
+        defaultsReasons.push(r);
+      }
+    }
+  }
+  if (Array.isArray(draft.blindChecks) && draft.blindChecks.length > 0 && riskLevel !== 'high') {
+    const r: StartReason = {
+      code: 'blind_checks_requires_high_risk',
+      field: 'riskLevel',
+      message: '仅高危任务（riskLevel = high）允许绑定宿主盲测（blindChecks）',
+    };
+    confirmReasons.push(r);
+    defaultsReasons.push(r);
+  }
+
   return {
     confirm: { available: confirmReasons.length === 0, reasons: confirmReasons },
     defaults: { available: defaultsReasons.length === 0, reasons: defaultsReasons },
   };
+}
+
+/**
+ * Pure validator for v0.8 M-C high-risk contract preconditions (R35.1, R35.3):
+ * - `AUTHOR_TESTS` and `blindChecks` may ONLY be enabled when `riskLevel === 'high'`.
+ * - Enabling `AUTHOR_TESTS` requires non-empty `interfaceSignatures`.
+ */
+export function validateAuthorTestsPreconditions(input: {
+  riskLevel?: RiskLevel;
+  authorTestsEnabled?: boolean;
+  interfaceSignatures?: readonly string[];
+  blindChecks?: readonly BlindCheckRef[];
+}): { ok: true } | { ok: false; code: string; message: string } {
+  const risk = input.riskLevel ?? 'standard';
+  if (input.authorTestsEnabled && risk !== 'high') {
+    return {
+      ok: false,
+      code: 'author_tests_requires_high_risk',
+      message: 'AUTHOR_TESTS stage may only be enabled when riskLevel === "high"',
+    };
+  }
+  if (input.blindChecks && input.blindChecks.length > 0 && risk !== 'high') {
+    return {
+      ok: false,
+      code: 'blind_checks_requires_high_risk',
+      message: 'blindChecks may only be bound when riskLevel === "high"',
+    };
+  }
+  if (input.authorTestsEnabled) {
+    const sigs = (input.interfaceSignatures ?? []).filter(
+      (s) => typeof s === 'string' && s.trim().length > 0,
+    );
+    if (sigs.length === 0) {
+      return {
+        ok: false,
+        code: 'interface_signatures_required',
+        message: 'Contract must declare interfaceSignatures before AUTHOR_TESTS',
+      };
+    }
+  }
+  return { ok: true };
 }
 
 const INSTRUCTION_PATTERNS: RegExp[] = [
@@ -476,6 +557,7 @@ export interface SubmitDraftInput {
   interfaceSignatures?: string[];
   blindChecks?: BlindCheckRef[];
   minReviewerIndependence?: ReviewerIndependence;
+  authorTestsEnabled?: boolean;
   maxMs?: number;
   phaseMs?: number;
   maxAttempts?: number;
@@ -495,6 +577,7 @@ export interface DraftFieldPatch {
   interfaceSignatures?: string[];
   blindChecks?: BlindCheckRef[];
   minReviewerIndependence?: ReviewerIndependence;
+  authorTestsEnabled?: boolean;
 }
 
 export class ContractBuilder {
@@ -606,6 +689,14 @@ export class ContractBuilder {
         inv.source === 'coordinator' ? { ...inv, confirmedBy: undefined } : inv,
       );
 
+      const riskLevel: RiskLevel = input.riskLevel ?? 'standard';
+      if (input.authorTestsEnabled && riskLevel !== 'high') {
+        throw new ContractError(400, 'author_tests_requires_high_risk', { riskLevel });
+      }
+      if (input.blindChecks?.length && riskLevel !== 'high') {
+        throw new ContractError(400, 'blind_checks_requires_high_risk', { riskLevel });
+      }
+
       const now = this.now();
       const task: DraftTask = {
         id: randomUUID(),
@@ -643,11 +734,14 @@ export class ContractBuilder {
         maxReassignments: 2,
         developerPreference: null,
         fieldSources,
-        riskLevel: input.riskLevel ?? 'standard',
+        riskLevel,
         ...(invariants ? { invariants } : {}),
         ...(input.acceptanceItems ? { acceptanceItems: input.acceptanceItems } : {}),
         ...(input.interfaceSignatures ? { interfaceSignatures: input.interfaceSignatures } : {}),
         ...(input.blindChecks ? { blindChecks: input.blindChecks } : {}),
+        ...(input.authorTestsEnabled !== undefined
+          ? { authorTestsEnabled: input.authorTestsEnabled }
+          : {}),
         minReviewerIndependence: input.minReviewerIndependence ?? 'L2',
       };
 
@@ -1063,10 +1157,29 @@ export class ContractBuilder {
       if (input.patch.interfaceSignatures !== undefined && check('interfaceSignatures'))
         filtered.interfaceSignatures = input.patch.interfaceSignatures;
       if (input.patch.blindChecks !== undefined) filtered.blindChecks = input.patch.blindChecks;
+      if (input.patch.authorTestsEnabled !== undefined)
+        filtered.authorTestsEnabled = input.patch.authorTestsEnabled;
       if (input.patch.minReviewerIndependence !== undefined)
         filtered.minReviewerIndependence = input.patch.minReviewerIndependence;
 
+      const nextRisk = filtered.riskLevel ?? task.riskLevel ?? 'standard';
+      const nextAuthorTests =
+        filtered.authorTestsEnabled !== undefined
+          ? filtered.authorTestsEnabled
+          : nextRisk !== 'high'
+            ? false
+            : Boolean(task.authorTestsEnabled);
+      const nextBlindChecks =
+        filtered.blindChecks !== undefined ? filtered.blindChecks : task.blindChecks;
+      if (nextAuthorTests && nextRisk !== 'high') {
+        throw new ContractError(400, 'author_tests_requires_high_risk', { riskLevel: nextRisk });
+      }
+      if (nextBlindChecks?.length && nextRisk !== 'high') {
+        throw new ContractError(400, 'blind_checks_requires_high_risk', { riskLevel: nextRisk });
+      }
+
       this.applyDraftPatchToTask(task, filtered, input.source);
+      if (nextRisk !== 'high' && task.authorTestsEnabled) task.authorTestsEnabled = false;
       task.version++;
       this.store.put('tasks', task.id, task);
       this.writeEvent(task, 'draft.updated', {
@@ -1120,6 +1233,7 @@ export class ContractBuilder {
       sources.interfaceSignatures = source;
     }
     if (patch.blindChecks !== undefined) task.blindChecks = patch.blindChecks;
+    if (patch.authorTestsEnabled !== undefined) task.authorTestsEnabled = patch.authorTestsEnabled;
     if (patch.minReviewerIndependence !== undefined)
       task.minReviewerIndependence = patch.minReviewerIndependence;
     task.fieldSources = sources;
@@ -1352,6 +1466,10 @@ export class ContractBuilder {
         scopePaths: task.scopePaths,
         acceptance: task.acceptance,
         openQuestions,
+        riskLevel: task.riskLevel,
+        authorTestsEnabled: task.authorTestsEnabled,
+        interfaceSignatures: task.interfaceSignatures,
+        blindChecks: task.blindChecks,
       },
       { checkSet: gate, ...extraGates },
     );
@@ -1409,6 +1527,10 @@ export class ContractBuilder {
           scopePaths: task.scopePaths,
           acceptance: task.acceptance,
           openQuestions,
+          riskLevel: task.riskLevel,
+          authorTestsEnabled: task.authorTestsEnabled,
+          interfaceSignatures: task.interfaceSignatures,
+          blindChecks: task.blindChecks,
         },
         { checkSet: csGate, ...(input.extraGates ?? {}) },
       );

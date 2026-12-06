@@ -35,6 +35,7 @@ interface Actor {
   by: string;
   via: string;
   identity?: string;
+  decisionId?: string;
 }
 export class CheckSetError extends Error {
   constructor(
@@ -259,8 +260,12 @@ export class CheckSets {
     if (!row) throw new CheckSetError(404, 'project_not_found');
     return row;
   }
-  private target(projectId: string) {
-    const { branch, repo } = this.project(projectId);
+  private target(projectId: string, previewBranch?: string) {
+    const project = this.project(projectId);
+    if (previewBranch && project.branch && previewBranch !== project.branch)
+      throw new CheckSetError(409, 'target_branch_changed');
+    const branch = previewBranch ?? project.branch;
+    const repo = project.repo;
     if (!branch) throw new CheckSetError(409, 'target_branch_unset');
     const revision = gitText(repo, ['rev-parse', '--verify', `refs/heads/${branch}^{commit}`]);
     if (!revision) throw new CheckSetError(409, 'target_revision_unavailable');
@@ -366,8 +371,9 @@ export class CheckSets {
   async detect(
     projectId: string,
     trigger: 'project_added' | 'user_request' | 'manifest_changed' = 'user_request',
+    previewBranch?: string,
   ) {
-    const target = this.target(projectId);
+    const target = this.target(projectId, previewBranch);
     const old = this.store.db
       .prepare('SELECT path,sha256,observed_revision FROM manifest_hashes WHERE project_id=?')
       .all(projectId) as { path: string; sha256: string; observed_revision: string }[];
@@ -396,7 +402,7 @@ export class CheckSets {
     });
     detection.manifestDigest = digest;
     return this.store.tx(() => {
-      const current = this.target(projectId);
+      const current = this.target(projectId, previewBranch);
       if (current.branch !== target.branch || current.revision !== target.revision)
         throw new CheckSetError(409, 'target_revision_changed');
       const now = this.now();

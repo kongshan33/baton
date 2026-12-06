@@ -14,6 +14,7 @@ import { FakeDriver } from '../../src/agents/fake-driver.js';
 import { Registry } from '../../src/agents/registry.js';
 import type { RunDriver } from '../../src/agents/types.js';
 import { App } from '../../src/server/app.js';
+import { RecentSessions } from '../../src/projects/recent-sessions.js';
 import { serve } from '../../src/server/server.js';
 import { provision } from '../../src/server/auth.js';
 import type { Principal, Project } from '../../src/server/types.js';
@@ -26,7 +27,7 @@ class InertDriver extends FakeDriver implements RunDriver {
     return undefined;
   }
 }
-export type Scenario = 'busy' | 'empty' | 'multi';
+export type Scenario = 'busy' | 'empty' | 'multi' | 'onboarding' | 'settings';
 const project = (id: string, name: string, repo: string): Project => ({
   id,
   name,
@@ -43,11 +44,52 @@ export async function startWebFixture(scenario: Scenario = 'busy', port = 0) {
   const base = resolve('work/p0/web');
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(resolve(base, 'fixture-'));
-  const repo = resolve(dir, 'repo');
-  mkdirSync(repo);
+  const fakeHome = resolve(dir, 'home');
+  const repo =
+    scenario === 'onboarding' ? resolve(fakeHome, 'Code', 'demo-repo') : resolve(dir, 'repo');
+  mkdirSync(repo, { recursive: true });
   git(repo, ['init', '-q']);
   writeFileSync(resolve(repo, 'README.md'), 'fixture\n');
-  git(repo, ['add', 'README.md']);
+  if (scenario === 'onboarding') {
+    writeFileSync(resolve(repo, 'AGENTS.md'), '# Rules\nUse conventional commits.\n');
+    git(repo, ['add', 'README.md', 'AGENTS.md']);
+  } else if (scenario === 'settings') {
+    writeFileSync(resolve(repo, 'AGENTS.md'), '# Rules\nUse conventional commits.\n');
+    writeFileSync(
+      resolve(repo, 'package.json'),
+      JSON.stringify(
+        { name: 'imported-demo', scripts: { test: 'node -e "process.exit(0)"' } },
+        null,
+        2,
+      ) + '\n',
+    );
+    mkdirSync(resolve(repo, '.baton'), { recursive: true });
+    writeFileSync(
+      resolve(repo, '.baton/policy.json'),
+      JSON.stringify(
+        {
+          immutableEvalPaths: ['tests/eval/**'],
+          protectedPaths: ['src/core/**'],
+          acceptanceTestPaths: ['tests/acceptance/**'],
+          astRules: {
+            blockSuppressions: true,
+            blockEmptyCatch: true,
+            blockSecurityDowngrade: true,
+            warnMockInSrc: true,
+            reportNewCapabilities: true,
+          },
+          requireApprovalOnNewDeps: true,
+          minReviewerIndependence: 'L3',
+          blindCheckRefs: [{ id: 'blind-smoke', contentHash: 'deadbeef12345678' }],
+        },
+        null,
+        2,
+      ) + '\n',
+    );
+    git(repo, ['add', 'README.md', 'AGENTS.md', 'package.json', '.baton/policy.json']);
+  } else {
+    git(repo, ['add', 'README.md']);
+  }
   git(repo, [
     '-c',
     'user.name=Baton fixture',
@@ -59,28 +101,32 @@ export async function startWebFixture(scenario: Scenario = 'busy', port = 0) {
   ]);
   const store = new Store(resolve(dir, 'control.sqlite'));
   const projects =
-    scenario === 'multi'
-      ? [project('alpha', 'Alpha 项目', repo), project('beta', 'Beta 项目', repo)]
-      : [project('p', 'Libitu', repo)];
+    scenario === 'onboarding' || scenario === 'settings'
+      ? []
+      : scenario === 'multi'
+        ? [project('alpha', 'Alpha 项目', repo), project('beta', 'Beta 项目', repo)]
+        : [project('p', 'Libitu', repo)];
   store.tx(() => {
     for (const p of projects) store.put('projects', p.id, p);
   });
   // The project's developer and reviewer must hold verified roles for a submission to be accepted.
   // These are synthetic proofs for a fixture; no process behind them is ever started.
   const registry = new Registry(store);
-  for (const [id, kind, caps] of [
-    ['author', 'codex', ['execute', 'stop', 'workspace_write', 'check']],
-    ['reviewer', 'claude', ['execute', 'stop', 'readonly', 'review_contract']],
-  ] as const) {
-    registry.register({
-      id,
-      kind,
-      command: ['/bin/echo'],
-      version: 'fixture-1',
-      environment: 'builtin',
-      declared: [],
-    });
-    for (const cap of caps) registry.observe(id, cap, 'pass', 'web fixture synthetic proof');
+  if (scenario !== 'onboarding') {
+    for (const [id, kind, caps] of [
+      ['author', 'codex', ['execute', 'stop', 'workspace_write', 'check']],
+      ['reviewer', 'claude', ['execute', 'stop', 'readonly', 'review_contract']],
+    ] as const) {
+      registry.register({
+        id,
+        kind,
+        command: ['/bin/echo'],
+        version: 'fixture-1',
+        environment: 'builtin',
+        declared: [],
+      });
+      for (const cap of caps) registry.observe(id, cap, 'pass', 'web fixture synthetic proof');
+    }
   }
   const driver = new FakeDriver(resolve(dir, 'fake.sqlite'));
   const core = new Core(store, driver);
@@ -119,16 +165,77 @@ export async function startWebFixture(scenario: Scenario = 'busy', port = 0) {
     seed('beta', 'Beta：等待处理', {}, 'Beta 有一个问题');
   }
   driver.close();
-  const principals = [{ id: 'owner', role: 'owner' as const, projects: projects.map((p) => p.id) }];
+  const principals = [
+    {
+      id: 'owner',
+      role: 'owner' as const,
+      projects:
+        scenario === 'onboarding' || scenario === 'settings' ? ['*'] : projects.map((p) => p.id),
+    },
+  ];
   provision(dir, principals);
   // Drivers can be created (task submission needs one) but nothing here ever launches an execution:
   // the registry holds no integration, so the workflow cannot start a run.
-  const app = new App(store, dir, () => new InertDriver(resolve(dir, 'inert.sqlite')));
+  const app = new App(
+    store,
+    dir,
+    () => new InertDriver(resolve(dir, 'inert.sqlite')),
+    scenario === 'onboarding'
+      ? {
+          recentSessions: new RecentSessions(fakeHome),
+          discover: async () => [],
+          certify: async () => {},
+        }
+      : {},
+  );
   const token = readFileSync(resolve(dir, 'tokens/owner.token'), 'utf8').trim();
   const owner = (JSON.parse(readFileSync(resolve(dir, 'auth.json'), 'utf8')) as Principal[]).find(
     (p) => p.role === 'owner',
   )!;
   for (const p of projects) await confirmFixtureCheck(app, owner, p.id, 'test -f README.md');
+  if (scenario === 'settings') {
+    const added = app.dispatch(
+      owner,
+      'projects_add',
+      { path: repo },
+      'command_center',
+      'fixture-settings-cookie',
+    ) as { projectId: string };
+    await app.dispatch(
+      owner,
+      'import_setup_confirm',
+      {
+        projectId: added.projectId,
+        idempotencyKey: 'fixture-settings-setup',
+      },
+      'command_center',
+    );
+    await app.finishBackgroundWork();
+    // Complete wizard steps so console opens directly to the imported project
+    app.dispatch(
+      owner,
+      'wizard_advance',
+      {
+        projectId: added.projectId,
+        from: 'agents',
+        action: 'skip',
+        idempotencyKey: 'fixture-settings-agents-skip',
+      },
+      'command_center',
+    );
+    app.dispatch(
+      owner,
+      'wizard_advance',
+      {
+        projectId: added.projectId,
+        from: 'knowledge',
+        action: 'advance',
+        paths: [],
+        idempotencyKey: 'fixture-settings-knowledge-done',
+      },
+      'command_center',
+    );
+  }
   const host = await serve(app, port);
   return {
     dir,

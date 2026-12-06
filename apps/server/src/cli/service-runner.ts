@@ -16,6 +16,7 @@ import {
 import { redact } from '../server/redact.js';
 import type { Principal } from '../server/types.js';
 import { openBrowser } from './browser.js';
+import { launchMenubar } from './menubar.js';
 import { ensureSandboxSelftest } from '../workspace/selftest.js';
 const LOG_LIMIT = 5 * 1024 * 1024;
 export const logPath = (directory: string) => resolve(directory, 'logs', 'service.log');
@@ -36,6 +37,8 @@ export interface RunOptions {
   printUrl?: boolean;
   /** Set for the detached child of `baton start`; stdout already goes to the log file. */
   detached?: boolean;
+  /** Launch the macOS menu bar companion once the foreground service is listening. */
+  menubar?: boolean;
 }
 /**
  * Runs the service in this process until it is stopped. Callers check initialization first.
@@ -105,6 +108,12 @@ export async function runService(directory: string, options: RunOptions = {}) {
   });
   console.log('Baton listening at ' + host.url);
   if (options.detached) log('listening at ' + host.url + ' (pid ' + process.pid + ')');
+  if (options.menubar && !options.detached) {
+    void launchMenubar(directory).then((res) => {
+      if (res.status === 'launched') log('menubar launched: ' + res.appPath);
+      else if (res.status === 'failed') log('menubar launch failed: ' + res.reason);
+    });
+  }
   // Hash the agent binaries in the background; the service already answers requests meanwhile.
   void warmFingerprints(store, log).catch(() => {});
   const closed = new Promise<void>((ok) =>

@@ -8,7 +8,14 @@ export type Status =
   | 'DONE'
   | 'FAILED'
   | 'CANCELLED';
-export type Phase = 'PLAN' | 'IMPLEMENT' | 'VERIFY' | 'REVIEW' | 'REPAIR' | 'FINALIZE';
+export type Phase =
+  | 'PLAN'
+  | 'AUTHOR_TESTS'
+  | 'IMPLEMENT'
+  | 'VERIFY'
+  | 'REVIEW'
+  | 'REPAIR'
+  | 'FINALIZE';
 export const terminal = new Set<Status>(['DONE', 'FAILED', 'CANCELLED']);
 
 // v0.8 Contract, Policy, Gate, and Repair Routing types (design §26.3, Task 35.1).
@@ -62,6 +69,49 @@ export interface ContractV08 {
   minReviewerIndependence: ReviewerIndependence;
 }
 
+export interface SnapshotReplayPluginPolicy {
+  enabled: boolean;
+  /** Optional base URL for capturing historical request snapshots against `base`. */
+  baseUrl?: string;
+  /** Optional candidate URL for replaying snapshots against `candidate`. */
+  candidateUrl?: string;
+  /** Optional sandboxed command argv for capture/replay execution. */
+  command?: string[];
+  /** Optional path to a JSON file containing historical `SnapshotRequest[]` fixtures. */
+  snapshotFile?: string;
+  /** Case-insensitive HTTP response headers to ignore when comparing base vs candidate. */
+  ignoreHeaders?: string[];
+  /** Dot-separated JSON body field paths (e.g. `meta.requestId`) to ignore during comparison. */
+  ignoreBodyFields?: string[];
+  /** Plugin execution budget in milliseconds; exceeding budget emits a non-blocking `WARN`. */
+  budgetMs?: number;
+}
+
+export interface SqlExplainPluginPolicy {
+  enabled: boolean;
+  /** Path to SQLite test database containing representative dataset rows. */
+  databasePath?: string;
+  /** Required minimum row counts per table before trusting `EXPLAIN` output. */
+  minTableRows?: Record<string, number>;
+  /** Fallback minimum row count for referenced tables not explicitly listed in `minTableRows`. */
+  defaultMinRows?: number;
+  /** Gate status reported when dataset-size precondition fails (default `'ERROR'`, never silent pass). */
+  preconditionFailureStatus?: 'ERROR' | 'WARN';
+  /** Flag full table scans (`SCAN` without index / `Seq Scan`). Default `true`. */
+  disallowFullTableScan?: boolean;
+  /** Flag temporary B-Tree sorts/groupings (`USE TEMP B-TREE`). Default `false`. */
+  disallowTempBTree?: boolean;
+  /** File globs to scan for changed SQL queries in the diff. */
+  sqlFilePatterns?: string[];
+  /** Plugin execution budget in milliseconds; exceeding budget emits a non-blocking `WARN`. */
+  budgetMs?: number;
+}
+
+export interface GatePluginsPolicy {
+  snapshotReplay: SnapshotReplayPluginPolicy;
+  sqlExplain: SqlExplainPluginPolicy;
+}
+
 export interface AntiSabotagePolicy {
   immutableEvalPaths: string[];
   protectedPaths: string[];
@@ -76,7 +126,12 @@ export interface AntiSabotagePolicy {
   };
   requireApprovalOnNewDeps: boolean;
   minReviewerIndependence: ReviewerIndependence;
+  /** Optional M-D tech-stack plugins for Gate 2 (R32.12). Disabled by default (`enabled: false`). */
+  plugins?: GatePluginsPolicy;
 }
+
+/** Alias for the repository `.baton/policy.json` schema (`AntiSabotagePolicy`). */
+export type ProjectPolicy = AntiSabotagePolicy;
 
 export type GateStatus = 'PASS' | 'FAIL' | 'WARN' | 'SKIPPED' | 'ERROR' | 'ESCALATE' | 'WAIVED';
 
@@ -112,6 +167,56 @@ export interface GateCheckResult {
   startedAt: string;
   durationMs: number;
   budgetMs: number;
+  /** Optional category-level redacted summary for developer handoff (R35.5). */
+  redactedSummary?: string;
+  /** Set when a post-start contract revision (`spec_version` increment) invalidates this result (R35.4). */
+  invalidatedAt?: number | null;
+  invalidatedBySpecVersion?: number | null;
+}
+
+export type RedTestFailureKind =
+  | 'assertion_failure'
+  | 'syntax_error'
+  | 'import_error'
+  | 'module_not_found'
+  | 'type_error'
+  | 'compile_error'
+  | 'passed_unexpectedly'
+  | 'env_error'
+  | 'unknown_error';
+
+export interface RedTestEvidence {
+  id: string;
+  taskId: string;
+  specVersion: number;
+  qaRunId: string;
+  qaIntegrationId: string;
+  acceptanceTestPaths: string[];
+  authoredFiles: string[];
+  acTagsFound: string[];
+  argv: string[];
+  exitCode: number | null;
+  failureKind: RedTestFailureKind;
+  assertionRedVerified: boolean;
+  summary: string;
+  stdoutHash: string;
+  stderrHash: string;
+  verifiedAt: number;
+  invalidatedAt?: number | null;
+  invalidatedBySpecVersion?: number | null;
+}
+
+export interface AuthorTestsLock {
+  specVersion: number;
+  acceptanceTestPaths: string[];
+  lockedFiles: { path: string; sha256: string }[];
+  lockedAt: number;
+  qaIntegrationId: string;
+  qaRunId: string;
+  redEvidenceId: string;
+  quiescentConfirmed: boolean;
+  invalidatedAt?: number | null;
+  invalidatedBySpecVersion?: number | null;
 }
 
 export interface PolicySnapshot {
@@ -310,6 +415,12 @@ export interface Task {
   interfaceSignatures?: string[];
   blindChecks?: BlindCheckRef[];
   minReviewerIndependence?: ReviewerIndependence;
+  /** High-risk tasks may enable AUTHOR_TESTS stage (R35.1, R35.3). */
+  authorTestsEnabled?: boolean;
+  /** Locked red acceptance test snapshot & read-only metadata (R35.3, R35.4). */
+  authorTestsLock?: AuthorTestsLock | null;
+  /** Latest assertion-level initial-red verification evidence (R35.3, R35.4). */
+  redTestEvidence?: RedTestEvidence | null;
   /** Number of heterogeneous developer switches used during repair (separate from R4 reassignments). */
   repairSwitches?: number;
   /** True once Command_Center granted the one-time circuit-break extra round (R34.6). */
@@ -497,6 +608,8 @@ export type Integration = {
   envRefs?: string[];
   declared: string[];
   fingerprint: string;
+  protectedAcpTransport?: true;
+  removed?: true;
   /** Model family identifier for L3 reviewer independence (R34.1); defaults to 'unknown'. */
   modelFamily?: string;
 };
@@ -601,7 +714,19 @@ export interface Pipeline {
   specVersion: number;
   policyVersion: number;
   inputSeq: number;
-  stage: 'develop' | 'check' | 'review' | 'finalize' | 'done';
+  stage: 'author_tests' | 'develop' | 'check' | 'review' | 'finalize' | 'done';
+  /** Selected QA_Author integration id for AUTHOR_TESTS (R35.3). */
+  qaAuthor?: string | null;
+  /** Active or completed QA_Author run id. */
+  qaRunId?: string | null;
+  /** Project acceptanceTestPaths resolved from base .baton/policy.json (R35.2). */
+  acceptanceTestPaths?: string[];
+  /** Command used to run authored acceptance tests in offline sandbox for initial-red check. */
+  authorTestsCheck?: CheckDefinition | null;
+  /** Locked acceptance tests & read-only state for the current specVersion (R35.3, R35.4). */
+  authorTestsLock?: AuthorTestsLock | null;
+  /** Initial-red verification evidence for the current specVersion (R35.3, R35.4). */
+  redTestEvidence?: RedTestEvidence | null;
   candidateId: string | null;
   runId: string | null;
   reviewId: string | null;

@@ -431,7 +431,7 @@ export class Contexts {
     const projectRules = (
       this.core.store.db
         .prepare(
-          'SELECT project_id, path, kind, sha256, rules, observed_revision FROM project_rules WHERE project_id = ? ORDER BY path',
+          "SELECT project_id, path, kind, sha256, rules, observed_revision FROM project_rules WHERE project_id = ? AND coalesce(json_extract(rules,'$.commitMessageOnly'),0)=0 ORDER BY path",
         )
         .all(a.projectId) as {
         project_id: string;

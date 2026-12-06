@@ -1,7 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import {
   NotApplied,
   type Driver,
@@ -82,8 +82,13 @@ export class NativeDriver implements Driver {
     const r = this.db.prepare('SELECT doc FROM jobs WHERE id=?').get(id);
     return r ? JSON.parse(String(r.doc)) : undefined;
   }
-  private spawnWorker(id: string) {
-    const p = spawn(this.python, [this.worker, resolve(this.directory), id], {
+  private spawnWorker(id: string, config: Integration) {
+    const script = config.protectedAcpTransport
+      ? resolve(dirname(this.worker), 'acp_worker.py')
+      : this.worker;
+    const args = [script, resolve(this.directory), id];
+    if (config.protectedAcpTransport) args.push(JSON.stringify(config.envRefs ?? []));
+    const p = spawn(this.python, args, {
       detached: true,
       stdio: 'ignore',
       env: { ...process.env, PYTHONUNBUFFERED: '1' },
@@ -92,8 +97,10 @@ export class NativeDriver implements Driver {
     p.unref();
   }
   ensureSupervisors() {
-    for (const row of this.db.prepare('SELECT id,doc FROM jobs').all())
-      if ((JSON.parse(String(row.doc)) as Job).state === 'queued') this.spawnWorker(String(row.id));
+    for (const row of this.db.prepare('SELECT id,doc FROM jobs').all()) {
+      const job = JSON.parse(String(row.doc)) as Job;
+      if (job.state === 'queued') this.spawnWorker(String(row.id), job.config);
+    }
   }
   execute(e: Effect): Receipt {
     const id = `${e.key}:${e.generation}`;
@@ -110,7 +117,7 @@ export class NativeDriver implements Driver {
     if (e.kind === 'launch') {
       if (!this.job(e.runId!)) {
         const config = (e.payload.driverConfig ?? this.integration) as Integration;
-        if (Registry.signature(config) !== config.fingerprint)
+        if (config.removed || Registry.signature(config) !== config.fingerprint)
           throw new NotApplied('integration changed after launch was queued');
         const execution = e.payload.execution as NativeDriver['execution'];
         const job: Job = {
