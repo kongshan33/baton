@@ -1,0 +1,153 @@
+.top,
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.cardTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.cardTop > div {
+  flex: 1;
+  min-width: 0;
+}
+.top h1 {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0;
+}
+.fleet {
+  min-width: 0;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+@media (max-width: 620px) {
+  .grid {
+    grid-template-columns: 1fr;
+  }
+}
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.card > p {
+  margin: 0;
+}
+.card h3 {
+  margin: 0 0 2px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.card small {
+  display: block;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.hint {
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.state {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--fill);
+  color: var(--ink-2);
+  padding: 2px 9px;
+  border-radius: 99px;
+  white-space: nowrap;
+}
+.state[data-state='blocked'],
+.state[data-state='quota_limited'],
+.notice {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+.details {
+  border-top: 1px solid var(--line);
+  margin: 0;
+  padding-top: 10px;
+  display: grid;
+  gap: 6px;
+}
+.details div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.details dt {
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+.details dd {
+  min-width: 0;
+  font-size: 12px;
+  text-align: end;
+  margin: 0;
+  color: var(--ink);
+}
+.verified {
+  font-weight: 600;
+}
+.roles {
+  border: 0;
+  margin: 16px 0;
+  padding: 0;
+}
+.roles legend {
+  margin-bottom: 8px;
+}
+.roles label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 16px;
+  min-height: 32px;
+}
+.notice {
+  font-size: 13px;
+  padding: 10px 12px;
+  border-radius: 8px;
+}
+.failure {
+  color: var(--danger-ink);
+  font-size: 12px;
+}
+.actions {
+  justify-content: flex-end;
+  gap: 8px;
+}
+.card > .actions {
+  margin-top: auto;
+  padding-top: 4px;
+}
+.card > div > p {
+  margin: 0 0 8px;
+  font-size: 12px;
+}
+.dialog:modal,
+.dialog::backdrop {
+  overscroll-behavior: contain;
+}
+.dialog::backdrop {
+  overflow: hidden;
+}

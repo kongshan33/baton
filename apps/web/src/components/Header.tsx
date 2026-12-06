@@ -11,6 +11,7 @@ interface Props {
   project: ProjectView | null;
   /** Show the page navigation (after sign-in). */
   nav: boolean;
+  agentsActive?: boolean;
   /** Show the notification bell with this count (null hides it). */
   needs: number | null;
   connection: Connection;
@@ -23,6 +24,7 @@ export function Header({
   projects,
   project,
   nav,
+  agentsActive,
   needs,
   connection,
   onBell,
@@ -66,14 +68,16 @@ export function Header({
       </div>
       {nav && (
         <nav className={s.nav} aria-label="页面">
-          <a href={todayHref} aria-current="page">
+          <a href={todayHref} aria-current={agentsActive ? undefined : 'page'}>
             今天
           </a>
-          {project && (
-            <button type="button" onClick={() => onPanel('agents')}>
-              Agent
-            </button>
-          )}
+          <button
+            type="button"
+            aria-current={agentsActive ? 'page' : undefined}
+            onClick={() => onPanel('agents')}
+          >
+            Agent
+          </button>
           <button type="button" onClick={() => onPanel('settings')}>
             设置
           </button>

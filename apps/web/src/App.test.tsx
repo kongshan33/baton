@@ -22,42 +22,38 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 const waitForHome = () => screen.findByRole('heading', { name: /今天交给 Baton 什么/ });
-describe('signing in', () => {
-  it('shows the login form on 401 and signs in with the token', async () => {
+describe('local session connection', () => {
+  it('automatically establishes a local session on 401 without asking for a token', async () => {
     let signedIn = false;
     service = installService({
       identity: () => {
-        if (!signedIn) throw httpError(401, 'login required');
+        if (!signedIn) {
+          signedIn = true;
+          throw httpError(401, 'login required');
+        }
         return { id: 'owner', role: 'owner', projects: ['p'] };
       },
     });
-    const user = userEvent.setup();
     renderApp();
-    expect(await screen.findByRole('heading', { name: '连接本地工作台' })).toBeInTheDocument();
-    expect(screen.getByText('等待本地认证')).toBeInTheDocument();
-    expect(screen.queryByRole('navigation')).not.toBeInTheDocument();
-    signedIn = true;
-    await user.type(screen.getByLabelText('本地访问令牌'), 'secret');
-    await user.click(screen.getByRole('button', { name: '连接工作台' }));
     await waitForHome();
-    expect(service.other).toEqual([{ path: '/login', body: { token: 'secret' } }]);
+    expect(service.other).toEqual([{ path: '/session', body: undefined }]);
+    expect(screen.queryByLabelText('本地访问令牌')).not.toBeInTheDocument();
   });
-  it('shows the server message and keeps the token when login fails', async () => {
+  it('shows the server message and a reconnect button when session creation fails', async () => {
     service = installService({
       identity: () => {
         throw httpError(401, 'login required');
       },
     });
-    service.rejectLogin = 'invalid credential';
+    service.rejectSession = 'no local owner credential';
     const user = userEvent.setup();
     renderApp();
-    await screen.findByRole('heading', { name: '连接本地工作台' });
-    await user.type(screen.getByLabelText('本地访问令牌'), 'wrong');
-    await user.click(screen.getByRole('button', { name: '连接工作台' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('invalid credential');
-    expect(screen.getByLabelText('本地访问令牌')).toHaveValue('wrong');
+    expect(await screen.findByText('no local owner credential')).toBeInTheDocument();
+    expect(screen.queryByLabelText('本地访问令牌')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '重新连接' }));
+    expect(service.other.filter((o) => o.path === '/session')).toHaveLength(2);
   });
-  it('reports non-auth errors instead of showing the login form', async () => {
+  it('reports non-auth errors instead of attempting reconnect', async () => {
     service = installService({
       identity: () => {
         throw httpError(500, '服务暂时不可用');
@@ -65,13 +61,15 @@ describe('signing in', () => {
     });
     renderApp();
     expect(await screen.findByText('服务暂时不可用')).toBeInTheDocument();
-    expect(screen.queryByRole('heading', { name: '连接本地工作台' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '重新连接' })).not.toBeInTheDocument();
+    expect(service.other).toEqual([]);
   });
   it('says so when there is no accessible project', async () => {
     service = installService({ projects_list: () => [] });
     renderApp();
     expect(await screen.findByText('没有可访问的项目')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Agent' })).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Agent' }));
+    expect(await screen.findByRole('article', { name: 'codex' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '设置' })).toBeInTheDocument();
   });
 });

@@ -5,13 +5,15 @@ import { AllTasksView } from './components/AllTasksView';
 import { CircuitBreakWaiverView } from './components/CircuitBreakWaiverView';
 import { ContractDialog } from './components/ContractDialog';
 import { DraftView } from './components/DraftView';
-import { Header, type PanelKind } from './components/Header';
+import { Header } from './components/Header';
 import { Hero } from './components/Hero';
 import { ImportDiscussionDialog } from './components/ImportDiscussionDialog';
 import { MergeQueueView } from './components/MergeQueueView';
 import { ErrorLine, ResultLine } from './components/Message';
 import { NeedsYou } from './components/NeedsYou';
-import { Agents, PanelDialog } from './components/PanelDialog';
+import { OnboardingWizard } from './components/OnboardingWizard';
+import { AgentFleet } from './components/AgentFleet';
+import { PanelDialog } from './components/PanelDialog';
 import { PolicyBanner } from './components/PolicyBanner';
 import { PolicyDiffDrawer } from './components/PolicyDiffDrawer';
 import { ReportView } from './components/ReportView';
@@ -23,7 +25,13 @@ import { useTodayEvents } from './hooks/useTodayEvents';
 import { ConnectionBanner } from './components/ConnectionBanner';
 import { NoticePanel } from './components/NoticePanel';
 import { useNeedsYou, canReadAllProjects } from './hooks/useNeedsYou';
-import { buildConsolePageUrl, openIn, readConsolePage, type ConsolePage } from './navigate';
+import {
+  buildConsolePageUrl,
+  openIn,
+  projectHref,
+  readConsolePage,
+  type ConsolePage,
+} from './navigate';
 import { views, useView, type View } from './hooks/useView';
 import { NeedsItems } from './components/NeedsItems';
 import { deriveNeeds, deriveRows, greeting, localNeedItems, mood, taskUrl } from './model';
@@ -169,7 +177,7 @@ export function Console({ identity, projects, project }: Props) {
     },
     [identity.role, navigateLocalHref, project.id],
   );
-  const [panel, setPanel] = useState<PanelKind | null>(null);
+  const [panel, setPanel] = useState<'settings' | null>(null);
   const [result, setResult] = useState('');
   const heading = useRef<HTMLHeadingElement>(null);
   useRescueFocus(heading);
@@ -191,16 +199,21 @@ export function Console({ identity, projects, project }: Props) {
         projects={projects}
         project={project}
         nav
+        agentsActive={page.kind === 'home' && view === 'agents'}
         needs={items?.length ?? 0}
         connection={live.connection}
         canSelect={identity.role === 'owner'}
         onBell={(button) => setBell(bell ? null : button)}
         onPanel={(kind) => {
-          if (kind === 'settings') {
+          if (kind === 'agents') {
+            setPage({ kind: 'home' });
+            selectView('agents');
+          } else if (kind === 'settings') {
             setPanel(null);
             openPage({ kind: 'settings' });
-          } else {
-            setPanel(kind);
+          } else if (kind === 'add-project') {
+            setPanel(null);
+            openPage({ kind: 'onboarding' });
           }
         }}
       >
@@ -291,6 +304,41 @@ export function Console({ identity, projects, project }: Props) {
             onBack={() => openPage({ kind: 'home' })}
             onChanged={() => void refresh()}
           />
+        ) : page.kind === 'onboarding' ? (
+          <OnboardingWizard
+            initialProjectId={page.projectId ?? null}
+            onClose={() => openPage({ kind: 'home' })}
+            onSelectProject={(pid) => {
+              if (pid === project.id) {
+                openPage({ kind: 'home' });
+                void refresh();
+              } else {
+                void openIn(pid, projectHref(pid), project.id, {
+                  canSelect: identity.role === 'owner',
+                });
+              }
+            }}
+            onOpenAgents={() => {
+              openPage({ kind: 'home' });
+              selectView('agents');
+            }}
+            onOpenSettings={(pid) => {
+              if (pid === project.id) {
+                openPage({ kind: 'settings' });
+              } else {
+                void openIn(
+                  pid,
+                  '/?' + new URLSearchParams({ project: pid, view: 'settings' }),
+                  project.id,
+                  { canSelect: identity.role === 'owner' },
+                );
+              }
+            }}
+            onProjectsChanged={() => {
+              void client.invalidateQueries({ queryKey: ['projects'] });
+              void client.invalidateQueries({ queryKey: ['wizard-pending'] });
+            }}
+          />
         ) : page.kind === 'all-tasks' ? (
           <AllTasksView
             projectId={project.id}
@@ -314,13 +362,13 @@ export function Console({ identity, projects, project }: Props) {
                 </button>
               ))}
             </nav>
-            {data?.summary && (
+            {view !== 'agents' && data?.summary && (
               <p className={s.summary}>
                 今天交付 <b>{data.summary.delivered}</b> 个任务，你介入了{' '}
                 <b>{data.summary.interventions}</b> 次
               </p>
             )}
-            <ErrorLine text={today.error?.message} />
+            {view !== 'agents' && <ErrorLine text={today.error?.message} />}
             {view === 'tasks' && (
               <div>
                 <Hero
@@ -362,10 +410,7 @@ export function Console({ identity, projects, project }: Props) {
               </section>
             )}
             {view === 'agents' && (
-              <section>
-                <h2>Agent 舰队</h2>
-                <Agents project={project} />
-              </section>
+              <AgentFleet workflow={project.workflow} manage={identity.role === 'owner'} />
             )}
             {view === 'merge' &&
               (mergeQueueDetail.data ? (

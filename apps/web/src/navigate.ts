@@ -29,6 +29,7 @@ export type ConsolePage =
   | { kind: 'running'; taskId: string }
   | { kind: 'waiver'; taskId: string }
   | { kind: 'report'; taskId: string }
+  | { kind: 'onboarding'; projectId?: string }
   | { kind: 'all-tasks'; filter?: TaskStatusFilter }
   | {
       kind: 'settings';
@@ -87,6 +88,13 @@ export function readConsolePage(search: string = location.search): ConsolePage {
       ...(lockfileHash ? { lockfileHash } : {}),
     };
   }
+  if (params.get('onboarding') === '1') {
+    const wizardProject = params.get('wizardProject');
+    return {
+      kind: 'onboarding',
+      ...(wizardProject ? { projectId: wizardProject } : {}),
+    };
+  }
   if (params.get('allTasks') === '1') {
     const f = params.get('f') as TaskStatusFilter | null;
     return {
@@ -115,6 +123,8 @@ export function buildConsolePageUrl(
     'ecosystem',
     'lockfileHash',
     'section',
+    'onboarding',
+    'wizardProject',
   ]) {
     params.delete(key);
   }
@@ -131,6 +141,9 @@ export function buildConsolePageUrl(
     if (page.proposalId) params.set('proposal', page.proposalId);
     if (page.ecosystem) params.set('ecosystem', page.ecosystem);
     if (page.lockfileHash) params.set('lockfileHash', page.lockfileHash);
+  } else if (page.kind === 'onboarding') {
+    params.set('onboarding', '1');
+    if (page.projectId) params.set('wizardProject', page.projectId);
   } else if (page.kind === 'all-tasks') {
     params.set('allTasks', '1');
     if (page.filter && page.filter !== 'all') params.set('f', page.filter);

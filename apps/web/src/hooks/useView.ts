@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { buildConsolePageUrl } from '../navigate';
 /** The five regions of the page (R13.8). */
 export type View = 'tasks' | 'needs' | 'merge' | 'report' | 'agents';
 export const views: { id: View; label: string }[] = [
@@ -24,11 +25,11 @@ export function useView(): [View, (view: View) => void] {
     return () => window.removeEventListener('popstate', pop);
   }, []);
   const select = useCallback((next: View) => {
-    const params = new URLSearchParams(location.search);
+    const params = new URLSearchParams(buildConsolePageUrl({ kind: 'home' }, location.search, ''));
     if (next === 'tasks') params.delete('view');
     else params.set('view', next);
     const query = params.toString();
-    history.pushState(null, '', location.pathname + (query ? '?' + query : ''));
+    history.pushState(null, '', (location.pathname || '/') + (query ? '?' + query : ''));
     setView(next);
   }, []);
   return [view, select];

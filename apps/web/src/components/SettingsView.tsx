@@ -160,7 +160,45 @@ interface RetentionResponse {
   needsAttention?: boolean;
 }
 
-type AgentWithSandbox = AgentView & { filesystemSandboxCertified?: boolean };
+interface WizardGitSetupView {
+  setup?: {
+    branch?: string | null;
+    remotes?: string[];
+    remote?: string | null;
+    remoteUrl?: string | null;
+    signing?: { required: boolean; format: string; hasSigningKey: boolean };
+    prePush?: boolean;
+  };
+  decision?: {
+    pushRemote?: string | null;
+    pushAfterMerge?: boolean;
+    requireSigning?: boolean;
+    signRetrySeconds?: number;
+  } | null;
+}
+
+interface ProjectRuleItem {
+  path: string;
+  kind: string;
+  sha256: string;
+}
+
+interface ProjectRemovePreviewView {
+  projectId: string;
+  projectName: string;
+  nonTerminalTasks: number;
+  activeMergeEntries: number;
+  purgeCounts: Record<string, number>;
+  worktrees: { path: string; kept: true }[];
+  branches: { name: string; kept: true }[];
+  repoUntouchedNotice: string;
+  retentionNotice: {
+    backupDays: number | null;
+    text?: string;
+    expectedClearDate?: string | null;
+  };
+  previewDigest: string;
+}
 
 const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: 'checks', label: '检查与提议' },
@@ -308,7 +346,7 @@ export function SettingsView({
   const [policyError, setPolicyError] = useState<string | null>(null);
   const [policyNotice, setPolicyNotice] = useState<string | null>(null);
   const [policyBusy, setPolicyBusy] = useState(false);
-  const [agents, setAgents] = useState<AgentWithSandbox[]>([]);
+  const [agents, setAgents] = useState<AgentView[]>([]);
 
   // --- Target Branch & Git state ---
   const [branchInput, setBranchInput] = useState(project.targetBranch ?? '');
@@ -317,6 +355,11 @@ export function SettingsView({
   const [gitBusy, setGitBusy] = useState(false);
   const [sameSource, setSameSource] = useState<ReviewSettingsView | null>(null);
   const [sameSourceConfirm, setSameSourceConfirm] = useState(false);
+  const [gitSetup, setGitSetup] = useState<WizardGitSetupView['setup'] | null>(null);
+  const [requireSigning, setRequireSigning] = useState(false);
+  const [pushAfterMerge, setPushAfterMerge] = useState(false);
+  const [projectRules, setProjectRules] = useState<ProjectRuleItem[]>([]);
+  const [removePreview, setRemovePreview] = useState<ProjectRemovePreviewView | null>(null);
 
   // --- Global state ---
   const [rules, setRules] = useState<NotificationRuleMatrix>(DEFAULT_NOTIFICATION_RULES);
@@ -324,6 +367,7 @@ export function SettingsView({
   const [globalNotice, setGlobalNotice] = useState<string | null>(null);
   const [globalBusy, setGlobalBusy] = useState(false);
   const [retentionDays, setRetentionDays] = useState<RetentionDaysMap>(DEFAULT_RETENTION);
+  const [credResetConfirm, setCredResetConfirm] = useState(false);
 
   const loadChecks = useCallback(async () => {
     setChecksLoading(true);
@@ -369,7 +413,7 @@ export function SettingsView({
     try {
       const [status, agentList] = await Promise.all([
         api<PolicyStatusView>('policy_status', { projectId: project.id }),
-        api<AgentWithSandbox[]>('agents_list', {}).catch(() => [] as AgentWithSandbox[]),
+        api<AgentView[]>('agents_list', {}).catch(() => [] as AgentView[]),
       ]);
       setPolicyData(status);
       setAgents(Array.isArray(agentList) ? agentList : []);
@@ -382,9 +426,13 @@ export function SettingsView({
 
   const loadGit = useCallback(async () => {
     setGitError(null);
-    const [checksRes, reviewRes] = await Promise.allSettled([
+    const [checksRes, reviewRes, wizardRes, knowledgeRes] = await Promise.allSettled([
       api<ChecksGetResponse>('checks_get', { projectId: project.id }),
       api<ReviewSettingsView>('review_settings_get', { projectId: project.id }),
+      api<WizardGitSetupView>('wizard_get', { projectId: project.id }).catch(() => null),
+      api<{ rules?: ProjectRuleItem[] }>('wizard_knowledge_options', {
+        projectId: project.id,
+      }).catch(() => null),
     ]);
     if (checksRes.status === 'fulfilled') {
       setChecksData(checksRes.value);
@@ -392,6 +440,23 @@ export function SettingsView({
     }
     if (reviewRes.status === 'fulfilled') {
       setSameSource(reviewRes.value);
+    }
+    if (wizardRes.status === 'fulfilled' && wizardRes.value?.setup) {
+      setGitSetup(wizardRes.value.setup);
+      setRequireSigning(
+        wizardRes.value.decision?.requireSigning ??
+          Boolean(wizardRes.value.setup.signing?.required),
+      );
+      setPushAfterMerge(
+        wizardRes.value.decision?.pushAfterMerge ?? Boolean(wizardRes.value.setup.remote),
+      );
+    } else {
+      setGitSetup(null);
+    }
+    if (knowledgeRes.status === 'fulfilled' && Array.isArray(knowledgeRes.value?.rules)) {
+      setProjectRules(knowledgeRes.value.rules);
+    } else {
+      setProjectRules([]);
     }
   }, [project.id, project.targetBranch]);
 
@@ -675,6 +740,69 @@ export function SettingsView({
     }
   }
 
+  async function handleUpdateGitSettings(patch: {
+    requireSigning?: boolean;
+    pushAfterMerge?: boolean;
+  }) {
+    setGitBusy(true);
+    setGitError(null);
+    setGitNotice(null);
+    try {
+      const updated = await api<{ requireSigning?: boolean; pushAfterMerge?: boolean }>(
+        'git_settings_set',
+        { projectId: project.id, ...patch },
+      );
+      if (typeof updated?.requireSigning === 'boolean') setRequireSigning(updated.requireSigning);
+      else if (patch.requireSigning !== undefined) setRequireSigning(patch.requireSigning);
+      if (typeof updated?.pushAfterMerge === 'boolean') setPushAfterMerge(updated.pushAfterMerge);
+      else if (patch.pushAfterMerge !== undefined) setPushAfterMerge(patch.pushAfterMerge);
+      setGitNotice('Git 交付设置已更新');
+      onChanged?.();
+    } catch (e) {
+      setGitError(errorText(e));
+    } finally {
+      setGitBusy(false);
+    }
+  }
+
+  async function handlePreviewRemove() {
+    setGitBusy(true);
+    setGitError(null);
+    setGitNotice(null);
+    try {
+      const preview = await api<ProjectRemovePreviewView>('project_remove_preview', {
+        projectId: project.id,
+      });
+      setRemovePreview(preview);
+    } catch (e) {
+      setGitError(errorText(e));
+    } finally {
+      setGitBusy(false);
+    }
+  }
+
+  async function handleConfirmRemove() {
+    if (!removePreview) return;
+    setGitBusy(true);
+    setGitError(null);
+    setGitNotice(null);
+    try {
+      await api('project_remove', {
+        projectId: project.id,
+        previewDigest: removePreview.previewDigest,
+        idempotencyKey: makeKey('project-remove'),
+      });
+      setRemovePreview(null);
+      setGitNotice('已移除项目');
+      onChanged?.();
+      onBack();
+    } catch (e) {
+      setGitError(errorText(e));
+    } finally {
+      setGitBusy(false);
+    }
+  }
+
   // --- Global handlers ---
   async function handleToggleNotification(
     category: NotificationCategory,
@@ -729,6 +857,27 @@ export function SettingsView({
     try {
       await logout();
       setGlobalNotice('已退出工作台');
+      onChanged?.();
+    } catch (e) {
+      setGlobalError(errorText(e));
+    } finally {
+      setGlobalBusy(false);
+    }
+  }
+
+  async function handleCredentialReset() {
+    setGlobalBusy(true);
+    setGlobalError(null);
+    setGlobalNotice(null);
+    try {
+      const res = await api<{ id: string; generation: number; storage: string }>(
+        'credential_reset',
+        {},
+      );
+      setCredResetConfirm(false);
+      setGlobalNotice(
+        `本地访问凭据已重置（第 ${res?.generation ?? 1} 代），旧会话与未兑换链接已失效`,
+      );
       onChanged?.();
     } catch (e) {
       setGlobalError(errorText(e));
@@ -1553,14 +1702,52 @@ export function SettingsView({
                   不读取私钥或口令。
                 </div>
               </div>
-              <span className={cx(s.tag, s.tagWarn)}>未配置签名密钥</span>
+              <div className={s.actions}>
+                {gitSetup?.signing?.hasSigningKey ? (
+                  <span className={cx(s.tag, s.tagOk)}>
+                    已配置签名密钥（{gitSetup.signing.format}）
+                  </span>
+                ) : (
+                  <span className={cx(s.tag, s.tagWarn)}>未配置签名密钥</span>
+                )}
+                {gitSetup && (
+                  <button
+                    type="button"
+                    className={cx(s.btn, s.btnLine)}
+                    disabled={gitBusy}
+                    onClick={() =>
+                      void handleUpdateGitSettings({ requireSigning: !requireSigning })
+                    }
+                  >
+                    {requireSigning ? '要求签名：已开启' : '要求签名：已关闭'}
+                  </button>
+                )}
+              </div>
             </div>
 
             <div className={s.item}>
               <div className={s.itemInfo}>
-                <div className={s.itemTitle}>合并后推送与 pre-push 钩子</div>
-                <div className={s.itemMeta}>仅快进推送、绝不强制推送，使用你的本机 Git 凭据。</div>
+                <div className={s.itemTitle}>
+                  合并后推送与 pre-push 钩子
+                  {gitSetup?.prePush && (
+                    <span className={cx(s.tag, s.tagWarn)}>已检测到 pre-push 钩子</span>
+                  )}
+                </div>
+                <div className={s.itemMeta}>
+                  仅快进推送、绝不强制推送，使用你的本机 Git 凭据。
+                  {gitSetup?.remote ? ` 默认远端：${gitSetup.remote}` : ''}
+                </div>
               </div>
+              {gitSetup && (
+                <button
+                  type="button"
+                  className={cx(s.btn, s.btnLine)}
+                  disabled={gitBusy}
+                  onClick={() => void handleUpdateGitSettings({ pushAfterMerge: !pushAfterMerge })}
+                >
+                  {pushAfterMerge ? '合并后自动推送：已开启' : '合并后自动推送：已关闭'}
+                </button>
+              )}
             </div>
             <p className={cx(s.notice, s.noticeWarn)}>{PRE_PUSH_NOTICE}</p>
 
@@ -1572,8 +1759,85 @@ export function SettingsView({
                   <code className={s.code}>CONTRIBUTING.md</code> 与{' '}
                   <code className={s.code}>commitlint</code> 配置。
                 </div>
+                {projectRules.length > 0 && (
+                  <div className={s.pillList} data-testid="project-rules-list">
+                    {projectRules.map((rule) => (
+                      <code key={rule.path} className={s.code}>
+                        {rule.path}
+                      </code>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
+          </div>
+
+          <div className={s.card}>
+            <div className={cx(s.item, s.itemFirst)}>
+              <div className={s.itemInfo}>
+                <div className={s.itemTitle}>
+                  移除项目 <span className={s.highRisk}>高风险</span>
+                </div>
+                <div className={s.itemMeta}>
+                  从 Baton 中移除该项目及其本地控制面数据；原 Git 仓库文件、分支与提交不会被删除。
+                </div>
+              </div>
+              <button
+                type="button"
+                className={cx(s.btn, s.btnDangerLine)}
+                disabled={gitBusy}
+                onClick={() => void handlePreviewRemove()}
+              >
+                移除项目
+              </button>
+            </div>
+
+            {removePreview && (
+              <div className={s.confirmBox} data-testid="project-remove-confirm">
+                <div>
+                  <strong>确认移除项目「{removePreview.projectName}」？</strong>
+                </div>
+                {(removePreview.nonTerminalTasks > 0 || removePreview.activeMergeEntries > 0) && (
+                  <p className={cx(s.notice, s.noticeDanger)}>
+                    项目当前存在 {removePreview.nonTerminalTasks} 个未结束任务、
+                    {removePreview.activeMergeEntries} 个活动合并队列条目，请先处理后再移除。
+                  </p>
+                )}
+                <div>{removePreview.repoUntouchedNotice}</div>
+                <div>
+                  {removePreview.retentionNotice.text ??
+                    formatRetentionNotice(removePreview.retentionNotice.backupDays)}
+                </div>
+                {(removePreview.worktrees.length > 0 || removePreview.branches.length > 0) && (
+                  <div className={s.itemMeta}>
+                    将保留已有 worktree {removePreview.worktrees.length} 个、分支{' '}
+                    {removePreview.branches.length} 个。
+                  </div>
+                )}
+                <div className={s.actions}>
+                  <button
+                    type="button"
+                    className={cx(s.btn, s.btnDanger)}
+                    disabled={
+                      gitBusy ||
+                      removePreview.nonTerminalTasks > 0 ||
+                      removePreview.activeMergeEntries > 0
+                    }
+                    onClick={() => void handleConfirmRemove()}
+                  >
+                    确认移除项目
+                  </button>
+                  <button
+                    type="button"
+                    className={cx(s.btn, s.btnLine)}
+                    disabled={gitBusy}
+                    onClick={() => setRemovePreview(null)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -1581,6 +1845,9 @@ export function SettingsView({
       {/* Section 5: Global Settings */}
       {section === 'global' && (
         <section className={s.section} role="tabpanel" aria-label="全局设置">
+          <a href={'/?' + new URLSearchParams({ project: project.id, view: 'agents' })}>
+            管理 Agent 舰队
+          </a>
           <ErrorLine text={globalError} />
           {globalNotice && <ResultLine text={globalNotice} />}
 
@@ -1735,21 +2002,63 @@ export function SettingsView({
           <div className={s.card}>
             <div className={cx(s.item, s.itemFirst)}>
               <div className={s.itemInfo}>
-                <div className={s.itemTitle}>本机身份与会话</div>
+                <div className={s.itemTitle}>
+                  本机身份与会话 <span className={s.highRisk}>高风险</span>
+                </div>
                 <div className={s.itemMeta}>
                   当前身份：<code className={s.code}>{identity.id}</code>（角色：{identity.role} ·
                   渠道：{identity.via}）
                 </div>
               </div>
-              <button
-                type="button"
-                className={cx(s.btn, s.btnDangerLine)}
-                disabled={globalBusy}
-                onClick={() => void handleLogout()}
-              >
-                退出工作台
-              </button>
+              <div className={s.actions}>
+                <button
+                  type="button"
+                  className={cx(s.btn, s.btnLine)}
+                  disabled={globalBusy}
+                  onClick={() => setCredResetConfirm(true)}
+                >
+                  重置本地凭据
+                </button>
+                <button
+                  type="button"
+                  className={cx(s.btn, s.btnDangerLine)}
+                  disabled={globalBusy}
+                  onClick={() => void handleLogout()}
+                >
+                  退出工作台
+                </button>
+              </div>
             </div>
+
+            {credResetConfirm && (
+              <div className={s.confirmBox} data-testid="credential-reset-confirm">
+                <div>
+                  <strong>确认重置本地访问凭据？</strong>
+                </div>
+                <div>
+                  重置后将生成新的 256-bit
+                  访问令牌，当前所有浏览器会话与未兑换的一次性登录链接会立即失效。
+                </div>
+                <div className={s.actions}>
+                  <button
+                    type="button"
+                    className={cx(s.btn, s.btnDanger)}
+                    disabled={globalBusy}
+                    onClick={() => void handleCredentialReset()}
+                  >
+                    确认重置凭据
+                  </button>
+                  <button
+                    type="button"
+                    className={cx(s.btn, s.btnLine)}
+                    disabled={globalBusy}
+                    onClick={() => setCredResetConfirm(false)}
+                  >
+                    取消
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </section>
       )}

@@ -155,16 +155,13 @@ describe('submitting', () => {
   });
 });
 describe('panels', () => {
-  it('lists current project agents and other registered agents separately', async () => {
+  it('opens the global fleet from the header', async () => {
     service = installService();
-    const user = userEvent.setup();
     renderApp();
-    await user.click(await screen.findByRole('button', { name: 'Agent' }));
-    const dialog = await screen.findByRole('dialog', { name: '项目 Agent' });
-    expect(await screen.findByText('codex · 0.169.0 · 开发')).toBeInTheDocument();
-    expect(screen.getByText('claude · 2.1.90 · 开发、独立审查')).toBeInTheDocument();
-    expect(dialog).toHaveTextContent('其他已注册 Agent（未配置到当前项目）');
-    expect(dialog).toHaveTextContent('other · 1 · 开发');
+    await userEvent.setup().click(await screen.findByRole('button', { name: 'Agent' }));
+    expect(await screen.findByRole('article', { name: 'codex' })).toHaveTextContent('0.169.0');
+    expect(screen.getByRole('article', { name: 'claude' })).toHaveTextContent('2.1.90');
+    expect(screen.getByRole('article', { name: 'other' })).toBeInTheDocument();
   });
   it('reports an agent lookup failure inside the panel', async () => {
     service = installService({

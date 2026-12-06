@@ -56,8 +56,8 @@ export interface Service {
   today: TodayView;
   /** Paths hit with fetch besides /api. */
   other: { path: string; body?: unknown }[];
-  /** When set, `/login` answers 401 with this message. */
-  rejectLogin?: string;
+  /** When set, `/session` answers 401 with this message. */
+  rejectSession?: string;
 }
 /** A fake HTTP service: `/api` dispatches to handlers, other paths are recorded. */
 export function installService(overrides: Partial<Service['handlers']> = {}) {
@@ -85,8 +85,8 @@ export function installService(overrides: Partial<Service['handlers']> = {}) {
         ({ ok: status < 400, status, json: async () => value }) as Response;
       if (input !== '/api') {
         service.other.push({ path: input, body });
-        if (input === '/login' && service.rejectLogin)
-          return reply(401, { error: service.rejectLogin });
+        if (input === '/session' && service.rejectSession)
+          return reply(401, { error: service.rejectSession });
         return reply(200, {});
       }
       service.calls.push({ method: body.method, params: body.params });

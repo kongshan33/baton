@@ -484,4 +484,121 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('checks endpoint unavailable');
     expect(screen.getByTestId('settings-view')).toBeInTheDocument();
   });
+
+  it('integrates real git settings, project rules, and project remove preview/confirm', async () => {
+    const onBack = vi.fn();
+    const onChanged = vi.fn();
+    const service = installService({
+      checks_get: () => makeChecksResponse({ currentVersion: 1, targetBranch: 'main' }),
+      review_settings_get: () => ({ allowed: false }),
+      wizard_get: () => ({
+        setup: {
+          branch: 'main',
+          remotes: ['origin'],
+          remote: 'origin',
+          signing: { required: true, format: 'ssh', hasSigningKey: true },
+          prePush: true,
+        },
+        decision: { pushAfterMerge: true, requireSigning: true },
+      }),
+      wizard_knowledge_options: () => ({
+        revision: 'abc1234',
+        documents: ['AGENTS.md'],
+        rules: [{ path: 'AGENTS.md', kind: 'agents', sha256: 'hash-1' }],
+      }),
+      git_settings_set: (params) => ({
+        requireSigning: params.requireSigning ?? true,
+        pushAfterMerge: params.pushAfterMerge ?? true,
+      }),
+      project_remove_preview: () => ({
+        projectId: 'proj-1',
+        projectName: 'Baton',
+        nonTerminalTasks: 0,
+        activeMergeEntries: 0,
+        purgeCounts: { tasks: 0 },
+        worktrees: [],
+        branches: [],
+        repoUntouchedNotice: '仓库文件、分支、提交、Git 配置与工作目录不会被修改或删除。',
+        retentionNotice: { backupDays: 30, text: '已删除内容最长保留 30 天' },
+        previewDigest: 'digest-remove-1',
+      }),
+      project_remove: () => ({ removed: true }),
+    });
+
+    const user = userEvent.setup();
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="git"
+        onBack={onBack}
+        onChanged={onChanged}
+      />,
+    );
+
+    expect(await screen.findByText('已配置签名密钥（ssh）')).toBeInTheDocument();
+    expect(screen.getByText('已检测到 pre-push 钩子')).toBeInTheDocument();
+    expect(screen.getByTestId('project-rules-list')).toHaveTextContent('AGENTS.md');
+
+    await user.click(screen.getByRole('button', { name: '要求签名：已开启' }));
+    await waitFor(() => {
+      expect(
+        service.calls.some(
+          (c) =>
+            c.method === 'git_settings_set' &&
+            c.params.projectId === 'proj-1' &&
+            c.params.requireSigning === false,
+        ),
+      ).toBe(true);
+    });
+
+    await user.click(screen.getByRole('button', { name: '移除项目' }));
+    const removeBox = await screen.findByTestId('project-remove-confirm');
+    expect(removeBox).toHaveTextContent('仓库文件、分支、提交、Git 配置与工作目录不会被修改或删除');
+    await user.click(within(removeBox).getByRole('button', { name: '确认移除项目' }));
+    await waitFor(() => {
+      expect(
+        service.calls.some(
+          (c) =>
+            c.method === 'project_remove' &&
+            c.params.projectId === 'proj-1' &&
+            c.params.previewDigest === 'digest-remove-1',
+        ),
+      ).toBe(true);
+    });
+    expect(onBack).toHaveBeenCalled();
+  });
+
+  it('supports credential_reset confirmation in global settings', async () => {
+    const onChanged = vi.fn();
+    const service = installService({
+      notification_rules_get: () => ({
+        needs_you: { in_app: true, desktop: true, telegram: true },
+        completed: { in_app: true, desktop: false, telegram: false },
+        failed: { in_app: true, desktop: true, telegram: true },
+        info: { in_app: true, desktop: false, telegram: false },
+      }),
+      credential_reset: () => ({ id: 'owner', generation: 2, storage: 'file' }),
+    });
+
+    const user = userEvent.setup();
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="global"
+        onBack={vi.fn()}
+        onChanged={onChanged}
+      />,
+    );
+
+    await screen.findByLabelText('需要你 · 应用内');
+    await user.click(screen.getByRole('button', { name: '重置本地凭据' }));
+    const confirmBox = await screen.findByTestId('credential-reset-confirm');
+    await user.click(within(confirmBox).getByRole('button', { name: '确认重置凭据' }));
+    await waitFor(() => {
+      expect(service.calls.some((c) => c.method === 'credential_reset')).toBe(true);
+    });
+    expect(onChanged).toHaveBeenCalled();
+  });
 });
