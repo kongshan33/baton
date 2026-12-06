@@ -12,6 +12,7 @@ import tomllib
 import uuid
 
 from probe import fixture, environment, WORK, ROOT
+from sandbox import developer_sandbox_profile, qa_write_scope_profile
 from supervisor import Rpc, Claude
 from errors import classify
 
@@ -67,21 +68,32 @@ def env_for(name,role='developer'):
         env['DSH_PERMISSION_MODE']='read-only' if role=='reviewer' else 'workspace-write'
     return env
 
-def guarded_command(name,cmd,cwd,role):
-    """macOS filesystem write boundary; network/read isolation is not claimed."""
-    if name in ('codex','dsh'):return cmd,env_for(name,role)
+def guarded_command(name,cmd,cwd,role,sandbox=None):
+    """macOS filesystem write boundary; when sandbox or qa_author is requested, enforce read-deny and write-scope."""
+    enforced=role=='qa_author' or sandbox is not None
+    if name in ('codex','dsh'):
+        if enforced:raise RuntimeError('sandbox_unsupported_for_harness')
+        return cmd,env_for(name,role)
     temp=WORK/'runtime'/cwd.name;temp.mkdir(parents=True,exist_ok=True)
-    env=env_for(name);env['TMPDIR']=str(temp)
+    env=env_for(name,role);env['TMPDIR']=str(temp)
     if name=='claude':env['CLAUDE_CODE_TMPDIR']=str(temp)
+    runtime_dirs=[temp,Path(env['CLAUDE_CONFIG_DIR'] if name=='claude' else env['DSH_HOME'])]
+    if enforced:
+        deny_read=(sandbox or {}).get('denyReadPaths',())
+        if role=='qa_author':
+            profile=qa_write_scope_profile(cwd,(sandbox or {}).get('acceptanceTestPaths'),runtime_dirs,deny_read)
+        else:
+            profile=developer_sandbox_profile(cwd,(sandbox or {}).get('scopePaths'),runtime_dirs,deny_read)
+        return ['/usr/bin/sandbox-exec','-p',profile]+cmd,env
     dirs=[temp]
     if role!='reviewer':dirs.append(cwd)
     dirs.append(Path(env['CLAUDE_CONFIG_DIR'] if name=='claude' else env['DSH_HOME']))
     profile='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in dirs)+')'
     return ['/usr/bin/sandbox-exec','-p',profile]+cmd,env
 
-def start(name,cwd,role='developer',session=None):
+def start(name,cwd,role='developer',session=None,sandbox=None):
     cmd=command(name,role)
-    cmd,env=guarded_command(name,cmd,cwd,role)
+    cmd,env=guarded_command(name,cmd,cwd,role,sandbox=sandbox)
     if name=='claude':
         if session:cmd+=['--resume',session]
         client=Claude(cmd,cwd,env)

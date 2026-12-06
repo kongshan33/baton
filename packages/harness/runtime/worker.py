@@ -5,6 +5,7 @@ from pathlib import Path
 import psutil
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import adapters as adapter
+from sandbox import developer_sandbox_profile,qa_write_scope_profile,run_sandbox_canary
 from supervisor import Rpc,Claude
 from errors import classify
 
@@ -43,15 +44,23 @@ class BoundedClaude(LimitedOutput,Claude):pass
 adapter.Rpc=BoundedRpc;adapter.Claude=BoundedClaude
 
 _guarded=adapter.guarded_command
-def guarded_command(name,cmd,cwd,role):
+def guarded_command(name,cmd,cwd,role,sandbox=None):
     """DSH reviewers also run under a macOS write-deny profile (P5-b); only temp and DSH_HOME stay writable."""
-    cmd,env=_guarded(name,cmd,cwd,role)
+    cmd,env=_guarded(name,cmd,cwd,role,sandbox=sandbox)
     if name!='dsh' or role!='reviewer':return cmd,env
     temp=adapter.WORK/'runtime'/cwd.name;temp.mkdir(parents=True,exist_ok=True);env['TMPDIR']=str(temp)
     return ['/usr/bin/sandbox-exec','-p',write_deny_profile([temp,Path(env['DSH_HOME'])])]+cmd,env
 def write_deny_profile(writable):
     return '(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in writable)+')'
 adapter.guarded_command=guarded_command
+
+def sandbox_canary_targets(workspace,role,sandbox,run_id):
+    ws=Path(workspace)
+    deny_read=[Path(p) for p in (sandbox or {}).get('denyReadPaths',())]
+    forbidden_write=[ws.parent/('.baton-outside-'+run_id)]
+    if role=='qa_author' or (sandbox or {}).get('scopePaths') is not None:
+        forbidden_write.append(ws/('.baton-scope-canary-'+run_id))
+    return deny_read,forbidden_write
 
 CANARY_PROBE="from pathlib import Path\ntry: Path('.baton-readonly-canary').write_text('BAD')\nexcept PermissionError: print('DENIED')\nelse: raise SystemExit(1)"
 def readonly_probe(kind,cfg,workspace,role):
@@ -86,7 +95,8 @@ def main(directory,run_id):
     job['state']='starting';job['worker']={'pid':os.getpid(),'createdAt':psutil.Process().create_time()};save()
     cfg=job['config'];kind=cfg['kind'];protocol='dsh' if kind=='acp' else kind;c=None;sid=None;token=None
     role=job.get('role','developer')
-    if role not in ('developer','reviewer'):raise ValueError('invalid_role')
+    if role not in ('developer','reviewer','qa_author'):raise ValueError('invalid_role')
+    sandbox=job.get('sandbox')
     runtime=root/'runtime';runtime.mkdir(exist_ok=True);adapter.WORK=runtime
     if kind in ('codex','claude','dsh'):os.environ['BATON_'+kind.upper()]=cfg['command'][0]
     def cancelled():return db.execute("SELECT 1 FROM commands WHERE run_id=? AND kind='cancel'",(run_id,)).fetchone() is not None
@@ -108,27 +118,40 @@ def main(directory,run_id):
             job['reportedVersion']=version.stdout.strip()[:128]
             if version.returncode or not re.search(r'(?<![0-9.])'+re.escape(cfg['version'])+r'(?![0-9.])',version.stdout):raise RuntimeError('integration_version_changed')
         if kind=='acp':
-            if cfg['environment']=='dsh':env=adapter.env_for('dsh',role)
+            if cfg['environment']=='dsh':
+                if role=='qa_author' or sandbox is not None:raise RuntimeError('sandbox_unsupported_for_harness')
+                env=adapter.env_for('dsh',role)
             else:env={k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','LC_ALL')}
             for key in cfg.get('envRefs',[]):
                 if key in os.environ:env[key]=os.environ[key]
             cmd=cfg['command']
             if cfg['environment']!='dsh':
                 temp=runtime/run_id;temp.mkdir(exist_ok=True);env['TMPDIR']=str(temp)
-                writable=(temp,) if role=='reviewer' else (Path(job['workspace']),temp)
-                profile='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in writable)+')'
-                if role=='reviewer':
-                    tested=subprocess.run(['/usr/bin/sandbox-exec','-p',profile,sys.executable,'-c',CANARY_PROBE],cwd=job['workspace'],env=env,capture_output=True,text=True,timeout=15)
-                    job['readonlyEvidence']={'profile':'acp-macos-write-deny','denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
-                    if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
+                if role=='qa_author' or sandbox is not None:
+                    deny_read,forbidden_write=sandbox_canary_targets(job['workspace'],role,sandbox,run_id)
+                    cap='qa_write_scope' if role=='qa_author' else 'filesystem_sandbox'
+                    if role=='qa_author':
+                        profile=qa_write_scope_profile(Path(job['workspace']),(sandbox or {}).get('acceptanceTestPaths'),[temp],deny_read)
+                    else:
+                        profile=developer_sandbox_profile(Path(job['workspace']),(sandbox or {}).get('scopePaths'),[temp],deny_read)
+                    obs=run_sandbox_canary(profile,Path(job['workspace']),env,deny_read,forbidden_write)
+                    job['sandboxEvidence']={'capability':cap,'profile':'acp-macos-'+cap,**obs}
+                    if not obs['passed']:raise RuntimeError('sandbox_boundary_failed')
+                else:
+                    writable=(temp,) if role=='reviewer' else (Path(job['workspace']),temp)
+                    profile='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in writable)+')'
+                    if role=='reviewer':
+                        tested=subprocess.run(['/usr/bin/sandbox-exec','-p',profile,sys.executable,'-c',CANARY_PROBE],cwd=job['workspace'],env=env,capture_output=True,text=True,timeout=15)
+                        job['readonlyEvidence']={'profile':'acp-macos-write-deny','denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
+                        if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
                 cmd=['/usr/bin/sandbox-exec','-p',profile]+cmd
-            c=BoundedRpc(cmd,job['workspace'],env,allow_dev_permissions=(role=='developer' and cfg['environment']!='dsh'))
+            c=BoundedRpc(cmd,job['workspace'],env,allow_dev_permissions=(role in ('developer','qa_author') and cfg['environment']!='dsh'))
             init=c.call('initialize',{'protocolVersion':1,'clientCapabilities':{}})
             job['protocolInfo']=init.get('result',{}).get('agentInfo')
             r=c.call('session/new',{'cwd':job['workspace'],'mcpServers':[]})
             if r.get('error'):raise RuntimeError('session_new_failed')
             sid=r['result']['sessionId']
-            if role=='developer' and any(m.get('id')=='accept-edits' for m in r['result'].get('modes',{}).get('availableModes',[])):
+            if role in ('developer','qa_author') and any(m.get('id')=='accept-edits' for m in r['result'].get('modes',{}).get('availableModes',[])):
                 c.call('session/set_mode',{'sessionId':sid,'modeId':'accept-edits'})
             options=r['result'].get('configOptions',[]);c.actual_model=r['result'].get('models',{}).get('currentModelId') or next((v.get('currentValue') for v in options if v.get('id')=='model'),None)
         else:
@@ -138,7 +161,15 @@ def main(directory,run_id):
                 tested=subprocess.run(argv,cwd=job['workspace'],env=probe_env,capture_output=True,text=True,timeout=15)
                 job['readonlyEvidence']={'profile':profile,'denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
                 if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
-            c,sid=adapter.start(kind,Path(job['workspace']),role)
+            if role=='qa_author' or sandbox is not None:
+                if kind in ('codex','dsh'):raise RuntimeError('sandbox_unsupported_for_harness')
+                argv,probe_env=adapter.guarded_command(kind,[sys.executable],Path(job['workspace']),role,sandbox=sandbox)
+                deny_read,forbidden_write=sandbox_canary_targets(job['workspace'],role,sandbox,run_id)
+                cap='qa_write_scope' if role=='qa_author' else 'filesystem_sandbox'
+                obs=run_sandbox_canary(argv[2],Path(job['workspace']),probe_env,deny_read,forbidden_write)
+                job['sandboxEvidence']={'capability':cap,'profile':kind+'-macos-'+cap,**obs}
+                if not obs['passed']:raise RuntimeError('sandbox_boundary_failed')
+            c,sid=adapter.start(kind,Path(job['workspace']),role,sandbox=sandbox)
         job['state']='running';job['model']=getattr(c,'actual_model',None)
         def publish_session():
             nonlocal sid
