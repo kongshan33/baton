@@ -37,7 +37,7 @@ Running one coding agent in a terminal is easy. Trusting autonomous code changes
 
 ## Key Features
 
-- **Contract-First Orchestration** — Draft structured task contracts (goal, `scope_paths`, acceptance criteria, invariants, and risk level) via a read-only coordinator, or import discussions via MCP push (`baton_propose_task`) or paste before any write begins.
+- **Contract-First Orchestration** — Draft structured task contracts (goal, `scope_paths`, acceptance criteria, invariants, and risk level) via a read-only coordinator, or import discussions via MCP push (`baton_propose_task`) or paste before any write begins. From Today, enter a goal and choose **Hand to Baton** to open the draft. The draft shows the investigation result or the reason a coordinator is unavailable.
 - **Multi-Agent Fleet & ACP Onboarding** — Built-in adapters for Claude Code and Codex, plus generic ACP agent registration with fingerprint-bound capability certification and explicit role qualification. Select **Certify QA Author** in Agent Fleet to verify test-file write scope. For Codex QA, set project `acceptanceTestPaths` to exact files or a directory subtree such as `tests/acceptance/**`. New and resumed QA threads use the same task-specific native sandbox. Codex reads its provider configuration from `<service-state>/native/role-homes/by-integration/<id>/qa_author/.codex/`. Claude QA uses the same configured provider as regular Claude runs, including Magpie. If role sign-in is required, authorize the displayed QA HOME and select **Retry QA Author**.
 - **Three-Stage Anti-Minefield Gates** — Programmatic Gate 1/2/3 verification covering diff scope boundaries, required host checks, tamper recovery, hunk-bound waivers, optional `snapshot_replay` / `sql_explain` plugins, and high-risk red-test locking (`AUTHOR_TESTS`) with host blind-check support (gated behind sandbox certification).
 - **Independent Cross-Harness Review** — Excludes the author's harness from reviewing its own candidate (`L0`–`L3` independence), enforces read-only boundaries and structured review contracts, triggers second-repair reassignment, and stops runaway loops with a three-strike circuit breaker.
@@ -123,7 +123,7 @@ State directory resolution order: `--state` → `BATON_STATE_DIR` → `.baton` a
 | --- | --- |
 | `baton`, `baton open [--no-menubar]` | Start or attach to the background service and open the Web Command Center in your browser |
 | `baton start [--no-menubar]` | Start the background service without opening a browser; keeps running after terminal exit |
-| `baton status [--json]` | Show service health, active tasks, pending user inputs, and running count (does not start the service) |
+| `baton status [--json]` | Show service health, manager (CLI or macOS LaunchAgent), active tasks, pending inputs, and running count |
 | `baton stop [--cancel-running]` | Gracefully stop the service; refuses while tasks are running unless `--cancel-running` drains and confirms write quiescence |
 | `baton logs [--follow]` | View redacted service logs |
 | `baton doctor [--json]` | Check Node, Git, supervisor Python, configuration, and service state without calling any model |

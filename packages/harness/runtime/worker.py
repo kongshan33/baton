@@ -127,6 +127,21 @@ def failure_kind(payload=None,exception=None):
     if kind in ('rate_limited','provider_unavailable','network','process_exited','execution_failed'):return 'infra'
     return 'unknown'
 
+def native_review_answer(protocol, result, messages, turn_id):
+    if protocol == 'claude':
+        report = result.get('structured_output')
+    else:
+        # Commentary and tool output can also contain JSON. Only take the completed agent reply.
+        replies = [m['params']['item'] for m in messages if m.get('method') == 'item/completed'
+                   and m.get('params', {}).get('turnId') == turn_id
+                   and m['params'].get('item', {}).get('type') == 'agentMessage'
+                   and m['params']['item'].get('phase') in (None, 'final_answer')]
+        try:
+            report = json.loads(replies[-1]['text']) if replies else None
+        except (KeyError, ValueError, TypeError):
+            report = None
+    return json.dumps(report, ensure_ascii=False) if isinstance(report, dict) else ''
+
 def main(directory,run_id):
     root=Path(directory);lock=open(root/(run_id+'.lock'),'a')
     try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -142,6 +157,7 @@ def main(directory,run_id):
     cfg=job['config'];kind=cfg['kind'];protocol=kind;c=None;sid=None;token=None
     role=job.get('role','developer')
     if role not in ('developer','reviewer','qa_author'):raise ValueError('invalid_role')
+    schema = job.get('reviewOutputSchema') if role == 'reviewer' and kind in ('claude', 'codex') else None
     sandbox=job.get('sandbox')
     agy_writer=kind=='acp' and Path(cfg['command'][0]).name=='agy' and role in ('qa_author','developer')
     runtime=root/'runtime';runtime.mkdir(exist_ok=True);adapter.WORK=runtime
@@ -231,7 +247,7 @@ def main(directory,run_id):
                 obs=run_sandbox_canary(argv[2],Path(job['workspace']),probe_env,deny_read,forbidden_write)
                 job['sandboxEvidence']={'capability':cap,'profile':kind+'-macos-'+cap,**obs}
                 if not obs['passed']:raise RuntimeError('sandbox_boundary_failed')
-            c,sid=adapter.start(kind,Path(job['workspace']),role,sandbox=sandbox)
+            c,sid=adapter.start(kind,Path(job['workspace']),role,sandbox=sandbox,review_schema=schema)
         job['state']='running';job['model']=getattr(c,'actual_model',None)
         def publish_session():
             nonlocal sid
@@ -244,7 +260,7 @@ def main(directory,run_id):
         while pending:
             command_id,prompt=pending.pop(0)
             mark=len(c.messages)
-            token=adapter.submit(protocol,c,sid,prompt)
+            token=adapter.submit(protocol,c,sid,prompt,review_schema=schema)
             result=None
             while result is None:
                 publish_session()
@@ -266,7 +282,8 @@ def main(directory,run_id):
                 if role=='reviewer':
                     available=init.get('tools',[])
                     job.setdefault('readonlyEvidence',{})['tools']=available
-                    if any(t not in ('Read',) for t in available):raise RuntimeError('unexpected_reviewer_tool')
+                    allowed = ('Read', 'StructuredOutput') if schema is not None else ('Read',)
+                    if any(t not in allowed for t in available):raise RuntimeError('unexpected_reviewer_tool')
             publish_session();job['terminal']=adapter.summary_result(protocol,result);job['success']=classify(result)=='completed'
             if not job['success']:
                 job['failureKind']=failure_kind(result)
@@ -277,7 +294,10 @@ def main(directory,run_id):
                         job['authSource']='role_home'
             if command_id:db.execute('UPDATE commands SET receipt=? WHERE id=?',(json.dumps({'received':True,'proof':'native-turn:'+run_id}),command_id))
             # Only this round's text: earlier rounds stay in job['rounds'], never in the answer.
-            answer=adapter.texts(SimpleNamespace(messages=c.messages[mark:]))
+            if schema is None:
+                answer=adapter.texts(SimpleNamespace(messages=c.messages[mark:]))
+            else:
+                answer=native_review_answer(protocol,result,c.messages[mark:],token) if job['success'] else ''
             if len(answer)>262144:raise RuntimeError('answer_limit')
             job['answer']=answer
             job.setdefault('rounds',[]).append({'n':len(job.get('rounds',[]))+1,'answer':answer,'at':int(time.time()*1000)})

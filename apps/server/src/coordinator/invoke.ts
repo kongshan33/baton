@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { shortAcceptanceIds } from '../domain/acceptance.js';
 import type { Integration, Task } from '../domain/types.js';
 import type { Store } from '../store/store.js';
 import {
@@ -28,6 +29,8 @@ import {
 } from './context.js';
 import {
   COORDINATOR_DRAFT_SCHEMA,
+  CODEX_DRAFT_SCHEMA,
+  parseCodexDraft,
   pickResult,
   validateDraftOutput,
   type PickedResult,
@@ -83,6 +86,8 @@ export function buildClaudeArgv(opts: {
     opts.schemaJson,
     '--tools',
     'Read,Grep,Glob',
+    '--allowedTools',
+    'Read,Grep,Glob,StructuredOutput',
     '--permission-mode',
     'dontAsk',
     '--disable-slash-commands',
@@ -112,6 +117,8 @@ export function buildCodexArgv(opts: {
     ? ['exec', 'resume', opts.resumeSessionId]
     : ['exec', '--ephemeral'];
   argv.push(
+    '--ignore-user-config',
+    '--ignore-rules',
     '-s',
     'read-only',
     '--json',
@@ -122,9 +129,19 @@ export function buildCodexArgv(opts: {
     '-C',
     opts.repoRoot,
     '-c',
-    'hooks.enabled=false',
+    'features.hooks=false',
     '-c',
-    'plugins.enabled=false',
+    'features.plugins=false',
+    '-c',
+    'features.remote_plugin=false',
+    '-c',
+    'features.apps=false',
+    '-c',
+    'features.multi_agent=false',
+    '-c',
+    'web_search="disabled"',
+    '-c',
+    'features.shell_tool=false',
     '-c',
     'mcp_servers={}',
     '-c',
@@ -232,6 +249,10 @@ export interface InvokeCoordinatorOptions {
   addDir?: string | null;
   secrets?: readonly string[];
   onProgress?: (event: CoordinatorProgressEvent) => void;
+  /** Official init metadata used by the isolated capability probe. */
+  onToolInventory?: (names: string[]) => void;
+  signal?: AbortSignal;
+  onSpawn?: (pgid: number) => void;
   killGroupFn?: typeof killGroup;
 }
 
@@ -279,7 +300,7 @@ export async function invokeCoordinator(
     tempDir = mkdtempSync(join(tmpdir(), 'baton-coord-'));
     const schemaPath = join(tempDir, 'schema.json');
     codexOutputPath = join(tempDir, 'last-message.json');
-    writeFileSync(schemaPath, schemaJson, 'utf8');
+    writeFileSync(schemaPath, JSON.stringify(CODEX_DRAFT_SCHEMA), 'utf8');
     argv = [
       ...opts.command.slice(1),
       ...buildCodexArgv({
@@ -314,6 +335,12 @@ export async function invokeCoordinator(
       return;
     }
 
+    if (parsed.type === 'system' && parsed.subtype === 'init' && Array.isArray(parsed.tools))
+      opts.onToolInventory?.(
+        parsed.tools.filter((name): name is string => typeof name === 'string'),
+      );
+    if (parsed.type === 'thread.started' && typeof parsed.thread_id === 'string')
+      sessionId = parsed.thread_id;
     if (typeof parsed.session_id === 'string' && parsed.session_id) {
       sessionId = parsed.session_id;
     }
@@ -385,13 +412,15 @@ export async function invokeCoordinator(
       const finish = (code: number | null) => {
         if (settled) return;
         settled = true;
+        opts.signal?.removeEventListener('abort', terminate);
         clearTimeout(timer);
         if (stdoutBuf.trim()) processLine(stdoutBuf);
         resolveExit(code);
       };
 
-      const timer = setTimeout(() => {
-        timedOut = true;
+      const terminate = () => {
+        if (settled || killing) return;
+        timedOut = !opts.signal?.aborted;
         killing = true;
         const pgid = child.pid;
         if (pgid) {
@@ -405,7 +434,10 @@ export async function invokeCoordinator(
         } else {
           finish(null);
         }
-      }, wallTimeoutMs);
+      };
+      const timer = setTimeout(terminate, wallTimeoutMs);
+      opts.signal?.addEventListener('abort', terminate, { once: true });
+      if (opts.signal?.aborted) terminate();
 
       child.stdout?.on('data', (chunk: Buffer) => {
         stdoutBuf += chunk.toString('utf8');
@@ -422,7 +454,9 @@ export async function invokeCoordinator(
         if (stderrText.length < 4096) stderrText += chunk.toString('utf8');
       });
 
+      if (child.pid) opts.onSpawn?.(child.pid);
       child.on('error', (err) => {
+        opts.signal?.removeEventListener('abort', terminate);
         clearTimeout(timer);
         if (!settled) {
           settled = true;
@@ -432,10 +466,20 @@ export async function invokeCoordinator(
 
       child.on('close', (code) => {
         if (killing) return;
-        finish(code);
+        if (child.pid && !isGroupGone(child.pid, defaultSignal)) {
+          killing = true;
+          void doKillGroup(child.pid, { graceMs: killGraceMs }).then((result) => {
+            killFailed = !result.killed;
+            killError = result.error;
+            finish(code);
+          });
+        } else finish(code);
       });
 
       // Deliver prompt via stdin and close immediately (R26.2).
+      child.stdin?.on('error', () => {
+        /* Early CLI exit closes its input pipe. */
+      });
       child.stdin?.write(opts.prompt, 'utf8');
       child.stdin?.end();
     });
@@ -443,8 +487,7 @@ export async function invokeCoordinator(
     // For Codex, read `--output-last-message` file if present.
     if (codexOutputPath && existsSync(codexOutputPath)) {
       try {
-        const raw = JSON.parse(readFileSync(codexOutputPath, 'utf8'));
-        const checked = validateDraftOutput(raw);
+        const checked = parseCodexDraft(readFileSync(codexOutputPath, 'utf8'));
         if (checked.ok) lastValidOutput = checked.value;
       } catch {
         // Ignore invalid output file; status becomes invalid below.
@@ -502,6 +545,9 @@ export interface RunCoordinatorRoundOptions {
   maxTurns?: number;
   killGraceMs?: number;
   allowShortTimeoutForTest?: boolean;
+  signal?: AbortSignal;
+  onSpawn?: (pgid: number) => void;
+  onReserved?: () => void;
   previousSnapshot?: RoundStateSnapshot;
   onProgress?: (event: CoordinatorProgressEvent) => void;
   invokeFn?: typeof invokeCoordinator;
@@ -666,6 +712,7 @@ export async function runCoordinatorRound(
         selection.available ? null : startedAt,
         `coordinator/${opts.taskId}/${nextRound}.jsonl`,
       );
+      opts.onReserved?.();
       return nextRound;
     });
   } catch (err) {
@@ -688,6 +735,7 @@ export async function runCoordinatorRound(
       store.put('tasks', opts.taskId, {
         ...cur,
         coordinatorStatus: {
+          ...cur.coordinatorStatus,
           state: 'unavailable',
           reason: selection.details,
         },
@@ -728,6 +776,7 @@ export async function runCoordinatorRound(
   );
   const rebuildPrompt = renderCoordinatorPrompt(opts.template, {
     context: rebuiltContext.rendered,
+    record_directory: draftRecordsDir(opts.stateDir, opts.taskId),
   });
 
   // Check whether we can resume an existing active coordinator session (R26.31, Property 104).
@@ -750,6 +799,9 @@ export async function runCoordinatorRound(
     lastRunRow?.status ?? null,
   );
 
+  const importCursor = store.db
+    .prepare('SELECT coalesce(max(rowid),0) AS seq FROM imported_discussions WHERE task_id=?')
+    .get(opts.taskId)!;
   const fpBefore = repoFingerprint(opts.repoRoot, {
     stateDir: opts.stateDir,
     taskId: opts.taskId,
@@ -774,7 +826,8 @@ export async function runCoordinatorRound(
       : null;
     const resumePrompt = renderCoordinatorPrompt(opts.template, {
       new_messages: JSON.stringify(messagesBefore.slice(-5)),
-      delta: JSON.stringify(delta ?? {}),
+      ...(delta ? { delta: JSON.stringify(delta) } : { context: rebuiltContext.rendered }),
+      record_directory: addDir,
     });
 
     invokeResult = await invokeFn({
@@ -793,10 +846,16 @@ export async function runCoordinatorRound(
       resumeSessionId: activeSession.sessionId,
       addDir,
       onProgress: opts.onProgress,
+      signal: opts.signal,
+      onSpawn: opts.onSpawn,
     });
 
     // If resume failed, immediately fall back to rebuilt context in the same round (R26.19, Property 104).
-    if (invokeResult.resumeFailed && invokeResult.status !== 'kill_failed') {
+    if (
+      !opts.signal?.aborted &&
+      invokeResult.resumeFailed &&
+      invokeResult.status !== 'kill_failed'
+    ) {
       fellBackToRebuild = true;
       usedResume = false;
       invokeResult = await invokeFn({
@@ -815,6 +874,8 @@ export async function runCoordinatorRound(
         resumeSessionId: null,
         addDir,
         onProgress: opts.onProgress,
+        signal: opts.signal,
+        onSpawn: opts.onSpawn,
       });
     }
   } else {
@@ -834,6 +895,8 @@ export async function runCoordinatorRound(
       resumeSessionId: null,
       addDir,
       onProgress: opts.onProgress,
+      signal: opts.signal,
+      onSpawn: opts.onSpawn,
     });
   }
 
@@ -851,6 +914,12 @@ export async function runCoordinatorRound(
         usageStr,
         runId,
       );
+      const current = store.get<Task>('tasks', opts.taskId);
+      if (current?.status === 'DRAFT')
+        store.put('tasks', current.id, {
+          ...current,
+          coordinatorStatus: { state: 'unavailable', reason: 'kill_failed' },
+        });
       markCoordinatorPending(
         store,
         integration,
@@ -884,7 +953,16 @@ export async function runCoordinatorRound(
   }
 
   // Verify read-only boundary before applying any output (R26.27, R26.30).
+  // A concurrently accepted paste or push creates an immutable record for the next round.
+  // Exclude only those exact server-recorded bytes when comparing this round's baseline.
+  const newRecords = new Map(
+    store.db
+      .prepare('SELECT content_ref,sha256 FROM imported_discussions WHERE task_id=? AND rowid>?')
+      .all(opts.taskId, importCursor.seq)
+      .map((row) => [String(row.content_ref), String(row.sha256)]),
+  );
   const fpAfter = repoFingerprint(opts.repoRoot, {
+    newRecords,
     stateDir: opts.stateDir,
     taskId: opts.taskId,
   });
@@ -898,6 +976,12 @@ export async function runCoordinatorRound(
         usageStr,
         runId,
       );
+      const current = store.get<Task>('tasks', opts.taskId);
+      if (current?.status === 'DRAFT')
+        store.put('tasks', current.id, {
+          ...current,
+          coordinatorStatus: { state: 'unavailable', reason: 'boundary_violation' },
+        });
       markCoordinatorPending(
         store,
         integration,
@@ -946,6 +1030,7 @@ export async function runCoordinatorRound(
     );
 
     const curTask = store.get<Task & Record<string, unknown>>('tasks', opts.taskId)!;
+    if (curTask?.status !== 'DRAFT') return;
     if (picked.kind === 'output') {
       const repoIndex = createRepoPathIndex(opts.repoRoot);
       const checked = checkPaths(picked.output, repoIndex);
@@ -957,9 +1042,15 @@ export async function runCoordinatorRound(
       store.put('tasks', opts.taskId, {
         ...curTask,
         goal: merged.next.goal,
-        scope: merged.next.scope.map((s) => s.path).join(', '),
+        scope: merged.updates.includes('scope')
+          ? merged.next.scope.map((s) => s.path).join(', ')
+          : curTask.scope,
         scopePaths: merged.next.scope.map((s) => s.path),
         acceptance: merged.next.acceptance,
+        acceptanceIds: shortAcceptanceIds(merged.next.acceptance),
+        version: curTask.version + 1,
+        modifiedFields: merged.updates,
+        ...(merged.updates.length ? { changePlan: undefined } : {}),
         fieldSources: {
           ...((curTask.fieldSources as Record<string, unknown>) ?? {}),
           ...merged.next.fieldSources,
@@ -988,6 +1079,7 @@ export async function runCoordinatorRound(
         if (already) continue;
         const options = q.options.map((o, idx) => ({
           id: o.id ?? `opt-${idx + 1}`,
+          label: o.text,
           text: o.text,
           recommended: o.recommended,
         }));
@@ -1000,26 +1092,47 @@ export async function runCoordinatorRound(
           'open',
           curTask.specVersion,
           endedAt,
-          JSON.stringify({ target: q.target, text: q.text, options, source: 'coordinator' }),
+          JSON.stringify({
+            id: qId,
+            taskId: opts.taskId,
+            state: 'open',
+            blocking: isBlocking(q),
+            specVersion: curTask.specVersion,
+            createdAt: endedAt,
+            affectsFields: ['goal', 'scope', 'acceptance'].includes(q.target) ? [q.target] : [],
+            prompt: q.text,
+            target: q.target,
+            text: q.text,
+            options,
+            source: 'coordinator',
+          }),
         );
       }
 
       for (const a of checked.output.assumptions) {
+        const id = randomUUID();
         store.sql(
           'INSERT INTO assumptions(id,task_id,doc) VALUES (?,?,?)',
-          randomUUID(),
+          id,
           opts.taskId,
-          JSON.stringify({ text: a.text, target: a.target, editable: true }),
+          JSON.stringify({
+            id,
+            taskId: opts.taskId,
+            text: a.text,
+            target: a.target,
+            editable: true,
+          }),
         );
       }
     } else if (picked.kind === 'fallback_initial') {
       store.put('tasks', opts.taskId, {
         ...curTask,
-        goal: picked.goal,
-        scope: '',
-        scopePaths: [],
-        acceptance: [],
         coordinatorStatus: { state: 'budget_exceeded', reason: picked.notice },
+      });
+    } else if (picked.kind === 'discard') {
+      store.put('tasks', opts.taskId, {
+        ...curTask,
+        coordinatorStatus: { state: 'unavailable', reason: picked.reason },
       });
     } else if (picked.kind === 'preserve_discussion') {
       store.put('tasks', opts.taskId, {
@@ -1029,7 +1142,11 @@ export async function runCoordinatorRound(
     }
   });
 
-  if (invokeResult.status === 'ok' && invokeResult.sessionId) {
+  if (
+    invokeResult.status === 'ok' &&
+    invokeResult.sessionId &&
+    store.get<Task>('tasks', opts.taskId)?.status === 'DRAFT'
+  ) {
     upsertActiveSession(
       store,
       {

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scenario, ScriptedDriver } from '../support/scenario.js';
-import type { Review } from '../../src/domain/types.js';
+import type { Driver, Effect, Review } from '../../src/domain/types.js';
 import { Registry } from '../../src/agents/registry.js';
 
 type Harness = ReturnType<typeof scenario>;
@@ -204,5 +204,47 @@ test('moving the branch during a review invalidates it and removes the reviewer 
     assert.equal(new Registry(h.store).eligible('reviewer', 'reviewer'), false);
   } finally {
     h.close();
+  }
+});
+
+test('ordinary review launches bind native output to the candidate and current reviewer evidence', () => {
+  for (const evidence of ['claude', 'codex', 'revoked', 'missing', 'stale', 'acp'] as const) {
+    const h = scenario('mt-invalid-once', {
+      authorKind: evidence === 'codex' ? 'claude' : 'codex',
+      reviewerKind: evidence === 'acp' || evidence === 'codex' ? evidence : 'claude',
+      multiturn: true,
+    });
+    try {
+      const registry = new Registry(h.store);
+      if (evidence !== 'missing')
+        registry.observe('reviewer', 'structured_output', 'pass', 'fixture');
+      if (evidence === 'revoked')
+        registry.observe('reviewer', 'structured_output', 'fail', 'fixture');
+      if (evidence === 'stale') {
+        registry.register({ ...registry.get('reviewer'), environment: 'minimal' });
+        for (const cap of ['execute', 'stop', 'readonly', 'review_contract', 'review_multiturn'])
+          registry.observe('reviewer', cap, 'pass', 'recertified fixture');
+      }
+      assert.equal(h.run().status, 'DONE');
+      const [review] = h.store.all<Review>('reviews');
+      assert.equal(review.firstRoundValid, false);
+      assert.equal(review.correctionPath, 'same_session');
+      const launch = h.store
+        .all<Effect>('effects')
+        .find((e) => e.kind === 'launch' && e.runId === review.runId)!;
+      const execution = launch.payload.execution as NonNullable<Driver['execution']>;
+      if (evidence === 'claude' || evidence === 'codex') {
+        const schema = execution.reviewOutputSchema!;
+        const fields = schema.properties as Record<string, any>;
+        assert.equal(fields.candidate_id.const, review.candidateId);
+        assert.equal(fields.spec_version.const, review.specVersion);
+        assert.deepEqual(fields.acceptance_results.items.properties.id.enum, ['AC-1', 'AC-2']);
+        assert.ok(fields.findings && fields.rechecks && fields.redlines && fields.change_trace);
+      } else {
+        assert.equal(execution.reviewOutputSchema, undefined, evidence);
+      }
+    } finally {
+      h.close();
+    }
   }
 });

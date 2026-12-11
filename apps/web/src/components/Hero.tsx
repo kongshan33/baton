@@ -12,9 +12,21 @@ interface Props {
   goal: string;
   onGoal: (value: string) => void;
   onAsk: () => void;
+  busy: boolean;
+  onManual: () => void;
   onImport?: () => void;
 }
-export function Hero({ mood, greeting, canAsk, goal, onGoal, onAsk, onImport }: Props) {
+export function Hero({
+  mood,
+  greeting,
+  canAsk,
+  goal,
+  onGoal,
+  onAsk,
+  onImport,
+  busy,
+  onManual,
+}: Props) {
   const { tr } = useI18n();
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -28,12 +40,14 @@ export function Hero({ mood, greeting, canAsk, goal, onGoal, onAsk, onImport }: 
         <form className={s.ask} autoComplete="off" onSubmit={submit}>
           <input
             placeholder={tr('用一句话描述任务目标', 'Describe your task goal in one sentence')}
+            disabled={busy}
+            name="goal"
             required
             aria-label={tr('用一句话描述目标', 'Describe your goal in one sentence')}
             value={goal}
             onChange={(e) => onGoal(e.currentTarget.value)}
           />
-          <button className={b.primary} type="submit" disabled={!goal.trim()}>
+          <button className={b.primary} type="submit" disabled={busy || !goal.trim()}>
             {tr('交给 Baton', 'Hand to Baton')}
           </button>
         </form>
@@ -41,9 +55,17 @@ export function Hero({ mood, greeting, canAsk, goal, onGoal, onAsk, onImport }: 
       {canAsk && (
         <p className={s.hint}>
           {tr(
-            '接下来确认修改范围和验收条件，再启动任务。',
-            'Next, confirm the scope and acceptance criteria before starting the task.',
-          )}
+            '协调者会先调查仓库，草稿由你确认后启动。',
+            'The coordinator inspects the repository. Review the draft before starting.',
+          )}{' '}
+          <button
+            type="button"
+            className={b.ghost}
+            disabled={busy || !goal.trim()}
+            onClick={onManual}
+          >
+            {tr('手工填写契约', 'Enter contract manually')}
+          </button>
           {onImport && (
             <>
               {' '}

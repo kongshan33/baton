@@ -503,6 +503,7 @@ export interface Task {
     kind: 'run_command' | 'write_files' | 'network' | 'user_mcp';
     reason: string;
   } | null;
+  coordinatorPending?: ('draft' | 'verify' | 'extract' | 'round')[];
   coordinatorStatus?: {
     state: 'idle' | 'running' | 'ok' | 'unavailable' | 'budget_exceeded';
     reason?: string;
@@ -592,6 +593,7 @@ export interface Driver {
   execution?: {
     workspace: string;
     role: 'developer' | 'reviewer' | 'qa_author';
+    reviewOutputSchema?: Record<string, unknown>;
     acceptanceTestPaths?: string[];
     lockedPaths?: string[];
   };

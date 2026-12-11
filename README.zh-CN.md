@@ -37,7 +37,7 @@
 
 ## 核心特性
 
-- **契约先行的任务编排** — 通过只读协调者起草结构化任务契约（目标、`scope_paths` 修改范围、验收条件、不变量与风险级别），也支持通过 MCP 推送（`baton_propose_task`）或粘贴导入讨论，确认后再进入写操作。
+- **契约先行的任务编排** — 通过只读协调者起草结构化任务契约（目标、`scope_paths` 修改范围、验收条件、不变量与风险级别），也支持通过 MCP 推送（`baton_propose_task`）或粘贴导入讨论，确认后再进入写操作。在「今天」输入目标并选择「交给 Baton」即可打开草稿，查看调查结果或协调者不可用的原因。
 - **多 Agent 舰队与 ACP 接入** — 内置 Claude Code、Codex 适配器，支持通过指挥台添加任意 ACP Agent，并按运行时指纹执行连接探测与角色能力认证。点「认证 QA 撰写者」可验证测试文件写入范围。Codex QA 支持把项目 `acceptanceTestPaths` 配成具体文件或目录子树（如 `tests/acceptance/**`），新建与恢复会话都使用该任务的原生沙箱权限。Codex 从 `<服务状态目录>/native/role-homes/by-integration/<id>/qa_author/.codex/` 读取该角色的供应商配置。Claude QA 沿用普通 Claude 的供应商配置，包括 Magpie。若会话明确要求角色登录，在卡片显示的 QA HOME 授权后点「重试 QA 撰写者」。
 - **三道程序化防雷门禁** — Gate 1/2/3 覆盖范围越界检测、必需检查、篡改恢复、hunk 级豁免（Waiver）、可选的 `snapshot_replay` 与 `sql_explain` 门禁插件，以及高危先红测试锁定（`AUTHOR_TESTS`）与宿主盲测支持（需先通过沙箱实测认证才可开启）。
 - **独立跨 Harness 审查与熔断** — 审查派单自动排除作者所属 harness（`L0`–`L3` 独立性分级），强制只读边界与结构化审查契约；失败时自动分流，支持二修换人与三不过熔断三出口。

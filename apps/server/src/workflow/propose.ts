@@ -813,6 +813,7 @@ export function proposeTask(
     stateDir: string;
     repoRoot: string;
     rawInput: unknown;
+    onProposed?: (taskId: string) => void;
     actor: ProposeActor;
     now?: number;
   },
@@ -1109,6 +1110,7 @@ export function proposeTask(
         },
         now,
       );
+      opts.onProposed?.(existing.id);
     });
 
     return {
@@ -1250,6 +1252,7 @@ export function proposeTask(
       },
       now,
     );
+    opts.onProposed?.(taskId);
   });
 
   return {

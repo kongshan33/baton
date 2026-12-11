@@ -24,6 +24,6 @@ import Testing
       ])
     #expect(plist["EnvironmentVariables"] as? [String: String] == ["BATON_STATE_DIR": path])
     #expect(plist["KeepAlive"] as? [String: Bool] == ["SuccessfulExit": false])
-    #expect(plist["ProgramArguments"] as? [String] == [path + "/node", path + "/cli", "serve"])
+    #expect(plist["ProgramArguments"] as? [String] == [path + "/node", path + "/cli", "serve", "--managed-by", "launchd"])
   }
 }

@@ -123,7 +123,11 @@ export function listRecordIndex(
  * Deterministic hash of all files in `state/drafts/<taskId>/`, included in read-only boundary
  * verification before and after each coordinator round (R26.27, R26.30).
  */
-export function draftRecordsFingerprint(stateDir: string, taskId: string): string {
+export function draftRecordsFingerprint(
+  stateDir: string,
+  taskId: string,
+  newRecords?: ReadonlyMap<string, string>,
+): string {
   const dir = draftRecordsDir(stateDir, taskId);
   if (!existsSync(dir)) return hash('empty');
   const parts: string[] = [];
@@ -134,7 +138,9 @@ export function draftRecordsFingerprint(stateDir: string, taskId: string): strin
       const st = statSync(full);
       if (!st.isFile()) continue;
       const content = readFileSync(full);
-      parts.push(`${name}:${st.size}:${hash(content)}`);
+      const digest = hash(content);
+      if (newRecords?.get(`drafts/${taskId}/${name}`) === digest) continue;
+      parts.push(`${name}:${st.size}:${digest}`);
     } catch {
       parts.push(`${name}:unreadable`);
     }

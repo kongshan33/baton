@@ -168,7 +168,7 @@ test(
       await page.goto(f.link());
       await page.getByText('没有进行中的任务。').waitFor();
       await page.getByLabel('用一句话描述目标').fill('补充字幕导出');
-      await page.getByRole('button', { name: '交给 Baton' }).click();
+      await page.getByRole('button', { name: '手工填写契约' }).click();
       const dialog = page.getByRole('dialog', { name: '确认任务' });
       await dialog.waitFor();
       assert.equal(
@@ -187,13 +187,32 @@ test(
     });
   },
 );
+test(
+  'one sentence opens an editable draft and shows the coordinator availability after dispatch',
+  options,
+  async () => {
+    await withFixture('empty', async (f) => {
+      const context = await browser.newContext();
+      const { page, problems } = await open(context);
+      await page.goto(f.link());
+      const goal = page.getByLabel('用一句话描述目标');
+      await goal.fill('调查字幕导出');
+      await goal.press('Enter');
+      await page.waitForURL(/draft=/);
+      await page.getByText('协调者暂时不可用', { exact: true }).waitFor();
+      await page.getByRole('button', { name: '手工填写契约' }).first().waitFor();
+      assert.deepEqual(problems, []);
+      await context.close();
+    });
+  },
+);
 test('Escape closes the confirmation dialog and the panels', options, async () => {
   await withFixture('busy', async (f) => {
     const context = await browser.newContext();
     const { page } = await open(context);
     await page.goto(f.link());
     await page.getByLabel('用一句话描述目标').fill('任意目标');
-    await page.getByRole('button', { name: '交给 Baton' }).click();
+    await page.getByRole('button', { name: '手工填写契约' }).click();
     const dialog = page.getByRole('dialog', { name: '确认任务' });
     await dialog.waitFor();
     await page.keyboard.press('Escape');
@@ -708,7 +727,7 @@ for (const reason of [
         );
         await page.goto(host.url + '/?project=p');
         await page.getByLabel('用一句话描述目标').fill('Fix addition');
-        await page.getByRole('button', { name: '交给 Baton' }).click();
+        await page.getByRole('button', { name: '手工填写契约' }).click();
         const dialog = page.getByRole('dialog', { name: '确认任务' });
         await dialog.getByLabel('修改范围').fill('calc.py');
         await dialog.getByLabel(/验收条件/).fill('adds');

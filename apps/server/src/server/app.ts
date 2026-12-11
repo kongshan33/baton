@@ -19,6 +19,8 @@ import {
   readHarnessVersion,
   type DiscoveredHarness,
 } from '../projects/discover.js';
+import { DraftInvestigations } from '../coordinator/queue.js';
+import { writeImportRecord } from '../coordinator/records.js';
 import { killGroup } from '../coordinator/invoke.js';
 import { randomUUID } from 'node:crypto';
 import {
@@ -296,6 +298,7 @@ const AUTO_NOTIFY_EVENT_KINDS = new Set([
 ]);
 
 export class App {
+  readonly investigations: DraftInvestigations;
   readonly flow: Workflow;
   readonly contracts: ContractBuilder;
   readonly revisions: Revisions;
@@ -326,6 +329,7 @@ export class App {
     readonly drivers: DriverFactory,
     options: AppOptions = {},
   ) {
+    this.investigations = new DraftInvestigations(store, directory);
     this.recentSessions = options.recentSessions ?? new RecentSessions();
     this.folderPicker = options.folderPicker ?? new FolderPicker(killGroup, redact);
     this.integrations = new Integrations(
@@ -447,6 +451,7 @@ export class App {
   activeExecutions() {
     return [
       ...this.activeTaskExecutions(),
+      ...this.investigations.activeExecutions(),
       ...this.integrations
         .activeJobs()
         .map((id) => ({ id: 'acp:' + id, projectId: '', runId: null })),
@@ -478,6 +483,7 @@ export class App {
           reason: error instanceof Error ? error.message : 'cancel failed',
         });
       }
+    this.investigations.cancelAll();
     this.integrations.cancelAll();
     this.wizard.cancelAll();
     failures.push(...this.trials.cancelAll(), ...this.caches.cancelAll());
@@ -825,6 +831,21 @@ export class App {
     const startRequested = a.start === true;
     const start = startRequested && via === 'command_center' && identityOf(p) === 'user' && !parent;
     const project = this.project(p, text(a.projectId, 'projectId'));
+    if (!startRequested && !parent && a.scope === undefined && a.acceptance === undefined) {
+      return this.store.tx(() => {
+        const task = this.contracts.submitDraft({
+          projectId: project.id,
+          inputId: text(a.inputId, 'inputId', 200),
+          sourceId: p.id,
+          goal: text(a.goal, 'goal'),
+        });
+        if (task.status === 'DRAFT' && !task.coordinatorStatus) {
+          this.investigations.enqueue(task.id, 'draft');
+          this.emit(project.id, 'task.submitted', { taskId: task.id, parentId: null }, task.id);
+        }
+        return this.task(p, task.id);
+      });
+    }
     const goal = text(a.goal, 'goal'),
       scope = text(a.scope, 'scope');
     if (
@@ -900,6 +921,13 @@ export class App {
           acceptance: a.acceptance,
           workspace: start ? workspace : '',
         });
+        if (!startRequested && !parent) {
+          this.store.put('tasks', t.id, {
+            ...t,
+            fieldSources: { goal: 'user', scope: 'user', acceptance: 'user' },
+          });
+          this.investigations.enqueue(t.id, 'draft');
+        }
         this.store.put('submissions', key, { hash: payloadHash, workspace, taskId: t.id });
         if (parent)
           this.store.put('relations', t.id, {
@@ -2338,6 +2366,8 @@ export class App {
         )
           throw new ApiError(400, 'acceptance required');
         return this.store.tx(() => {
+          t.fieldSources = { ...t.fieldSources, scope: 'user', acceptance: 'user' };
+          t.scopePaths = undefined;
           t.scope = a.scope;
           t.acceptance = a.acceptance;
           t.acceptanceIds = (a.acceptance as string[]).map((_, idx) => `AC-${idx + 1}`);
@@ -2417,8 +2447,15 @@ export class App {
           importedDiscussion: importedDiscussions.at(-1) ?? null,
           importedDiscussions,
           coordinatorProgress: {
-            status: t.coordinatorStatus?.state ?? 'idle',
-            toolCalls: [],
+            status: t.coordinatorPending?.length
+              ? 'running'
+              : (t.coordinatorStatus?.state ?? 'idle'),
+            toolCalls: this.store.db
+              .prepare(
+                "SELECT json_extract(doc,'$.tool') AS tool,coalesce(json_extract(doc,'$.path'),json_extract(doc,'$.pattern')) AS target,json_extract(doc,'$.at') AS at FROM feed WHERE task_id=? AND kind='coordinator.progress' AND json_extract(doc,'$.roundId')=(SELECT id FROM coordinator_runs WHERE task_id=? ORDER BY round DESC LIMIT 1) ORDER BY cursor DESC LIMIT 30",
+              )
+              .all(t.id, t.id)
+              .reverse(),
             thinkingSummary: null,
             unavailableReason: t.coordinatorStatus?.reason ?? null,
             budgetExceeded: t.coordinatorStatus?.state === 'budget_exceeded',
@@ -2451,42 +2488,31 @@ export class App {
           minReviewerIndependence: t.minReviewerIndependence ?? 'L2',
         };
       },
-      draft_import: ({ principal: p, via }, a) => {
-        const content = text(a.content, 'content', 500_000);
-        let targetTaskId: string;
-        if (typeof a.taskId === 'string' && a.taskId.trim()) {
-          targetTaskId = this.task(p, a.taskId.trim()).id;
-        } else {
-          const projectId = text(a.projectId, 'projectId', 200);
-          const created = this.submit(
-            p,
-            {
-              projectId,
-              inputId: 'draft-import:' + randomUUID(),
-              goal: tr('导入讨论草稿', 'Imported discussion draft'),
-              scope: tr('待确认范围', 'Scope to be confirmed'),
-              acceptance: [
-                tr(
-                  '确认导入讨论后的验收条件',
-                  'Confirm acceptance criteria after importing discussion',
-                ),
-              ],
-              start: false,
-            },
-            undefined,
-            via,
-          );
-          targetTaskId = created.id;
-        }
-        const imported = this.contracts.importDiscussion({
-          taskId: targetTaskId,
-          kind: a.kind ?? 'paste',
-          content,
-          contentRef: typeof a.contentRef === 'string' ? a.contentRef : undefined,
-          submitter: typeof a.submitter === 'string' ? a.submitter : p.id,
-        });
-        return { ...imported, taskId: targetTaskId };
-      },
+      draft_import: ({ principal: p }, a) =>
+        this.store.tx(() => {
+          manage(p);
+          const content = redactText(text(a.content, 'content', 500_000));
+          const task =
+            typeof a.taskId === 'string' && a.taskId.trim()
+              ? this.task(p, a.taskId.trim())
+              : this.contracts.submitDraft({
+                  projectId: this.project(p, text(a.projectId, 'projectId', 200)).id,
+                  inputId: 'draft-import:' + randomUUID(),
+                  goal: tr('导入讨论草稿', 'Imported discussion draft'),
+                  fieldSource: 'coordinator',
+                });
+          if (task.status !== 'DRAFT') throw new ApiError(409, 'task_not_draft');
+          const record = writeImportRecord(this.directory, task.id, content);
+          const imported = this.contracts.importDiscussion({
+            taskId: task.id,
+            kind: a.kind ?? 'paste',
+            content,
+            contentRef: record.relPath,
+            submitter: typeof a.submitter === 'string' ? a.submitter : p.id,
+          });
+          this.investigations.enqueue(task.id, 'extract');
+          return { ...imported, taskId: task.id };
+        }),
       draft_answer: ({ principal: p, via }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
         return this.contracts.answerQuestion({
@@ -2613,10 +2639,12 @@ export class App {
               : text(a.projectId, 'projectId', 200);
         const project = this.project(p, projectId);
         const row = readProjectRow(this.store, project.id);
+        const { projectId: _projectId, ...proposal } = a;
         return proposeTask(this.store, {
           stateDir: this.directory,
           repoRoot: row?.repoPath ?? project.repo,
-          rawInput: a,
+          rawInput: proposal,
+          onProposed: (id) => this.investigations.enqueue(id, 'verify'),
           actor: {
             id: p.id,
             identity: identityOf(p) as 'user',
@@ -2652,12 +2680,15 @@ export class App {
             }),
         });
       },
-      draft_message_send: ({ principal: p }, a) => {
-        const t = this.task(p, text(a.taskId, 'taskId', 200));
-        if (t.status !== 'DRAFT') throw new ApiError(409, 'draft messages only allowed in DRAFT');
-        const message = appendDraftMessage(this.store, t.id, p.id, text(a.text, 'text', 20000));
-        return { message, messages: listDraftMessages(this.store, t.id) };
-      },
+      draft_message_send: ({ principal: p }, a) =>
+        this.store.tx(() => {
+          manage(p);
+          const t = this.task(p, text(a.taskId, 'taskId', 200));
+          if (t.status !== 'DRAFT') throw new ApiError(409, 'draft messages only allowed in DRAFT');
+          const message = appendDraftMessage(this.store, t.id, p.id, text(a.text, 'text', 20000));
+          this.investigations.enqueue(t.id, 'round');
+          return { message, messages: listDraftMessages(this.store, t.id) };
+        }),
       contract_revision_create: ({ principal: p, via }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
         return this.revisions.create({
@@ -2906,6 +2937,7 @@ export class App {
   async finishBackgroundWork() {
     await Promise.allSettled([
       this.watching,
+      this.investigations.drain(),
       this.trials.drain(),
       this.caches.drain(),
       this.integrations.drain(),
@@ -2914,6 +2946,7 @@ export class App {
     await this.trials.drain();
   }
   tick() {
+    this.investigations.tick(this.draining);
     if (!this.draining) {
       if (!this.watching && Date.now() >= this.nextManifestCheck) {
         this.nextManifestCheck = Date.now() + 60_000;

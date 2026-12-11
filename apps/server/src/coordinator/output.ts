@@ -44,7 +44,6 @@ export {
 
 /** JSON Schema for `coordinator-draft.v1` passed to Claude `--json-schema` / Codex `--output-schema`. */
 export const COORDINATOR_DRAFT_SCHEMA = {
-  $schema: 'https://json-schema.org/draft/2020-12/schema',
   title: 'coordinator-draft.v1',
   type: 'object',
   additionalProperties: false,
@@ -203,6 +202,39 @@ export const COORDINATOR_DRAFT_SCHEMA = {
     },
   },
 } as const;
+
+// Codex strict structured output represents optional properties as required, nullable values.
+interface SchemaNode {
+  type: string;
+  properties?: Record<string, SchemaNode>;
+  required?: readonly string[];
+  items?: SchemaNode;
+}
+function strictSchema(schema: SchemaNode): object {
+  if (schema.items) return { ...schema, items: strictSchema(schema.items) };
+  if (!schema.properties) return schema;
+  const properties = Object.fromEntries(
+    Object.entries(schema.properties).map(([key, value]) => [
+      key,
+      schema.required?.includes(key)
+        ? strictSchema(value)
+        : { anyOf: [strictSchema(value), { type: 'null' }] },
+    ]),
+  );
+  return { ...schema, properties, required: Object.keys(properties) };
+}
+export const CODEX_DRAFT_SCHEMA = strictSchema(COORDINATOR_DRAFT_SCHEMA);
+
+export function parseCodexDraft(message: string) {
+  const raw = JSON.parse(message);
+  if (raw && typeof raw === 'object') {
+    for (const field of ['inferred_answer', 'needs_capability', 'overlaps'])
+      if (raw[field] === null) delete raw[field];
+    for (const items of [raw.questions, raw.notes])
+      if (Array.isArray(items)) for (const item of items) if (item?.id === null) delete item.id;
+  }
+  return validateDraftOutput(raw);
+}
 
 const VALID_TARGETS = new Set<string>([
   'goal',

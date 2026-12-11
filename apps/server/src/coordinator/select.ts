@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import { fileHash } from '../domain/file-hash.js';
 import { hash } from '../domain/hash.js';
 import { tr } from '../domain/i18n.js';
 import type { CapabilityObservation, Integration } from '../domain/types.js';
@@ -229,11 +230,16 @@ function parsePorcelainV2Z(raw: Buffer): Record<string, string> {
  */
 export function repoFingerprint(
   repoRoot: string,
-  opts: { stateDir?: string; taskId?: string; timeoutMs?: number } = {},
+  opts: {
+    stateDir?: string;
+    taskId?: string;
+    newRecords?: ReadonlyMap<string, string>;
+    timeoutMs?: number;
+  } = {},
 ): RepoFingerprint {
   const timeout = opts.timeoutMs ?? 5000;
   const git = (args: string[]) =>
-    execFileSync('git', ['-c', 'core.fsmonitor=false', ...args], {
+    execFileSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', ...args], {
       cwd: repoRoot,
       timeout,
       stdio: ['ignore', 'pipe', 'ignore'],
@@ -267,12 +273,18 @@ export function repoFingerprint(
   }
 
   const statusBuf = git(['status', '--porcelain=v2', '-z', '--untracked-files=all']);
-  const statusSha256 = hash(statusBuf);
   const statusEntries = parsePorcelainV2Z(statusBuf);
+  for (const path of Object.keys(statusEntries)) {
+    const file = join(repoRoot, path);
+    const stat = lstatSync(file, { throwIfNoEntry: false });
+    if (stat?.isFile()) statusEntries[path] += ':' + fileHash(file);
+    if (stat?.isSymbolicLink()) statusEntries[path] += ':' + readlinkSync(file);
+  }
+  const statusSha256 = hash(JSON.stringify(statusEntries));
 
   const recordsSha256 =
     opts.stateDir && opts.taskId
-      ? draftRecordsFingerprint(opts.stateDir, opts.taskId)
+      ? draftRecordsFingerprint(opts.stateDir, opts.taskId, opts.newRecords)
       : hash('none');
 
   return {

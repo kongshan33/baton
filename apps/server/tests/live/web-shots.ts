@@ -46,7 +46,7 @@ try {
         await page.screenshot({ path: resolve(out, `${scenario}-${name}.png`), fullPage: true });
         if (scenario === 'busy' && name === 'desktop') {
           await page.fill('input[aria-label="用一句话描述目标"]', '给扩展增加字幕导出');
-          await page.click('button:has-text("交给 Baton")');
+          await page.click('button:has-text("手工填写契约")');
           await settle(page);
           await page.screenshot({ path: resolve(out, 'busy-dialog.png') });
         }

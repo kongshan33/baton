@@ -173,7 +173,7 @@ describe('ActionButton 30s write timeout (R13.6, R13.10)', () => {
     fireEvent.change(screen.getByLabelText('用一句话描述目标'), {
       target: { value: '超时测试任务' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '交给 Baton' }));
+    fireEvent.click(screen.getByRole('button', { name: '手工填写契约' }));
     await screen.findByRole('dialog', { name: '确认任务' });
 
     fireEvent.change(screen.getByLabelText('修改范围'), { target: { value: 'apps/web' } });

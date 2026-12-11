@@ -1649,7 +1649,7 @@ stateDiagram-v2
 
 ### 21. 协调者起草与讨论（R26）[新增，P6-m]
 
-**现状：** 未实现。草稿中来源为 coordinator 的内容只经本节产生：Baton 自己启动一次有界的只读 CLI 运行（协调者调查），收下结构化输出后由服务端校验再写入草稿（R6.1、R26.1～26.3）。调用方式参照 [T3 Code](https://github.com/pingdotgg/t3code) 文本生成的 investigation mode：非交互、只读工具、JSON Schema 输出（未逐行核对其源码）。下列全部参数都标 [待实测]：须在 `work/p0` 隔离仓库中对 Claude Code 2.1.90 与 Codex 0.160.0 探测通过后才启用，版本变化后回到待验证（R26.8、R26.26）。
+**现状：** 三种入口及草稿消息已接入服务调度。入口事务把待运行模板保存在草稿上，服务 tick 在登记本轮的同一事务中领取模板；每轮重新检查资格，结果仅应用于仍处于 DRAFT 的任务。[隔离验收](../../../reports/p6/draft-investigations-20261211.md)。草稿中来源为 coordinator 的内容只经本节产生：Baton 自己启动一次有界的只读 CLI 运行（协调者调查），收下结构化输出后由服务端校验再写入草稿（R6.1、R26.1～26.3）。调用方式参照 [T3 Code](https://github.com/pingdotgg/t3code) 文本生成的 investigation mode：非交互、只读工具、JSON Schema 输出（未逐行核对其源码）。下列全部参数都标 [待实测]：须在 `work/p0` 隔离仓库中对 Claude Code 2.1.90 与 Codex 0.160.0 探测通过后才启用，版本变化后回到待验证（R26.8、R26.26）。
 
 #### 21.1 调用（R26.1、26.2、26.4～26.6）
 
@@ -1939,7 +1939,7 @@ ACP 回合结束（`session/prompt` 返回）与 Attempt 结束时，worker 调�
 
 ### 25. macOS 菜单栏版（R31）[新增，P7a、P7b，决策 0004、0019]
 
-**现状：** 未实现。服务端的发现文件、兑换码、版本握手与受控停止已在第 14.1 节实现 [已实现，模拟测试]，外壳只调用这些接口。
+当前实现与真实演练进度见 [PROJECT.md](../../../../PROJECT.md) 和 [菜单栏构建说明](../../../../apps/macos/README.md)。
 
 #### 25.1 结构
 
@@ -1965,7 +1965,9 @@ ACP 回合结束（`session/prompt` 返回）与 Attempt 结束时，worker 调�
 
 #### 25.3 与 CLI 的关系（R31.15）
 
-外壳托管时，`baton start` 发现已有健康实例即返回；`baton stop` 调用同一 `/stop`，成功后在发现文件中写 `managedBy: "launchd"` 的提示，CLI 打印“已停止；菜单栏应用托管的自动拉起已关闭”。CLI 不直接调用 `launchctl`，由外壳在收到 `service.stopped` 后注销 agent；外壳未运行时，CLI 打印一行说明如何在菜单栏中重新启用。
+LaunchAgent 以 `baton serve --managed-by launchd` 启动服务。服务发布发现文件时写入 `managedBy`（`launchd` 或 `cli`）。缺少该字段的 v2 记录仍可连接，CLI 将其来源显示为未知。`baton start` 复用健康实例，`baton status` 显示托管来源。
+
+`baton stop` 在请求同一 `/stop` 前读出来源。服务正常关闭时删除自己的发现文件。CLI 确认进程退出和发现文件移除后，对 launchd 实例提示可从菜单栏选择“启动服务”。LaunchAgent 的 `SuccessfulExit = false` 使正常退出后服务保持停止；运行中的菜单栏确认停止后注销 agent。
 
 #### 25.4 未决
 

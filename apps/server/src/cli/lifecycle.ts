@@ -1,7 +1,14 @@
 import { spawn } from 'node:child_process';
-import { closeSync, openSync, readFileSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { ownerTokenFile } from '../server/auth.js';
-import { alive, findService, readDiscovery, type ServiceState } from '../server/discovery.js';
+import {
+  alive,
+  findService,
+  readDiscovery,
+  type ServiceManager,
+  type ServiceState,
+} from '../server/discovery.js';
 import { installRoot } from './state.js';
 import { logPath, rotateLog } from './service-runner.js';
 const ms = (name: string, fallback: number) => {
@@ -99,7 +106,7 @@ export async function serviceSummary(url: string, directory: string) {
 }
 export type StopOutcome =
   | { status: 'not_running' }
-  | { status: 'stopped' }
+  | { status: 'stopped'; managedBy?: ServiceManager }
   | { status: 'refused'; activeExecutions: number }
   | { status: 'blocked'; activeExecutions: number | null; reason: string };
 /** Asks the service to stop and waits (30 seconds by default) until its process has exited. */
@@ -119,7 +126,15 @@ export async function stopService(directory: string, cancelRunning: boolean): Pr
     return { status: 'blocked', activeExecutions: null, reason: String(r.body.error ?? r.status) };
   const deadline = Date.now() + ms('BATON_STOP_TIMEOUT_MS', 30000);
   while (Date.now() < deadline) {
-    if (!alive(pid)) return { status: 'stopped' };
+    if (!alive(pid)) {
+      if (existsSync(resolve(directory, 'service.json')))
+        return {
+          status: 'blocked',
+          activeExecutions: null,
+          reason: 'process exited but service discovery still exists; clean stop unconfirmed',
+        };
+      return { status: 'stopped', managedBy: state.discovery.managedBy };
+    }
     await sleep(100);
   }
   let active: number | null = null;

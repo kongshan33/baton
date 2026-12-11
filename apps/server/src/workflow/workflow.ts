@@ -1635,7 +1635,6 @@ export class Workflow {
           }
           const snapshot = reviews.prepare(p.candidateId!);
           driver.context = reviews.packet(p.candidateId!, p.series?.relaunch ?? undefined);
-          driver.execution = { workspace: snapshot.workspace, role: 'reviewer' };
           let aborted = false;
           this.store.tx(() => {
             const existingSeries = p.series;
@@ -1648,6 +1647,14 @@ export class Workflow {
               aborted = true;
               return;
             }
+            driver.execution = {
+              workspace: snapshot.workspace,
+              role: 'reviewer',
+              reviewOutputSchema:
+                reviewKind === 'independent'
+                  ? reviews.nativeOutputSchema(reviewer, p.candidateId!)
+                  : undefined,
+            };
             if (core.task(taskId).status === 'RUNNING') core.retry(taskId);
             core.launch(taskId);
             p.runId = core.task(taskId).activeRun;

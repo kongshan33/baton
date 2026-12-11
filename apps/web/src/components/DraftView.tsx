@@ -58,6 +58,8 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
   const draftQuery = useQuery({
     queryKey: ['draft', taskId],
     queryFn: () => api<DraftViewData>('draft_get', { taskId }),
+    refetchInterval: (query) =>
+      query.state.data?.coordinatorProgress?.status === 'running' ? 1000 : false,
   });
 
   const modelsQuery = useQuery({

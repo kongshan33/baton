@@ -36,27 +36,15 @@ fields.limit = { type: 'integer', minimum: 1, maximum: 100 };
 const definitions: Record<string, [string[], string[]]> = {
   projects_list: [[], []],
   agents_list: [[], []],
-  tasks_submit: [['projectId', 'inputId', 'goal', 'scope', 'acceptance'], ['start']],
+  tasks_submit: [
+    ['projectId', 'inputId', 'goal'],
+    ['scope', 'acceptance', 'start'],
+  ],
   tasks_list: [['projectId'], []],
   tasks_get: [['taskId'], []],
   tasks_events: [['projectId'], ['after', 'limit']],
   tasks_cancel: [['taskId'], []],
   tasks_answer: [['taskId', 'requestId', 'text'], []],
-  baton_propose_task: [
-    ['projectId', 'inputId', 'goal'],
-    [
-      'schema',
-      'draftRef',
-      'title',
-      'scope',
-      'paths',
-      'acceptance',
-      'backgroundNotes',
-      'rejectedAlternatives',
-      'openQuestions',
-      'source',
-    ],
-  ],
   messages_send: [
     ['projectId', 'inputId', 'text'],
     ['taskId', 'contextId', 'reference'],
@@ -77,6 +65,43 @@ const definitions: Record<string, [string[], string[]]> = {
   ],
 };
 export function inputSchema(name: string) {
+  if (name === 'baton_propose_task') {
+    const string = { type: 'string' };
+    const strings = { type: 'array', items: string };
+    const object = (properties: Record<string, unknown>, required = Object.keys(properties)) => ({
+      type: 'object',
+      properties,
+      required,
+      additionalProperties: false,
+    });
+    const array = (items: unknown) => ({ type: 'array', items });
+    const option = object({ text: string, recommended: { type: 'boolean' } });
+    return object(
+      {
+        projectId: string,
+        inputId: string,
+        title: string,
+        goal: string,
+        draftRef: string,
+        scope: array({ anyOf: [string, object({ path: string, new: { type: 'boolean' } })] }),
+        acceptance: strings,
+        notes: array(object({ id: string, text: string, refs: strings }, ['text', 'refs'])),
+        rejected_alternatives: array(object({ option: string, reason: string })),
+        open_questions: array(object({ target: string, text: string, options: array(option) })),
+        source: object({ harness: string, session_hint: string }),
+      },
+      [
+        'inputId',
+        'title',
+        'goal',
+        'scope',
+        'acceptance',
+        'rejected_alternatives',
+        'open_questions',
+        'source',
+      ],
+    );
+  }
   const [required, optional] = definitions[name];
   return {
     type: 'object',
@@ -184,6 +209,14 @@ const TASK_EVENTS: Record<string, PayloadSpec> = {
 
 const FEED_EVENTS: Record<string, PayloadSpec> = {
   // v4/v5 (app.ts, memory.ts, registry.ts, rollback.ts)
+  'coordinator.progress': {
+    taskId: 'string',
+    roundId: 'string',
+    tool: 'string',
+    path: 'string?',
+    pattern: 'string?',
+    at: 'number',
+  },
   'task.submitted': { taskId: 'string', parentId: 'string?' },
   'task.done_denied': { taskId: 'string', via: 'string', method: 'string' },
   'message.pending': { messageId: 'string', status: 'string' },

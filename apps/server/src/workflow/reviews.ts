@@ -19,11 +19,13 @@ import {
   type Task,
 } from '../domain/types.js';
 import { Registry } from '../agents/registry.js';
+import { hasVerifiedCapability } from '../domain/integration.js';
 import { taskAcceptanceIds } from '../domain/acceptance.js';
 import {
   correctionMessage,
   correctionPathOf,
   nextCorrection,
+  reviewOutputSchema,
   validateReport,
   type ExpectedReport,
   type ReportValidation,
@@ -95,6 +97,19 @@ export class Reviews {
     mkdirSync(workspace, { recursive: true });
     new Workspaces(this.core, this.artifacts).restore(c.id, workspace);
     return { workspace, hash: treeDigest(workspace) };
+  }
+  nativeOutputSchema(integrationId: string, candidateId: string) {
+    const registry = new Registry(this.core.store);
+    const integration = registry.get(integrationId);
+    const observation = registry.latest(integrationId, 'structured_output');
+    if (
+      integration.kind === 'acp' ||
+      !observation ||
+      !hasVerifiedCapability(integration, 'structured_output', [observation])
+    )
+      return undefined;
+    const candidate = this.core.store.get<Candidate>('candidates', candidateId)!;
+    return reviewOutputSchema(this.expected(this.core.task(candidate.taskId), candidate));
   }
   packet(candidateId: string, formatError?: string) {
     const c = this.core.store.get<Candidate>('candidates', candidateId)!;

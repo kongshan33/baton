@@ -38,13 +38,15 @@ def claude_env():
     env['CLAUDE_CONFIG_DIR']=str(state)
     return env
 
-def command(name,role='developer',codex_home=None):
+def command(name,role='developer',codex_home=None,review_schema=None):
     if name=='claude':
+        structured = role == 'reviewer' and review_schema is not None
         return [os.environ.get('BATON_CLAUDE','claude'),'-p','--input-format','stream-json',
             '--output-format','stream-json','--verbose','--replay-user-messages',
             '--setting-sources','','--strict-mcp-config','--mcp-config','{"mcpServers":{}}',
             '--disable-slash-commands','--no-chrome','--tools','Read' if role=='reviewer' else 'Read,Edit,Write,Bash',
-            '--allowedTools','Read' if role=='reviewer' else 'Read,Edit,Write,Bash(python3:*)',
+            *(['--json-schema',json.dumps(review_schema)] if structured else []),
+            '--allowedTools',('Read,StructuredOutput' if structured else 'Read') if role=='reviewer' else 'Read,Edit,Write,Bash(python3:*)',
             '--permission-mode','dontAsk']
     if name=='codex':
         cmd=[os.environ.get('BATON_CODEX','codex'),'app-server']
@@ -85,7 +87,7 @@ def guarded_command(name,cmd,cwd,role,sandbox=None):
     profile='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in dirs)+')'
     return ['/usr/bin/sandbox-exec','-p',profile]+cmd,env
 
-def start(name,cwd,role='developer',session=None,sandbox=None,prepared=None,qa_filesystem=None):
+def start(name,cwd,role='developer',session=None,sandbox=None,prepared=None,qa_filesystem=None,review_schema=None):
     permissions = None
     if name == 'codex' and role == 'qa_author':
         if not qa_filesystem or prepared is None:
@@ -101,7 +103,7 @@ def start(name,cwd,role='developer',session=None,sandbox=None,prepared=None,qa_f
                      '-c', 'default_permissions=' + json.dumps(permissions),
                      '-c', 'project_doc_max_bytes=0', '-c', 'shell_environment_policy.inherit="none"'], env)
 
-    cmd,env=prepared if prepared is not None else guarded_command(name,command(name,role),cwd,role,sandbox=sandbox)
+    cmd,env=prepared if prepared is not None else guarded_command(name,command(name,role,review_schema=review_schema),cwd,role,sandbox=sandbox)
     if name=='claude':
         if session:cmd+=['--resume',session]
         client=Claude(cmd,cwd,env)
@@ -151,10 +153,12 @@ def start(name,cwd,role='developer',session=None,sandbox=None,prepared=None,qa_f
         return client,session or r['result']['sessionId']
     except Exception:client.close();raise
 
-def submit(name,c,sid,prompt):
+def submit(name,c,sid,prompt,review_schema=None):
     if name=='claude':c.prompt(prompt);return None
     if name=='acp':return c.request('session/prompt',{'sessionId':sid,'prompt':[{'type':'text','text':prompt}]})
     params = {'threadId':sid,'input':[{'type':'text','text':prompt}]}
+    if review_schema is not None:
+        params['outputSchema'] = review_schema
     if getattr(c, 'qa_permissions', None):
         params['permissions'] = c.qa_permissions
     r=c.call('turn/start',params)

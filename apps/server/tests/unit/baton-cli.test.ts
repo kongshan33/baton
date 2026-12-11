@@ -165,6 +165,7 @@ test('start runs a detached service; open, status, logs and stop use it', async 
     assert.match(started.out, /Baton started at http:\/\/127\.0\.0\.1:\d+/);
     const d = readDiscovery(dir)!;
     assert.equal(d.protocolVersion, PROTOCOL_VERSION);
+    assert.equal(d.managedBy, 'cli');
     // The service outlives the CLI and leads its own process group (no controlling terminal).
     assert.ok(alive(d.pid));
     const pgid = spawnSync('ps', ['-o', 'pgid=', '-p', String(d.pid)], { encoding: 'utf8' });
@@ -175,6 +176,7 @@ test('start runs a detached service; open, status, logs and stop use it', async 
     const s = JSON.parse(status.out).data;
     assert.equal(s.service.status, 'running');
     assert.equal(s.service.lifecycle, 'running');
+    assert.equal(s.service.managedBy, 'cli');
     assert.deepEqual([s.openTasks, s.waitingQuestions, s.activeExecutions], [0, 0, 0]);
     assert.ok(!status.out.includes(token(dir)));
     const human = baton(['status', '--state', dir]);
@@ -207,12 +209,58 @@ test('start runs a detached service; open, status, logs and stop use it', async 
     const stopped = baton(['stop', '--state', dir]);
     assert.equal(stopped.code, 0, stopped.err);
     assert.match(stopped.out, /Baton stopped/);
+    assert.doesNotMatch(stopped.out, /launchd|menu bar/i);
     assert.equal(alive(d.pid), false);
     assert.equal(existsSync(resolve(dir, 'service.json')), false);
     assert.match(baton(['status', '--state', dir]).out, /not running/);
     assert.equal(baton(['stop', '--state', dir]).code, 0);
   } finally {
     await cleanup(dir);
+  }
+});
+test('CLI reuses a menu bar service and gives restart guidance only after a clean stop', async () => {
+  const dir = initializedState();
+  const child = spawn(
+    process.execPath,
+    [CLI, 'serve', '--managed-by', 'launchd', '--state', dir, '--port', '0'],
+    {
+      stdio: 'ignore',
+      env: { ...process.env, BATON_NO_MENUBAR: '1' },
+    },
+  );
+  const exited = new Promise((done) => child.once('exit', done));
+  try {
+    for (let i = 0; i < 150 && !readDiscovery(dir) && child.exitCode === null; i++)
+      await new Promise((done) => setTimeout(done, 100));
+    const record = readDiscovery(dir)!;
+    assert.equal(record?.pid, child.pid);
+    assert.equal(record.managedBy, 'launchd');
+    const start = baton(['start', '--no-menubar', '--state', dir]);
+    assert.equal(start.code, 0, start.err);
+    assert.match(start.out, /already running/);
+    assert.match(start.out, /menu bar \(launchd\)/);
+    assert.deepEqual(readDiscovery(dir), record);
+    const status = baton(['status', '--json', '--state', dir]);
+    assert.equal(JSON.parse(status.out).data.service.managedBy, 'launchd');
+    assert.match(baton(['status', '--state', dir]).out, /menu bar \(launchd\)/);
+
+    // Older v2 records and unrecognized managers still identify the healthy instance.
+    for (const managedBy of [undefined, 'future-manager']) {
+      writeFileSync(resolve(dir, 'service.json'), JSON.stringify({ ...record, managedBy }));
+      const legacy = JSON.parse(baton(['status', '--json', '--state', dir]).out);
+      assert.equal(legacy.data.service.managedBy, null);
+      assert.equal(legacy.data.service.pid, child.pid);
+      assert.equal(legacy.data.service.status, 'running');
+    }
+    writeDiscovery(dir, record);
+    const stopped = await batonAsync(['stop', '--state', dir]);
+    assert.equal(stopped.code, 0, stopped.err);
+    assert.match(stopped.out, /Start Service in the Baton menu bar/);
+    assert.equal(await exited, 0);
+    assert.equal(existsSync(resolve(dir, 'service.json')), false);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) child.kill();
+    await exited;
   }
 });
 test('concurrent starts leave exactly one controller', async () => {

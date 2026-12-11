@@ -9,6 +9,7 @@ import { serve } from '../server/server.js';
 import {
   DEFAULT_PORT,
   PROTOCOL_VERSION,
+  type ServiceManager,
   findService,
   removeDiscovery,
   writeDiscovery,
@@ -31,6 +32,7 @@ export function rotateLog(directory: string) {
   }
 }
 export interface RunOptions {
+  managedBy?: ServiceManager;
   /** Explicit port; omitted means the default port with random fallback. */
   port?: number;
   open?: boolean;
@@ -122,6 +124,7 @@ export async function runService(directory: string, options: RunOptions = {}) {
   // Advertise readiness after the port, stop handlers and discovery cleanup are ready.
   writeDiscovery(directory, {
     url: host.url,
+    managedBy: options.managedBy ?? 'cli',
     pid: process.pid,
     protocolVersion: PROTOCOL_VERSION,
     startedAt: Date.now(),

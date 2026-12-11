@@ -32,6 +32,60 @@ export interface ExpectedReport {
   /** Valid file -> line numbers present in the candidate diff (enforces real file:line on failed redlines). */
   diffLines?: Map<string, Set<number>>;
 }
+/** Strict native output shape. Coverage, evidence and verdict consistency are checked by validateReport. */
+export function reviewOutputSchema(
+  expected: Pick<ExpectedReport, 'candidateId' | 'specVersion' | 'acceptanceIds' | 'previous'>,
+) {
+  const object = (properties: Record<string, unknown>) => ({
+    type: 'object',
+    properties,
+    required: Object.keys(properties),
+    additionalProperties: false,
+  });
+  const array = (items: object) => ({ type: 'array', items });
+  const string = { type: 'string' };
+  const integer = { type: 'integer' };
+  const choice = (values: readonly string[]) =>
+    values.length ? { type: 'string', enum: values } : string;
+  const redline = { id: choice(REVIEW_REDLINE_IDS), evidence: string };
+  return object({
+    candidate_id: { ...string, const: expected.candidateId },
+    spec_version: { ...integer, const: expected.specVersion },
+    verdict: choice(['pass', 'changes_requested', 'inconclusive']),
+    acceptance_results: array(
+      object({
+        id: choice(expected.acceptanceIds),
+        status: choice(['pass', 'fail', 'unknown']),
+        evidence: string,
+      }),
+    ),
+    findings: array(
+      object({
+        id: string,
+        severity: choice(['critical', 'high', 'medium', 'low']),
+        path: string,
+        line: integer,
+        trigger: string,
+        impact: string,
+        validation: string,
+      }),
+    ),
+    rechecks: array(
+      object({
+        finding_id: choice(expected.previous.map((f) => f.id)),
+        status: choice(['open', 'resolved']),
+        evidence: string,
+      }),
+    ),
+    redlines: array({
+      anyOf: [
+        object({ ...redline, verdict: choice(['pass']) }),
+        object({ ...redline, verdict: choice(['fail']), file: string, line: integer }),
+      ],
+    }),
+    change_trace: array(object({ hunk: string, target: string, reason: string })),
+  });
+}
 export type ReportValidation =
   | { ok: true; report: ReviewOutput; errors: [] }
   | { ok: false; report?: undefined; errors: ReportError[] };

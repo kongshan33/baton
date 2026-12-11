@@ -55,7 +55,7 @@ public func launchAgentPlist(node: String, cli: String, root: String, stateDir: 
   -> Data
 {
   let job: [String: Any] = [
-    "Label": "dev.baton.service", "ProgramArguments": [node, cli, "serve"],
+    "Label": "dev.baton.service", "ProgramArguments": [node, cli, "serve", "--managed-by", "launchd"],
     "WorkingDirectory": root, "RunAtLoad": true, "ProcessType": "Interactive",
     "KeepAlive": ["SuccessfulExit": false], "EnvironmentVariables": ["BATON_STATE_DIR": stateDir],
   ]

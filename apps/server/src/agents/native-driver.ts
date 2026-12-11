@@ -23,6 +23,7 @@ export interface Job {
   role?: NonNullable<Driver['execution']>['role'];
   sandbox?: { scopePaths?: string[]; acceptanceTestPaths?: string[]; lockedPaths?: string[] };
   readonlyEvidence?: { profile: string; denied: boolean; tools?: string[] };
+  reviewOutputSchema?: Record<string, unknown>;
   prompt: string;
   deadline: number;
   state: 'queued' | 'starting' | 'running' | 'closing' | 'stopped' | 'unknown';
@@ -176,6 +177,9 @@ export class NativeDriver implements Driver {
           ...(this.roleStateDir ? { roleStateDir: this.roleStateDir } : {}),
           workspace: execution?.workspace ?? String(e.payload.workspace),
           role,
+          ...(role === 'reviewer' && config.kind !== 'acp' && execution?.reviewOutputSchema
+            ? { reviewOutputSchema: execution.reviewOutputSchema }
+            : {}),
           ...(role === 'qa_author'
             ? { sandbox: { acceptanceTestPaths: execution?.acceptanceTestPaths } }
             : role === 'developer' && config.kind === 'acp' && basename(config.command[0]) === 'agy'

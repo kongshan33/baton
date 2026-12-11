@@ -22,7 +22,7 @@ afterEach(() => vi.unstubAllGlobals());
 const submits = () => service.calls.filter((c) => c.method === 'tasks_submit');
 async function openDialog(user: ReturnType<typeof userEvent.setup>, goal = '给扩展加导出') {
   await user.type(await screen.findByLabelText('用一句话描述目标'), goal);
-  await user.click(screen.getByRole('button', { name: '交给 Baton' }));
+  await user.click(screen.getByRole('button', { name: '手工填写契约' }));
   return screen.findByRole('dialog', { name: '确认任务' });
 }
 const fill = async (user: ReturnType<typeof userEvent.setup>) => {

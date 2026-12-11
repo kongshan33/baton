@@ -81,7 +81,7 @@ P5-04 的界面保留提示属于 P6-f，P5 只有 CLI 固定说明。运行方�
 | 项 | 结果 |
 | --- | --- |
 | 重新认证 | 三者开发角色通过；审查角色 Claude、DSH 通过（各连续 3 次首轮有效、金丝雀写入被拒绝）；Codex 3 份报告有效，但 worker 不对 Codex 做金丝雀探测，未获审查角色 |
-| 结构化输出（10.1） | Claude `-p --json-schema` 通过、Codex `exec --output-schema` 通过（第 3 次运行；前两次因 prompt 传参和 Codex 严格 schema 要求失败，已修脚本）；DSH 无原生通道，inconclusive。原生通道尚未接入审查流程 |
+| 结构化输出（10.1） | Claude `-p --json-schema` 通过、Codex `exec --output-schema` 通过（第 3 次运行；前两次因 prompt 传参和 Codex 严格 schema 要求失败，已修脚本）；DSH 无原生通道，inconclusive。当时尚未接入普通审查，后续见[接入验收](#普通独立审查的原生结构化输出) |
 | 同 Session 纠正（10.3） | Claude、DSH 都在同一会话内对缺 `candidate_id` 的首轮完成纠正，快照不变，进程树静默 |
 | 真实样本（10.4） | 17 个任务（dsh、codex、claude 轮流开发），16 DONE、1 FAILED，人工介入 0 次，改派 0 次 |
 | 首轮契约有效率 | 全部真实独立审查 28/29，95% 区间 82.2%～99.9%，pass；只算工作流样本 19/20，75.1%～99.9%；按 harness：Claude 15/15（78.2% 起，样本不足 17）、DSH 10/11、Codex 3/3 |
@@ -119,3 +119,20 @@ P5-04 的界面保留提示属于 P6-f，P5 只有 CLI 固定说明。运行方�
   - 隔离目录 `work/p0/p5-reassign-2026-12-02T15-10-25-808Z/`（克隆 `work/p0/p5-live/state` 与全新 fixture 仓库，未改动任何用户凭据）。
   - 任务 `2bc0d5e9-025d-47b6-b240-65b94700e6f0` 初始由真实 Claude `2.1.332` 在空 `HOME` 隔离环境启动，触发 `failureKind: "auth"` 并确认停写（`status: "stopped"`）→ `Workflow` 写入 `task.reassigned`（`from: "claude", to: "antigravity", failureKind: "auth", reassignments: 1`）并自动改派给真实 Antigravity `1.5.22`（`gemini-4-neon-high`）完成 `calc.py` 开发与独立检查 → 真实 Codex `0.172.0`（`gpt-6.2-astra`）作为独立 L3 审查者首轮有效返回 `verdict: "pass"` → 任务达到 `DONE`（`FINALIZE`）。
   - 至此 **P5-01、P5-04（P5 范围）、P5-05 与 11.3 候选冻结修复全部通过**。
+
+## 普通独立审查的原生结构化输出
+
+2026-12-11，普通独立审查派单时使用审查者当前版本和环境指纹下最新的 `structured_output` 观测。Claude Code 通过 `--json-schema` 接收候选回执契约，worker 读取终态 `structured_output`；Codex app-server 每次 `turn/start` 接收 `outputSchema`，worker 从该轮结束的 agent 消息读取最终 JSON。缺少 verified + pass 观测的审查者以及 ACP 审查者使用提示词。回执经 `validateReport` 核对候选、规格版本、验收项、Finding 复核、红线和判定一致性；变更块归因仍由交付门禁核对。
+
+在 macOS 15.8.1、Node v24.15.0 的隔离状态中重新认证开发和审查角色。两位审查者各连续 3 次首轮有效。随后对认证指纹运行 `live:p5 -- structured`，每个 harness 各 1 次，均通过原生回执校验、拒写金丝雀、仓库摘要和进程停止检查。[认证记录](../../../work/p0/certify-2026-12-11T09-22-43-805Z/acceptance.json) · [探测与普通任务回执](native-review-output-20261211.json)
+
+| 普通任务 | 审查者及通道 | 结果 |
+| --- | --- | --- |
+| Codex 开发 → Claude 审查 | Claude Code 2.1.332，stream-json 终态 `structured_output` | 首轮有效，0 次纠正，DONE |
+| Claude 开发 → Codex 审查 | Codex 0.172.0，app-server 当前 turn 的已完成 agentMessage | 首轮有效，0 次纠正，DONE |
+
+从持久化审查作业核对，两次派单均携带绑定实际候选和规格版本的 Schema，使用通过探测的指纹。两例使用同一计算器夹具，模型均属 GPT-6.2 系列。第二例的样本脚本遇到 SQLite 临时锁后退出；重新打开隔离状态，通过普通 `Workflow.tick` 续跑原任务至 DONE。[样本脚本原始结果](../../../work/p0/p5-samples-2026-12-11T09-27-29-421Z/results.json)
+
+自动测试覆盖正常工作流派单时的观测判定、候选绑定、无效首轮的同会话纠正、ACP 回退，以及原生结果和普通助手文本的区分。[工作流测试](../../../apps/server/tests/unit/review-sessions.test.ts) · [传输测试](../../../packages/harness/tests/test_review_output.py)
+
+全量验证通过 `npm test`（服务端及浏览器 516/516，Web 组件 123/123）与 `npm run test:harness`（37/37）。工作树直接运行 `npm run check` 时两端类型检查通过，Prettier 报出 14 个已有的 `apps/macos/.build/` 生成文件；在包含当前源码及未跟踪源码、排除构建产物的副本中，同一命令通过。认证和任务均在隔离状态运行，日常实例仍需按自身指纹重新认证和探测。

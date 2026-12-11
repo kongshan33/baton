@@ -315,7 +315,7 @@ flowchart LR
 
 P4 服务需要手动 `serve`；退出服务后工作流不再推进。外壳与 Web 优先 CLI（决策 0015，TUI 暂缓） 依赖下列服务端改动。2026-11-21 已实现发现文件、默认固定端口、免令牌打开与版本握手（`apps/server/src/server/discovery.ts`、`apps/server/src/server/server.ts`，模拟测试 `apps/server/tests/unit/service.test.ts`）；常驻托管、休眠与 Unix socket 仍为草案：
 
-- **发现文件。** 服务启动后在状态目录原子写入 `service.json`（`url`、`pid`、`protocolVersion`、`startedAt`，权限 0600），正常退出（SIGINT、SIGTERM、`/shutdown`）时只删除本进程写入的文件。客户端以 pid 存活且 `/health` 返回同一 pid 判定服务在运行，否则视为陈旧文件。[已实现] 目前只有 `ui open` 与 `serve --open` 读取它；`ui call` 与 MCP bridge 仍要求传 URL 与令牌。
+- **发现文件。** 服务启动后在状态目录原子写入 `service.json`（`url`、`pid`、`protocolVersion`、`startedAt`、`managedBy`，权限 0600），正常退出（SIGINT、SIGTERM、`/shutdown`）时只删除本进程写入的文件。客户端以 pid 存活且 `/health` 返回同一 pid 判定服务在运行，否则视为陈旧文件。[已实现] 日常 CLI 和菜单栏复用该实例，托管来源与旧记录兼容规则见[设计 §25.3](specs/coordinator-command-center/design.md#253-与-cli-的关系r3115)；`ui call` 与 MCP bridge 仍要求传 URL 与令牌。
 - **默认固定端口。** 未指定端口时绑定 127.0.0.1:4870，被占用时退回随机端口；显式指定端口时不回退。实际端口以发现文件为准。[已实现]
 - **免令牌打开。** `baton --web` 与外壳的“打开 Baton”使用「本地访问模型」第 3 条的一次性兑换码打开已登录的指挥台；服务未运行时先拉起。[已实现为 `serve --open`（启动并打开）与 `ui open`（连接已运行的服务）；统一的 `baton` / `baton open`（`--web` 别名）及后台生命周期待实现，详见规格 design.md 第 14 节]
 - **常驻托管。** 服务作为用户级 launchd LaunchAgent 运行，不需要 root；异常退出由 launchd 拉起，拉起后走现有对账。开机自启为可选项，默认关闭，由用户在外壳或 CLI 中开启。

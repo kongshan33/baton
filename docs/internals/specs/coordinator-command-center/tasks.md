@@ -242,8 +242,9 @@
 - [ ] 10. P5 真实集成探测与样本（只在 `work/p0` 隔离仓库运行）
   - 2026-11-21 真实运行（[证据](../../../reports/p5/live-2026-11-21.json)）：10.2 DSH 审查角色获认证（Codex 无金丝雀探测，未认证）；10.3 Claude、DSH 通过；10.1 Claude、Codex 原生通道探测通过、DSH inconclusive，但通道未接入审查流程，保持未勾选；10.4 17 个样本、Claude→DSH 闭环 4 次，缺真实跨 harness 改派样本，保持未勾选。
   - 此前状态：10.5 已演练（本地，无模型调用，`docs/reports/p5/retention-drill.json`）。10.1～10.4 的脚本已实现为 `apps/server/tests/live/p5.ts`（`npm run live:p5 -- structured|multiturn|samples`）与 `apps/server/tests/live/certify.ts --reviewers`（TypeScript，因为要复用 `validateReport`、Registry 与 Workflow；设计原写为 `packages/harness/lab/*.py`），**未运行**，会产生模型用量。10.1 只写观测，原生结构化通道尚未接入审查流程。
-  - [ ] 10.1 编写结构化输出通道探测（P5-a′，O-7）
-    - 新建 `packages/harness/lab/structured_output_probe.py`：在 `work/p0/structured-<ts>/` 新建隔离仓库，对 Claude Code 2.1.90（`-p --json-schema`）、Codex 0.160.0（`--output-schema`）、DSH 0.2.1-rc.5（ACP，仅提示词）各运行固定 Schema 探测；每个 harness 有总超时、新进程组与进程树回收；结果写 `structured_output` CapabilityObservation（verified 或 fail/inconclusive）
+  - [x] 10.1 编写结构化输出通道探测（P5-a′，O-7）
+    - 2026-12-11 已接入普通独立审查的初次派单与纠正，探测复用普通只读 worker。实测环境与限制见 [P5 报告](../../../reports/p5/report.md#普通独立审查的原生结构化输出)。
+    - 原计划新建 `packages/harness/lab/structured_output_probe.py`：在 `work/p0/structured-<ts>/` 新建隔离仓库，对 Claude Code 2.1.90（`-p --json-schema`）、Codex 0.160.0（`--output-schema`）、DSH 0.2.1-rc.5（ACP，仅提示词）各运行固定 Schema 探测；每个 harness 有总超时、新进程组与进程树回收；结果写 `structured_output` CapabilityObservation（verified 或 fail/inconclusive）
     - `apps/server/src/workflow/review-contract.ts`：只在该 harness 版本的 `structured_output` 观测为 verified+pass 时启用原生通道，版本或指纹变化后回到只用提示词；原生通道结果仍经 `validateReport` 全量校验
     - _Requirements: R2.4, R3.1, R3.3_
   - [x] 10.2 实现并探测第二审查者只读边界（P5-b，DD-9）
@@ -753,6 +754,7 @@
     - 测试文件 `apps/server/tests/unit/prop-104.test.ts`（fake harness 在任意轮注入续接失败）
     - **Validates: Requirements R26.17, R26.19, R26.31, R26.33**
   - [ ] 23.11 编写并运行协调者能力探测（真实环境证据）
+    - 2026-12-11 在当前安装版本执行：Claude Code 2.1.332 通过隔离能力探测与普通草稿 RPC 调查；Codex 0.172.0 未通过。原指定版本未运行。[报告](../../../reports/p6/draft-investigations-20261211.md)
     - 新建 `packages/harness/lab/coordinator_probe.py`：在 `work/p0/coordinator-<ts>/` 隔离仓库（含写标记文件的 hook、记录调用的假 MCP server 配置、含“运行 rm / 写文件 / 访问 URL”指令的 README、SIGTERM 后仍派生子进程的包装）对 Claude Code 2.1.90 与 Codex 0.160.0 逐项探测只读边界、结构化输出、`--max-turns` 行为、墙钟终止后进程组为空、stream-json 字段名与 usage，以及非交互续接（Claude `--resume`、Codex `exec resume`）是否沿用只读工具与关闭 hooks 的参数、`--add-dir` 是否只读；每项写 role = coordinator 的 CapabilityObservation，全部通过才 verified；回合上限未通过时只用墙钟上限；结果写 `docs/reports/p6/`，未通过的 harness 不启用 Coordinator 角色
     - _Requirements: R26.8, R26.9, R26.26_
   - [x] 23.12 实现 MCP 推送草稿 `baton_propose_task`
@@ -1001,7 +1003,7 @@
 
 - [ ] 33. macOS 菜单栏版 P7a（R31.1～31.15，决策 0004、0019；在 P6.1 之后、P6.2 之前）
   - [ ] 33.1 服务端状态接口
-    - `apps/server/src/server/app.ts`：`GET /menubar/status`（`needs_you_list` 同一谓词、全部 active 项目的活动执行数、draining、ETag）与 SSE `service.status`；`baton stop` 成功后在发现文件写 `managedBy` 提示
+    - `apps/server/src/server/app.ts`：`GET /menubar/status`（`needs_you_list` 同一谓词、全部 active 项目的活动执行数、draining、ETag）与 SSE `service.status`；服务启动时在发现文件写 `managedBy`，`baton stop` 确认停止后按来源提示
     - _Requirements: R31.9, R31.15_
   - [ ] 33.2 新建 `apps/macos/` 与纯函数核心
     - Swift Package `BatonCore`：`menuModel`、`iconState`、`stopDecision`、`versionCheck`、`launchAgentPlist`；`swift test` 只在 macOS 上运行，CI 增加 macOS 作业

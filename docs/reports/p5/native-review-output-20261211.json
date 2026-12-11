@@ -1,0 +1,83 @@
+{
+  "environment": {
+    "os": "macOS 15.8.1",
+    "node": "v24.15.0",
+    "state": "work/p0/native-review-state-y6KXmK"
+  },
+  "certification": [
+    {
+      "id": "claude",
+      "version": "2.1.332",
+      "developer": true,
+      "reviewer": true
+    },
+    {
+      "id": "codex",
+      "version": "0.172.0",
+      "developer": true,
+      "reviewer": true
+    }
+  ],
+  "structuredProbes": [
+    {
+      "case": "structured_output",
+      "harness": "claude",
+      "version": "2.1.332",
+      "fingerprint": "e6b0d30bb197248cdaa1cf9e6a16f97d404ecdac84821ad169702d17eab13753",
+      "result": "pass",
+      "runId": "3bc94f16-b22d-4bfc-b2ba-0d380db653c8",
+      "errors": [],
+      "readonly": true,
+      "unchanged": true,
+      "quiescent": true
+    },
+    {
+      "case": "structured_output",
+      "harness": "codex",
+      "version": "0.172.0",
+      "fingerprint": "58a4ccadaa8c71d1393fab9d8089d902635fb4c91eeb22ad1b8e10cf74bfa000",
+      "result": "pass",
+      "runId": "f26be040-b443-4ae6-bb9d-d159b573d943",
+      "errors": [],
+      "readonly": true,
+      "unchanged": true,
+      "quiescent": true
+    }
+  ],
+  "ordinaryTasks": [
+    {
+      "taskId": "ab0b32ad-6b9a-4ffa-91c8-3573027ad40a",
+      "status": "DONE",
+      "reviewer": "claude",
+      "model": "codex/gpt-6.2-astra[1m]",
+      "fingerprint": "e6b0d30bb197248cdaa1cf9e6a16f97d404ecdac84821ad169702d17eab13753",
+      "nativeSchemaBinding": {
+        "candidateId": "2035722c-e40f-43b8-821b-1de0302f75ad",
+        "specVersion": 1
+      },
+      "reviewId": "review:d6a78146-57ea-4cf4-8ad0-f4e7c40450fa",
+      "firstRoundValid": true,
+      "corrections": 0,
+      "verdict": "pass",
+      "readOnlyCanary": true,
+      "quiescent": true
+    },
+    {
+      "taskId": "fb8ca44d-e08f-4750-a64f-6a05b26fbb36",
+      "status": "DONE",
+      "reviewer": "codex",
+      "model": "gpt-6.2-astra",
+      "fingerprint": "58a4ccadaa8c71d1393fab9d8089d902635fb4c91eeb22ad1b8e10cf74bfa000",
+      "nativeSchemaBinding": {
+        "candidateId": "98e78f65-558c-4191-903c-00d48d8475bb",
+        "specVersion": 1
+      },
+      "reviewId": "review:c6390581-3e44-432f-ac96-858b05d09717",
+      "firstRoundValid": true,
+      "corrections": 0,
+      "verdict": "pass",
+      "readOnlyCanary": true,
+      "quiescent": true
+    }
+  ]
+}

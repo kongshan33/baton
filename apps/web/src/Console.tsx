@@ -21,6 +21,7 @@ import { RunningTasks } from './components/RunningTasks';
 import { RunningView } from './components/RunningView';
 import { SettingsView } from './components/SettingsView';
 import { useRescueFocus } from './hooks/useRescueFocus';
+import { useAction } from './hooks/useAction';
 import { useTodayEvents } from './hooks/useTodayEvents';
 import { ConnectionBanner } from './components/ConnectionBanner';
 import { NoticePanel } from './components/NoticePanel';
@@ -86,6 +87,7 @@ export function Console({ identity, projects, project }: Props) {
   const refresh = () =>
     Promise.all([
       client.invalidateQueries({ queryKey: ['today', project.id] }),
+      client.invalidateQueries({ queryKey: ['draft'], type: 'active' }),
       client.invalidateQueries({ queryKey: ['policy-status', project.id] }),
       client.invalidateQueries({ queryKey: ['merge-queue-detail', project.id] }),
       client.invalidateQueries({ queryKey: ['merge-queue', project.id] }),
@@ -126,6 +128,29 @@ export function Console({ identity, projects, project }: Props) {
       openPage(id ? { kind: 'draft', taskId: id } : { kind: 'home' });
     },
     [openPage],
+  );
+  const draftRequest = useRef<{ goal: string; inputId: string; taskId?: string } | null>(null);
+  const createDraft = useAction(
+    async (value: string) => {
+      if (draftRequest.current?.goal !== value)
+        draftRequest.current = { goal: value, inputId: crypto.randomUUID() };
+      const request = draftRequest.current;
+      const task = await api<{ id: string }>('tasks_submit', {
+        projectId: project.id,
+        goal: value,
+        inputId: request.inputId,
+        start: false,
+      });
+      request.taskId = task.id;
+    },
+    {
+      onSuccess: () => {
+        if (draftRequest.current?.taskId) openDraft(draftRequest.current.taskId);
+        draftRequest.current = null;
+        setGoal('');
+        void refresh();
+      },
+    },
   );
   const openTask = useCallback(
     (taskId: string) => {
@@ -389,9 +414,12 @@ export function Console({ identity, projects, project }: Props) {
                   canAsk={['owner', 'coordinator'].includes(identity.role)}
                   goal={goal}
                   onGoal={setGoal}
-                  onAsk={() => setContract(true)}
+                  onAsk={() => void createDraft.run(goal.trim())}
+                  busy={createDraft.state === 'pending'}
+                  onManual={() => setContract(true)}
                   onImport={() => setImportOpen(true)}
                 />
+                <ErrorLine text={createDraft.error} />
                 <NeedsYou
                   needs={needs}
                   projectId={project.id}

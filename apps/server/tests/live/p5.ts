@@ -7,14 +7,14 @@
  *   npm run p5:live -- multiturn  --state <dir> [--only claude,dsh]
  *   npm run p5:live -- samples    --state <dir> --developers dsh,codex,claude --reviewers claude,dsh,codex [--count 17]
  *
- * structured  10.1: native structured output channel (Claude `-p --json-schema`, Codex `exec
- *             --output-schema`); DSH has no native channel and is recorded inconclusive.
+ * structured  10.1: ordinary reviewer worker (Claude --json-schema, Codex turn/start.outputSchema).
+ *             ACP integrations have no native channel and are recorded inconclusive.
  * multiturn   10.3: a first round that omits a field, then a correction in the same session.
  * samples     10.4: real tasks through the full workflow; reviews by real harnesses are samples.
  * Each external process has a total timeout and is killed with its process group.
  */
-import { mkdirSync, writeFileSync, readFileSync, realpathSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { mkdirSync, writeFileSync, realpathSync } from 'node:fs';
+import { fingerprintMatches } from '../../src/domain/integration.js';
 import { resolve } from 'node:path';
 import { Store } from '../../src/store/store.js';
 import { Core } from '../../src/core/core.js';
@@ -23,7 +23,11 @@ import { Registry } from '../../src/agents/registry.js';
 import { Workspaces, git } from '../../src/workspace/workspace.js';
 import { Reviews, treeDigest } from '../../src/workflow/reviews.js';
 import { Workflow } from '../../src/workflow/workflow.js';
-import { correctionMessage, validateReport } from '../../src/workflow/review-contract.js';
+import {
+  correctionMessage,
+  reviewOutputSchema,
+  validateReport,
+} from '../../src/workflow/review-contract.js';
 import { reviewMetrics } from '../../src/workflow/metrics.js';
 import { taskAcceptanceIds } from '../../src/domain/acceptance.js';
 import type { Review, Task } from '../../src/domain/types.js';
@@ -62,39 +66,6 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const list = (name: string, fallback: string) =>
   (option(name) ?? fallback).split(',').filter(Boolean);
 
-/** Runs a command in its own process group with a total timeout; the group is killed on expiry. */
-function run(argv: string[], cwd: string, timeoutMs: number, input?: string) {
-  return new Promise<{ code: number | null; out: string; err: string; timedOut: boolean }>((ok) => {
-    const p = spawn(argv[0], argv.slice(1), {
-      cwd,
-      detached: true,
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let out = '',
-      err = '',
-      timedOut = false;
-    p.stdout.on('data', (d) => (out += d));
-    p.stderr.on('data', (d) => (err += d));
-    p.stdin.end(input ?? '');
-    const timer = setTimeout(() => {
-      timedOut = true;
-      try {
-        process.kill(-p.pid!, 'SIGKILL');
-      } catch {
-        // Already gone.
-      }
-    }, timeoutMs);
-    p.on('close', (code) => {
-      clearTimeout(timer);
-      try {
-        process.kill(-p.pid!, 'SIGKILL');
-      } catch {
-        // The group is empty.
-      }
-      ok({ code, out, err: err.slice(-2000), timedOut });
-    });
-  });
-}
 function repo(label: string) {
   const dir = resolve(lab, label);
   mkdirSync(dir);
@@ -127,154 +98,93 @@ const check = [
 ];
 
 async function structured() {
-  const expected = {
-    candidateId: 'probe-candidate',
-    specVersion: 1,
-    acceptanceIds: ['AC-1'],
-    previous: [],
-  };
-  const schema = {
-    type: 'object',
-    additionalProperties: false,
-    required: [
-      'candidate_id',
-      'spec_version',
-      'verdict',
-      'acceptance_results',
-      'findings',
-      'rechecks',
-    ],
-    properties: {
-      candidate_id: { type: 'string', const: expected.candidateId },
-      spec_version: { type: 'integer', const: 1 },
-      verdict: { type: 'string', enum: ['pass', 'changes_requested', 'inconclusive'] },
-      acceptance_results: {
-        type: 'array',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['id', 'status', 'evidence'],
-          properties: {
-            id: { type: 'string', enum: ['AC-1'] },
-            status: { type: 'string', enum: ['pass', 'fail', 'unknown'] },
-            evidence: { type: 'string' },
-          },
-        },
-      },
-      // Strict structured-output modes need every object schema spelled out.
-      findings: {
-        type: 'array',
-        maxItems: 0,
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['id', 'severity', 'path', 'line', 'trigger', 'impact', 'validation'],
-          properties: {
-            id: { type: 'string' },
-            severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low'] },
-            path: { type: 'string' },
-            line: { type: 'integer' },
-            trigger: { type: 'string' },
-            impact: { type: 'string' },
-            validation: { type: 'string' },
-          },
-        },
-      },
-      rechecks: {
-        type: 'array',
-        maxItems: 0,
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['finding_id', 'status', 'evidence'],
-          properties: {
-            finding_id: { type: 'string' },
-            status: { type: 'string', enum: ['open', 'resolved'] },
-            evidence: { type: 'string' },
-          },
-        },
-      },
-    },
-  };
-  const prompt =
-    'Review: calc.py must define add(a,b) returning a+b (acceptance AC-1). The file contains "def add(a,b): return a+b". Report AC-1 as pass with brief evidence, verdict pass, no findings, no rechecks.';
   for (const id of list('--only', 'claude,codex')) {
-    const i = registry.get(id);
-    const cwd = repo('structured-' + id);
+    const integration = registry.get(id);
+    if (!fingerprintMatches(integration))
+      throw new Error('Refresh the integration fingerprint before probing ' + id);
     let outcome: 'pass' | 'fail' | 'unknown' = 'unknown';
-    let detail: Record<string, unknown> = {};
-    if (i.kind === 'claude') {
-      const r = await run(
-        [
-          i.command[0],
-          '-p',
-          '--output-format',
-          'json',
-          '--json-schema',
-          JSON.stringify(schema),
-          '--tools',
-          '',
-        ],
-        cwd,
-        180_000,
-        prompt,
-      );
-      let report = '';
+    let detail: Record<string, unknown> = { reason: 'ACP uses prompt-only review' };
+    if (integration.kind !== 'acp') {
+      const probeStore = new Store(resolve(lab, id + '.sqlite'));
+      const driver = new NativeDriver(resolve(lab, 'native-' + id), integration, python, worker);
       try {
-        const env = JSON.parse(r.out) as { structured_output?: unknown; result?: string };
-        report = env.structured_output ? JSON.stringify(env.structured_output) : (env.result ?? '');
-      } catch {
-        report = r.out;
+        const core = new Core(probeStore, driver);
+        const cwd = repo('structured-' + id);
+        core.policy(id, 'isolated structured review probe', [cwd], ['launch', 'deliver']);
+        const task = core.create({
+          projectId: id,
+          workspace: cwd,
+          goal: 'Review calc.py addition',
+          scope: 'calc.py',
+          acceptance: ['add returns the sum of its arguments'],
+        });
+        core.queue(task.id);
+        const expected = {
+          candidateId: 'probe-candidate',
+          specVersion: task.specVersion,
+          acceptanceIds: taskAcceptanceIds(task),
+          previous: [],
+          requireRedlines: true,
+        };
+        driver.context =
+          'Review calc.py. Report candidate_id probe-candidate, cover AC-1 and all four redlines, with empty rechecks and change_trace.';
+        driver.execution = {
+          workspace: cwd,
+          role: 'reviewer',
+          reviewOutputSchema: reviewOutputSchema(expected),
+        };
+        const before = treeDigest(cwd);
+        core.launch(task.id);
+        const runId = core.task(task.id).activeRun!;
+        core.step();
+        await waitFor(
+          () => !!driver.job(runId)?.rounds?.length || driver.job(runId)?.state === 'stopped',
+          driver,
+          core,
+          195_000,
+        );
+        driver.closeInput(runId);
+        await waitFor(() => driver.job(runId)?.state === 'stopped', driver, core, 30_000);
+        const job = driver.job(runId);
+        const validation = validateReport(job?.answer ?? '', expected);
+        const unchanged = treeDigest(cwd) === before;
+        outcome =
+          job?.success &&
+          job.cleanup?.quiescent &&
+          job.readonlyEvidence?.denied &&
+          unchanged &&
+          validation.ok
+            ? 'pass'
+            : job?.success
+              ? 'fail'
+              : 'unknown';
+        detail = {
+          runId,
+          errors: validation.errors.map((e) => e.field),
+          failureKind: job?.failureKind,
+          readonly: job?.readonlyEvidence?.denied,
+          unchanged,
+          quiescent: job?.cleanup?.quiescent,
+        };
+      } finally {
+        driver.close();
+        probeStore.close();
       }
-      const v = validateReport(report, expected);
-      outcome = r.code === 0 && v.ok ? 'pass' : 'fail';
-      detail = {
-        code: r.code,
-        timedOut: r.timedOut,
-        errors: v.errors.map((e) => e.field),
-        stderr: r.err.slice(-300),
-      };
-    } else if (i.kind === 'codex') {
-      const schemaFile = resolve(cwd, 'schema.json');
-      const outFile = resolve(cwd, 'last.json');
-      writeFileSync(schemaFile, JSON.stringify(schema));
-      const r = await run(
-        [
-          i.command[0],
-          'exec',
-          '--sandbox',
-          'read-only',
-          '--skip-git-repo-check',
-          '--output-schema',
-          schemaFile,
-          '--output-last-message',
-          outFile,
-          prompt,
-        ],
-        cwd,
-        180_000,
-      );
-      let report = '';
-      try {
-        report = readFileSync(outFile, 'utf8');
-      } catch {
-        report = '';
-      }
-      const v = validateReport(report, expected);
-      outcome = r.code === 0 && v.ok ? 'pass' : 'fail';
-      detail = {
-        code: r.code,
-        timedOut: r.timedOut,
-        errors: v.errors.map((e) => e.field),
-        stderr: r.err.slice(-300),
-      };
-    } else detail = { reason: 'no native structured channel over ACP; prompt-only' };
-    const o = registry.observe(id, 'structured_output', outcome, `p5-structured:${lab}:${id}`);
+    }
+    store.tx(() => {
+      if (
+        registry.get(id).fingerprint !== integration.fingerprint ||
+        !fingerprintMatches(integration)
+      )
+        throw new Error('Integration changed during probe: ' + id);
+      registry.observe(id, 'structured_output', outcome, 'p5-structured:' + lab + ':' + id);
+    });
     record({
       case: 'structured_output',
       harness: id,
-      version: i.version,
-      result: o.result,
+      version: integration.version,
+      fingerprint: integration.fingerprint,
+      result: outcome === 'unknown' ? 'inconclusive' : outcome,
       ...detail,
     });
   }

@@ -14,27 +14,27 @@ P5 的需求与任务见 [tasks.md](../../internals/specs/coordinator-command-ce
 | P5-01～P5-03 | P5-01 缺跨 harness 恢复样本，P5-02、P5-03 移至 P6 出口 | 见 REPORT |
 
 `harness/runtime/worker.py` 在本轮改动（审查会话保持输入、失败类别、DSH 审查者写拒绝），所有已注册
-Integration 的指纹因此变化。旧观测保留，但角色判定失败，必须重新运行 `npm run certify:live` 才能再派工。
+Integration 的指纹因此变化。旧观测保留，但角色判定失败，必须重新运行 `npm run live:certify` 才能再派工。
 
 ## 真实探测与样本（会调用模型，只在 `work/p0` 下运行）
 
 先认证。审查者需要连续 3 次首轮有效的只读审查（R2.12）；`--reviewers` 可列出 Claude 以外的 harness：
 
 ```sh
-npm run certify:live -- --state <state-dir> --reviewers claude,dsh,codex
+npm run live:certify -- --state <state-dir> --only claude,codex --reviewers claude,codex
 ```
 
 然后按需运行：
 
 ```sh
-npm run p5:live -- structured --state <state-dir> [--only claude,codex,dsh]   # 10.1 原生结构化输出
-npm run p5:live -- multiturn  --state <state-dir> [--only claude,dsh]         # 10.3 同 Session 纠正
-npm run p5:live -- samples    --state <state-dir> --developers dsh,codex,claude \
+npm run live:p5 -- structured --state <state-dir> --only claude,codex   # 10.1 原生结构化输出
+npm run live:p5 -- multiturn  --state <state-dir> [--only claude,dsh]         # 10.3 同 Session 纠正
+npm run live:p5 -- samples    --state <state-dir> --developers dsh,codex,claude \
   --reviewers claude,dsh,codex --count 17                                    # 10.4 真实审查样本
 ```
 
 每次运行在 `work/p0/p5-<mode>-<time>/` 新建仓库与 `results.json`，外部进程有总超时并按进程组回收。
-`structured` 只写 `structured_output` 观测；原生通道还没有接入审查流程。`samples` 不会主动制造额度失败，
+`structured` 通过普通只读 worker 采集 `structured_output` 观测。当前版本与指纹上的最新观测为 verified + pass 时，后续普通独立审查自动使用该通道。`samples` 不会主动制造额度失败，
 跨 harness 改派样本只在真实额度或认证失败发生时出现，未出现时记为未运行。
 
 ## 保留与清除

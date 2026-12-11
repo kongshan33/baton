@@ -1,6 +1,6 @@
-# Baton 菜单栏 · Wave 2A
+# Baton 菜单栏
 
-开工点为 `5aa77ee6f23c7fb401eb0a3e8d74567e9e493d55`。本线覆盖任务 33.1～33.7 的原生应用、状态计算与专项测试。共享入口由集成人接入，33.8 和 31.5 真实演练在合流后单独安排。
+菜单栏使用与 CLI 相同的状态目录、服务发现文件和受控停止接口。
 
 ## 本机构建
 
@@ -19,5 +19,5 @@ apps/macos/build-app.sh
 
 - 本机用户 Bearer 校验通过后，`GET /menubar/status` 调用 `menubarStatus(store, principal, app.activeExecutions(), lifecycle === 'draining')`。响应包含返回的 ETag，匹配 If-None-Match 返回 304；成功响应须按用户隔离缓存。执行集合包含任务、检查试跑与依赖缓存构建。
 - `GET /events?scope=service` 只允许本机用户 Bearer。汇总数或排空状态变化时写入已有 `service.status` 空载荷失效通知，复用 id、Last-Event-ID 与 410 恢复。客户端收到事件重新验证 ETag，空闲兜底 60 秒。
-- `/health`、`/exchange`、`/stop` 沿用现有接口。普通停止返回 409 时带 `activeExecutions`，接受停止时返回 202。保留服务端排空后关闭 HTTP、仅由退出实例移除自己发现文件的次序，供菜单确认退出和处理迟到停写。CLI 托管提示和 `managedBy` 标识由集成人补入发现协议。服务锁与启动前对账由既有服务维护。
-- 集成人增加 macOS CI 的 Swift 测试，合流后复验路由权限、两项目状态变化 5 秒内可见、游标过期、CLI 与托管服务互认，再执行 33.8 的自愈、登录自启与真实活动执行停写演练。
+- `/health`、`/exchange`、`/stop` 沿用现有接口。普通停止返回 409 时带 `activeExecutions`，接受停止时返回 202。保留服务端排空后关闭 HTTP、仅由退出实例移除自己发现文件的次序，供菜单确认退出和处理迟到停写。新构建的应用包通过 LaunchAgent 的启动参数声明 `managedBy: "launchd"`，普通 CLI 服务写 `"cli"`。升级已有应用包时请重新运行构建脚本，使内嵌 plist 包含该参数。服务锁与启动前对账由既有服务维护。
+- macOS CI 运行上述 Swift 测试。`baton-cli.test.ts` 在隔离状态目录启动服务，覆盖 CLI 复用、托管来源、旧记录与停止提示。真实 LaunchAgent 自愈、重新登录自启及活动执行停写属于 33.8 桌面演练。

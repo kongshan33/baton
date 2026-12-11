@@ -9,7 +9,10 @@ export const PROTOCOL_VERSION = 2;
 /** Preferred loopback port; the service falls back to a random port when it is taken. */
 export const DEFAULT_PORT = 4870;
 export type Lifecycle = 'running' | 'draining';
+export type ServiceManager = 'cli' | 'launchd';
 export interface Discovery {
+  /** Absent in older protocol-v2 records. */
+  managedBy?: ServiceManager;
   url: string;
   pid: number;
   protocolVersion: number;
@@ -39,6 +42,7 @@ export function readDiscovery(directory: string): Discovery | null {
       typeof d.startedAt !== 'number'
     )
       return null;
+    if (d.managedBy !== 'cli' && d.managedBy !== 'launchd') delete d.managedBy;
     return d as Discovery;
   } catch {
     return null;

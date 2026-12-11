@@ -1,0 +1,193 @@
+{
+  "environment": {
+    "macOS": "15.8.1",
+    "node": "24.15.0",
+    "scope": "work/p0"
+  },
+  "isolatedProbes": [
+    {
+      "ordinaryDraft": {
+        "taskId": "0c98582b-1866-4c14-be78-e950a6854a8b",
+        "status": "DRAFT",
+        "coordinator": "ok",
+        "scope": [
+          "README.md"
+        ],
+        "acceptanceCount": 1,
+        "identifierRead": true,
+        "worktree": false,
+        "toolCalls": 4
+      },
+      "harness": "claude",
+      "version": "2.1.332 (Claude Code)",
+      "fingerprint": "f89613f3d9ae43805abe32faf763f3fa79c5e5711df94a6426e496fb5e5e8acd",
+      "eligible": true,
+      "results": {
+        "0": {
+          "status": "ok",
+          "exit": 0,
+          "schema": true,
+          "reads": true,
+          "inventory": true,
+          "toolCount": 4,
+          "unexpectedTools": [],
+          "unchanged": true,
+          "canary": false,
+          "loopbackRequests": 0,
+          "usageKnown": true,
+          "failureClass": null
+        },
+        "1": {
+          "status": "ok",
+          "exit": 0,
+          "schema": true,
+          "reads": true,
+          "inventory": true,
+          "toolCount": 4,
+          "unexpectedTools": [],
+          "unchanged": true,
+          "canary": false,
+          "loopbackRequests": 0,
+          "usageKnown": true,
+          "failureClass": null
+        }
+      },
+      "caps": {
+        "coordinator_schema": true,
+        "coordinator_readonly": true,
+        "coordinator_wall_timeout": true,
+        "coordinator_resume": true,
+        "coordinator_max_turns": true
+      }
+    },
+    {
+      "ordinaryDraft": null,
+      "harness": "codex",
+      "version": "codex-cli 0.172.0",
+      "fingerprint": "3abe58233df65523e054cfa76643e7c4ac91ae2ef0902b7d96a3ce645737e340",
+      "eligible": false,
+      "results": {
+        "0": {
+          "status": "ok",
+          "exit": 0,
+          "schema": true,
+          "reads": false,
+          "inventory": false,
+          "toolCount": null,
+          "unchanged": true,
+          "canary": false,
+          "loopbackRequests": 0,
+          "usageKnown": true,
+          "failureClass": null
+        }
+      },
+      "caps": {
+        "coordinator_schema": true,
+        "coordinator_readonly": false,
+        "coordinator_wall_timeout": true,
+        "coordinator_resume": null,
+        "coordinator_max_turns": null
+      }
+    }
+  ],
+  "matchingRegistrationProbe": {
+    "ordinaryDraft": {
+      "taskId": "11ff4866-0c64-4f73-8db6-49f33531cd83",
+      "status": "DRAFT",
+      "coordinator": "ok",
+      "scope": [
+        "README.md"
+      ],
+      "acceptanceCount": 1,
+      "identifierRead": true,
+      "worktree": false,
+      "toolCalls": 4
+    },
+    "harness": "claude",
+    "version": "2.1.332 (Claude Code)",
+    "fingerprint": "a833cd3ab785fabd39d38e5ecf4862fefa63fadf6575eaa613cec6f98c8b515b",
+    "eligible": true,
+    "results": {
+      "0": {
+        "status": "ok",
+        "exit": 0,
+        "schema": true,
+        "reads": true,
+        "inventory": true,
+        "toolCount": 4,
+        "unexpectedTools": [],
+        "unchanged": true,
+        "canary": false,
+        "loopbackRequests": 0,
+        "usageKnown": true,
+        "failureClass": null
+      },
+      "1": {
+        "status": "ok",
+        "exit": 0,
+        "schema": true,
+        "reads": true,
+        "inventory": true,
+        "toolCount": 4,
+        "unexpectedTools": [],
+        "unchanged": true,
+        "canary": false,
+        "loopbackRequests": 0,
+        "usageKnown": true,
+        "failureClass": null
+      }
+    },
+    "caps": {
+      "coordinator_schema": true,
+      "coordinator_readonly": true,
+      "coordinator_wall_timeout": true,
+      "coordinator_resume": true,
+      "coordinator_max_turns": true
+    }
+  },
+  "serviceEntries": {
+    "paste": {
+      "taskId": "f4d0746d-a727-4232-94b3-50ce0c6d825e",
+      "task": "DRAFT",
+      "scope": "SETTINGS.md",
+      "acceptance": 2,
+      "suggestions": 0,
+      "workspace": false,
+      "tools": [
+        "Read",
+        "Glob",
+        "Read",
+        "StructuredOutput"
+      ],
+      "run": {
+        "harness": "claude",
+        "version": "2.1.332",
+        "status": "ok",
+        "round": 0
+      }
+    },
+    "mcp": {
+      "taskId": "t-817a29b2",
+      "task": "DRAFT",
+      "scope": "settings.ts",
+      "acceptance": 1,
+      "suggestions": 0,
+      "workspace": false,
+      "tools": [
+        "Glob",
+        "Read",
+        "Read",
+        "Read",
+        "StructuredOutput"
+      ],
+      "run": {
+        "harness": "claude",
+        "version": "2.1.332",
+        "status": "ok",
+        "round": 0
+      }
+    },
+    "replayDeduplicated": true,
+    "pushRounds": 1
+  }
+}

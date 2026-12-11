@@ -38,3 +38,13 @@ Claude 使用 macOS sandbox-exec 实现文件写保护：开发允许 fixture、
 从舰队点「认证 QA 撰写者」。如果 agy 要求登录，运行 QA 区域给出的命令，在同一卡片点「重试 QA 撰写者」。正式 QA 调用复用这个 HOME。其他 ACP 和 Claude 的 QA HOME 为 `<状态目录>/native/role-homes/by-integration/<集成 ID>/qa_author`。Claude 的 QA 回合与普通回合使用同一组供应商连接设置。已配置 Magpie 时可直接认证；角色 HOME 用于隔离本地状态。若提示「Claude 供应商认证受阻」，检查已有代理配置后重试 QA。Codex 当前缺少可用于此探测的写入范围沙箱。
 
 工作流将 QA 的 base 策略验收路径、Developer/Fixer 的契约写入范围及已锁定验收路径随启动请求持久化。取消回执位于原生任务记录：`cancelStopReason` 是 agy 的协议回执，`liveBeforeCleanup` 是监管回收前仍活动的归属 PID，`cleanup.quiescent` 是回收后的停写确认。[正常入口实测](../../docs/reports/p0/mc-sandbox-certification.md)
+
+## 草稿协调者认证
+
+在仓库根目录运行以下命令。默认模式使用独立注册表，并在 `work/p0/coordinator-*/acceptance.json` 写入结果。真实调查会产生模型用量。
+
+```sh
+work/p0/venv/bin/python packages/harness/lab/coordinator_probe.py claude codex
+```
+
+要为已有服务登记能力，先停止该服务，在与服务相同的登录环境下运行 `coordinator_probe.py --state-dir <服务状态目录> claude`。服务中须已有同名内置 Integration。探测在隔离仓库执行，工具版本、可执行路径和指纹匹配后写入该服务的协调者观测；失败观测同样记录。重新启动服务后，普通草稿入口会按最新资格选择工具。[版本与实测结果](../../docs/reports/p6/draft-investigations-20261211.md)

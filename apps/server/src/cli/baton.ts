@@ -4,7 +4,12 @@ import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { ownerTokenFile } from '../server/auth.js';
 import { requestOpenLink } from '../server/client.js';
-import { findService, PROTOCOL_VERSION, type ServiceState } from '../server/discovery.js';
+import {
+  findService,
+  PROTOCOL_VERSION,
+  type ServiceManager,
+  type ServiceState,
+} from '../server/discovery.js';
 import { redact } from '../server/redact.js';
 import { runGithubWebhook } from './github-webhook.js';
 import { openBrowser } from './browser.js';
@@ -92,7 +97,7 @@ const OPTIONS: Record<string, string[]> = {
   logs: ['--follow', '--lines'],
   doctor: ['--json'],
   verify: ['--base', '--repo', '--json'],
-  serve: ['--port', '--detached', '--no-menubar'],
+  serve: ['--port', '--detached', '--no-menubar', '--managed-by'],
   webhook: ['--secret-file', '--port', '--hook-id'],
   observe: [],
   memory: [],
@@ -113,6 +118,7 @@ const ARGUMENTS: Record<string, number> = {
 const VALUE_OPTIONS = new Set([
   '--state',
   '--lines',
+  '--managed-by',
   '--secret-file',
   '--hook-id',
   '--port',
@@ -174,6 +180,9 @@ function needInitialized(dir: string) {
         'call models on its own.',
       'baton doctor',
     );
+}
+function managerLabel(manager: ServiceManager | undefined) {
+  return manager === 'launchd' ? 'macOS menu bar (launchd)' : manager === 'cli' ? 'CLI' : 'unknown';
 }
 function describe(state: ServiceState) {
   switch (state.status) {
@@ -247,6 +256,7 @@ async function status(state: StateResolution, asJson: boolean) {
     initialized: init,
     service: {
       status: service.status,
+      managedBy: service.status === 'stopped' ? null : (service.discovery.managedBy ?? null),
       lifecycle: service.status === 'running' ? service.lifecycle : null,
       url: service.status === 'stopped' ? null : service.discovery.url,
       pid: service.status === 'stopped' ? null : service.discovery.pid,
@@ -262,6 +272,7 @@ async function status(state: StateResolution, asJson: boolean) {
     return ok ? 0 : 1;
   }
   out('Baton ' + describe(service) + (data.service.lifecycle === 'draining' ? ', stopping' : ''));
+  if (service.status !== 'stopped') out('manager ' + managerLabel(service.discovery.managedBy));
   out('state   ' + dir + (init ? '' : ' (not initialized)'));
   if (counts)
     out(
@@ -287,6 +298,10 @@ async function stop(dir: string, cancelRunning: boolean) {
       return 0;
     case 'stopped':
       out('Baton stopped');
+      if (r.managedBy === 'launchd')
+        out(
+          'launchd leaves a cleanly stopped service offline. Choose Start Service in the Baton menu bar to restart it.',
+        );
       return 0;
     case 'refused':
       throw new Failure(
@@ -405,6 +420,7 @@ async function main(argv: string[]) {
       out(
         (r.started ? 'Baton started at ' : 'Baton is already running at ') + r.state.discovery.url,
       );
+      out('manager ' + managerLabel(r.state.discovery.managedBy));
       out('state   ' + dir);
       if (r.menubar.status === 'launched') out('menubar started');
       else if (r.menubar.status === 'failed')
@@ -485,7 +501,11 @@ async function main(argv: string[]) {
       const port = values['--port'] === undefined ? undefined : Number(values['--port']);
       if (port !== undefined && (!Number.isInteger(port) || port < 0 || port > 65535))
         throw new UsageError('--port must be 0-65535');
+      const managedBy = values['--managed-by'] ?? 'cli';
+      if (managedBy !== 'cli' && managedBy !== 'launchd')
+        throw new UsageError('--managed-by must be cli or launchd');
       return runService(dir, {
+        managedBy,
         port,
         detached: flags.has('--detached'),
         menubar: !flags.has('--detached') && !flags.has('--no-menubar'),
