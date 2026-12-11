@@ -54,7 +54,7 @@ test('Property 66a: new projects default to scripts off', () => {
 });
 
 test('Property 66b: any sequence of set calls; enable only via local user, event iff value changes', () => {
-  const vias: DependencyActorVia[] = ['command_center', 'cli', 'mcp', 'agent', 'telegram'];
+  const vias: DependencyActorVia[] = ['command_center', 'cli', 'mcp', 'agent'];
   fc.assert(
     fc.property(
       fc.array(

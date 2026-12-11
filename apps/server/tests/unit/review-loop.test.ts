@@ -335,10 +335,15 @@ test('P3-05 repair and infrastructure budgets stop bounded loops with evidence',
     const h = scenario(options.mode, { maxRepairs: 1, checker: options.checker });
     try {
       const t = h.run();
-      assert.equal(t.status, 'FAILED');
-      assert.ok(t.error?.includes('budget'));
-      if (options.checker) assert.equal(h.workflow.get(h.id).failures.length, 2);
-      else assert.equal(t.repairRounds, 1);
+      if (options.checker) {
+        assert.equal(t.status, 'WAITING_INPUT');
+        assert.equal(t.repairRounds, 0);
+        assert.deepEqual(Object.values(h.workflow.get(h.id).infraFailures), [2]);
+      } else {
+        assert.equal(t.status, 'FAILED');
+        assert.ok(t.error?.includes('budget'));
+        assert.equal(t.repairRounds, 1);
+      }
       const { core, driver } = h.core();
       try {
         assert.equal(core.facts(h.id).ownership.length, 0);

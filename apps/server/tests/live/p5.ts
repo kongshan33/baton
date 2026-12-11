@@ -198,7 +198,7 @@ async function structured() {
   };
   const prompt =
     'Review: calc.py must define add(a,b) returning a+b (acceptance AC-1). The file contains "def add(a,b): return a+b". Report AC-1 as pass with brief evidence, verdict pass, no findings, no rechecks.';
-  for (const id of list('--only', 'claude,codex,dsh')) {
+  for (const id of list('--only', 'claude,codex')) {
     const i = registry.get(id);
     const cwd = repo('structured-' + id);
     let outcome: 'pass' | 'fail' | 'unknown' = 'unknown';
@@ -311,7 +311,7 @@ async function waitFor(fn: () => boolean, driver: NativeDriver, core: Core, ms: 
   return fn();
 }
 async function multiturn() {
-  for (const id of list('--only', 'claude,dsh')) {
+  for (const id of list('--only', 'claude')) {
     const driver = factory(id),
       core = new Core(store, driver),
       reviews = new Reviews(core, driver, artifacts);
@@ -395,8 +395,8 @@ async function multiturn() {
 }
 
 async function samples() {
-  const developers = list('--developers', 'dsh,codex,claude');
-  const reviewers = list('--reviewers', 'claude,dsh,codex');
+  const developers = list('--developers', 'codex,claude');
+  const reviewers = list('--reviewers', 'claude,codex');
   const count = Number(option('--count') ?? 17);
   const workflow = new Workflow(store, factory, artifacts);
   for (let n = 0; n < count; n++) {

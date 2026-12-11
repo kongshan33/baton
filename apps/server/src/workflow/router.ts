@@ -411,7 +411,7 @@ export function noQaAuthorQuestion(selection: QaAuthorSelection): string {
   return [
     'No qualified QA_Author integration with verified qa_write_scope capability for AUTHOR_TESTS.',
     ...(lines.length ? lines : ['- no candidate integration is registered']),
-    'Certify qa_write_scope on an agent in Agent Fleet (preferring a harness different from the developer), then resume.',
+    'Check QA Author eligibility in Agent Fleet, then resume when a qualified agent is available.',
   ].join('\n');
 }
 

@@ -1,3 +1,4 @@
+import { hasTestTag } from '../domain/acceptance.js';
 import { hash } from '../domain/hash.js';
 import type { AcceptanceItem, BlindCheckRef, GateCheckResult, RiskLevel } from '../domain/types.js';
 import type { Store } from '../store/store.js';
@@ -72,7 +73,7 @@ function evaluateReportIntegrity(
   for (const ac of acceptanceItems ?? []) {
     if (ac.verify.kind === 'acceptance_test') {
       const tag = ac.verify.testTag;
-      const ran = report.executedTests.some((t) => t.includes(tag) || t.includes(ac.id));
+      const ran = report.executedTests.some((t) => hasTestTag(t, tag));
       if (!ran) {
         issues.push(`bound acceptance test for ${ac.id} (${tag}) did not execute`);
       }
@@ -133,6 +134,8 @@ export function runGate3Check(input: Gate3Input): GateCheckResultDraft {
     if (a.exitCode !== 0) {
       return { ok: false, reasons: [`exit code ${a.exitCode ?? 'null'}`] };
     }
+    if (!a.report && input.acceptanceItems?.some((ac) => ac.verify.kind === 'acceptance_test'))
+      return { ok: false, reasons: ['missing acceptance test execution report'] };
     if (a.report) {
       if (a.report.failed > 0) {
         return { ok: false, reasons: [`${a.report.failed} test(s) failed`] };
@@ -290,6 +293,7 @@ export function runGate3BlindCheck(input: Gate3BlindCheckInput): Gate3BlindCheck
     checkSetVersion: input.ctx.checkSetVersion,
     gateLevel: 'GATE_3_SANDBOX_TEST',
     ruleId: `gate3.blind:${checkId}`,
+    blindContentHash: input.ref.contentHash,
     status,
     blocking,
     summary,

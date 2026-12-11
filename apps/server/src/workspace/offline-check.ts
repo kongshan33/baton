@@ -275,7 +275,7 @@ function readBounded(path: string, root: string): string | null {
  * or unreadable report returns '' so the extraction is judged incomplete.
  */
 export function readCheckReport(
-  format: ReportFormat,
+  format: ReportFormat | 'stdout',
   run: OfflineCheckResult,
   where: { cwd: string; temp: string; junitPath?: string | null },
 ): string {

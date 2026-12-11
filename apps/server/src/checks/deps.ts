@@ -72,7 +72,7 @@ export const MIN_BUILD_TIMEOUT_MS = 60_000;
 export const MAX_BUILD_TIMEOUT_MS = 1_800_000;
 export const BUILD_LOG_LIMIT_BYTES = 8 * 1024 * 1024;
 
-export type DependencyActorVia = 'command_center' | 'cli' | 'mcp' | 'agent' | 'telegram';
+export type DependencyActorVia = 'command_center' | 'cli' | 'mcp' | 'agent';
 export interface DependencyActor {
   by: string;
   via: DependencyActorVia;

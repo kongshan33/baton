@@ -1,3 +1,4 @@
+import type { ChangeHunk, ChangeLink, ChangePlan, TracedChange } from './change-trace.js';
 export type Status =
   | 'DRAFT'
   | 'QUEUED'
@@ -41,11 +42,64 @@ export interface Invariant {
 }
 
 export type AcceptanceVerify =
-  | { kind: 'acceptance_test'; testTag: string }
+  | {
+      kind: 'acceptance_test';
+      testTag: string;
+      expectation?: 'change' | 'preserve';
+      cases?: { boundary: string; errorPath: string; counterexample: string };
+      oracleFiles?: string[];
+    }
   | { kind: 'command'; checkId: string }
   | { kind: 'review' }
   | { kind: 'manual' };
 
+export interface AcceptancePair {
+  acId: string;
+  tag: string;
+  title: string;
+  baseRunId: string;
+  candidateRunId: string;
+  oracleHash: string;
+  environmentHash: string;
+  outcome:
+    | 'fail_to_pass'
+    | 'baseline_green'
+    | 'baseline_assertion_missing'
+    | 'oracle_changed'
+    | 'environment_changed';
+}
+export interface LineMutation {
+  file: string;
+  line: number;
+  before: string;
+  after: string;
+}
+export interface AcceptanceQuality {
+  checkIds: string[];
+  seed: string;
+  repeats: {
+    originalId: string;
+    replayId?: string;
+    observedOrder?: 'changed' | 'same' | 'unreported';
+    outcome: 'stable' | 'inconsistent' | 'unavailable';
+    digest: string;
+  }[];
+  changedSourceLines: number;
+  mutants: {
+    file: string;
+    line: number;
+    before: string;
+    after: string;
+    outcome: 'killed' | 'survived' | 'inconclusive';
+    checkId?: string;
+    digest?: string;
+  }[];
+}
+export interface AcceptanceObservation {
+  leafName?: string;
+  title: string;
+  outcome: 'pass' | 'assertion_fail';
+}
 export interface AcceptanceItem {
   id: string; // e.g. AC-1
   text: string;
@@ -113,8 +167,10 @@ export interface GatePluginsPolicy {
 }
 
 export interface AntiSabotagePolicy {
+  allowedLicenses?: string[];
   immutableEvalPaths: string[];
   protectedPaths: string[];
+  highRiskPaths?: string[];
   acceptanceTestPaths?: string[];
   blindCheckRefs?: { id: string; contentHash: string }[];
   astRules: {
@@ -138,6 +194,9 @@ export type GateStatus = 'PASS' | 'FAIL' | 'WARN' | 'SKIPPED' | 'ERROR' | 'ESCAL
 export type GateLevel = 'GATE_1_BOUNDARY' | 'GATE_2_SEMANTIC' | 'GATE_3_SANDBOX_TEST';
 
 export interface GateCheckResult {
+  changeHunks?: ChangeHunk[];
+  surfaceTargets?: { file: string; key: string; target: string }[];
+  supplyEvidence?: { file: string; digest: string; checkedAt: string; packages: number }[];
   id: string;
   taskId: string;
   attemptId: string;
@@ -161,6 +220,12 @@ export interface GateCheckResult {
   skippedReason?: string;
   errorKind?: 'env' | 'cache_missing' | 'timeout' | 'sandbox';
   waiverDecisionId?: string;
+  waiverDecisionIds?: string[];
+  /** Configured acceptance tags witnessed by this candidate check. */
+  passedTestTags?: string[];
+  acceptancePairs?: AcceptancePair[];
+  acceptanceQuality?: AcceptanceQuality;
+  blindContentHash?: string;
   evidenceRef: string;
   evidenceSha256: string;
   prevEvidenceHash: string;
@@ -289,7 +354,7 @@ export interface Decision {
   optionId?: string | null;
   kind: string;
   decidedBy: string;
-  via: 'command_center' | 'cli' | 'mcp' | 'telegram';
+  via: 'command_center' | 'cli' | 'mcp';
   specVersion: number;
   createdAt: number;
   text?: string;
@@ -353,6 +418,7 @@ export interface Policy {
   actions: ('launch' | 'deliver')[];
 }
 export interface Task {
+  changePlan?: ChangePlan & { specVersion: number; authorizedBy: string };
   id: string;
   projectId: string;
   title?: string;
@@ -447,7 +513,6 @@ export type AuthorRole =
   | 'user'
   | 'developer'
   | 'reviewer'
-  | 'discussion'
   | 'coordinator'
   | 'external_agent'
   | 'program';
@@ -524,7 +589,12 @@ export interface Driver {
   readonly identity: Attempt['driver'];
   readonly launchConfig?: Record<string, unknown>;
   context?: string;
-  execution?: { workspace: string; role: 'developer' | 'reviewer' };
+  execution?: {
+    workspace: string;
+    role: 'developer' | 'reviewer' | 'qa_author';
+    acceptanceTestPaths?: string[];
+    lockedPaths?: string[];
+  };
   completion?(runId: string):
     | {
         success: boolean;
@@ -587,7 +657,41 @@ export interface Notice {
   status: 'pending' | 'sent' | 'dropped' | 'unknown';
   receipt: Receipt | null;
 }
+export interface ExecutionPlatform {
+  os: string;
+  arch: string;
+  release: string;
+  runner: 'seatbelt';
+}
+export interface DeliveryAssurance {
+  acceptedBaselines?: {
+    check: string;
+    version: number;
+    accepted: string[];
+    observed: string[] | null;
+    runId: string | null;
+  }[];
+  baselineInventoryKnown?: boolean;
+  executionPlatforms?: (ExecutionPlatform & { runId: string; check: string })[];
+  unknownPlatforms?: string[];
+  changeTrace?: TracedChange[];
+  specVersion: number;
+  candidateId: string | null;
+  acceptance: {
+    id: string;
+    text: string;
+    pair?: AcceptancePair;
+    basis: 'execution' | 'review' | 'manual' | 'unknown';
+    sourceRef: string | null;
+  }[];
+  checkLimits: { id: string; reason: string }[];
+  waivers: { id: string; ruleId: string; file: string; reason: string }[];
+  waiverHistoryIncomplete: boolean;
+  escapedDefects: { merged: number; affected: number; rate: number | null };
+}
+
 export interface Gate {
+  waiverDecisionIds?: string[];
   candidateId: string;
   specVersion: number;
   inputSeq: number;
@@ -601,10 +705,13 @@ export type CrashPoint = 'before_commit' | 'after_commit' | 'after_claim' | 'aft
 // Persisted evidence records shared by the workflow, workspace and gate layers.
 export type Integration = {
   id: string;
-  kind: 'codex' | 'claude' | 'dsh' | 'acp';
+  kind: 'codex' | 'claude' | 'acp';
+  /** Original executable name or symlink used to resolve the installed tool. */
+  launcher?: string;
+  identityBlocked?: boolean;
   command: string[];
   version: string;
-  environment: 'builtin' | 'dsh' | 'minimal';
+  environment: 'builtin' | 'minimal';
   envRefs?: string[];
   declared: string[];
   fingerprint: string;
@@ -617,8 +724,49 @@ export type Integration = {
 export type IntegrationConfig = Omit<Integration, 'fingerprint'>;
 export type EvidenceLevel = 'declared' | 'verified' | 'unknown';
 export type ObservationResult = 'pass' | 'fail' | 'inconclusive';
-/** One append-only row of `capability_observations`; a newer row supersedes, never edits, an older one. */
+export type CertificationRole = 'developer' | 'reviewer' | 'qa_author';
+export interface RoleCertification {
+  status:
+    | 'passed'
+    | 'pending'
+    | 'running'
+    | 'blocked'
+    | 'failed'
+    | 'prerequisite'
+    | 'expired'
+    | 'undeclared';
+  reason?: string;
+  expired: boolean;
+  missing: string[];
+  canRetry: boolean;
+  unavailableReason?: string;
+  developerLoginHome?: string;
+  qaLoginHome?: string;
+  qaLoginTool?: 'agy';
+}
+export interface CertificationStep {
+  probeId: string;
+  actorIntegrationId?: string;
+  role: CertificationRole;
+  stage:
+    | 'prerequisite'
+    | 'author_run'
+    | 'qa_run'
+    | 'qa_write_scope'
+    | 'developer_check'
+    | 'reviewer_run'
+    | 'readonly_probe'
+    | 'stop'
+    | 'review_contract'
+    | 'identity'
+    | 'qualification';
+  status: 'started' | 'passed' | 'failed' | 'blocked';
+  authorization?: 'developer_home' | 'qa_author_home' | 'claude_qa_home' | 'provider';
+  reason?: string;
+}
+/** One append-only row of the capability ledger. */
 export interface CapabilityObservation {
+  certification?: CertificationStep;
   id: string;
   integrationId: string;
   capability: string;
@@ -632,7 +780,9 @@ export interface CapabilityObservation {
   evidenceRef: string;
   observedAt: number;
 }
+export type RiskTier = 'docs' | 'standard' | 'high';
 export interface Candidate {
+  risk?: { tier: RiskTier; sensitivePaths: string[]; policyHash: string };
   id: string;
   taskId: string;
   projectId: string;
@@ -651,6 +801,7 @@ export interface Candidate {
   purpose?: 'baseline' | 'implementation';
 }
 export interface CheckRun {
+  platform?: ExecutionPlatform;
   id: string;
   taskId: string;
   candidateId: string;
@@ -676,6 +827,12 @@ export interface CheckRun {
   checkSetVersion?: number | null;
   /** Failure identifiers extracted from the run's report (design 15.4). */
   extraction?: { complete: boolean; ids: string[] } | null;
+  passedTestTags?: string[];
+  acceptanceObservation?: {
+    tests: AcceptanceObservation[];
+    oracleHash: string | null;
+    environmentHash: string;
+  };
   /** The candidate's manifest scripts differ from the confirmed resolved command (DD-14). */
   manifestDrift?: boolean;
   ineligibleAt?: number | null;
@@ -683,6 +840,7 @@ export interface CheckRun {
   supersededBySpecVersion?: number | null;
 }
 export type InfraReason =
+  | 'checker_executable_missing'
   | 'worktree_failed'
   | 'dependency_cache_missing'
   | 'lockfile_missing'
@@ -699,6 +857,7 @@ export type CheckDefinition = {
   itemKey?: string;
 };
 export interface Pipeline {
+  changeAuditVersion?: 1 | 2;
   id: string;
   developer: string;
   reviewers: string[];
@@ -710,6 +869,10 @@ export interface Pipeline {
   checkSetVersion?: number | null;
   /** Known failure ids per item key, copied from the bound version (design 15.4). */
   knownFailures?: Record<string, string[] | null>;
+  validationBase?: string;
+  riskFloor?: RiskTier;
+  firstReviewId?: string | null;
+  pendingGateCandidateId?: string | null;
   humanRequired: boolean;
   specVersion: number;
   policyVersion: number;
@@ -732,6 +895,7 @@ export interface Pipeline {
   reviewId: string | null;
   checkIds: string[];
   baselineIds: string[];
+  acceptanceReplay?: { candidateId: string; specVersion: number; checkRunIds: string[] };
   baselineCandidateId: string | null;
   reviewWorkspace: string | null;
   snapshotHash: string | null;
@@ -817,6 +981,7 @@ export interface Finding {
   resolvedEvidence: string | null;
 }
 export interface ReviewOutput {
+  change_trace?: ChangeLink[];
   candidate_id: string;
   spec_version: number;
   verdict: 'pass' | 'changes_requested' | 'inconclusive';
@@ -879,6 +1044,7 @@ export interface Review {
   finalValid?: boolean;
   /** Rounds judged invalid because the reviewer changed the read-only snapshot. */
   readonlyViolation?: string[];
+  reportRejected?: boolean;
   formatErrors?: ReviewRoundError[];
   harness?: string;
   purgedAt?: number | null;

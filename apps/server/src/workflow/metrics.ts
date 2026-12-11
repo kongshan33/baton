@@ -1,3 +1,5 @@
+import { auditMetrics } from '../store/delivery-audits.js';
+import { escapedDefectRate } from '../store/delivery-signals.js';
 import type { Store } from '../store/store.js';
 import type { Attempt, Review } from '../domain/types.js';
 import { clopperPearson } from '../domain/stats.js';
@@ -188,7 +190,9 @@ export function parseStatsRange(
   if (b - a > MAX_EXPORT_DAYS * DAY) return { error: 'range exceeds 366 days' };
   return { from: a, to: b };
 }
-export interface StatsExport {
+export interface StatsExport extends ReturnType<typeof auditMetrics> {
+  waiverUsage: { used: number; assessedDone: number; unknownDone: number; rate: number | null };
+  escapedDefects: ReturnType<typeof escapedDefectRate>;
   projectId: string;
   from: number;
   to: number;
@@ -224,11 +228,30 @@ export function statsExport(
     const k = m.failureKind ?? 'unknown';
     failedByKind[k] = (failedByKind[k] ?? 0) + 1;
   }
+  const completion = store.db.prepare(
+    "SELECT json_extract(body,'$.gate.waiverDecisionIds') AS ids FROM events WHERE task_id=? AND kind='task.completed' ORDER BY cursor DESC LIMIT 1",
+  );
+  let used = 0,
+    assessedDone = 0;
+  for (const task of done) {
+    const row = completion.get(task.id) as { ids: string | null } | undefined;
+    if (!row?.ids) continue;
+    assessedDone++;
+    if (JSON.parse(row.ids).length) used++;
+  }
   return {
     projectId,
     from,
     to,
     terminalTasks: rows.length,
+    ...auditMetrics(store, projectId, from, to),
+    waiverUsage: {
+      used,
+      assessedDone,
+      unknownDone: done.length - assessedDone,
+      rate: assessedDone ? used / assessedDone : null,
+    },
+    escapedDefects: escapedDefectRate(store, projectId, from, to),
     done: done.length,
     failed: failed.length,
     interventions: {

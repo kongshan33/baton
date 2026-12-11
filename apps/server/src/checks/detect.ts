@@ -45,7 +45,7 @@ export type {
 export type { PyprojectDoc } from './defaults.js';
 
 export interface DetectOptions {
-  /** Executable names from the Capability_Registry; claude, codex and dsh are always added. */
+  /** Executable names from the Capability_Registry; claude and codex are always added. */
   harnessExecutables: string[];
 }
 export interface NodeDetectOptions extends DetectOptions {
@@ -57,7 +57,7 @@ export interface ProjectDetectOptions extends DetectOptions {
   pyproject?: PyprojectDoc | null;
 }
 
-const ALWAYS_HARNESS = ['claude', 'codex', 'dsh'];
+const ALWAYS_HARNESS = ['claude', 'codex'];
 const MAX_DEPTH = 8;
 
 // ---- ordering and digests ----

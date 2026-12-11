@@ -1,4 +1,5 @@
 import { hash } from '../domain/hash.js';
+import { tr } from '../domain/i18n.js';
 import {
   Conflict,
   terminal,
@@ -14,7 +15,7 @@ import type { Store } from '../store/store.js';
 import { redact } from './redact.js';
 
 export type NotificationCategory = 'needs_you' | 'completed' | 'failed' | 'info';
-export type NotificationChannel = 'in_app' | 'desktop' | 'telegram';
+export type NotificationChannel = 'in_app' | 'desktop';
 export type NoticeDeliveryState = 'pending' | 'sent' | 'failed' | 'unknown' | 'suppressed';
 
 export type ChannelFlags = Record<NotificationChannel, boolean>;
@@ -23,14 +24,14 @@ export type NotificationRuleMatrix = Record<NotificationCategory, ChannelFlags>;
 export const NOTICE_RECEIPT_TIMEOUT_MS = 30_000;
 
 export const DEFAULT_NOTIFICATION_RULES: NotificationRuleMatrix = {
-  needs_you: { in_app: true, desktop: true, telegram: true },
-  completed: { in_app: true, desktop: false, telegram: false },
-  failed: { in_app: true, desktop: true, telegram: true },
-  info: { in_app: true, desktop: false, telegram: false },
+  needs_you: { in_app: true, desktop: true },
+  completed: { in_app: true, desktop: false },
+  failed: { in_app: true, desktop: true },
+  info: { in_app: true, desktop: false },
 };
 
 const CATEGORIES: NotificationCategory[] = ['needs_you', 'completed', 'failed', 'info'];
-const CHANNELS: NotificationChannel[] = ['in_app', 'desktop', 'telegram'];
+const CHANNELS: NotificationChannel[] = ['in_app', 'desktop'];
 
 const NEEDS_YOU_EVENT_KINDS = new Set([
   'input.requested',
@@ -116,13 +117,13 @@ export interface ReceiptInput {
 export function notificationTitle(category: NotificationCategory): string {
   switch (category) {
     case 'needs_you':
-      return '需要你';
+      return tr('需要你', 'Needs you');
     case 'completed':
-      return '已完成';
+      return tr('已完成', 'Completed');
     case 'failed':
-      return '执行失败';
+      return tr('执行失败', 'Failed');
     case 'info':
-      return '通知';
+      return tr('通知', 'Notice');
   }
 }
 
@@ -236,7 +237,6 @@ export function setNotificationRule(
   const next: ChannelFlags = {
     in_app: typeof channels.in_app === 'boolean' ? channels.in_app : current.in_app,
     desktop: typeof channels.desktop === 'boolean' ? channels.desktop : current.desktop,
-    telegram: typeof channels.telegram === 'boolean' ? channels.telegram : current.telegram,
   };
   if (category === 'needs_you' && !next.in_app) {
     throw new Conflict('needs_you category must keep in_app channel enabled');

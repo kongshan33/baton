@@ -41,6 +41,7 @@ export const HIGH_RISK = {
   deps_scripts_set: 'dependency_scripts_enable',
   integrations_add: 'integration_change',
   integrations_retry: 'integration_change',
+  integrations_certify: 'integration_change',
   integrations_remove: 'integration_change',
   project_remove_preview: 'project_remove',
   project_remove: 'project_remove',
@@ -62,6 +63,7 @@ export const HIGH_RISK = {
   // v0.8 high-risk operations (R32.5, R32.9, R33.2, R34.6, decision 0023).
   policy_trust: 'policy_trust',
   waiver_issue: 'waiver_issue',
+  delivery_audit: 'command_center_only',
   circuit_break_extend: 'circuit_break_extend',
   circuit_break_handoff: 'circuit_break_handoff',
   circuit_break_abandon: 'circuit_break_abandon',
@@ -74,8 +76,6 @@ export const HIGH_RISK = {
   commit_message_resolve: 'channel_only',
   merge_push_retry: 'channel_only',
   prefs_set: 'channel_only',
-  discussion_start: 'channel_only',
-  discussion_settings_set: 'channel_only',
   // Draft developer tool/model preference and invalid_model recovery (R6.14～6.18, decision 0021).
   draft_developer_preference_set: 'channel_only',
   developer_model_recover: 'channel_only',
@@ -87,10 +87,7 @@ export const HIGH_RISK = {
   wizard_session_close: 'command_center_only',
   repo_pick_folder: 'command_center_only',
   repo_scan_recent: 'command_center_only',
-  draft_session_list: 'command_center_only',
-  draft_session_read: 'command_center_only',
   draft_suggestion_accept: 'command_center_only',
-  discussion_open_terminal: 'command_center_only',
 } as const;
 export type HighRiskMethod = keyof typeof HIGH_RISK;
 export type Operation = (typeof HIGH_RISK)[HighRiskMethod] | 'check_set_relax';
@@ -239,7 +236,7 @@ export function requireProposeAllowed(
   args: Record<string, unknown>,
 ) {
   const id = identityOf(ctx.principal);
-  if (id === 'user' || id === 'discussion') return;
+  if (id === 'user') return;
   audit(store, 'permission.denied', ctx, 'baton_propose_task', args, 'propose_task');
   throw new ApiError(
     403,

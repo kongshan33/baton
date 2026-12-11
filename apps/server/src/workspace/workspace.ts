@@ -1,3 +1,4 @@
+import { release } from 'node:os';
 import { spawnSync } from 'node:child_process';
 import {
   mkdirSync,
@@ -6,6 +7,7 @@ import {
   appendFileSync,
   writeFileSync,
   statSync,
+  lstatSync,
   openSync,
   closeSync,
   copyFileSync,
@@ -37,6 +39,13 @@ import {
   runOfflineCheck,
   type OfflineCheckResult,
 } from './offline-check.js';
+import {
+  oracleInputs,
+  acceptanceEnvironment,
+  installOracleFiles,
+  type OracleOverlay,
+} from './acceptance-oracle.js';
+import type { AcceptanceObservation, LineMutation } from '../domain/types.js';
 import { prepareCheckDeps } from './check-deps.js';
 
 export interface CheckOptions {
@@ -55,6 +64,14 @@ export interface CheckOptions {
     output: string,
     root: string,
   ) => { complete: boolean; ids: string[] };
+  acceptanceTagsFromReport?: (format: ReportFormat, report: string) => string[];
+  acceptance?: {
+    oracleFiles: string[];
+    observe: (format: ReportFormat, report: string, exit: number) => AcceptanceObservation[];
+  };
+  overlay?: OracleOverlay[];
+  mutation?: LineMutation;
+  qualitySeed?: string;
   /** Test hooks. */
   prepareDeps?: typeof prepareCheckDeps;
   selftest?: () => { ok: boolean; detail?: string };
@@ -101,6 +118,13 @@ function gitOutput(
 }
 export function git(cwd: string, args: string[], env: NodeJS.ProcessEnv = {}) {
   return gitOutput(cwd, args, env).toString().trim();
+}
+
+export function changedTreePaths(workspace: string, base: string, tree: string): string[] {
+  return gitOutput(workspace, ['diff', '--no-renames', '--name-only', '-z', base, tree, '--'])
+    .toString()
+    .split('\0')
+    .filter(Boolean);
 }
 
 // Keep staging private. Seed tracked entries (including staged additions) without copying
@@ -184,30 +208,33 @@ export class Workspaces {
     )
       throw new Conflict('stop evidence required');
   }
-  freeze(taskId: string, baseline = false): Candidate {
+  freeze(
+    taskId: string,
+    baseline = false,
+    options: { base?: string; committedOnly?: boolean } = {},
+  ): Candidate {
     const t = this.core.task(taskId);
     const verifyStopped = (task: Task) => {
       if (baseline) {
         if (
           task.activeRun ||
           this.core.facts(task.id).ownership.length ||
-          this.core.facts(task.id).attempts.length
+          (!options.committedOnly && this.core.facts(task.id).attempts.length)
         )
           throw new Conflict('baseline must precede managed execution');
+        if (options.committedOnly && this.core.facts(task.id).attempts.length) this.stopped(task);
       } else this.stopped(task);
     };
     verifyStopped(t);
-    const base = git(t.workspace, ['rev-parse', 'HEAD']);
+    const base = options.base ?? git(t.workspace, ['rev-parse', 'HEAD']);
     const dir = mkdtempSync(join(this.artifacts, 'freeze-'));
-    const { tree, excluded } = freezeTree(t.workspace, base, dir);
+    const { tree, excluded } =
+      baseline && options.committedOnly
+        ? { tree: git(t.workspace, ['rev-parse', base + '^{tree}']), excluded: [] }
+        : freezeTree(t.workspace, base, dir);
     const archive = resolve(dir, 'candidate.tar');
     git(t.workspace, ['archive', '--format=tar', '-o', archive, tree]);
-    const changedFiles = baseline
-      ? []
-      : git(t.workspace, ['diff', '--name-only', base, tree])
-          .split(/\r?\n/)
-          .map((s) => s.trim())
-          .filter(Boolean);
+    const changedFiles = baseline ? [] : changedTreePaths(t.workspace, base, tree);
     const scopeViolations =
       !baseline && t.scopePaths?.length ? detectScopeViolations(changedFiles, t.scopePaths) : [];
     const candidate: Candidate = {
@@ -287,6 +314,35 @@ export class Workspaces {
     timeout = 20_000,
     options: CheckOptions = {},
   ): CheckRun {
+    return this.runCheck(candidateId, argv, timeout, options, false);
+  }
+
+  /** The caller seals probe outcomes in a Gate 3 receipt, outside the ordinary CheckRun set. */
+  probe(candidateId: string, argv: string[], timeout: number, options: CheckOptions) {
+    return this.runCheck(candidateId, argv, timeout, options, true);
+  }
+
+  /** Blind commands and their raw output stay out of CheckRun records and user-visible logs. */
+  checkBlind(candidateId: string, argv: string[], timeout: number) {
+    const run = this.runCheck(candidateId, argv, timeout, {}, true);
+    return {
+      exitCode: run.exitCode,
+      durationMs: Math.max(0, Date.now() - run.startedAt),
+      ...(run.error ||
+      run.failureClass === 'infra' ||
+      !(run.cleanup as { quiescent?: boolean })?.quiescent
+        ? { errorKind: 'env' as const }
+        : {}),
+    };
+  }
+
+  private runCheck(
+    candidateId: string,
+    argv: string[],
+    timeout: number,
+    options: CheckOptions,
+    blind: boolean,
+  ): CheckRun {
     const c = this.core.store.get<Candidate>('candidates', candidateId);
     if (!c || !argv.length || argv.some((v) => typeof v !== 'string' || v.includes('\0')))
       throw new Conflict('invalid check');
@@ -305,6 +361,27 @@ export class Workspaces {
       mkdirSync(runLogs, { mode: 0o700 });
       const untar = spawnSync('tar', ['-xf', c.archive, '-C', cwd], { timeout: 10_000 });
       if (untar.status !== 0) throw new Conflict('candidate extraction failed');
+      if (options.overlay?.length)
+        installOracleFiles(this.core.task(c.taskId).workspace, cwd, options.overlay);
+      const mutation = options.mutation;
+      if (mutation) {
+        const root = realpathSync(cwd),
+          path = resolve(root, mutation.file);
+        if (
+          !path.startsWith(root + '/') ||
+          realpathSync(path) !== path ||
+          !lstatSync(path).isFile() ||
+          lstatSync(path).nlink !== 1
+        )
+          throw new Conflict('mutation target is not a regular snapshot file');
+        const lines = readFileSync(path, 'utf8').split('\n');
+        const original = lines[mutation.line - 1];
+        if (original === undefined || original.replace(/\r$/, '') !== mutation.before)
+          throw new Conflict('mutation line mismatch');
+        lines[mutation.line - 1] = mutation.after + (original.endsWith('\r') ? '\r' : '');
+        writeFileSync(path, lines.join('\n'));
+      }
+      const preexistingJunit = options.junitPath && existsSync(resolve(cwd, options.junitPath));
       const stateDir = dirname(this.artifacts);
       let observed: OfflineCheckResult;
       let lockfileHash: string | null = null;
@@ -328,8 +405,8 @@ export class Workspaces {
         };
       } else if (!executableAvailable(argv[0], deps.env.PATH ?? process.env.PATH ?? '')) {
         observed = {
-          failureClass: null,
-          infraReason: null,
+          failureClass: 'infra',
+          infraReason: 'checker_executable_missing',
           exitCode: null,
           error: 'checker_executable_missing',
           stdout: '',
@@ -346,7 +423,13 @@ export class Workspaces {
           extraWritable: [cwd],
           argv,
           timeoutMs: timeout,
-          env: deps.env,
+          env: options.qualitySeed
+            ? {
+                ...deps.env,
+                BATON_TEST_SEED: options.qualitySeed,
+                PYTHONHASHSEED: options.qualitySeed,
+              }
+            : deps.env,
           reportFormat: options.reportFormat,
           maxOutputBytes: options.reportFormat ? R20_OUTPUT_LIMIT : LEGACY_OUTPUT_LIMIT,
           selftest: options.selftest,
@@ -354,26 +437,63 @@ export class Workspaces {
         canRemove = observed.cleanup?.quiescent === true;
       }
       const format = options.reportFormat;
+      const fallbackFormat = options.acceptanceTagsFromReport ? 'stdout' : 'none';
+      const report = readCheckReport(
+        format && format !== 'none' ? format : fallbackFormat,
+        observed,
+        { cwd, temp, junitPath: options.junitPath },
+      );
       const extraction =
         format && observed.failureClass !== 'infra' && options.extract
-          ? options.extract(
-              format,
-              readCheckReport(format, observed, { cwd, temp, junitPath: options.junitPath }),
-              realpathSync(cwd),
-            )
+          ? options.extract(format, report, realpathSync(cwd))
           : null;
+      const passed =
+        observed.failureClass !== 'infra' &&
+        observed.exitCode === 0 &&
+        !observed.error &&
+        observed.cleanup?.quiescent === true;
+      const acceptanceObservation =
+        options.acceptance &&
+        deps.ok &&
+        !preexistingJunit &&
+        !observed.error &&
+        !observed.failureClass &&
+        observed.exitCode != null &&
+        observed.cleanup?.quiescent &&
+        format !== 'pytest' &&
+        format !== 'eslint' &&
+        format !== 'ruff'
+          ? {
+              tests: options.acceptance.observe(format ?? 'none', report, observed.exitCode),
+              oracleHash: oracleInputs(
+                this.core.task(c.taskId).workspace,
+                c.tree,
+                argv,
+                options.acceptance.oracleFiles,
+                options.overlay,
+              ),
+              environmentHash: acceptanceEnvironment(cwd, argv, deps.env, deps.readOnly),
+            }
+          : undefined;
       const result: CheckRun = {
+        ...(observed.failureClass !== 'infra' && observed.exitCode !== null
+          ? {
+              platform: {
+                os: process.platform,
+                arch: process.arch,
+                release: release(),
+                runner: 'seatbelt' as const,
+              },
+            }
+          : {}),
+        ...(acceptanceObservation ? { acceptanceObservation } : {}),
         id,
         taskId: c.taskId,
         candidateId,
         definitionHash: hash(JSON.stringify(argv)),
         argv,
         exitCode: observed.exitCode,
-        passed:
-          observed.failureClass !== 'infra' &&
-          observed.exitCode === 0 &&
-          !observed.error &&
-          observed.cleanup?.quiescent === true,
+        passed,
         error: observed.error,
         stdout: observed.stdout,
         stderr: observed.stderr,
@@ -385,8 +505,12 @@ export class Workspaces {
         itemKey: options.itemKey ?? null,
         checkSetVersion: options.checkSetVersion ?? null,
         extraction,
+        ...(options.acceptanceTagsFromReport && !preexistingJunit && passed
+          ? { passedTestTags: options.acceptanceTagsFromReport(format ?? 'none', report) }
+          : {}),
         ...(options.manifestDrift !== undefined ? { manifestDrift: options.manifestDrift } : {}),
       };
+      if (blind) return result;
       const logs = resolve(this.artifacts, 'logs');
       mkdirSync(logs, { recursive: true, mode: 0o700 });
       result.logs = {};

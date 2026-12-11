@@ -182,7 +182,7 @@ test('a warm cache never lets a swapped agent binary keep its roles', async () =
       tampered.length,
       'a size change would give the swap away by itself',
     );
-    writeFileSync(binary, trusted);
+    writeFileSync(binary, trusted, { mode: 0o700 });
     const registry = new Registry(h.store);
     const cfg = {
       id: 'warm-acp',
@@ -209,13 +209,47 @@ test('a warm cache never lets a swapped agent binary keep its roles', async () =
     h.close();
   }
 });
+test('a sandbox-only change invalidates existing QA, developer and fixer certifications', async () => {
+  const { setup } = await import('../support/helpers.js');
+  const { Registry } = await import('../../src/agents/registry.js');
+  const h = setup();
+  const cwd = process.cwd();
+  try {
+    process.chdir(h.dir);
+    mkdirSync('packages/harness/runtime', { recursive: true });
+    for (const file of ['runtime/worker.py', 'supervisor.py', 'adapters.py', 'sandbox.py'])
+      writeFileSync(resolve('packages/harness', file), 'fixture');
+    const binary = resolve('agy');
+    writeFileSync(binary, 'fixture', { mode: 0o700 });
+    const registry = new Registry(h.store);
+    const config = registry.register({
+      id: 'agy',
+      kind: 'acp',
+      command: [binary, 'acp'],
+      version: '1',
+      environment: 'minimal',
+      declared: [],
+    });
+    for (const cap of ['execute', 'stop', 'workspace_write', 'check', 'qa_write_scope'])
+      registry.observe(config.id, cap, 'pass', 'isolated signature test');
+    const roles = ['qa_author', 'developer', 'fixer'] as const;
+    assert.ok(roles.every((role) => registry.eligible(config.id, role)));
+    writeFileSync('packages/harness/sandbox.py', 'updated policy');
+    assert.ok(roles.every((role) => !registry.eligible(config.id, role)));
+    assert.notEqual(registry.register(config).fingerprint, config.fingerprint);
+    assert.ok(roles.every((role) => !registry.eligible(config.id, role)));
+  } finally {
+    process.chdir(cwd);
+    h.close();
+  }
+});
 test('repeated role checks hash the binary once', async () => {
   const { setup } = await import('../support/helpers.js');
   const { Registry } = await import('../../src/agents/registry.js');
   const h = setup();
   try {
     const binary = resolve(h.dir, 'agent');
-    writeFileSync(binary, Buffer.alloc(2 * 1024 * 1024, 3));
+    writeFileSync(binary, Buffer.alloc(2 * 1024 * 1024, 3), { mode: 0o700 });
     const registry = new Registry(h.store);
     registry.register({
       id: 'once',
@@ -230,9 +264,9 @@ test('repeated role checks hash the binary once', async () => {
       registry.eligible('once', 'developer');
       registry.eligible('once', 'reviewer');
     }
-    // The agent binary plus the three supervisor files, each hashed exactly once.
-    assert.equal(fileHashStats().misses, 4);
-    assert.ok(fileHashStats().hits >= 4 * 39);
+    // The agent binary plus the four runtime files, each hashed exactly once.
+    assert.equal(fileHashStats().misses, 5);
+    assert.ok(fileHashStats().hits >= 5 * 39);
   } finally {
     h.close();
   }
@@ -245,7 +279,7 @@ test('warming hashes every fingerprinted file so later role checks never read th
   try {
     const binary = resolve(h.dir, 'agent');
     const extra = resolve(h.dir, 'config.json');
-    writeFileSync(binary, Buffer.alloc(2 * 1024 * 1024, 1));
+    writeFileSync(binary, Buffer.alloc(2 * 1024 * 1024, 1), { mode: 0o700 });
     writeFileSync(extra, '{}');
     new Registry(h.store).register({
       id: 'warmed',
@@ -258,10 +292,10 @@ test('warming hashes every fingerprinted file so later role checks never read th
     clearFileHashCache();
     const lines: string[] = [];
     await warmFingerprints(h.store, (l) => lines.push(l));
-    // Agent binary, the file argument, and the three supervisor files.
-    assert.match(lines.at(-1)!, /fingerprints warmed: 5 files/);
+    // Agent binary, the file argument, and the four runtime files.
+    assert.match(lines.at(-1)!, /fingerprints warmed: 6 files/);
     const warmed = fileHashStats().misses;
-    assert.equal(warmed, 5);
+    assert.equal(warmed, 6);
     new Registry(h.store).eligible('warmed', 'developer');
     assert.equal(
       fileHashStats().misses,
@@ -291,7 +325,7 @@ test('warming reports unreadable files and still finishes', async () => {
     rmSync(binary);
     const lines: string[] = [];
     await warmFingerprints(h.store, (l) => lines.push(l));
-    assert.match(lines.at(-1)!, /fingerprints warmed: 3 files/);
+    assert.match(lines.at(-1)!, /fingerprints warmed: 4 files/);
   } finally {
     h.close();
   }

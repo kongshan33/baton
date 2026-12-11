@@ -37,11 +37,45 @@ function fixture() {
     cfg,
     resolve('work/p0/venv/bin/python'),
     resolve('packages/harness/runtime/worker.py'),
+    undefined,
+    store,
   );
   const core = new Core(store, driver);
   core.policy('p', 'authorized disposable ACP fixture', [workspace], ['launch', 'deliver']);
   return { dir, workspace, store, reg, cfg, driver, core };
 }
+for (const change of ['stale effect', 'identity check in progress', 'ACP server version changed'])
+  test('recovery closes an unstarted native job: ' + change, () => {
+    const h = fixture();
+    try {
+      if (change === 'identity check in progress')
+        h.store.put('integrations', h.cfg.id, { ...h.cfg, identityBlocked: true });
+      if (change === 'ACP server version changed') h.reg.register({ ...h.cfg, version: '2' });
+      const runId = 'queued-before-policy-change';
+      h.driver.db.prepare('INSERT INTO jobs VALUES (?,?)').run(
+        runId,
+        JSON.stringify({
+          runId,
+          taskId: 'old-task',
+          specVersion: 1,
+          state: 'queued',
+          workspace: h.workspace,
+          config: change === 'stale effect' ? { ...h.cfg, fingerprint: 'obsolete' } : h.cfg,
+          deadline: Date.now() + 20_000,
+        }),
+      );
+      h.driver.ensureSupervisors();
+      const job = h.driver.job(runId)!;
+      assert.equal(h.driver.inspect(runId), 'stopped');
+      assert.equal(job.success, false);
+      assert.equal(job.worker, undefined);
+      assert.deepEqual(job.cleanup?.tracked, []);
+    } finally {
+      h.driver.close();
+      h.store.close();
+      rmSync(h.dir, { recursive: true, force: true });
+    }
+  });
 test('P2-01 actual configured ACP, canary-denied outside write, false readonly declaration rejected', async () => {
   const h = fixture();
   try {

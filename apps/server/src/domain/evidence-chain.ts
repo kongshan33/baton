@@ -3,7 +3,7 @@ import { hash } from './hash.js';
 import type { GateCheckResult } from './types.js';
 
 export const GENESIS_EVIDENCE_HASH = '0'.repeat(64);
-export const GATE_RULE_PACK_VERSION = 'v0.8.0';
+export const GATE_RULE_PACK_VERSION = 'v0.8.5';
 
 export type GateCheckResultDraft = Omit<
   GateCheckResult,
@@ -39,6 +39,14 @@ export function computeGateEvidenceHash(r: Omit<GateCheckResult, 'evidenceSha256
     skippedReason: r.skippedReason ?? null,
     errorKind: r.errorKind ?? null,
     waiverDecisionId: r.waiverDecisionId ?? null,
+    ...(r.waiverDecisionIds !== undefined ? { waiverDecisionIds: r.waiverDecisionIds } : {}),
+    ...(r.passedTestTags !== undefined ? { passedTestTags: r.passedTestTags } : {}),
+    ...(r.surfaceTargets !== undefined ? { surfaceTargets: r.surfaceTargets } : {}),
+    ...(r.changeHunks !== undefined ? { changeHunks: r.changeHunks } : {}),
+    ...(r.supplyEvidence !== undefined ? { supplyEvidence: r.supplyEvidence } : {}),
+    ...(r.acceptanceQuality !== undefined ? { acceptanceQuality: r.acceptanceQuality } : {}),
+    ...(r.acceptancePairs !== undefined ? { acceptancePairs: r.acceptancePairs } : {}),
+    ...(r.blindContentHash !== undefined ? { blindContentHash: r.blindContentHash } : {}),
     evidenceRef: r.evidenceRef,
     prevEvidenceHash: r.prevEvidenceHash,
     startedAt: r.startedAt,

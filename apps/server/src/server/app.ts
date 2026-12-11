@@ -1,3 +1,11 @@
+import { adjudicate, auditTargets } from '../store/delivery-audits.js';
+import {
+  affectedCompletions,
+  reassessCompletion,
+  upgradeHistory,
+} from '../workflow/gate-upgrade.js';
+import { deliveryPacket } from './delivery-observe.js';
+import { receiveDelivery, deliveryStream } from '../store/delivery-signals.js';
 import { addProject, ImportError, readRepoSetup } from '../projects/repo.js';
 import { defaultGitProbeRunner } from '../projects/projects.js';
 import { refreshRules } from '../projects/rules.js';
@@ -5,7 +13,12 @@ import { ImportWizard, WizardError, type CertifyFn } from '../projects/wizard.js
 import { RecentSessions } from '../projects/recent-sessions.js';
 import { markImported } from '../projects/recent.js';
 import { FolderPicker } from '../projects/picker.js';
-import { agentGate, discover, type DiscoveredHarness } from '../projects/discover.js';
+import {
+  agentGate,
+  discover,
+  readHarnessVersion,
+  type DiscoveredHarness,
+} from '../projects/discover.js';
 import { killGroup } from '../coordinator/invoke.js';
 import { randomUUID } from 'node:crypto';
 import {
@@ -20,6 +33,7 @@ import {
 import { basename, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Store } from '../store/store.js';
+import { listGateCheckResults } from '../store/v08.js';
 import { Core } from '../core/core.js';
 import {
   Conflict,
@@ -44,19 +58,14 @@ import type { Integration } from '../domain/types.js';
 import { fleetAgents } from './fleet.js';
 import { checkHandlers } from './check-handlers.js';
 import { hash } from '../domain/hash.js';
-import { Workspaces, git } from '../workspace/workspace.js';
+import { tr } from '../domain/i18n.js';
+import { Workspaces, changedTreePaths, git } from '../workspace/workspace.js';
 import { gitIdentityGate } from '../git/commit.js';
 import { Contexts } from '../knowledge/context.js';
 import { Workflow } from '../workflow/workflow.js';
 import { ContractBuilder, ContractError, nextBlockingQuestion } from '../workflow/contract.js';
 import { Revisions, RevisionError, applyRevision } from '../workflow/revision.js';
 import { ProposeError, proposeTask, redactText } from '../workflow/propose.js';
-import {
-  SessionError,
-  SessionListingCache,
-  draftSessionList,
-  draftSessionRead,
-} from '../workflow/sessions.js';
 import {
   SuggestionError,
   acceptSuggestion,
@@ -246,6 +255,9 @@ export type RpcHandler = (ctx: RpcContext, args: Record<string, any>) => unknown
 export type RpcHandlerMap = Record<string, RpcHandler>;
 
 export interface AppOptions {
+  observationClock?: () => number;
+  auditDraw?: () => number;
+  workflowClock?: () => number;
   recentSessions?: RecentSessions;
   folderPicker?: FolderPicker;
   /** Optional keychain adapter for local credential reset (injectable in tests). */
@@ -287,7 +299,6 @@ export class App {
   readonly flow: Workflow;
   readonly contracts: ContractBuilder;
   readonly revisions: Revisions;
-  readonly sessionCache: SessionListingCache;
   readonly memories: MemoryAdmin;
   readonly recentSessions: RecentSessions;
   readonly folderPicker: FolderPicker;
@@ -297,6 +308,7 @@ export class App {
   readonly caches: DependencyCaches;
   readonly wizard: ImportWizard;
   readonly notifier: Notifier;
+  private readonly observationClock: () => number;
   private nextManifestCheck = Date.now() + 60_000;
   private nextRevisionTimeoutCheck = Date.now() + 10_000;
   private nextNoticeTimeoutCheck = Date.now() + 5_000;
@@ -316,13 +328,25 @@ export class App {
   ) {
     this.recentSessions = options.recentSessions ?? new RecentSessions();
     this.folderPicker = options.folderPicker ?? new FolderPicker(killGroup, redact);
-    this.integrations = new Integrations(new Registry(store), directory, certifyAcp);
+    this.integrations = new Integrations(
+      new Registry(store),
+      directory,
+      certifyAcp,
+      () => this.draining,
+      (binary) => readHarnessVersion(binary, killGroup),
+    );
     this.keychain = options.keychain;
+    this.observationClock = options.observationClock ?? Date.now;
     this.gitRunner = options.gitRunner;
-    this.flow = new Workflow(store, drivers, resolve(directory, 'artifacts'));
+    this.flow = new Workflow(
+      store,
+      drivers,
+      resolve(directory, 'artifacts'),
+      options.workflowClock,
+      options.auditDraw,
+    );
     this.contracts = new ContractBuilder(store, resolve(directory, 'artifacts'));
     this.revisions = new Revisions(store);
-    this.sessionCache = new SessionListingCache();
     this.memories = new MemoryAdmin(store, directory, drivers);
     this.checks = new CheckSets(store, {
       harnessExecutables: () =>
@@ -518,7 +542,10 @@ export class App {
         identity && !identity.ok
           ? {
               ok: false as const,
-              reason: `缺少 Git 身份：${identity.missing.join('、')}`,
+              reason: tr(
+                `缺少 Git 身份：${identity.missing.join('、')}`,
+                `Missing Git identity: ${identity.missing.join(', ')}`,
+              ),
               link: `/settings/projects/${encodeURIComponent(projectId)}/git`,
             }
           : undefined,
@@ -701,7 +728,8 @@ export class App {
               if (typeof payload.question === 'string' && payload.question.trim()) {
                 summary = payload.question.trim();
               } else if (typeof payload.reason === 'string' && payload.reason.trim()) {
-                summary = `${t.goal}：${payload.reason.trim()}`;
+                const reasonText = payload.reason.trim();
+                summary = tr(`${t.goal}：${reasonText}`, `${t.goal}: ${reasonText}`);
               }
             } catch {
               // ignore non-JSON payload
@@ -935,15 +963,20 @@ export class App {
           projectId: t.projectId,
           inputId: 'followup:' + m.id,
           goal: m.text,
-          scope: '待确认新工作的范围',
-          acceptance: ['用户确认新任务验收条件'],
+          scope: tr('待确认新工作的范围', 'Scope of follow-up work to be confirmed'),
+          acceptance: [
+            tr('用户确认新任务验收条件', 'User confirms acceptance criteria for follow-up task'),
+          ],
           start: false,
         },
         t,
       );
       m.taskId = follow.id;
       m.status = 'followup';
-      m.reason = '已创建关联草稿，请定义范围与验收后启动';
+      m.reason = tr(
+        '已创建关联草稿，请定义范围与验收后启动',
+        'Follow-up draft created; define scope and acceptance criteria before starting',
+      );
     } else {
       return this.store.tx(() => {
         this.withCore(t.projectId, (core) =>
@@ -1021,12 +1054,19 @@ export class App {
       hash: payloadHash,
       taskId: null,
       status: 'pending',
-      reason: '请选择归属任务；不按语义相似度自动分配',
+      reason: tr(
+        '请选择归属任务；不按语义相似度自动分配',
+        'Select the target task; messages are not auto-assigned by semantic similarity',
+      ),
       reference: a.reference,
       createdAt: Date.now(),
     };
     if (new Set(targets).size === 1) return this.deliver(p, m, targets[0]);
-    if (new Set(targets).size > 1) m.reason = '显式任务、当前上下文或引用发生冲突，请明确归属';
+    if (new Set(targets).size > 1)
+      m.reason = tr(
+        '显式任务、当前上下文或引用发生冲突，请明确归属',
+        'Explicit task, current context, or reference conflicts; please specify the target task',
+      );
     this.store.tx(() => {
       this.store.put('messages', id, m);
       this.emit(projectId, 'message.pending', { messageId: id, status: 'pending' });
@@ -1050,7 +1090,7 @@ export class App {
     ]);
     const id = identityOf(p);
     return mcpMethods.filter((m) => {
-      if (m === 'baton_propose_task') return id === 'user' || id === 'discussion';
+      if (m === 'baton_propose_task') return id === 'user';
       return ['owner', 'coordinator'].includes(p.role) || !restricted.has(m);
     });
   }
@@ -1099,6 +1139,7 @@ export class App {
       [
         'integrations_add',
         'integrations_retry',
+        'integrations_certify',
         'repo_pick_folder',
         'wizard_session_open',
         'repo_scan_recent',
@@ -1143,7 +1184,6 @@ export class App {
         err instanceof ContractError ||
         err instanceof RevisionError ||
         err instanceof ProposeError ||
-        err instanceof SessionError ||
         err instanceof SuggestionError
       ) {
         const details =
@@ -1416,20 +1456,40 @@ export class App {
         const file = text(a.file, 'file', 500);
         const hunkHash = text(a.hunkHash, 'hunkHash', 200);
         const reason = text(a.reason, 'reason', 2000);
-        const idempotencyKey =
-          typeof a.idempotencyKey === 'string' && a.idempotencyKey.trim()
-            ? a.idempotencyKey.trim()
-            : undefined;
-        return issueWaiverDecision(this.store, {
-          taskId: t.id,
-          projectId: t.projectId,
-          specVersion: t.specVersion,
-          ruleId,
-          file,
-          hunkHash,
-          reason,
-          issuedBy: p.id,
-          idempotencyKey,
+        const gateResultId = text(a.gateResultId, 'gateResultId', 200);
+        return this.store.tx(() => {
+          const pipeline = this.store.get<Pipeline>('pipelines', taskId);
+          const receipt =
+            pipeline?.candidateId &&
+            listGateCheckResults(this.store, taskId, pipeline.candidateId)
+              .filter(
+                (r) => r.ruleId === ruleId && !r.invalidatedAt && r.specVersion === t.specVersion,
+              )
+              .at(-1);
+          if (
+            t.status !== 'WAITING_INPUT' ||
+            !receipt ||
+            receipt.id !== gateResultId ||
+            receipt.status !== 'ESCALATE' ||
+            !receipt.offending?.some((h) => h.file === file && h.hunkHash === hunkHash)
+          )
+            throw new ApiError(
+              409,
+              'Waiver requires the current candidate and matching escalation receipt',
+            );
+          return issueWaiverDecision(this.store, {
+            taskId,
+            projectId: t.projectId,
+            candidateId: receipt.candidateId,
+            specVersion: t.specVersion,
+            ruleId,
+            file,
+            hunkHash,
+            reason,
+            issuedBy: p.id,
+            now: this.flow.now(),
+            ...(a.expiresAt !== undefined ? { expiresAt: Number(a.expiresAt) } : {}),
+          });
         });
       },
       circuit_break_extend: ({ principal: p }, a) => {
@@ -1503,7 +1563,16 @@ export class App {
         const candidateId = text(a.candidateId, 'candidateId', 200);
         const idempotencyKey = text(a.idempotencyKey, 'idempotencyKey', 200);
         try {
-          return enqueueMerge(this.store, { projectId, taskId, candidateId, idempotencyKey });
+          return enqueueMerge(this.store, {
+            projectId,
+            taskId,
+            candidateId,
+            idempotencyKey,
+            commitMessage:
+              a.commitMessage === undefined
+                ? undefined
+                : text(a.commitMessage, 'commitMessage', 20000),
+          });
         } catch (e) {
           if (e instanceof Conflict) throw new ApiError(409, e.message);
           throw e;
@@ -1845,6 +1914,8 @@ export class App {
       },
       integrations_add: ({ via }, a) => this.integrations.add(a, via),
       integrations_retry: (_ctx, a) => this.integrations.retry(a.integrationId),
+      integrations_certify: (_ctx, a) =>
+        this.integrations.recertify(a.integrationId, a.roles, a.identityOnly === true),
       integrations_remove: async (_ctx, a) => {
         try {
           return await this.integrations.remove(a.integrationId);
@@ -1865,7 +1936,9 @@ export class App {
               );
         const setups =
           via === 'command_center' && p.role === 'owner' ? this.integrations.list() : [];
-        return fleetAgents(this.store, setups, allowed);
+        const certStates =
+          via === 'command_center' && p.role === 'owner' ? this.integrations.certifyStates() : [];
+        return fleetAgents(this.store, this.integrations, setups, allowed, certStates);
       },
       project_purge: ({ principal: p }, a) => {
         owner(p);
@@ -1896,6 +1969,80 @@ export class App {
           throw new ApiError(400, e instanceof Error ? e.message : 'invalid retention');
         }
         return retentionState(this.store);
+      },
+      delivery_observe: ({ principal: p, via }, a) => {
+        owner(p);
+        if (via !== 'cli' && via !== 'command_center')
+          throw new ApiError(403, 'local observation bridge required');
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.project(p, projectId);
+        const now = this.observationClock();
+        const packet = deliveryPacket(a.event, a.payload, a.sequence, now);
+        return receiveDelivery(
+          this.store,
+          projectId,
+          packet,
+          (originalId, revision, entryId) => {
+            const original = this.task(p, originalId);
+            return this.submit(
+              p,
+              {
+                projectId,
+                inputId: 'delivery-repair:' + entryId,
+                goal: '调查并修复交付 ' + revision + ' 的逃逸缺陷',
+                scope: original.scope,
+                acceptance: ['复现该交付的失败，并以回归检查证明修复有效。'],
+              },
+              original,
+              via,
+            ).id;
+          },
+          now,
+        );
+      },
+      delivery_quality_get: ({ principal: p }, a) => {
+        owner(p);
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        const { waiverUsage, falseBlockRate, reviewMissRate, greenSampling, interventions } =
+          statsExport(this.store, t.projectId, 0, Number.MAX_SAFE_INTEGER);
+        return {
+          waiverUsage,
+          falseBlockRate,
+          reviewMissRate,
+          greenSampling,
+          interventions,
+          stream: deliveryStream(this.store, t.projectId, this.observationClock()),
+          targets: auditTargets(this.store, t.id, (base, sha) =>
+            changedTreePaths(this.project(p, t.projectId).repo, base, sha),
+          ),
+          repairs: this.store.db
+            .prepare(
+              `SELECT r.repair_task_id AS taskId,m.merged_revision AS revision
+            FROM delivery_repairs r JOIN merge_entries m ON m.id=r.entry_id WHERE m.task_id=? ORDER BY m.merged_at`,
+            )
+            .all(t.id),
+        };
+      },
+      delivery_audit: ({ principal: p }, a) => {
+        owner(p);
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        if (typeof a.defect !== 'boolean') throw new ApiError(400, 'human conclusion required');
+        return adjudicate(
+          this.store,
+          t,
+          text(a.kind, 'kind', 20),
+          text(a.ref, 'ref', 8192),
+          a.defect,
+          text(a.reason, 'reason', 2000).trim(),
+          p.id,
+          Date.now(),
+          a.identified,
+          (base, sha) => changedTreePaths(this.project(p, t.projectId).repo, base, sha),
+        );
+      },
+      delivery_stream_get: ({ principal: p }, a) => {
+        const project = this.project(p, text(a.projectId, 'projectId', 200));
+        return deliveryStream(this.store, project.id, this.observationClock());
       },
       stats_export: ({ principal: p }, a) => {
         const projectId = text(a.projectId, 'projectId', 200);
@@ -1969,11 +2116,26 @@ export class App {
           limit: typeof a.limit === 'number' ? a.limit : undefined,
           timeZone: typeof a.timeZone === 'string' ? a.timeZone : undefined,
         }),
+      gate_upgrade_list: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        projectAccess(p, projectId);
+        return { affected: affectedCompletions(this.store, projectId) };
+      },
+      gate_upgrade_reassess: ({ principal: p }, a) => {
+        owner(p);
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        return reassessCompletion(
+          this.store,
+          t,
+          text(a.completionId, 'completionId', 200),
+          Date.now(),
+        );
+      },
       task_report_get: ({ principal: p }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
         const facts = collectReportFacts(this.store, t.id);
         if (!facts) throw new ApiError(404, 'task missing');
-        return buildReport(facts);
+        return { ...buildReport(facts), gateReassessments: upgradeHistory(this.store, t.id) };
       },
       task_evidence_get: ({ principal: p }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
@@ -2014,8 +2176,31 @@ export class App {
         const t = this.task(p, a.taskId);
         return this.withCore(t.projectId, (c) => {
           const f = c.facts(t.id);
+          const pipeline = this.store.get<Pipeline>('pipelines', t.id);
+          const currentGateChecks = pipeline?.candidateId
+            ? listGateCheckResults(this.store, t.id, pipeline.candidateId).filter(
+                (r) => r.specVersion === t.specVersion && !r.invalidatedAt,
+              )
+            : [];
+          const latestByRule = new Map(currentGateChecks.map((r) => [r.ruleId, r]));
           return {
             task: t,
+            candidateRisk: pipeline?.candidateId
+              ? this.store.get<Candidate>('candidates', pipeline.candidateId)?.risk
+              : undefined,
+            gateChecks: Array.from(
+              latestByRule.values(),
+              ({ id, ruleId, gateLevel, status, blocking, summary, errorKind, offending }) => ({
+                id,
+                ruleId,
+                gateLevel,
+                status,
+                blocking,
+                summary,
+                errorKind,
+                offending,
+              }),
+            ),
             requests: f.requests,
             attempts: f.attempts.map((x) => ({
               runId: x.runId,
@@ -2278,9 +2463,14 @@ export class App {
             {
               projectId,
               inputId: 'draft-import:' + randomUUID(),
-              goal: '导入讨论草稿',
-              scope: '待确认范围',
-              acceptance: ['确认导入讨论后的验收条件'],
+              goal: tr('导入讨论草稿', 'Imported discussion draft'),
+              scope: tr('待确认范围', 'Scope to be confirmed'),
+              acceptance: [
+                tr(
+                  '确认导入讨论后的验收条件',
+                  'Confirm acceptance criteria after importing discussion',
+                ),
+              ],
               start: false,
             },
             undefined,
@@ -2306,10 +2496,10 @@ export class App {
           customText: typeof a.customText === 'string' ? a.customText : undefined,
           decidedBy: p.id,
           identity: identityOf(p),
-          via: via as 'command_center' | 'cli' | 'mcp' | 'telegram',
+          via: via as 'command_center' | 'cli' | 'mcp',
         });
       },
-      draft_edit: ({ principal: p }, a) => {
+      draft_edit: ({ principal: p, via }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
         const patch = (a.patch ?? a) as Record<string, unknown>;
         if (Array.isArray(patch.blindChecks) && patch.blindChecks.length > 0) {
@@ -2332,6 +2522,7 @@ export class App {
         return this.contracts.updateDraftFields({
           taskId: t.id,
           patch,
+          ...(via === 'command_center' && p.role === 'owner' ? { authorizingUser: p.id } : {}),
           source: 'user',
         });
       },
@@ -2341,7 +2532,7 @@ export class App {
           taskId: t.id,
           invariantId: text(a.invariantId, 'invariantId', 200),
           decidedBy: p.id,
-          via: via as 'command_center' | 'cli' | 'mcp' | 'telegram',
+          via: via as 'command_center' | 'cli' | 'mcp',
         });
       },
       draft_developer_preference_set: ({ principal: p }, a) => {
@@ -2428,56 +2619,11 @@ export class App {
           rawInput: a,
           actor: {
             id: p.id,
-            identity: identityOf(p) as 'user' | 'discussion',
-            via: via as 'command_center' | 'cli' | 'mcp' | 'telegram',
+            identity: identityOf(p) as 'user',
+            via: via as 'command_center' | 'cli' | 'mcp',
             projectId: project.id,
             taskIds: p.taskIds,
           },
-        });
-      },
-      draft_session_list: ({ principal: p }, a) => {
-        const project = this.project(p, text(a.projectId, 'projectId', 200));
-        const row = readProjectRow(this.store, project.id);
-        return draftSessionList({
-          projectRepoPath: row?.repoPath ?? project.repo,
-          cache: this.sessionCache,
-        });
-      },
-      draft_session_read: ({ principal: p, via }, a) => {
-        const project = this.project(p, text(a.projectId, 'projectId', 200));
-        const row = readProjectRow(this.store, project.id);
-        const sessionRef = text(a.sessionRef, 'sessionRef', 500);
-        return this.store.tx(() => {
-          let targetTaskId: string;
-          if (typeof a.taskId === 'string' && a.taskId.trim()) {
-            const t = this.task(p, a.taskId.trim());
-            if (t.projectId !== project.id) throw new ApiError(403, 'task project mismatch');
-            targetTaskId = t.id;
-          } else {
-            const created = this.submit(
-              p,
-              {
-                projectId: project.id,
-                inputId: 'draft-session:' + randomUUID(),
-                goal: '导入会话草稿',
-                scope: '待确认范围',
-                acceptance: ['确认导入会话后的验收条件'],
-                start: false,
-              },
-              undefined,
-              via,
-            );
-            targetTaskId = created.id;
-          }
-          const read = draftSessionRead({
-            sessionRef,
-            projectRepoPath: row?.repoPath ?? project.repo,
-            cache: this.sessionCache,
-            store: this.store,
-            taskId: targetTaskId,
-            stateDir: this.directory,
-          });
-          return { ...read, taskId: targetTaskId };
         });
       },
       draft_suggestion_accept: ({ principal: p, via }, a) => {
@@ -2494,7 +2640,7 @@ export class App {
           taskId: t.id,
           questionId: text(a.questionId, 'questionId', 200),
           optionIndex: Number(a.optionIndex),
-          via: via as 'command_center' | 'cli' | 'mcp' | 'telegram',
+          via: via as 'command_center' | 'cli' | 'mcp',
           answerFn: (input) =>
             this.contracts.answerQuestion({
               taskId: input.taskId,
@@ -3008,14 +3154,20 @@ export class App {
       Boolean(facts.reviews?.some((r) => r.purgedAt != null)) ||
       Boolean(facts.candidates?.some((c) => c.purgedAt != null));
     if (projectPurged || itemPurged) {
-      return { content: '证据已过期清除。', purged: true };
+      return {
+        content: tr('证据已过期清除。', 'Evidence has expired and been purged.'),
+        purged: true,
+      };
     }
 
     let raw = '';
     if (category === 'diff') {
       const candidates = [...(facts.candidates ?? [])].sort((a, b) => a.createdAt - b.createdAt);
       if (candidates.length === 0) {
-        raw = `暂无候选快照（状态：${t.status}，阶段：${t.phase}）。`;
+        raw = tr(
+          `暂无候选快照（状态：${t.status}，阶段：${t.phase}）。`,
+          `No candidate snapshot yet (status: ${t.status}, phase: ${t.phase}).`,
+        );
       } else {
         const cand = candidates.at(-1)!;
         const lines: string[] = [
@@ -3057,7 +3209,7 @@ export class App {
     } else if (category === 'checks') {
       const checks = [...(facts.checks ?? [])].sort((a, b) => a.startedAt - b.startedAt);
       if (checks.length === 0) {
-        raw = '暂无检查记录。';
+        raw = tr('暂无检查记录。', 'No check records yet.');
       } else {
         const sections: string[] = [];
         const perStreamLimit = Math.max(
@@ -3081,7 +3233,7 @@ export class App {
     } else if (category === 'review') {
       const reviews = [...(facts.reviews ?? [])].sort((a, b) => a.createdAt - b.createdAt);
       if (reviews.length === 0) {
-        raw = '暂无审查记录。';
+        raw = tr('暂无审查记录。', 'No review records yet.');
       } else {
         const sections: string[] = [];
         for (const r of reviews) {
@@ -3176,8 +3328,8 @@ export class App {
         sections.length > 0
           ? sections.join('\n\n')
           : category === 'turns'
-            ? '暂无执行回合记录。'
-            : '暂无路由与改派记录。';
+            ? tr('暂无执行回合记录。', 'No execution turn records yet.')
+            : tr('暂无路由与改派记录。', 'No routing or reassignment records yet.');
     } else {
       // 'events' | 'audit'
       const sections: string[] = [];
@@ -3217,7 +3369,10 @@ export class App {
         sections.push(lines.join('\n'));
       }
 
-      raw = sections.length > 0 ? sections.join('\n\n') : '暂无事件与审计记录。';
+      raw =
+        sections.length > 0
+          ? sections.join('\n\n')
+          : tr('暂无事件与审计记录。', 'No event or audit records yet.');
     }
 
     return { content: sanitizeEvidence(raw) };

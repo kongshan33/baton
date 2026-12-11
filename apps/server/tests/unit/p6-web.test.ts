@@ -68,12 +68,10 @@ function createFixture(t: test.TestContext) {
   provision(dir, [
     { id: 'owner', role: 'owner', projects: ['*'] },
     { id: 'mcp-user', role: 'owner', projects: ['p1'], channelClass: 'mcp' },
-    { id: 'tg-user', role: 'owner', projects: ['p1'], channelClass: 'telegram' },
   ]);
   const principals = JSON.parse(readFileSync(join(dir, 'auth.json'), 'utf8')) as Principal[];
   const owner = principals.find((p) => p.id === 'owner')!;
   const mcpUser = principals.find((p) => p.id === 'mcp-user')!;
-  const tgUser = principals.find((p) => p.id === 'tg-user')!;
   const ownerToken = readFileSync(join(dir, 'tokens/owner.token'), 'utf8').trim();
   const seedDriver = new InertDriver(join(dir, 'seed-fake.sqlite'));
   new Core(store, seedDriver).policy('p1', 'test', [repo], ['launch', 'deliver']);
@@ -85,7 +83,7 @@ function createFixture(t: test.TestContext) {
     store.close();
     rmSync(dir, { recursive: true, force: true });
   });
-  return { dir, repo, store, app, owner, mcpUser, tgUser, ownerToken };
+  return { dir, repo, store, app, owner, mcpUser, ownerToken };
 }
 
 test('p6-web (29.11): five shell regions switch in-page without opening new windows', () => {
@@ -309,15 +307,14 @@ test('p6-web (29.11): contract_revision_cancel is rejected with 409 during stop 
 });
 
 test('p6-web (29.11): repo scan and folder picker are restricted to Command_Center cookie sessions', async (t) => {
-  const { app, owner, mcpUser, tgUser, ownerToken } = createFixture(t);
+  const { app, owner, mcpUser, ownerToken } = createFixture(t);
   const host = await serve(app, 0);
   t.after(() => host.close());
 
-  // Direct non-cookie channels (CLI, MCP, Telegram) must be rejected
+  // Direct non-cookie channels (CLI, MCP) must be rejected
   for (const [principal, via] of [
     [owner, 'cli'],
     [mcpUser, 'mcp'],
-    [tgUser, 'telegram'],
   ] as const) {
     assert.throws(() => app.dispatch(principal, 'wizard_session_open', {}, via), { status: 403 });
     assert.throws(() => app.dispatch(principal, 'repo_pick_folder', {}, via), { status: 403 });

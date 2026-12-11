@@ -1,6 +1,7 @@
 // Failure identifier extraction (design 15.4). Pure: the caller passes the report text (the TAP file,
 // the JUnit XML file, or the command output) and the run directory, which is rewritten to a
 // repository-relative POSIX path so ids from a trial worktree and a Candidate snapshot compare equal.
+import type { AcceptanceObservation } from '../domain/types.js';
 import { SaxesParser } from 'saxes';
 import type { FailureExtraction, ReportFormat } from '../domain/check-verdict.js';
 
@@ -122,7 +123,11 @@ function yamlScalar(raw: string) {
   return v;
 }
 
-function extractTap(output: string, rel: (p: string) => string): FailureExtraction {
+function extractTap(
+  output: string,
+  rel: (p: string) => string,
+  observations?: AcceptanceObservation[],
+): FailureExtraction {
   const lines = output.split(/\r?\n/);
   let headers = 0;
   let topPlans = 0;
@@ -158,11 +163,22 @@ function extractTap(output: string, rel: (p: string) => string): FailureExtracti
       continue;
     }
     const point = /^(not ok|ok) \d+(?: - (.*))?$/.exec(body);
-    if (!point || point[1] !== 'not ok') continue;
+    if (!point) continue;
     const { name, directive } = splitDirective(point[2] ?? '');
+    const title = [...names.slice(0, depth), tapUnescape(name)].join(' > ');
+    if (point[1] === 'ok') {
+      if (!directive && !/^\s*1\.\.\d+/.test(lines[i - 1] ?? ''))
+        observations?.push({
+          title,
+          ...(depth ? { leafName: tapUnescape(name) } : {}),
+          outcome: 'pass',
+        });
+      continue;
+    }
     // Read this point's YAML block (indented two more spaces, between --- and ...).
     let location: string | null = null;
     let failureType: string | null = null;
+    let code: string | null = null;
     const yamlIndent = ' '.repeat(indent + 2);
     if (lines[i + 1] === `${yamlIndent}---`) {
       let j = i + 2;
@@ -171,6 +187,7 @@ function extractTap(output: string, rel: (p: string) => string): FailureExtracti
         if (!l.startsWith(yamlIndent) || l[yamlIndent.length] === ' ') continue;
         const kv = /^([A-Za-z_]+): (.*)$/.exec(l.slice(yamlIndent.length));
         if (!kv) continue;
+        if (kv[1] === 'code') code = yamlScalar(kv[2]!);
         if (kv[1] === 'location') location = yamlScalar(kv[2]!);
         if (kv[1] === 'failureType') failureType = yamlScalar(kv[2]!);
       }
@@ -182,6 +199,12 @@ function extractTap(output: string, rel: (p: string) => string): FailureExtracti
       missingLocation = true;
       continue;
     }
+    if (code === 'ERR_ASSERTION' && failureType === 'testCodeFailure' && !directive)
+      observations?.push({
+        title,
+        ...(depth ? { leafName: tapUnescape(name) } : {}),
+        outcome: 'assertion_fail',
+      });
     const file = rel(location.replace(/:\d+:\d+$/, ''));
     const path = [...names.slice(0, depth), tapUnescape(name)].join(' > ');
     ids.push(`tap:${file}::${path}`);
@@ -197,12 +220,25 @@ function extractTap(output: string, rel: (p: string) => string): FailureExtracti
 
 // ---- JUnit XML ----
 
-function extractJunit(output: string, rel: (p: string) => string): FailureExtraction {
+function extractJunit(
+  output: string,
+  rel: (p: string) => string,
+  passed?: string[],
+  observations?: AcceptanceObservation[],
+): FailureExtraction {
   const parser = new SaxesParser({ xmlns: false });
   const ids: string[] = [];
   let rootName: string | null = null;
   let depth = 0;
-  let current: { classname: string; name: string; failed: boolean; depth: number } | null = null;
+  let current: {
+    assertion: boolean;
+    otherFailure: boolean;
+    classname: string;
+    name: string;
+    failed: boolean;
+    skipped: boolean;
+    depth: number;
+  } | null = null;
   let error = false;
   parser.on('error', () => {
     error = true;
@@ -215,12 +251,36 @@ function extractJunit(output: string, rel: (p: string) => string): FailureExtrac
       return typeof v === 'string' ? v : '';
     };
     if (tag.name === 'testcase' && current === null)
-      current = { classname: attr('classname'), name: attr('name'), failed: false, depth };
-    else if (current && (tag.name === 'failure' || tag.name === 'error')) current.failed = true;
+      current = {
+        assertion: false,
+        otherFailure: false,
+        classname: attr('classname'),
+        name: attr('name'),
+        failed: false,
+        skipped: false,
+        depth,
+      };
+    else if (current && tag.name === 'skipped') current.skipped = true;
+    else if (current && (tag.name === 'failure' || tag.name === 'error')) {
+      current.failed = true;
+      if (
+        tag.name === 'failure' &&
+        /(?:^|[.:])(?:AssertionError|AssertionFailedError|AssertionException)$/.test(attr('type'))
+      )
+        current.assertion = true;
+      else current.otherFailure = true;
+    }
   });
   parser.on('closetag', (tag) => {
     if (current && tag.name === 'testcase' && depth === current.depth) {
+      if (!current.skipped && (!current.failed || (current.assertion && !current.otherFailure)))
+        observations?.push({
+          ...(current.classname ? { leafName: current.name } : {}),
+          title: [current.classname, current.name].filter(Boolean).join('::'),
+          outcome: current.failed ? 'assertion_fail' : 'pass',
+        });
       if (current.failed) ids.push(`junit:${rel(current.classname)}::${rel(current.name)}`);
+      if (!current.failed && !current.skipped) passed?.push(current.name);
       current = null;
     }
     depth--;
@@ -303,4 +363,87 @@ function extractRuff(output: string, rel: (p: string) => string): FailureExtract
   }
   if (found === null || found !== ids.length) return incomplete();
   return done(ids);
+}
+
+/** Only successful leaf test points from this run can witness a contract tag. */
+export function passedTestTitles(format: ReportFormat, output: string): string[] {
+  if (format === 'tap') {
+    if (!extractTap(output, (s) => s).complete) return [];
+    const titles: string[] = [];
+    // Nested suites have a child plan immediately before their own result.
+    const lines = output.split(/\r?\n/);
+    for (const [i, line] of lines.entries()) {
+      const m = /^(\s*)ok \d+ - (.+)$/.exec(line);
+      if (!m || /^\s*1\.\.\d+/.test(lines[i - 1] ?? '')) continue;
+      const { name, directive } = splitDirective(m[2]);
+      if (!directive) titles.push(tapUnescape(name));
+    }
+    return titles;
+  }
+  if (format === 'junit') {
+    const passed: string[] = [];
+    return extractJunit(output, (s) => s, passed).complete ? passed : [];
+  }
+  // Custom confirmed checks can emit the Gate 3 structured JSON report on stdout.
+  try {
+    const report = JSON.parse(output);
+    if (
+      !report ||
+      !Array.isArray(report.executedTests) ||
+      !report.executedTests.every((name: unknown) => typeof name === 'string') ||
+      !Number.isSafeInteger(report.passed) ||
+      report.passed <= 0 ||
+      report.executedTests.length > report.passed ||
+      report.failed !== 0 ||
+      !Number.isSafeInteger(report.skipped) ||
+      report.skipped < 0
+    )
+      return [];
+    return report.executedTests;
+  } catch {
+    return [];
+  }
+}
+
+/** A named, structured assertion is required for a red receipt. Setup errors have no AC outcome. */
+export function acceptanceObservations(
+  format: ReportFormat,
+  output: string,
+  exitCode: number,
+): AcceptanceObservation[] {
+  const tests: AcceptanceObservation[] = [];
+  if (format === 'tap') {
+    if (!extractTap(output, (s) => s, tests).complete) return [];
+  } else if (format === 'junit') {
+    if (!extractJunit(output, (s) => s, undefined, tests).complete) return [];
+  } else if (format === 'none') {
+    try {
+      const r = JSON.parse(output);
+      const passed = r.executedTests ?? [],
+        failed = r.assertionFailures ?? [];
+      if (
+        ![r.passed, r.failed, r.skipped].every((n) => Number.isSafeInteger(n) && n >= 0) ||
+        !Array.isArray(passed) ||
+        !Array.isArray(failed) ||
+        passed.length > r.passed ||
+        failed.length > r.failed ||
+        r.failed > 0 !== (exitCode !== 0) ||
+        ![...passed, ...failed].every((n) => typeof n === 'string' && n.trim())
+      )
+        return [];
+      for (const title of passed) tests.push({ title, outcome: 'pass' });
+      for (const title of failed) tests.push({ title, outcome: 'assertion_fail' });
+    } catch {
+      return [];
+    }
+  }
+  // A duplicate name cannot identify the same leaf on two trees.
+  const seen = new Set<string>(),
+    ambiguous = new Set<string>();
+  for (const t of tests) {
+    if (seen.has(t.title)) ambiguous.add(t.title);
+    seen.add(t.title);
+  }
+  if (exitCode === 0 && tests.some((t) => t.outcome === 'assertion_fail')) return [];
+  return tests.filter((t) => !ambiguous.has(t.title));
 }

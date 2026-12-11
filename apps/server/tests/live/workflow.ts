@@ -32,12 +32,6 @@ const configs = [
     command: [realpathSync('/Users/river/.local/bin/claude')],
     version: '2.1.90',
   },
-  {
-    id: 'dsh',
-    kind: 'dsh' as const,
-    command: [realpathSync('work/p0/tools/node_modules/.bin/dsh')],
-    version: '0.2.1-rc.5',
-  },
 ];
 for (const c of configs)
   registry.register({
@@ -199,7 +193,7 @@ try {
   const workflow = new Workflow(store, factory, artifacts);
   for (const [label, author] of [
     ['normal', 'codex'],
-    ['check-failure', 'dsh'],
+    ['check-failure', 'codex'],
     ['missing-requirement', 'codex'],
   ]) {
     const driver = factory(author),

@@ -1,3 +1,4 @@
+import { scan } from '../domain/secrets.js';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -23,7 +24,7 @@ export interface CommitHookRunResult {
   stdout: string;
   stderr: string;
   exitCode: number;
-  preCommitKey: string;
+  preCommitKey: string | null;
 }
 
 /** Resolves the repository's absolute hooks path via `git rev-parse --git-path hooks` (R25.2). */
@@ -110,6 +111,21 @@ export function runCommitHooks(input: {
     }),
   );
 
+  const secrets = scan(input.message);
+  if (secrets.length)
+    return {
+      ok: false,
+      failedStage: 'commit-msg',
+      hooksPath,
+      hookFingerprint: fingerprint,
+      inputTree: input.tree,
+      outputTree: input.tree,
+      hookModifiedFiles: [],
+      stdout: '',
+      stderr: 'commit_message_secret: ' + secrets.join(', '),
+      exitCode: 1,
+      preCommitKey: null,
+    };
   // Fast path: neither pre-commit nor commit-msg exists on disk -> pass immediately.
   if (fingerprint.length === 0) {
     return {

@@ -175,8 +175,10 @@ export function normalizeAntiSabotagePolicy(
       : DEFAULT_ANTI_SABOTAGE_POLICY.minReviewerIndependence;
 
   return {
+    allowedLicenses: stringArray(raw.allowedLicenses, []),
     immutableEvalPaths: stringArray(raw.immutableEvalPaths, []),
     protectedPaths: protectedList,
+    highRiskPaths: stringArray(raw.highRiskPaths, []),
     acceptanceTestPaths: stringArray(
       raw.acceptanceTestPaths,
       DEFAULT_ANTI_SABOTAGE_POLICY.acceptanceTestPaths ?? ['tests/acceptance/**'],

@@ -37,7 +37,7 @@ type DraftOp =
   | { kind: 'import'; text: string }
   | { kind: 'edit'; goal: string; scope: string }
   | { kind: 'add_question'; prompt: string }
-  | { kind: 'answer_latest'; via: 'command_center' | 'mcp' | 'telegram' }
+  | { kind: 'answer_latest'; via: 'command_center' | 'mcp' }
   | { kind: 'add_assumption'; text: string };
 
 const opArb: fc.Arbitrary<DraftOp> = fc.oneof(
@@ -56,7 +56,7 @@ const opArb: fc.Arbitrary<DraftOp> = fc.oneof(
   }),
   fc.record({
     kind: fc.constant('answer_latest' as const),
-    via: fc.constantFrom('command_center' as const, 'mcp' as const, 'telegram' as const),
+    via: fc.constantFrom('command_center' as const, 'mcp' as const),
   }),
   fc.record({
     kind: fc.constant('add_assumption' as const),

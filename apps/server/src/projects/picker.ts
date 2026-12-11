@@ -1,14 +1,16 @@
 import { spawn } from 'node:child_process';
 import { accessSync, constants, realpathSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
+import { tr } from '../domain/i18n.js';
 import { ImportError, gitValue } from './repo.js';
 export function pickerArgv() {
+  const prompt = tr('选择要导入的 Git 仓库', 'Select a Git repository to import');
   return [
     '/usr/bin/osascript',
     '-e',
     'tell current application to activate',
     '-e',
-    'POSIX path of (choose folder with prompt "选择要导入的 Git 仓库" default location (path to home folder))',
+    `POSIX path of (choose folder with prompt "${prompt}" default location (path to home folder))`,
   ];
 }
 export function classifyPickerResult(
@@ -29,13 +31,14 @@ export class FolderPicker {
   constructor(
     private readonly kill: (pid: number, opts: { graceMs: number }) => Promise<{ killed: boolean }>,
     private readonly redact: (s: string) => string,
-    private readonly argv = pickerArgv(),
+    private readonly argv?: string[],
     private readonly platform = process.platform,
     private readonly timeout = 300000,
   ) {}
   available() {
     try {
-      accessSync(this.argv[0], constants.X_OK);
+      const cmd = (this.argv ?? pickerArgv())[0];
+      accessSync(cmd, constants.X_OK);
       return this.platform === 'darwin';
     } catch {
       return false;
@@ -44,12 +47,13 @@ export class FolderPicker {
   pick() {
     if (!this.available()) throw new ImportError(501, 'picker_unavailable');
     if (this.stop) throw new ImportError(409, 'picker_busy');
+    const argv = this.argv ?? pickerArgv();
     const env = Object.fromEntries(
       ['PATH', 'HOME', 'LANG', 'TMPDIR'].flatMap((k) =>
         process.env[k] ? [[k, process.env[k]]] : [],
       ),
     );
-    const child = spawn(this.argv[0], this.argv.slice(1), {
+    const child = spawn(argv[0], argv.slice(1), {
       env,
       stdio: ['ignore', 'pipe', 'pipe'],
       detached: true,

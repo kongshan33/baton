@@ -22,6 +22,7 @@ import {
   type Review,
   type Task,
 } from '../domain/types.js';
+import { tr } from '../domain/i18n.js';
 import type { Store } from './store.js';
 import { backupDir, tombstonesPath } from './migrations.js';
 import { readTombstones, writeTombstone, type Tombstone } from './tombstones.js';
@@ -47,7 +48,10 @@ export function retentionNotice(
       days: null,
       expectedClearAt: null,
       expectedClearDate: null,
-      text: '已删除内容会保存在现有备份中（当前备份保留期限为不自动清除）',
+      text: tr(
+        '已删除内容会保存在现有备份中（当前备份保留期限为不自动清除）',
+        'Deleted content remains in existing backups (backup retention is currently set to never auto-delete)',
+      ),
     };
   }
   const expectedClearAt = deletedAt + backupDays * 86_400_000;
@@ -56,7 +60,10 @@ export function retentionNotice(
     days: backupDays,
     expectedClearAt,
     expectedClearDate,
-    text: `已删除内容最长会在备份中保留 ${backupDays} 天，到期后随备份清除（预计清除日期 ${expectedClearDate}）`,
+    text: tr(
+      `已删除内容最长会在备份中保留 ${backupDays} 天，到期后随备份清除（预计清除日期 ${expectedClearDate}）`,
+      `Deleted content will remain in backups for up to ${backupDays} days before being purged (estimated purge date: ${expectedClearDate})`,
+    ),
   };
 }
 

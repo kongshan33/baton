@@ -21,8 +21,10 @@ interface Row {
   env_fingerprint: string;
   evidence_ref: string;
   observed_at: number;
+  doc: string;
 }
 const toObservation = (r: Row): CapabilityObservation => ({
+  certification: JSON.parse(r.doc).certification,
   id: r.id,
   integrationId: r.integration_id,
   capability: r.capability,
@@ -38,6 +40,7 @@ const toObservation = (r: Row): CapabilityObservation => ({
 });
 
 export interface ObservationInput {
+  certification?: CapabilityObservation['certification'];
   capability: string;
   evidenceLevel: EvidenceLevel;
   result: ObservationResult;
@@ -56,7 +59,7 @@ export function appendObservation(
   store.db
     .prepare(
       `INSERT INTO capability_observations(id,integration_id,capability,evidence_level,result,harness,provider,model,harness_version,env_fingerprint,evidence_ref,observed_at,doc)
-       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'{}')`,
+       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     )
     .run(
       id,
@@ -71,6 +74,7 @@ export function appendObservation(
       integration.fingerprint,
       input.evidenceRef,
       now,
+      JSON.stringify({ certification: input.certification }),
     );
   return toObservation(
     store.db.prepare('SELECT * FROM capability_observations WHERE id=?').get(id) as unknown as Row,

@@ -3,10 +3,11 @@ import { accessSync, constants, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { fileHash } from '../domain/file-hash.js';
+import { tr } from '../domain/i18n.js';
 import { Registry } from '../agents/registry.js';
 import type { Integration, IntegrationConfig } from '../domain/types.js';
 export const CERTIFY_QUOTA_NOTICE = '认证会调用真实模型并消耗额度';
-const kinds = ['claude', 'codex', 'dsh'] as const;
+const kinds = ['claude', 'codex'] as const;
 export type HarnessKind = (typeof kinds)[number];
 export interface DiscoveredHarness {
   kind: HarnessKind;
@@ -37,7 +38,7 @@ export const searchDirs = () => [
   '/usr/local/bin',
 ];
 type Kill = (pid: number, options: { graceMs: number }) => Promise<{ killed: boolean }>;
-async function version(path: string, kill: Kill) {
+export async function readHarnessVersion(path: string, kill: Kill) {
   const child = spawn(path, ['--version'], {
     detached: true,
     stdio: ['ignore', 'pipe', 'pipe'],
@@ -86,7 +87,7 @@ export async function discover(
     paths.map(async (h) => {
       const binary = realpathSync(h.path),
         before = fileHash(binary),
-        reported = await version(binary, kill);
+        reported = await readHarnessVersion(binary, kill);
       if (fileHash(binary) !== before) throw new Error('binary_changed');
       const registered = registry.store
         .all<Integration>('integrations')
@@ -97,9 +98,10 @@ export async function discover(
         ...(old ?? {}),
         id: old?.id ?? h.kind,
         kind: h.kind,
+        launcher: h.path,
         command: [binary],
         version: reported ?? 'bin-' + before.slice(0, 12),
-        environment: old?.environment ?? (h.kind === 'dsh' ? 'dsh' : 'builtin'),
+        environment: old?.environment ?? 'builtin',
         declared: old?.declared ?? [
           'execute',
           'stop',
@@ -128,5 +130,9 @@ export function agentGate(registry: Registry) {
     .all<Integration>('integrations')
     .some((i) => registry.eligible(i.id, 'developer'))
     ? { ok: true as const }
-    : { ok: false as const, reason: '没有已验证开发角色的 Agent', link: '/agents' };
+    : {
+        ok: false as const,
+        reason: tr('没有已验证开发角色的 Agent', 'No Agent verified for the developer role'),
+        link: '/agents',
+      };
 }

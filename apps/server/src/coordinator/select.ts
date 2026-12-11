@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { hash } from '../domain/hash.js';
+import { tr } from '../domain/i18n.js';
 import type { CapabilityObservation, Integration } from '../domain/types.js';
 import { appendObservation } from '../store/observations.js';
 import type { Store } from '../store/store.js';
@@ -141,7 +142,10 @@ export function pickCoordinator(
     return {
       available: false,
       reason: 'not_installed',
-      details: '未安装已配置的 Claude Code 或 Codex harness',
+      details: tr(
+        '未安装已配置的 Claude Code 或 Codex harness',
+        'No configured Claude Code or Codex harness is installed',
+      ),
     };
   }
 
@@ -168,17 +172,18 @@ export function pickCoordinator(
     'not_installed',
   ];
   const top = priority.find((r) => reasons.includes(r)) ?? 'not_certified';
-  const labels: Record<CoordinatorUnavailableReason, string> = {
-    not_installed: '未安装',
-    not_certified: '未认证',
-    quota_limited: '额度受限',
-    auth_failed: '认证失败',
-    pending_reverify: '待验证',
+  const labels: Record<CoordinatorUnavailableReason, [string, string]> = {
+    not_installed: ['未安装', 'not installed'],
+    not_certified: ['未认证', 'not certified'],
+    quota_limited: ['额度受限', 'quota limited'],
+    auth_failed: ['认证失败', 'authentication failed'],
+    pending_reverify: ['待验证', 'pending re-verification'],
   };
+  const [zhLabel, enLabel] = labels[top];
   return {
     available: false,
     reason: top,
-    details: `协调者暂时不可用：${labels[top]}`,
+    details: tr(`协调者暂时不可用：${zhLabel}`, `Coordinator temporarily unavailable: ${enLabel}`),
   };
 }
 

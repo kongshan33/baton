@@ -1,25 +1,14 @@
+import { coveringWaivers, type WaiverRecord, type WaiverTarget } from '../domain/waiver.js';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
-import type { GateCheckResult, TamperEvent } from '../domain/types.js';
+import { Conflict, type GateCheckResult, type TamperEvent } from '../domain/types.js';
 import type { Store } from '../store/store.js';
 import { recordIntervention } from '../store/interventions.js';
 import { insertTamperEvent, listTamperEvents } from '../store/v08.js';
 
 export const TAMPER_WAITING_INPUT_THRESHOLD = 2;
-
-export interface WaiverRecord {
-  id: string;
-  taskId: string;
-  ruleId: string;
-  file: string;
-  hunkHash: string;
-  reason: string;
-  issuedBy: string;
-  issuedVia: 'command_center';
-  issuedAt: number;
-}
 
 export type GateTriageOutcome =
   | { action: 'pass'; consumesRepairRound: false }
@@ -217,7 +206,7 @@ export function recordTamperEvent(
 }
 
 /**
- * Issues a Command_Center Waiver Decision bound to `(taskId, ruleId, file, hunkHash)` and counts
+ * Issues a time-limited Command_Center Waiver Decision bound to the candidate, spec, rule and hunk and counts
  * 1 human intervention (R32.9, Property 115).
  */
 export function issueWaiverDecision(
@@ -225,19 +214,31 @@ export function issueWaiverDecision(
   input: {
     taskId: string;
     projectId: string;
-    specVersion?: number;
+    candidateId: string;
+    specVersion: number;
+    expiresAt?: number;
     ruleId: string;
     file: string;
     hunkHash: string;
     reason: string;
     issuedBy: string;
-    idempotencyKey?: string;
+
     now?: number;
   },
 ): WaiverRecord {
   const id = randomUUID();
   const issuedAt = input.now ?? Date.now();
+  const expiresAt = input.expiresAt ?? issuedAt + 86_400_000;
+  if (
+    !Number.isSafeInteger(expiresAt) ||
+    expiresAt <= issuedAt ||
+    expiresAt > issuedAt + 86_400_000
+  )
+    throw new Conflict('Waiver expiry must be in the next 24 hours');
   const record: WaiverRecord = {
+    candidateId: input.candidateId,
+    specVersion: input.specVersion,
+    expiresAt,
     id,
     taskId: input.taskId,
     ruleId: input.ruleId,
@@ -248,7 +249,17 @@ export function issueWaiverDecision(
     issuedVia: 'command_center',
     issuedAt,
   };
-  store.tx(() => {
+  return store.tx(() => {
+    const existing = listTaskWaivers(store, input.taskId).find(
+      (w) =>
+        w.candidateId === input.candidateId &&
+        w.specVersion === input.specVersion &&
+        w.ruleId === input.ruleId &&
+        w.file === input.file &&
+        w.hunkHash === input.hunkHash &&
+        w.expiresAt > issuedAt,
+    );
+    if (existing) return existing;
     store.sql(
       `INSERT INTO decisions(id,task_id,question_id,option_id,kind,decided_by,via,spec_version,created_at,doc)
        VALUES (?,?,?,?,?,?,?,?,?,?)`,
@@ -259,7 +270,7 @@ export function issueWaiverDecision(
       'waiver',
       input.issuedBy,
       'command_center',
-      input.specVersion ?? 1,
+      input.specVersion,
       issuedAt,
       JSON.stringify(record),
     );
@@ -269,13 +280,11 @@ export function issueWaiverDecision(
       kind: 'unblock',
       phase: 'VERIFY',
       causeRef: `waiver:${input.ruleId}:${input.file}:${input.hunkHash}`,
-      idempotencyKey:
-        input.idempotencyKey ??
-        `waiver:${input.taskId}:${input.ruleId}:${input.file}:${input.hunkHash}`,
+      idempotencyKey: `waiver:${id}`,
       at: issuedAt,
     });
+    return record;
   });
-  return record;
 }
 
 /** Lists all waiver decisions issued for a task. */
@@ -294,28 +303,23 @@ export function listTaskWaivers(store: Store, taskId: string): WaiverRecord[] {
  * `hunkHash`), the waiver no longer matches and the result remains `ESCALATE`.
  */
 export function applyWaiversToResults<
-  T extends Pick<
-    GateCheckResult,
-    'ruleId' | 'status' | 'blocking' | 'offending' | 'waiverDecisionId'
-  >,
->(results: readonly T[], waivers: readonly WaiverRecord[]): (T & { waiverDecisionId?: string })[] {
+  T extends WaiverTarget & Pick<GateCheckResult, 'status' | 'blocking' | 'waiverDecisionId'>,
+>(
+  results: readonly T[],
+  waivers: readonly WaiverRecord[],
+  now = Date.now(),
+): (T & { waiverDecisionId?: string })[] {
   return results.map((r) => {
     if (r.status !== 'ESCALATE') return r;
-    const offending = r.offending ?? [];
-    if (offending.length === 0) return r;
-    const matchedIds: string[] = [];
-    for (const o of offending) {
-      const w = waivers.find(
-        (cand) => cand.ruleId === r.ruleId && cand.file === o.file && cand.hunkHash === o.hunkHash,
-      );
-      if (!w) return r;
-      matchedIds.push(w.id);
-    }
-    return {
-      ...r,
-      status: 'WAIVED' as const,
-      blocking: false,
-      waiverDecisionId: matchedIds[0],
-    };
+    const ids = coveringWaivers(r, waivers, now);
+    return ids
+      ? {
+          ...r,
+          status: 'WAIVED',
+          blocking: false,
+          waiverDecisionId: ids[0],
+          waiverDecisionIds: ids,
+        }
+      : r;
   });
 }

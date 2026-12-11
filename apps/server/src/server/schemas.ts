@@ -133,6 +133,13 @@ const TASK_EVENTS: Record<string, PayloadSpec> = {
   'phase.advanced': { phase: 'string' },
   'phase.retry': { phase: 'string' },
   'system.stage.ready': {},
+  'gate.reassessed': {
+    completionId: 'string',
+    completionHash: 'string',
+    targetPack: 'string',
+    status: 'string',
+    rules: 'array',
+  },
   'gate.rejected': { failures: 'array' },
   'gate.reevaluation_exhausted': { evaluations: 'number' },
   'review.readonly_violation': { reviewId: 'string', integrationId: 'string', files: 'array' },
@@ -173,8 +180,6 @@ const TASK_EVENTS: Record<string, PayloadSpec> = {
   'checkpoint.capture_failed': { taskId: 'string', n: 'number', reason: 'string' },
   'checkpoint.rolled_back': { taskId: 'string', from: 'number', to: 'number' },
   'checkpoint.rollback_failed': { taskId: 'string', reason: 'string?' },
-  'discussion.main_changed': { paths: 'array?' },
-  'discussion.event': {},
 };
 
 const FEED_EVENTS: Record<string, PayloadSpec> = {

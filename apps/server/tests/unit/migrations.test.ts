@@ -1,3 +1,4 @@
+import { receiveDelivery } from '../../src/store/delivery-signals.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
@@ -101,7 +102,7 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
       assert.equal(version(copy), 4);
       assert.equal(copy.prepare('SELECT count(*) n FROM tasks').get()!.n, 1);
       copy.close();
-      // One backup taken before the first step; v4 -> v7 records each level against it.
+      // One backup taken before the first step; v4 -> v9 records each level against it.
       const log = db.prepare('SELECT * FROM migration_log ORDER BY from_version').all();
       assert.deepEqual(
         log.map((l) => [l.from_version, l.to_version, l.backup_path]),
@@ -109,6 +110,8 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
           [4, 5, backupPath],
           [5, 6, backupPath],
           [6, 7, backupPath],
+          [7, 8, backupPath],
+          [8, 9, backupPath],
         ],
       );
       assert.equal(log[0].from_version, 4);
@@ -242,5 +245,47 @@ test('drain runs the injected-clock core until idle', () => {
     assert.throws(() => drain({ step: () => true }, 3), /did not become idle/);
   } finally {
     h.close();
+  }
+});
+
+test('v9 links a previously observed merge on heartbeat without replaying the source event', () => {
+  const dir = tempDir(),
+    path = resolve(dir, 'control.sqlite'),
+    sha = '1'.repeat(40);
+  let store = new Store(path, { schemaVersion: 8 });
+  try {
+    store.put('tasks', 'delivery', { id: 'delivery', projectId: 'p', status: 'DONE' });
+    store.sql(
+      `INSERT INTO merge_entries(id,project_id,task_id,candidate_id,position,state,idempotency_key,
+      target_branch,created_at,updated_at,merged_at,check_set_version,squash_revision,merged_revision,pre_merge_base)
+      VALUES ('merge','p','delivery','candidate',1,'merged','key','main',1,1,1,1,?,?,'base')`,
+      sha,
+      sha,
+    );
+    store.sql("INSERT INTO delivery_signals VALUES ('merge','ci_failure','7',2)");
+    store.close();
+    store = new Store(path);
+    let opened = 0;
+    const heartbeat = () =>
+      receiveDelivery(
+        store,
+        'p',
+        { event: 'heartbeat', branch: '', signals: [], heartbeat: { highest: 0, sentAt: 3 } },
+        (original, revision) => {
+          assert.equal(original, 'delivery');
+          assert.equal(revision, sha);
+          opened++;
+          store.put('tasks', 'repair', { id: 'repair', projectId: 'p', status: 'DRAFT' });
+          return 'repair';
+        },
+        3,
+      );
+    assert.deepEqual(heartbeat().repairTaskIds, ['repair']);
+    assert.equal(heartbeat().recorded, 0);
+    assert.equal(opened, 1);
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM delivery_signals').get()!.n, 1);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
   }
 });

@@ -1,3 +1,4 @@
+import { scan } from '../domain/secrets.js';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
@@ -78,6 +79,9 @@ export function createCommitTree(input: {
   envOverrides?: Record<string, string>;
   timeoutMs?: number;
 }): { ok: true; commit: string } | { ok: false; exitCode: number | null; stderr: string } {
+  const detected = scan(input.message);
+  if (detected.length)
+    return { ok: false, exitCode: null, stderr: 'commit_message_secret: ' + detected.join(', ') };
   const dir = mkdtempSync(join(tmpdir(), 'baton-commit-'));
   const msgFile = join(dir, 'COMMIT_MSG');
   try {

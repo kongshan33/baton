@@ -168,7 +168,7 @@ test('P2-01 user declarations cannot enable roles; changed executable keeps but 
   const h = setup();
   try {
     const binary = resolve(h.dir, 'agent');
-    writeFileSync(binary, 'first executable version');
+    writeFileSync(binary, 'first executable version', { mode: 0o700 });
     const registry = new Registry(h.store);
     const cfg = {
       id: 'user-acp',

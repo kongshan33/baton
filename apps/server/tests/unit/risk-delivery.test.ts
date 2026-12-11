@@ -1,0 +1,352 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { writeFileSync, rmSync, mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { scenario, ScriptedDriver } from '../support/scenario.js';
+import { confirmFixtureCheck } from '../support/confirmed-check.js';
+import { Registry } from '../../src/agents/registry.js';
+import { App } from '../../src/server/app.js';
+import type { Principal } from '../../src/server/types.js';
+import type { Candidate, CheckRun, Effect, InputRequest, Task } from '../../src/domain/types.js';
+import { git, Workspaces } from '../../src/workspace/workspace.js';
+import { collectGateFacts, evaluateGate } from '../../src/core/gate.js';
+
+for (const mode of [
+  'raise risk',
+  'base policy',
+  'resume older candidate',
+  'same family',
+  'oversized diff',
+  'docs',
+  'base failure',
+  'accepted baseline',
+  'unstarted',
+] as const) {
+  test(`normal task entry: ${mode}`, async (ctx) => {
+    const h = scenario('normal', {
+      extraReviewer: mode === 'base policy' ? undefined : 'acp',
+      soloDeveloper: true,
+    });
+    try {
+      assert.equal(h.run().status, 'DONE');
+      // All projects start with working calculator code, so documentation edits can stay pure.
+      const commitFixture = (files: string[]) => {
+        git(h.workspace, ['add', '--', ...files]);
+        git(h.workspace, [
+          '-c',
+          'user.name=Fixture',
+          '-c',
+          'user.email=fixture@example.invalid',
+          'commit',
+          '-qm',
+          'test: prepare check baseline',
+        ]);
+      };
+      commitFixture(['calc.py']);
+      if (mode === 'base policy' || mode === 'same family') {
+        mkdirSync(join(h.workspace, '.baton'), { recursive: true });
+        writeFileSync(
+          join(h.workspace, '.baton/policy.json'),
+          JSON.stringify({ highRiskPaths: ['notes.md'] }),
+        );
+        commitFixture(['.baton/policy.json']);
+      }
+      if (mode === 'accepted baseline') {
+        writeFileSync(
+          join(h.workspace, 'package.json'),
+          JSON.stringify({ scripts: { test: 'node --test known.test.cjs' } }),
+        );
+        writeFileSync(
+          join(h.workspace, 'known.test.cjs'),
+          "require('node:test')('known regression',()=>{throw Error('fixture')})",
+        );
+        commitFixture(['package.json', 'known.test.cjs']);
+      }
+      h.store.put('projects', 'p', {
+        id: 'p',
+        name: 'Risk fixture',
+        repo: h.workspace,
+        workflow: {
+          developer: 'author',
+          reviewers: mode === 'base policy' ? ['reviewer'] : ['reviewer', 'reviewer2'],
+          checks: [],
+          humanRequired: false,
+        },
+      });
+      if (mode === 'same family')
+        for (const id of ['reviewer', 'reviewer2']) {
+          const integration = new Registry(h.store).get(id);
+          h.store.put('integrations', id, {
+            ...integration,
+            modelFamily: id === 'reviewer' ? 'deepseek' : 'gemini',
+          });
+        }
+      let round = 0;
+      class Writer extends ScriptedDriver {
+        override job(id: string) {
+          const job = super.job(id);
+          if (job?.role === 'reviewer' && mode === 'same family')
+            return { ...job, model: 'deepseek-v3' };
+          return job;
+        }
+        override execute(e: Effect) {
+          const previous = e.runId && this.job(e.runId);
+          const receipt = super.execute(e);
+          const run = e.payload.execution as { role: string; workspace: string } | undefined;
+          if (!previous && e.kind === 'launch' && run?.role === 'developer') {
+            round++;
+            const failing = mode === 'raise risk' && round < 3;
+            writeFileSync(
+              join(run.workspace, 'notes.md'),
+              failing ? 'needs revision\n' : 'ready\n',
+            );
+            if (mode === 'raise risk' && round === 2)
+              writeFileSync(join(run.workspace, 'auth.ts'), 'export const enabled = true;\n');
+            if (mode === 'oversized diff')
+              writeFileSync(
+                join(run.workspace, 'guide.md'),
+                Array.from({ length: 401 }, (_, i) => 'Example ' + i + '\n').join(''),
+              );
+            if (round === 3) rmSync(join(run.workspace, 'auth.ts'), { force: true });
+          }
+          return receipt;
+        }
+      }
+      const app = new App(
+        h.store,
+        h.dir,
+        (id) =>
+          new Writer(join(h.dir, 'execution.sqlite'), new Registry(h.store).get(id), 'normal'),
+        { auditDraw: () => (mode === 'resume older candidate' ? 10 : 9) },
+      );
+      const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
+      const rpc = (name: string, args: Record<string, unknown>) =>
+        app.dispatch(owner, name, args, 'command_center');
+      if (mode === 'accepted baseline') {
+        rpc('target_branch_set', {
+          projectId: 'p',
+          branch: git(h.workspace, ['branch', '--show-current']),
+        });
+        rpc('checks_detect', { projectId: 'p' });
+        const items = [{ key: 'npm:test', required: true, knownFailure: true }];
+        const job = await rpc('checks_trial', { projectId: 'p', items });
+        await app.trials.wait(job.id);
+        const status = rpc('checks_get', { projectId: 'p' });
+        assert.equal(status.trials[0]?.result, 'baseline_fail', JSON.stringify(status.trials));
+        const params = { projectId: 'p', baseVersion: 0, items };
+        const { previewDigest } = rpc('checks_get', params);
+        rpc('checks_confirm', { ...params, previewDigest, idempotencyKey: 'accepted-failure' });
+      } else
+        await confirmFixtureCheck(
+          app,
+          owner,
+          'p',
+          `/usr/local/bin/python3 -B -c 'from pathlib import Path; p=Path("notes.md"); assert not Path("regression.txt").exists(), "base fixture failed"; assert not p.exists() or p.read_text().strip()=="ready", "candidate fixture failed"'`,
+        );
+      if (mode === 'base policy' || mode === 'same family') {
+        const { currentHash } = rpc('policy_status', { projectId: 'p' });
+        assert.ok(rpc('policy_trust', { projectId: 'p', policyHash: currentHash }).trusted);
+      }
+      if (mode === 'base failure') {
+        writeFileSync(join(h.workspace, 'regression.txt'), 'fails on base and candidate\n');
+        commitFixture(['regression.txt']);
+      }
+      if (mode === 'unstarted') {
+        const original = Workspaces.prototype.check;
+        ctx.mock.method(
+          Workspaces.prototype,
+          'check',
+          function (this: Workspaces, ...args: Parameters<typeof original>) {
+            const [candidate, argv, timeout, options] = args;
+            return original.call(this, candidate, argv, timeout, {
+              ...options,
+              selftest: () => ({ ok: false, detail: 'isolated unavailable sandbox fixture' }),
+            });
+          },
+        );
+      }
+      const taskId = rpc('tasks_submit', {
+        projectId: 'p',
+        inputId: 'risk',
+        goal: 'Update notes',
+        scope: 'fixture files',
+        acceptance: ['multiplies'],
+        start: false,
+      }).id;
+      rpc('tasks_draft_start', { taskId, mode: 'confirm' });
+      let oldCandidateId: string | undefined;
+      for (let i = 0; i < 100; i++) {
+        if (mode === 'resume older candidate' && round && !oldCandidateId) {
+          const pipeline = app.flow.get(taskId);
+          if (pipeline.stage === 'finalize') {
+            oldCandidateId = pipeline.candidateId!;
+            const frozen = h.store.get<Candidate>('candidates', oldCandidateId)!;
+            delete frozen.risk;
+            delete pipeline.riskFloor;
+            h.store.put('candidates', frozen.id, frozen);
+            h.store.put('pipelines', taskId, pipeline);
+            const facts = collectGateFacts(
+              h.store,
+              h.store.get<Task>('tasks', taskId)!,
+              frozen.id,
+            )!;
+            assert.ok(
+              evaluateGate(facts).failures.some((f) => f.missing === 'risk_assessment_required'),
+            );
+          }
+        }
+        app.tick();
+        const view = rpc('tasks_get', { taskId });
+        if (!['DONE', 'WAITING_INPUT', 'FAILED'].includes(view.task.status)) continue;
+        const request = view.requests.find((r: InputRequest) => r.status === 'open');
+        const candidates = h.store
+          .all<Candidate>('candidates')
+          .filter((c) => c.taskId === taskId && c.purpose === 'implementation');
+        if (mode === 'same family' || mode === 'oversized diff') {
+          if (request?.kind === 'acceptance') {
+            rpc('tasks_approve', {
+              taskId,
+              candidateId: candidates.at(-1)!.id,
+              source: 'human checked fixture',
+            });
+            continue;
+          }
+          assert.equal(view.task.status, 'WAITING_INPUT');
+          assert.match(request?.question ?? '', mode === 'same family' ? /模型族/ : /拆分/);
+          if (mode === 'oversized diff') assert.equal(view.reviews.length, 0);
+          else {
+            const facts = collectGateFacts(h.store, view.task, candidates.at(-1)!.id)!;
+            assert.ok(
+              facts.firstReview && facts.review && facts.firstReview.id !== facts.review.id,
+            );
+            assert.ok(evaluateGate(facts).failures.some((f) => f.missing?.includes('同一模型族')));
+          }
+        } else if (mode === 'raise risk') {
+          assert.deepEqual(
+            candidates.map((c) => c.risk?.tier),
+            ['docs', 'high', 'high'],
+            JSON.stringify(request),
+          );
+          assert.deepEqual(candidates[1].risk?.sensitivePaths, ['auth.ts']);
+          assert.equal(request?.kind, 'acceptance');
+          const facts = collectGateFacts(h.store, view.task, candidates[2].id)!;
+          assert.ok(
+            evaluateGate({ ...facts, firstReview: facts.review }).failures.some(
+              (f) => f.missing === 'two_independent_reviews_required',
+            ),
+          );
+          rpc('tasks_approve', {
+            taskId,
+            candidateId: candidates[2].id,
+            source: 'Review observed risk and diff',
+          });
+          app.tick();
+          assert.equal(rpc('tasks_get', { taskId }).task.status, 'DONE');
+        } else if (mode === 'base policy') {
+          assert.equal(view.candidateRisk.tier, 'high');
+          assert.deepEqual(view.candidateRisk.sensitivePaths, ['notes.md']);
+          assert.equal(view.reviews.length, 1);
+          assert.match(request?.question ?? '', /第二份独立审查/);
+        } else if (mode === 'resume older candidate') {
+          assert.equal(view.task.status, 'DONE', JSON.stringify(request));
+          assert.ok(oldCandidateId);
+          assert.equal(candidates.length, 1);
+          assert.equal(candidates[0].id, oldCandidateId);
+          assert.equal(view.candidateRisk.tier, 'docs');
+          assert.equal(round, 1);
+          assert.deepEqual(rpc('delivery_quality_get', { taskId }).greenSampling, {
+            percent: 10,
+            eligible: 1,
+            selected: 0,
+            completed: 0,
+            pending: 0,
+            findings: 0,
+          });
+        } else if (mode === 'accepted baseline') {
+          assert.equal(view.task.status, 'DONE', JSON.stringify(request));
+          const card = rpc('task_report_get', { taskId }).assurance;
+          assert.equal(card.baselineInventoryKnown, true);
+          const [base] = card.acceptedBaselines;
+          assert.equal(base.version, 1);
+          assert.match(base.accepted.join(','), /known regression/);
+          assert.deepEqual(base.accepted, base.observed);
+          assert.ok(
+            card.executionPlatforms.some(
+              (r: { runId: string; os: string }) =>
+                r.runId === base.runId && r.os === process.platform,
+            ),
+          );
+          assert.equal(rpc('delivery_quality_get', { taskId }).greenSampling.eligible, 0);
+        } else if (mode === 'docs') {
+          assert.equal(view.task.status, 'DONE', JSON.stringify(request));
+          assert.equal(view.candidateRisk.tier, 'docs');
+          const assurance = rpc('task_report_get', { taskId }).assurance;
+          assert.ok(
+            assurance.checkLimits.some((limit: { id: string }) => limit.id === 'gate2.semantic'),
+          );
+          const quality = () => rpc('delivery_quality_get', { taskId });
+          const q = quality();
+          assert.deepEqual(q.greenSampling, {
+            percent: 10,
+            eligible: 1,
+            selected: 1,
+            completed: 0,
+            pending: 1,
+            findings: 0,
+          });
+          const notices = () =>
+            rpc('projects_list', {}).find((p: { id: string }) => p.id === 'p').notices;
+          assert.ok(notices().some((n: { link: string }) => n.link.includes('report=' + taskId)));
+          const sample = {
+            taskId,
+            kind: 'sample',
+            ref: taskId,
+            defect: true,
+            reason: 'Independent fixture inspection found an omitted requirement.',
+          };
+          assert.throws(
+            () => app.dispatch(owner, 'delivery_audit', sample, 'cli'),
+            /Command Center/,
+          );
+          rpc('delivery_audit', sample);
+          rpc('delivery_audit', sample);
+          assert.throws(() => rpc('delivery_audit', { ...sample, defect: false }));
+          assert.deepEqual(quality().greenSampling, {
+            percent: 10,
+            eligible: 1,
+            selected: 1,
+            completed: 1,
+            pending: 0,
+            findings: 1,
+          });
+          assert.ok(!notices().some((n: { kind: string }) => n.kind === 'green_sample'));
+          assert.deepEqual(quality().reviewMissRate, { hits: 0, total: 0, rate: null });
+          rpc('delivery_audit', { ...sample, kind: 'review', ref: view.reviews[0].id });
+          assert.deepEqual(quality().reviewMissRate, { hits: 1, total: 1, rate: 1 });
+          assert.equal(view.reviews.length, 1);
+          assert.ok(
+            view.gateChecks.some((r: { ruleId: string }) => r.ruleId.startsWith('gate3.check:')),
+          );
+          assert.ok(
+            !view.gateChecks.some((r: { ruleId: string }) => r.ruleId.startsWith('gate2.')),
+          );
+        } else if (mode === 'base failure') {
+          assert.match(request?.question ?? '', /base.*相同失败/);
+          assert.equal(view.task.repairRounds, 0);
+          assert.ok(request.meta.baselineCandidateId);
+        } else {
+          assert.match(request?.question ?? '', /sandbox_unavailable.*预算已耗尽/);
+          assert.equal(view.task.repairRounds, 0);
+          for (let j = 0; j < 4; j++) app.tick();
+          const unstarted = h.store.all<CheckRun>('checks').filter((c) => c.taskId === taskId);
+          assert.equal(unstarted.length, 2);
+          assert.ok(unstarted.every((c) => c.failureClass === 'infra' && c.exitCode === null));
+        }
+        return;
+      }
+      assert.fail('task did not settle');
+    } finally {
+      h.close();
+    }
+  });
+}

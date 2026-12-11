@@ -216,21 +216,22 @@ test('Property 115: hunk-bound waiver transitions ESCALATE to WAIVED only for ma
           fc.pre(hash1 !== hash2);
           const file = `src/${fileBase}.ts`;
           const ruleId = 'gate1.security_downgrade';
+          const binding = { taskId: task.id, candidateId: 'current', specVersion: 1 };
           const w = issueWaiverDecision(store, {
-            taskId: task.id,
+            ...binding,
             projectId: task.projectId,
             ruleId,
             file,
             hunkHash: hash1,
             reason: 'approved temporary exception',
             issuedBy: 'user-local',
-            idempotencyKey: `waiver:${file}:${hash1}`,
           });
           const waivers = listTaskWaivers(store, task.id);
 
           const matching = applyWaiversToResults(
             [
               {
+                ...binding,
                 ruleId,
                 status: 'ESCALATE',
                 blocking: true,
@@ -243,10 +244,46 @@ test('Property 115: hunk-bound waiver transitions ESCALATE to WAIVED only for ma
           assert.equal(matching[0].blocking, false);
           assert.equal(matching[0].waiverDecisionId, w.id);
 
+          for (const other of [{ candidateId: 'next' }, { specVersion: 2 }]) {
+            assert.equal(
+              applyWaiversToResults(
+                [
+                  {
+                    ...binding,
+                    ...other,
+                    ruleId,
+                    status: 'ESCALATE',
+                    blocking: true,
+                    offending: [{ file, line: 10, hunkHash: hash1 }],
+                  },
+                ],
+                waivers,
+              )[0].status,
+              'ESCALATE',
+            );
+          }
+          assert.equal(
+            applyWaiversToResults(
+              [
+                {
+                  ...binding,
+                  ruleId,
+                  status: 'ESCALATE',
+                  blocking: true,
+                  offending: [{ file, line: 10, hunkHash: hash1 }],
+                },
+              ],
+              waivers,
+              w.expiresAt,
+            )[0].status,
+            'ESCALATE',
+          );
+
           // Subsequent candidate alters the hunk -> hash2 != hash1 -> waiver invalidated
           const changed = applyWaiversToResults(
             [
               {
+                ...binding,
                 ruleId,
                 status: 'ESCALATE',
                 blocking: true,
@@ -405,7 +442,7 @@ test('Property 116: unconfirmed coordinator invariants do not block DONE; confir
 // Feature: coordinator-command-center, Property 120: 审查独立性等级判定与作者集合完全隔离
 test('Property 120: reviewer independence L0-L3 excludes all historical candidate authors and enforces minReviewerIndependence without silent downgrade', () => {
   const familyArb = fc.constantFrom('claude', 'gpt', 'gemini', 'deepseek', 'unknown');
-  const kindArb = fc.constantFrom('claude', 'codex', 'dsh', 'acp');
+  const kindArb = fc.constantFrom('claude', 'codex', 'acp');
 
   fc.assert(
     fc.property(
@@ -413,7 +450,7 @@ test('Property 120: reviewer independence L0-L3 excludes all historical candidat
         fc.record({
           id: fc.stringMatching(/^dev-[a-z0-9]{1,4}$/),
           kind: kindArb,
-          executable: fc.constantFrom('claude', 'codex', 'dsh', 'agy'),
+          executable: fc.constantFrom('claude', 'codex', 'agy'),
           modelFamily: familyArb,
         }),
         { minLength: 1, maxLength: 3 },
@@ -423,7 +460,7 @@ test('Property 120: reviewer independence L0-L3 excludes all historical candidat
           fc.record({
             id: fc.stringMatching(/^rev-[a-z0-9]{1,4}$/),
             kind: kindArb,
-            executable: fc.constantFrom('claude', 'codex', 'dsh', 'agy'),
+            executable: fc.constantFrom('claude', 'codex', 'agy'),
             modelFamily: familyArb,
             verified: fc.boolean(),
             missing: fc.constant([] as string[]),

@@ -29,7 +29,7 @@ test('Property 11: observations are appended and roles follow the newest verifie
       fc.property(calls, (sequence) => {
         const id = `int-${++n}`;
         const binary = resolve(h.dir, id);
-        writeFileSync(binary, `executable ${id}`);
+        writeFileSync(binary, `executable ${id}`, { mode: 0o700 });
         const cfg = {
           id,
           kind: 'acp' as const,
@@ -77,7 +77,7 @@ test('observations are immutable once written', () => {
   const h = setup();
   try {
     const binary = resolve(h.dir, 'agent');
-    writeFileSync(binary, 'x');
+    writeFileSync(binary, 'x', { mode: 0o700 });
     const registry = new Registry(h.store);
     registry.register({
       id: 'a',

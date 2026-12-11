@@ -1,3 +1,5 @@
+import { reviewPatchArgs } from '../gate/review-size.js';
+import { listGateCheckResults } from '../store/v08.js';
 import { mkdirSync, readdirSync, readFileSync, lstatSync, rmSync } from 'node:fs';
 import { resolve, relative } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -50,6 +52,8 @@ export function treeFiles(root: string): [string, string][] {
 export function treeDigest(root: string): string {
   return hash(JSON.stringify(treeFiles(root)));
 }
+class RejectedReport extends Conflict {}
+
 /** Throws the first validation failure; callers needing every error use validateReport. */
 export function parseReview(
   raw: string,
@@ -63,7 +67,7 @@ export function parseReview(
     acceptanceIds,
     previous: previous.map((f) => ({ id: f.id, severity: f.severity })),
   });
-  if (!result.ok) throw new Conflict(result.errors[0].message);
+  if (!result.ok) throw new RejectedReport(result.errors[0].message);
   return result.report;
 }
 
@@ -97,6 +101,14 @@ export class Reviews {
     const facts = this.core.facts(c.taskId);
     const previous = this.findings(c.taskId).filter((f) => f.origin === 'review');
     const ids = taskAcceptanceIds(facts.task);
+    const inventory = listGateCheckResults(this.core.store, c.taskId, c.id).findLast(
+      (r) =>
+        r.ruleId === 'gate1.change_inventory' &&
+        r.specVersion === c.specVersion &&
+        !r.invalidatedAt &&
+        r.status === 'PASS',
+    );
+
     const binding = { candidate_id: c.id, spec_version: c.specVersion };
     // Deliberately whitelist facts: no author answer, assistant summary, run prompt or developer knowledge.
     // The binding opens and closes the packet so it is not lost between a large diff and the log.
@@ -110,6 +122,12 @@ export class Reviews {
         scope: facts.task.scope,
         acceptance: facts.task.acceptance.map((text, i) => ({ id: ids[i], text })),
       },
+      changeHunks: inventory?.changeHunks ?? [],
+      authorizedMaintenance:
+        facts.task.changePlan?.specVersion === c.specVersion
+          ? facts.task.changePlan.maintenance
+          : [],
+      authorizedSurfaces: inventory?.surfaceTargets ?? [],
       originalAndRevisedContracts: facts.events
         .filter((e) => ['task.created', 'spec.revised'].includes(String(e.kind)))
         .map((e) => ({ cursor: e.cursor, kind: e.kind, body: JSON.parse(String(e.body)) })),
@@ -118,14 +136,7 @@ export class Reviews {
       currentPolicy: facts.currentPolicy,
       candidate: { id: c.id, specVersion: c.specVersion, tree: c.tree, sha256: c.sha256 },
       files: git(facts.task.workspace, ['ls-tree', '-r', '--name-only', c.tree]).split('\n'),
-      diff: git(facts.task.workspace, [
-        'diff',
-        '--no-ext-diff',
-        '--no-textconv',
-        c.base,
-        c.tree,
-        '--',
-      ]),
+      diff: git(facts.task.workspace, reviewPatchArgs(c.base, c.tree)),
       checks: this.core.store
         .all<CheckRun>('checks')
         .filter((v) => v.candidateId === c.id)
@@ -163,6 +174,14 @@ export class Reviews {
         instruction:
           'Return ONLY one JSON object. candidate_id and spec_version are fixed below; spec_version is a number. Use each acceptance id (AC-n) exactly once, and each requiredRechecks id exactly once; always include rechecks (an empty array when there are none). New finding ids must not reuse prior ids. Use changes_requested for missing requirements even if tests pass. Do not infer pass from author claims. Use inconclusive if evidence is insufficient.',
         ...binding,
+        change_trace: [
+          {
+            hunk: 'id from changeHunks',
+            target: 'AC ID or explicitly authorized maintenance ID for this file',
+            reason:
+              'Explain how these changed lines satisfy the target. For an unrelated hunk use target orphan and verdict changes_requested. Cover each hunk once.',
+          },
+        ],
         verdict: 'pass | changes_requested | inconclusive',
         acceptance_results: ids.map((id) => ({
           id,
@@ -351,13 +370,17 @@ export class Reviews {
       for (const f of r.output.findings) {
         const id = t.id + ':' + f.id;
         if (this.core.store.get('findings', id))
-          throw new Conflict('new finding reused a prior id');
+          throw new RejectedReport('new finding reused a prior id');
         const path = resolve(workspace, f.path);
-        if (!lstatSync(path).isFile() || f.line > readFileSync(path, 'utf8').split('\n').length)
-          throw new Conflict('finding location is outside candidate source');
+        if (
+          !lstatSync(path, { throwIfNoEntry: false })?.isFile() ||
+          f.line > readFileSync(path, 'utf8').split('\n').length
+        )
+          throw new RejectedReport('finding location is outside candidate source');
       }
       r.valid = true;
     } catch (error) {
+      if (error instanceof RejectedReport) r.reportRejected = true;
       r.error = error instanceof Error ? error.message : 'invalid review';
     }
     r.finalValid = r.valid;

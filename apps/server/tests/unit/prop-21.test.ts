@@ -84,15 +84,6 @@ test('Property 21: every HIGH_RISK method is refused on non-local channels or no
         tokenHash: '',
       },
       {
-        id: 'disc.p',
-        role: 'coordinator',
-        identity: 'discussion',
-        channelClass: 'agent',
-        projects: ['p'],
-        taskIds: [h.id],
-        tokenHash: '',
-      },
-      {
         id: 'reader.p',
         role: 'memory_reader',
         identity: 'memory_reader',
@@ -175,13 +166,7 @@ test('Property 21: decision 0021 endpoints and memory_reader admin endpoints are
         (err: unknown) => (err as { status?: number })?.status === 403,
       );
     }
-    for (const method of [
-      'repo_pick_folder',
-      'repo_scan_recent',
-      'draft_session_list',
-      'draft_session_read',
-      'discussion_open_terminal',
-    ] as const) {
+    for (const method of ['repo_pick_folder', 'repo_scan_recent'] as const) {
       assert.throws(
         () => h.app.dispatch(user, method, { projectId: 'p' }, 'cli'),
         (err: unknown) =>
@@ -219,15 +204,6 @@ test('Property 21: ANSWER_METHODS refuse every non-user identity on every channe
         id: 'rev.p',
         role: 'reviewer',
         identity: 'reviewer',
-        channelClass: 'agent',
-        projects: ['p'],
-        taskIds: [h.id],
-        tokenHash: '',
-      },
-      {
-        id: 'disc.p',
-        role: 'coordinator',
-        identity: 'discussion',
         channelClass: 'agent',
         projects: ['p'],
         taskIds: [h.id],

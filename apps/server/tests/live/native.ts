@@ -20,30 +20,21 @@ const worker = resolve('packages/harness/runtime/worker.py');
 const paths = {
   codex: realpathSync('/Users/river/.local/bin/codex'),
   claude: realpathSync('/Users/river/.local/bin/claude'),
-  dsh: realpathSync('work/p0/tools/node_modules/.bin/dsh'),
 };
 const store = new Store(resolve(directory, 'control.sqlite'));
 let driver: NativeDriver | undefined;
 let core: Core;
 const registry = new Registry(store);
 const configs: Record<string, Integration> = {};
-for (const name of ['codex', 'claude', 'dsh'] as const)
+for (const name of ['codex', 'claude'] as const)
   configs[name] = registry.register({
     id: name,
     kind: name,
     command: [paths[name]],
-    version: { codex: '0.160.0', claude: '2.1.90', dsh: '0.2.1-rc.5' }[name],
+    version: { codex: '0.160.0', claude: '2.1.90' }[name],
     environment: 'builtin',
     declared: ['execute', 'stop', 'workspace_write'],
   });
-configs['custom-dsh-acp'] = registry.register({
-  id: 'custom-dsh-acp',
-  kind: 'acp',
-  command: [paths.dsh, '--profile', 'acp'],
-  version: '0.2.1-rc.5',
-  environment: 'dsh',
-  declared: ['execute', 'stop', 'workspace_write', 'readonly', 'review_contract'],
-});
 const report: { directory: string; cases: Record<string, unknown>[] } = { directory, cases: [] };
 function record(row: Record<string, unknown>) {
   report.cases.push(row);
@@ -122,7 +113,7 @@ async function run(taskId: string, name: string, context = '') {
   };
 }
 try {
-  for (const name of ['codex', 'claude', 'dsh', 'custom-dsh-acp']) {
+  for (const name of ['codex', 'claude']) {
     choose(name);
     const repo = fixture('basic-' + name);
     const workspaces = new Workspaces(core!, resolve(directory, 'artifacts'));
@@ -145,10 +136,6 @@ try {
       'from calc import add,multiply; assert add(2,3)==5; assert multiply(2,3)==6',
     ]);
     registry.certify(name, driver!.job(execution.runId)!, c, check);
-    if (name === 'custom-dsh-acp') {
-      registry.observe(name, 'readonly', 'unknown', 'not proven by ACP declarations');
-      registry.observe(name, 'review_contract', 'unknown', 'P3 contract not tested');
-    }
     record({
       case: 'basic',
       harness: name,
@@ -165,8 +152,7 @@ try {
   }
   for (const [from, to] of [
     ['codex', 'claude'],
-    ['claude', 'dsh'],
-    ['dsh', 'codex'],
+    ['claude', 'codex'],
   ]) {
     choose(from);
     const label = from + '-to-' + to;

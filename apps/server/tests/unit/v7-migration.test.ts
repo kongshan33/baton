@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Store } from '../../src/store/store.js';
-import { LATEST_VERSION, V4_SCHEMA } from '../../src/store/migrations.js';
+import { V4_SCHEMA } from '../../src/store/migrations.js';
 import {
   closeCoordinatorSession,
   effectiveInvariants,
@@ -69,10 +69,9 @@ test('Task 35.1: v6 database upgrades cleanly to v7 with backfills and v0.8 tabl
   const dir = tempDir('migrate-v7-');
   try {
     const path = v6Fixture(dir);
-    const store = new Store(path);
+    const store = new Store(path, { schemaVersion: 7 });
     try {
       const db = store.db;
-      assert.equal(LATEST_VERSION, 7);
       assert.equal(version(db), 7);
 
       // Backfills on tasks & integrations

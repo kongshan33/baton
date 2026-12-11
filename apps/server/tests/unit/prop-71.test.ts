@@ -44,7 +44,6 @@ test('Property 71: project_remove enforces local high-risk channel and zero busy
     { identity: 'user', role: 'owner', via: 'command_center' },
     { identity: 'user', role: 'owner', via: 'cli' },
     { identity: 'user', role: 'owner', via: 'mcp' },
-    { identity: 'user', role: 'owner', via: 'telegram' },
     { identity: 'coordinator', role: 'coordinator', via: 'mcp' },
     { identity: 'developer', role: 'developer', via: 'agent' },
   );

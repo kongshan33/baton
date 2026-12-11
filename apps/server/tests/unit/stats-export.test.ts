@@ -56,6 +56,12 @@ test('Property 38: export figures equal a naive count; unknown durations are exc
           const failed = rows.filter((m) => m.status === 'FAILED');
           const known = rows.map((m) => m.totalSeconds).filter((x): x is number => x !== null);
           assert.equal(r.terminalTasks, rows.length);
+          assert.deepEqual(r.waiverUsage, {
+            used: 0,
+            assessedDone: 0,
+            unknownDone: done.length,
+            rate: null,
+          });
           assert.equal(
             r.interventions.total,
             rows.reduce((n, m) => n + m.interventions, 0),

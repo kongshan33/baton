@@ -241,9 +241,26 @@ test('Task 16.23b: reportFormat none baseline_fail offers only 2 actions and rej
 
     const status = await apiCall(localToken, 'checks_get', { projectId: 'p' });
     assert.equal(status.status, 200);
-    const trials = status.body.trials as { item_key: string; actions: string[] }[];
+    assert.equal(status.body.proposalStale, false);
+    const trials = status.body.trials as { item_key: string; actions: string[]; stale: boolean }[];
     const buildTrial = trials.find((t) => t.item_key === 'npm:build');
     assert.deepEqual(buildTrial?.actions, ['fix', 'not_required']);
+    assert.equal(buildTrial?.stale, false);
+
+    // Mark the test trial as from an old revision + different manifest digest -> stale: true
+    f.store.sql(
+      `UPDATE check_trials SET target_revision='old-rev', manifest_digest='old-digest' WHERE id='tr-test'`,
+    );
+    const staleStatus = await apiCall(localToken, 'checks_get', { projectId: 'p' });
+    assert.equal(staleStatus.status, 200);
+    const staleTrials = staleStatus.body.trials as { item_key: string; stale: boolean }[];
+    assert.equal(staleTrials.find((t) => t.item_key === 'npm:test')?.stale, true);
+    assert.equal(staleTrials.find((t) => t.item_key === 'npm:build')?.stale, false);
+    f.store.sql(
+      `UPDATE check_trials SET target_revision=?, manifest_digest=? WHERE id='tr-test'`,
+      f.revision,
+      digest,
+    );
 
     // Rejects knownFailure: true on reportFormat: 'none' with 409 trial_not_eligible
     const badKnown = await apiCall(localToken, 'checks_get', {

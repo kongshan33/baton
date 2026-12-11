@@ -63,11 +63,11 @@ function cleanBaseFacts(): ReportFacts {
   return { task, checks: [check], reviews: [review], events: [{ id: 'ev-1', kind: 'task.done' }] };
 }
 
-test('Property 30: expandedByDefault iff at least one deviation exists; clean task shows 全部正常', () => {
+test('Property 30: expandedByDefault iff at least one deviation exists; clean task shows 未记录偏差', () => {
   const clean = buildReport(cleanBaseFacts());
   assert.equal(clean.deviations.length, 0);
   assert.equal(clean.expandedByDefault, false);
-  assert.equal(clean.l1Summary, '全部正常');
+  assert.equal(clean.l1Summary, '未记录偏差');
 
   fc.assert(
     fc.property(
@@ -161,7 +161,7 @@ test('Property 30: expandedByDefault iff at least one deviation exists; clean ta
 
         assert.equal(report.expandedByDefault, hasAnyDeviation);
         if (!hasAnyDeviation) {
-          assert.equal(report.l1Summary, '全部正常');
+          assert.equal(report.l1Summary, '未记录偏差');
         }
         if (cfg.sameSource) {
           assert.ok(
@@ -205,5 +205,5 @@ test('Property 30: apply_now contract revision (no stop wait) does NOT create co
     ],
   });
   assert.equal(report.expandedByDefault, false);
-  assert.equal(report.l1Summary, '全部正常');
+  assert.equal(report.l1Summary, '未记录偏差');
 });

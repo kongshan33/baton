@@ -20,7 +20,7 @@ const openQuestion = (h: Harness) => {
 };
 
 test('a Codex quota failure is reassigned after stop confirmation and the task completes', () => {
-  const h = scenario('quota-once', { extraReviewer: 'dsh' });
+  const h = scenario('quota-once', { extraReviewer: 'acp' });
   try {
     assert.equal(h.run().status, 'DONE');
     const attempts = h.store.all<Attempt>('attempts');
@@ -60,7 +60,7 @@ test('a Codex quota failure is reassigned after stop confirmation and the task c
     }
     // Claude developed after the handoff; a non-Claude integration reviewed it.
     const [review] = h.store.all<Review>('reviews');
-    assert.equal(review.harness, 'dsh');
+    assert.equal(review.harness, 'acp');
     // The quota failure did not spend the infrastructure retry budget.
     assert.equal(
       Object.values(p.infraFailures).reduce((a, b) => a + b, 0),
@@ -73,7 +73,7 @@ test('a Codex quota failure is reassigned after stop confirmation and the task c
 
 test('without stop confirmation within 120 s the task waits and keeps the workspace reserved', () => {
   const time = clock(Date.now());
-  const h = scenario('quota-unconfirmed', { extraReviewer: 'dsh', now: time.now });
+  const h = scenario('quota-unconfirmed', { extraReviewer: 'acp', now: time.now });
   try {
     for (let i = 0; i < 10; i++) h.tick();
     assert.equal(h.store.get<Task>('tasks', h.id)!.status, 'RECOVERING');

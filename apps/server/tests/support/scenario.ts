@@ -64,7 +64,7 @@ export class ScriptedDriver extends FakeDriver {
             name: j.config.id,
             version: j.config.version,
             provider: 'fixture',
-            model: 'scripted-' + j.config.id,
+            model: j.model ?? 'unknown',
           },
         }
       : undefined;
@@ -125,7 +125,12 @@ export class ScriptedDriver extends FakeDriver {
       ...(quota ? { failureKind: 'quota' as const, error: 'usage_limit_exceeded' } : {}),
       answer,
       sessionId: receipt.sessionId,
-      model: 'scripted-' + config.id,
+      model:
+        config.kind === 'claude'
+          ? 'claude-fixture'
+          : config.kind === 'acp'
+            ? 'gemini-fixture'
+            : 'gpt-fixture',
       cleanup: { quiescent: true, tracked: [], remaining: [], errors: [] },
       readonlyEvidence:
         role === 'reviewer' ? { profile: 'synthetic-only', denied: true } : undefined,
@@ -153,12 +158,24 @@ export class ScriptedDriver extends FakeDriver {
   private save(j: Job) {
     this.db.prepare('UPDATE jobs SET doc=? WHERE id=?').run(JSON.stringify(j), j.runId);
   }
-  private reviewAnswer(packet: Record<string, any>, workspace: string) {
+  protected reviewAnswer(packet: Record<string, any>, workspace: string) {
     const missing = !readFileSync(resolve(workspace, 'calc.py'), 'utf8').includes('return a*b');
     const output: ReviewOutput = {
       candidate_id: packet.candidate.id,
       spec_version: packet.candidate.specVersion,
       verdict: missing ? 'changes_requested' : 'pass',
+      change_trace: (packet.changeHunks ?? []).map((h: { id: string; file: string }) => {
+        const maintenance = packet.authorizedMaintenance?.find(
+          (m: { file: string }) => m.file === h.file,
+        );
+        return {
+          hunk: h.id,
+          target: maintenance?.id ?? packet.contract.acceptance[0].id,
+          reason:
+            maintenance?.description ??
+            'Scripted independent review of the fixture change against the criterion',
+        };
+      }),
       acceptance_results: packet.contract.acceptance.map((a: { id: string; text: string }) => ({
         id: a.id,
         status: missing && a.text === 'multiplies' ? 'fail' : 'pass',
@@ -226,11 +243,11 @@ export function scenario(
     /** Observe review_multiturn=pass for the reviewer so corrections use the same session. */
     multiturn?: boolean;
     /** Harness kind of the author (default codex). */
-    authorKind?: 'codex' | 'claude' | 'dsh';
+    authorKind?: 'codex' | 'claude' | 'acp';
     /** Harness kind of the first reviewer (default claude). */
-    reviewerKind?: 'codex' | 'claude' | 'dsh';
+    reviewerKind?: 'codex' | 'claude' | 'acp';
     /** Adds a second, fully verified reviewer integration of this kind after the first. */
-    extraReviewer?: 'codex' | 'claude' | 'dsh';
+    extraReviewer?: 'codex' | 'claude' | 'acp';
     /** Only the author holds a verified developer role. */
     soloDeveloper?: boolean;
     /** Injected clock for the workflow and core. */
@@ -263,11 +280,17 @@ export function scenario(
   ]);
   let store = new Store(resolve(dir, 'control.sqlite'));
   const registry = new Registry(store);
-  const integrations: [string, 'codex' | 'claude' | 'dsh', string][] = [
+  const integrations: [string, 'codex' | 'claude' | 'acp', string][] = [
     ['author', options.authorKind ?? 'codex', '/usr/local/bin/python3'],
     ['reviewer', options.reviewerKind ?? 'claude', '/bin/echo'],
     ...(options.extraReviewer
-      ? [['reviewer2', options.extraReviewer, '/bin/cat'] as [string, 'dsh', string]]
+      ? [
+          ['reviewer2', options.extraReviewer, '/bin/cat'] as [
+            string,
+            'codex' | 'claude' | 'acp',
+            string,
+          ],
+        ]
       : []),
   ];
   for (const [id, kind, command] of integrations) {

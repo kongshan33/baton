@@ -21,7 +21,7 @@ test('Property 84: only authenticated command center can launch the fixed picker
     );
     const app = new App(h.store, h.dir, h.factory, { folderPicker: picker });
     const owner = { id: 'owner', role: 'owner' as const, projects: ['*'], tokenHash: '' };
-    for (const via of ['cli', 'agent', 'mcp', 'telegram'] as Via[])
+    for (const via of ['cli', 'agent', 'mcp'] as Via[])
       for (const method of [
         'repo_pick_folder',
         'repo_scan_recent',

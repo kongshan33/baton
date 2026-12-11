@@ -7,8 +7,8 @@ import { routeFull, type IntegrationSnapshot } from '../../src/workflow/router.j
 const integrationArb = (idx: number): fc.Arbitrary<IntegrationSnapshot> =>
   fc.record({
     id: fc.constant(`int-${idx}`),
-    kind: fc.constantFrom<'claude' | 'codex' | 'dsh' | 'acp'>('claude', 'codex', 'dsh', 'acp'),
-    executable: fc.constantFrom('claude', 'codex', 'dsh', 'agy'),
+    kind: fc.constantFrom<'claude' | 'codex' | 'acp'>('claude', 'codex', 'acp'),
+    executable: fc.constantFrom('claude', 'codex', 'agy'),
     roleVerified: fc.boolean(),
     quota: fc.constantFrom<'ok' | 'limited' | 'unknown'>('ok', 'limited', 'unknown'),
     runtimeStatus: fc.constantFrom<'idle' | 'busy' | 'offline'>('idle', 'busy', 'offline'),

@@ -168,8 +168,7 @@ test('Property 40: needs_you always keeps in_app enabled; 30s without receipt be
     seedTask(store);
     // Attempting to disable in_app for needs_you must fail
     assert.throws(
-      () =>
-        setNotificationRule(store, 'needs_you', { in_app: false, desktop: false, telegram: false }),
+      () => setNotificationRule(store, 'needs_you', { in_app: false, desktop: false }),
       /in_app/,
     );
     const rules = getNotificationRules(store);
@@ -180,7 +179,6 @@ test('Property 40: needs_you always keeps in_app enabled; 30s without receipt be
       const updated = setNotificationRule(store, cat, {
         in_app: false,
         desktop: false,
-        telegram: false,
       });
       assert.equal(updated[cat].in_app, false);
       assert.equal(updated.needs_you.in_app, true);

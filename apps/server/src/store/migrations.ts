@@ -20,7 +20,7 @@ import { V6_CHECKS, V6_CORE, V6_PROJECTS, V6_TASK_SEARCH } from './schema-v6.js'
 import { V7_SCHEMA } from './schema-v7.js';
 
 /** Highest schema this build understands (DD-7). */
-export const LATEST_VERSION = 7;
+export const LATEST_VERSION = 9;
 /** Default stop-confirmation window for tasks (R4.3, R19.10). */
 export const STOP_CONFIRM_TIMEOUT_MS = 120_000;
 /** Default reassignment budget per task (R4). */
@@ -367,6 +367,77 @@ const steps: Step[] = [
       );
     },
   },
+  {
+    to: 8,
+    run(db, ctx) {
+      db.exec(`
+        ALTER TABLE merge_entries ADD COLUMN merged_at INTEGER;
+        UPDATE merge_entries SET merged_at=updated_at WHERE state='merged';
+        CREATE TRIGGER delivery_merged_at AFTER UPDATE OF state ON merge_entries
+          WHEN NEW.state='merged' AND OLD.merged_at IS NULL
+          BEGIN UPDATE merge_entries SET merged_at=NEW.updated_at WHERE id=NEW.id; END;
+        CREATE INDEX delivery_merge_revision ON merge_entries(project_id,target_branch,merged_revision);
+        CREATE TABLE delivery_signals(
+          entry_id TEXT NOT NULL REFERENCES merge_entries(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK(kind IN ('ci_failure','revert','hotfix')),
+          source_ref TEXT NOT NULL, observed_at INTEGER NOT NULL,
+          PRIMARY KEY(entry_id,kind,source_ref));
+      `);
+      if (ctx.backup)
+        db.prepare(
+          'INSERT INTO migration_log(id,from_version,to_version,backup_path,backup_sha256,migrated_ids,at) VALUES (?,?,?,?,?,?,?)',
+        ).run(randomUUID(), 7, 8, ctx.backup.path, ctx.backup.sha256, '[]', ctx.now);
+      db.prepare(
+        "INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,'',NULL,'migration.applied',?)",
+      ).run(
+        `migration:v8:${ctx.now}`,
+        JSON.stringify({
+          from: 7,
+          to: 8,
+          at: ctx.now,
+          backup: ctx.backup ? { path: ctx.backup.path, sha256: ctx.backup.sha256 } : null,
+        }),
+      );
+    },
+  },
+  {
+    to: 9,
+    run(db, ctx) {
+      db.exec(`
+        CREATE TABLE delivery_streams(project_id TEXT PRIMARY KEY, contiguous INTEGER NOT NULL DEFAULT 0,
+          highest INTEGER NOT NULL DEFAULT 0, heartbeat_at INTEGER);
+        CREATE TABLE delivery_packets(project_id TEXT NOT NULL, seq INTEGER NOT NULL, digest TEXT NOT NULL,
+          PRIMARY KEY(project_id,seq));
+        CREATE TABLE delivery_pending(project_id TEXT NOT NULL, branch TEXT NOT NULL, revision TEXT NOT NULL,
+          kind TEXT NOT NULL, source TEXT NOT NULL, received_at INTEGER NOT NULL,
+          PRIMARY KEY(project_id,branch,revision,kind,source));
+        INSERT OR IGNORE INTO delivery_pending
+          SELECT m.project_id,m.target_branch,m.merged_revision,s.kind,s.source_ref,s.observed_at
+          FROM delivery_signals s JOIN merge_entries m ON m.id=s.entry_id
+          WHERE m.state IN ('merged','reverted') AND m.merged_revision IS NOT NULL;
+        CREATE TABLE delivery_repairs(entry_id TEXT PRIMARY KEY REFERENCES merge_entries(id) ON DELETE CASCADE,
+          repair_task_id TEXT NOT NULL UNIQUE REFERENCES tasks(id));
+        CREATE TABLE green_samples(task_id TEXT PRIMARY KEY REFERENCES tasks(id) ON DELETE CASCADE,
+          project_id TEXT NOT NULL, candidate_id TEXT NOT NULL, drawn_at INTEGER NOT NULL,
+          draw INTEGER NOT NULL CHECK(draw BETWEEN 0 AND 99));
+        CREATE INDEX green_cohort ON green_samples(project_id,drawn_at);
+        CREATE TABLE delivery_audits(project_id TEXT NOT NULL, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL, ref TEXT NOT NULL, outcome TEXT NOT NULL, reason TEXT NOT NULL, actor TEXT NOT NULL,
+          at INTEGER NOT NULL, PRIMARY KEY(kind,ref));
+        CREATE INDEX delivery_audit_period ON delivery_audits(project_id,at);
+      `);
+      if (ctx.backup)
+        db.prepare(
+          'INSERT INTO migration_log(id,from_version,to_version,backup_path,backup_sha256,migrated_ids,at) VALUES (?,?,?,?,?,?,?)',
+        ).run(randomUUID(), 8, 9, ctx.backup.path, ctx.backup.sha256, '[]', ctx.now);
+      db.prepare(
+        "INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,'',NULL,'migration.applied',?)",
+      ).run(
+        `migration:v9:${ctx.now}`,
+        JSON.stringify({ from: 8, to: 9, at: ctx.now, backup: ctx.backup }),
+      );
+    },
+  },
 ];
 
 /**
@@ -432,11 +503,11 @@ function backfillV6(db: DatabaseSync, ctx: Context) {
         return 'user';
       case 'developer':
       case 'reviewer':
-      case 'discussion':
       case 'coordinator':
       case 'external_agent':
       case 'program':
         return value;
+      case 'discussion':
       case 'memory_reader':
         return 'external_agent';
       default:

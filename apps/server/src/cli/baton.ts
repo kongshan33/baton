@@ -6,12 +6,19 @@ import { ownerTokenFile } from '../server/auth.js';
 import { requestOpenLink } from '../server/client.js';
 import { findService, PROTOCOL_VERSION, type ServiceState } from '../server/discovery.js';
 import { redact } from '../server/redact.js';
+import { runGithubWebhook } from './github-webhook.js';
 import { openBrowser } from './browser.js';
 import { doctor } from './doctor.js';
 import { ensureRunning, serviceSummary, stopService } from './lifecycle.js';
 import { launchMenubar, type MenubarLaunchResult } from './menubar.js';
 import { logPath, runService } from './service-runner.js';
-import { dataCleanup, memoryDelete, migrateRollback, projectPurge } from './data.js';
+import {
+  observeDelivery,
+  dataCleanup,
+  memoryDelete,
+  migrateRollback,
+  projectPurge,
+} from './data.js';
 import { verifyCommitOffline } from './verify.js';
 import {
   initialized,
@@ -30,6 +37,9 @@ const HELP = `Usage: baton [command] [--state <dir>]
   baton doctor          Check environment, configuration and connection
   baton verify <commit> Offline read-only verification of Baton commit trailers & Gate 1 rules
   baton serve           Run the service in the foreground (development, system hosting)
+  baton observe <project> <workflow_run|push|heartbeat> [sequence]   Import a trusted GitHub event from stdin
+  baton webhook <project> <repository-id> --secret-file <path> --port <port>   Receive signed GitHub webhooks
+  baton observe <project> replay    Resend sequenced events awaiting acknowledgement
   baton memory delete <id>        Delete a knowledge entry (service running)
   baton project purge <project>   Remove a project's knowledge, evidence and messages (service running)
   baton data cleanup              Remove data past its retention period now (service running)
@@ -45,6 +55,8 @@ Options:
 Tasks are drafted, answered, reviewed and accepted in the Web console.
 Developer entries (npm run native, workflow, ui, fake, mcp) are unchanged.`;
 const COMMAND_HELP: Record<string, string> = {
+  webhook:
+    'Usage: baton webhook <project> <repository-id> --secret-file <path> --port <port> [--hook-id <id>] [--state <dir>]\nReceive signed GitHub deliveries at /github. The optional gh hook ping monitors upstream reachability.',
   open: `Usage: baton open [--print-url] [--no-menubar] [--state <dir>]
 Start the service (and macOS menu bar app if built) if needed, then sign the browser in with a one-time link (60 s, single use).
 --print-url   Print the login link instead of opening a browser.
@@ -81,6 +93,8 @@ const OPTIONS: Record<string, string[]> = {
   doctor: ['--json'],
   verify: ['--base', '--repo', '--json'],
   serve: ['--port', '--detached', '--no-menubar'],
+  webhook: ['--secret-file', '--port', '--hook-id'],
+  observe: [],
   memory: [],
   project: [],
   data: [],
@@ -88,6 +102,8 @@ const OPTIONS: Record<string, string[]> = {
 };
 /** Commands that take positional arguments after the command name. */
 const ARGUMENTS: Record<string, number> = {
+  webhook: 2,
+  observe: 3,
   memory: 2,
   project: 2,
   data: 1,
@@ -97,6 +113,8 @@ const ARGUMENTS: Record<string, number> = {
 const VALUE_OPTIONS = new Set([
   '--state',
   '--lines',
+  '--secret-file',
+  '--hook-id',
   '--port',
   '--backup',
   '--confirm',
@@ -414,6 +432,32 @@ async function main(argv: string[]) {
         }
       return ok ? 0 : 1;
     }
+    case 'webhook':
+      if (args.length !== 2)
+        throw new UsageError(
+          'usage: baton webhook <project> <repository-id> --secret-file <path> --port <port>',
+        );
+      return runGithubWebhook(
+        needState(state),
+        args[0],
+        args[1],
+        values['--secret-file'] ?? '',
+        Number(values['--port']),
+        values['--hook-id'],
+      );
+    case 'observe':
+      if (args[0] && args[1] === 'replay' && args.length === 2)
+        return observeDelivery(needState(state), args[0], 'replay', out);
+      if (
+        !args[0] ||
+        !['workflow_run', 'push', 'heartbeat'].includes(args[1]) ||
+        args.length > 3 ||
+        process.stdin.isTTY
+      )
+        throw new UsageError(
+          'usage: baton observe <project> <workflow_run|push|heartbeat> [sequence] < event.json',
+        );
+      return observeDelivery(needState(state), args[0], args[1], out, args[2]);
     case 'memory':
       if (args[0] !== 'delete' || !args[1]) throw new UsageError('usage: baton memory delete <id>');
       return memoryDelete(() => needState(state), args[1], out);

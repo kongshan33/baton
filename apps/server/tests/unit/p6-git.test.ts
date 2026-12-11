@@ -61,6 +61,17 @@ test('p6-git: commit hooks (pre-commit formatting & commit-msg wait/resolve) and
     assert.equal(badHook.ok, false);
     assert.equal(badHook.failedStage, 'commit-msg');
 
+    const secret = 'ghp_' + 'F'.repeat(36);
+    const rejected = runCommitHooks({
+      repoPath: repo,
+      parent: baseSha,
+      tree,
+      message: 'feat: ' + secret,
+    });
+    assert.equal(rejected.failedStage, 'commit-msg');
+    assert.equal(rejected.preCommitKey, null);
+    assert.ok(!rejected.stderr.includes(secret));
+
     // Enter task message wait and resolve with valid message
     store.put('tasks', 't-msg', {
       id: 't-msg',
@@ -106,6 +117,15 @@ test('p6-git: commit hooks (pre-commit formatting & commit-msg wait/resolve) and
       since: Date.now(),
     });
     assert.equal(store.get<Task>('tasks', 't-msg')!.status, 'WAITING_INPUT');
+
+    const secretResolve = resolveCommitMessageWait(store, {
+      ref: { taskId: 't-msg' },
+      repoPath: repo,
+      text: secret,
+      idempotencyKey: 'rejected-secret',
+    });
+    assert.ok(!secretResolve.ok && secretResolve.error.includes('commit_message_secret'));
+    assert.ok(!JSON.stringify(store.get('tasks', 't-msg')).includes(secret));
 
     const badResolve = resolveCommitMessageWait(store, {
       ref: { taskId: 't-msg' },

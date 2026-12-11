@@ -1,3 +1,4 @@
+import { deliveryEnvelope, flushDeliveryOutbox } from './delivery-outbox.js';
 // Data commands: knowledge deletion, project purge, retention cleanup and the offline v5 rollback.
 import { createInterface } from 'node:readline/promises';
 import { resolve } from 'node:path';
@@ -22,6 +23,88 @@ async function service(dir: string) {
     throw new Error('the Baton service is not running; start it with `baton start`');
   return { url: state.discovery.url, token: ownerTokenFile(dir) };
 }
+/** Receiver for a trusted local forwarder associated with this project. */
+export async function observeDelivery(
+  dir: string,
+  projectId: string,
+  event: string,
+  out: Print,
+  sequenceArg?: string,
+) {
+  const sequence = sequenceArg === undefined ? undefined : Number(sequenceArg);
+  if (
+    sequence !== undefined &&
+    (!Number.isSafeInteger(sequence) || sequence < 1 || event === 'heartbeat')
+  )
+    throw new Error('sequence must be a positive source event number');
+  const connect = async () => {
+    const s = await service(dir);
+    return async (event: string, payload: unknown, sequence: number) => {
+      const result = (await call(s.url, s.token, 'delivery_observe', {
+        projectId,
+        event,
+        payload,
+        sequence,
+      })) as { recorded: number };
+      return result.recorded;
+    };
+  };
+  if (event === 'replay') {
+    out(JSON.stringify(await flushDeliveryOutbox(dir, projectId, connect)));
+    return 0;
+  }
+  const buffers: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of process.stdin) {
+    bytes += chunk.length;
+    if (bytes > 25 * 1024 * 1024) throw new Error('delivery payload exceeds 25 MiB');
+    buffers.push(chunk);
+  }
+  const raw = JSON.parse(Buffer.concat(buffers).toString('utf8'));
+  if (sequence !== undefined) {
+    const envelope = deliveryEnvelope(event, raw);
+    out(JSON.stringify(await flushDeliveryOutbox(dir, projectId, connect, { sequence, envelope })));
+    return 0;
+  }
+  const s = await service(dir);
+  // Forward only fields needed for attribution. Split large pushes to fit the local RPC body limit.
+  async function observe(payload: unknown) {
+    const result = (await call(s.url, s.token, 'delivery_observe', {
+      projectId,
+      event,
+      sequence,
+      payload,
+    })) as { recorded: number };
+    return result.recorded;
+  }
+  let recorded = 0;
+  if (event === 'heartbeat') {
+    const result = await call(s.url, s.token, 'delivery_observe', {
+      projectId,
+      event,
+      payload: { highest: raw.highest, sentAt: raw.sentAt },
+    });
+    out(JSON.stringify(result));
+    return 0;
+  }
+  if (event === 'push' && Array.isArray(raw.commits)) {
+    for (const commit of raw.commits)
+      recorded += await observe({
+        ref: raw.ref,
+        deleted: raw.deleted,
+        commits: [{ id: commit.id, message: commit.message }],
+      });
+  } else if (event === 'workflow_run' && raw.workflow_run) {
+    const { id, event: trigger, head_sha, head_branch, conclusion } = raw.workflow_run;
+    recorded = await observe({
+      action: raw.action,
+      workflow_run: { id, event: trigger, head_sha, head_branch, conclusion },
+    });
+  } else throw new Error('invalid delivery payload');
+  out(JSON.stringify({ recorded }));
+  return 0;
+}
+
 export async function memoryDelete(dirOf: () => string, id: string, out: Print) {
   return withBackupNotice(out, async () => {
     const s = await service(dirOf());

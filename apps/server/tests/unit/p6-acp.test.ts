@@ -175,25 +175,7 @@ test(
       const binary = resolve(directory, 'author');
       writeFileSync(
         binary,
-        `#!/usr/bin/python3
-import json,sys
-from pathlib import Path
-if '--version' in sys.argv:
-    print('fixture 1.0')
-    sys.exit()
-def send(m):
-    print(json.dumps(dict(jsonrpc='2.0',**m)),flush=True)
-for line in sys.stdin:
-    m=json.loads(line)
-    if 'id' not in m:continue
-    result={}
-    if m['method']=='thread/start':result={'thread':{'id':'author-session'}}
-    if m['method']=='turn/start':
-        Path('calc.py').write_text('def add(a,b): return a+b\\n')
-        result={'turn':{'id':'turn'}}
-    send({'id':m['id'],'result':result})
-    if m['method']=='turn/start':send({'method':'turn/completed','params':{'turn':{'id':'turn','status':'completed'}}})
-`,
+        readFileSync(resolve('apps/server/tests/fixtures/certification-author.py')),
         { mode: 0o700 },
       );
       const registry = new Registry(store);
@@ -255,7 +237,8 @@ test(
         'command_center',
       );
       await app.finishBackgroundWork();
-      assert.equal(app.integrations.list()[0].failedStep, 'result_mismatch');
+      assert.equal(app.integrations.list()[0].status, 'certification_blocked');
+      assert.equal(app.integrations.list()[0].failedStep, 'contract_invalid');
       const lab = resolve('work/p0/certify', name);
       const native = resolve(lab, readdirSync(lab)[0], 'native');
       for (const file of readdirSync(native).filter((f) => f.startsWith('native.sqlite')))

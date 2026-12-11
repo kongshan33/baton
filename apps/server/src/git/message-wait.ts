@@ -1,3 +1,4 @@
+import { scan } from '../domain/secrets.js';
 import { randomUUID } from 'node:crypto';
 import { Conflict, type Task } from '../domain/types.js';
 import type { Store } from '../store/store.js';
@@ -9,7 +10,7 @@ export interface MessageWaitRecord {
   parent: string;
   tree: string;
   hookModifiedFiles: string[];
-  preCommitKey: string;
+  preCommitKey: string | null;
   hookFingerprint: HookFingerprintEntry[];
   text: string;
   output: string;
@@ -64,7 +65,7 @@ export function enterTaskMessageWait(
     hookModifiedFiles: wait.hookModifiedFiles,
     preCommitKey: wait.preCommitKey,
     hookFingerprint: wait.hookFingerprint,
-    text: wait.text,
+    text: scan(wait.text).length ? '' : wait.text,
     output: redactHookOutput(wait.rawOutput),
     since: wait.since,
   };
@@ -108,6 +109,9 @@ export function resolveCommitMessageWait(
 ):
   | { ok: true; stage: 'freeze' | 'replay' | 'squash'; nextState: string }
   | { ok: false; status: 400 | 409; output?: string; error: string } {
+  const detected = scan(input.text);
+  if (detected.length)
+    return { ok: false, status: 400, error: 'commit_message_secret: ' + detected.join(', ') };
   const now = input.now ?? Date.now();
 
   if ('taskId' in input.ref) {

@@ -30,7 +30,6 @@ function dirsFixture(t: test.TestContext) {
   for (const d of [a, b, c]) mkdirSync(d);
   writeFileSync(join(a, 'codex'), script('1.2.3'));
   writeFileSync(join(a, 'claude'), script('2.1.9'));
-  writeFileSync(join(a, 'dsh'), script('0.3.0'));
   writeFileSync(join(b, 'codex'), script('9.9.9'));
   writeFileSync(join(b, 'claude'), script('x y z')); // no version
   writeFileSync(join(c, 'not-executable'), script('1.0.0'));
@@ -38,7 +37,6 @@ function dirsFixture(t: test.TestContext) {
   for (const [d, name] of [
     [a, 'codex'],
     [a, 'claude'],
-    [a, 'dsh'],
     [b, 'codex'],
     [b, 'claude'],
   ])
@@ -60,7 +58,6 @@ test('Property 73: discovery picks the first executable per harness and reuses v
   assert.deepEqual(found, [
     { kind: 'claude', path: join(a, 'claude') },
     { kind: 'codex', path: join(a, 'codex') },
-    { kind: 'dsh', path: join(a, 'dsh') },
   ]);
   assert.ok(searchDirs().every((d) => isAbsolute(d)));
 
@@ -84,7 +81,6 @@ test('Property 73: discovery picks the first executable per harness and reuses v
     [
       ['claude', '2.1.9'],
       ['codex', '1.2.3'],
-      ['dsh', '0.3.0'],
     ],
   );
   assert.ok(first.every((h) => h.developer === false && h.reviewer === false));
@@ -128,8 +124,8 @@ test('Property 73: discovery picks the first executable per harness and reuses v
 
 test('Property 73: a hanging version probe is killed within bounds and reports unknown', async (t) => {
   const { root } = dirsFixture(t);
-  writeFileSync(join(root, 'a', 'dsh'), script('0.3.0', 'sleep 30'));
-  chmodSync(join(root, 'a', 'dsh'), 0o755);
+  writeFileSync(join(root, 'a', 'codex'), script('1.2.3', 'sleep 30'));
+  chmodSync(join(root, 'a', 'codex'), 0o755);
   const store = new Store(join(root, 'state2', 'control.sqlite'));
   t.after(() => store.close());
   const { killGroup } = await import('../../src/coordinator/invoke.js');
@@ -139,6 +135,6 @@ test('Property 73: a hanging version probe is killed within bounds and reports u
     return killGroup(pid, { graceMs: Math.min(opts.graceMs, 100) });
   };
   const found = await discover(new Registry(store), kill, [join(root, 'a')]);
-  assert.equal(found.find((h) => h.kind === 'dsh')!.reportedVersion, null);
+  assert.equal(found.find((h) => h.kind === 'codex')!.reportedVersion, null);
   assert.ok(killed.length >= 1);
 });

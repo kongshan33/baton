@@ -86,6 +86,8 @@ export async function runService(directory: string, options: RunOptions = {}) {
       new Registry(store).get(id),
       process.env.BATON_PYTHON ?? resolve('work/p0/venv/bin/python'),
       resolve('packages/harness/runtime/worker.py'),
+      undefined,
+      store,
     );
   const app = new App(store, directory, factory);
   let host: Awaited<ReturnType<typeof serve>>;
@@ -99,23 +101,6 @@ export async function runService(directory: string, options: RunOptions = {}) {
     store.close();
     throw e;
   }
-  // Published only after the controller lock is held and the port is bound.
-  writeDiscovery(directory, {
-    url: host.url,
-    pid: process.pid,
-    protocolVersion: PROTOCOL_VERSION,
-    startedAt: Date.now(),
-  });
-  console.log('Baton listening at ' + host.url);
-  if (options.detached) log('listening at ' + host.url + ' (pid ' + process.pid + ')');
-  if (options.menubar && !options.detached) {
-    void launchMenubar(directory).then((res) => {
-      if (res.status === 'launched') log('menubar launched: ' + res.appPath);
-      else if (res.status === 'failed') log('menubar launch failed: ' + res.reason);
-    });
-  }
-  // Hash the agent binaries in the background; the service already answers requests meanwhile.
-  void warmFingerprints(store, log).catch(() => {});
   const closed = new Promise<void>((ok) =>
     host.server.on('close', () => {
       removeDiscovery(directory, process.pid);
@@ -134,6 +119,23 @@ export async function runService(directory: string, options: RunOptions = {}) {
             ' active execution(s); run `baton stop --cancel-running` to cancel them first',
         );
     });
+  // Advertise readiness after the port, stop handlers and discovery cleanup are ready.
+  writeDiscovery(directory, {
+    url: host.url,
+    pid: process.pid,
+    protocolVersion: PROTOCOL_VERSION,
+    startedAt: Date.now(),
+  });
+  console.log('Baton listening at ' + host.url);
+  if (options.detached) log('listening at ' + host.url + ' (pid ' + process.pid + ')');
+  if (options.menubar && !options.detached) {
+    void launchMenubar(directory).then((res) => {
+      if (res.status === 'launched') log('menubar launched: ' + res.appPath);
+      else if (res.status === 'failed') log('menubar launch failed: ' + res.reason);
+    });
+  }
+  // Hash the agent binaries in the background; the service already answers requests meanwhile.
+  void warmFingerprints(store, log).catch(() => {});
   if (options.open) {
     const owner = principals.find((p) => p.role === 'owner');
     if (!owner) throw new Error('no owner identity in auth.json');

@@ -1,5 +1,6 @@
-import { existsSync, statSync } from 'node:fs';
-import { resolve, isAbsolute } from 'node:path';
+import { accessSync, constants, existsSync, realpathSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { delimiter, join, resolve, isAbsolute } from 'node:path';
 import { fileHash } from './file-hash.js';
 import { hash } from './hash.js';
 import type { CapabilityObservation, Integration, IntegrationConfig } from './types.js';
@@ -8,6 +9,7 @@ const RUNTIME_FILES = [
   'packages/harness/runtime/worker.py',
   'packages/harness/supervisor.py',
   'packages/harness/adapters.py',
+  'packages/harness/sandbox.py',
 ];
 const runtimeFiles = (config: IntegrationConfig) =>
   config.protectedAcpTransport
@@ -15,6 +17,36 @@ const runtimeFiles = (config: IntegrationConfig) =>
     : RUNTIME_FILES;
 const fileArguments = (c: IntegrationConfig) =>
   c.command.slice(1).filter((p) => isAbsolute(p) && existsSync(p) && statSync(p).isFile());
+/** Keep the supplied launcher distinct from the resolved executable used by the worker. */
+export function launcherFor(c: IntegrationConfig) {
+  if (c.launcher) return c.launcher;
+  if (c.kind === 'acp' || c.id !== c.kind) return c.command[0];
+  // Legacy builtins were stored under the resolved release path by the live registrar.
+  const override = process.env[c.kind === 'codex' ? 'BATON_CODEX' : 'BATON_CLAUDE'];
+  return override && isAbsolute(override) ? override : c.kind;
+}
+export function resolveLauncher(launcher: string): string | undefined {
+  const paths = isAbsolute(launcher)
+    ? [launcher]
+    : launcher.includes('/')
+      ? []
+      : [
+          ...(process.env.PATH ?? '').split(delimiter),
+          join(homedir(), '.local/bin'),
+          '/opt/homebrew/bin',
+          '/usr/local/bin',
+        ]
+          .filter(isAbsolute)
+          .map((dir) => join(dir, launcher));
+  for (const path of paths) {
+    try {
+      accessSync(path, constants.X_OK);
+      if (statSync(path).isFile()) return realpathSync(path);
+    } catch {
+      /* try the next search directory */
+    }
+  }
+}
 /** Every file whose content is hashed into the fingerprint; used to warm the hash cache. */
 export const fingerprintFiles = (c: IntegrationConfig) => [
   c.command[0],
@@ -39,6 +71,11 @@ export function integrationSignature(c: IntegrationConfig) {
   );
 }
 export type Role = 'developer' | 'fixer' | 'reviewer' | 'qa_author';
+export const CERTIFICATION_CAPABILITY = {
+  developer: 'check',
+  reviewer: 'review_contract',
+  qa_author: 'qa_write_scope',
+} as const;
 export const REQUIRED_CAPABILITIES: Record<Role, string[]> = {
   reviewer: ['execute', 'stop', 'readonly', 'review_contract'],
   developer: ['execute', 'stop', 'workspace_write', 'check'],
@@ -57,12 +94,7 @@ export function hasVerifiedCapability(
     'capability' | 'evidenceLevel' | 'result' | 'harnessVersion' | 'envFingerprint'
   >[],
 ): boolean {
-  if (r.removed) return false;
-  try {
-    if (integrationSignature(r) !== r.fingerprint) return false;
-  } catch {
-    return false;
-  }
+  if (r.removed || r.identityBlocked || !fingerprintMatches(r)) return false;
   const o = latest.find((x) => x.capability === capability);
   return (
     o?.evidenceLevel === 'verified' &&
@@ -84,21 +116,17 @@ export function integrationEligible(
     'capability' | 'evidenceLevel' | 'result' | 'harnessVersion' | 'envFingerprint'
   >[],
 ) {
-  if (r.removed) return false;
+  if (r.removed || !['codex', 'claude', 'acp'].includes(r.kind)) return false;
+  return missingCapabilities(r, role, latest).length === 0;
+}
+export function fingerprintMatches(r: Integration) {
   try {
-    if (integrationSignature(r) !== r.fingerprint) return false;
+    return (
+      resolveLauncher(launcherFor(r)) === r.command[0] && integrationSignature(r) === r.fingerprint
+    );
   } catch {
     return false;
   }
-  return REQUIRED_CAPABILITIES[role].every((c) => {
-    const o = latest.find((x) => x.capability === c);
-    return (
-      o?.evidenceLevel === 'verified' &&
-      o.result === 'pass' &&
-      o.harnessVersion === r.version &&
-      o.envFingerprint === r.fingerprint
-    );
-  });
 }
 /** Required capabilities whose newest observation does not currently establish them. */
 export function missingCapabilities(
@@ -106,6 +134,7 @@ export function missingCapabilities(
   role: Role,
   latest: Parameters<typeof integrationEligible>[2],
 ) {
+  if (r.identityBlocked || !fingerprintMatches(r)) return [...REQUIRED_CAPABILITIES[role]];
   return REQUIRED_CAPABILITIES[role].filter((c) => {
     const o = latest.find((x) => x.capability === c);
     return !(

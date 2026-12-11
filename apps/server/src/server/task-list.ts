@@ -326,7 +326,7 @@ export function tasksList(store: Store, principal: Principal, args: TaskListArgs
             ? Math.round(task.spentMs / 1000)
             : null;
 
-      const facts = collectReportFacts(store, taskId);
+      const facts = collectReportFacts(store, taskId, false);
       const deviation = facts ? hasReportDeviation(facts) : false;
 
       rows.push({

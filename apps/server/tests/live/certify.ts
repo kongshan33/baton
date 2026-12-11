@@ -1,7 +1,7 @@
 /**
  * Explicit real-model certification into a chosen state directory; never imported by npm test.
  *
- *   npm run certify:live -- --state <dir> [--only codex,claude,dsh] [--reviewers claude,dsh,codex]
+ *   npm run live:certify -- --state <dir> [--only codex,claude,antigravity] [--reviewers claude,codex,antigravity]
  *
  * Registers each harness with the version its binary reports, then proves roles with real runs in
  * disposable repositories under work/p0/certify-<time>/:
@@ -28,15 +28,14 @@ const option = (name: string) => {
 };
 const stateArg = option('--state');
 if (!stateArg) {
-  console.error('Usage: certify --state <dir> [--only codex,claude,dsh]');
+  console.error('Usage: certify --state <dir> [--only codex,claude,antigravity]');
   process.exit(2);
 }
 const state = resolve(stateArg);
-const only = new Set((option('--only') ?? 'codex,claude,dsh').split(','));
+const only = new Set((option('--only') ?? 'codex,claude,antigravity').split(','));
 const reviewerKinds = (option('--reviewers') ?? 'claude').split(',') as (
   | 'codex'
   | 'claude'
-  | 'dsh'
   | 'antigravity'
 )[];
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
@@ -45,11 +44,10 @@ mkdirSync(lab, { recursive: true });
 mkdirSync(state, { recursive: true, mode: 0o700 });
 const python = process.env.BATON_PYTHON ?? resolve('work/p0/venv/bin/python');
 const worker = resolve('packages/harness/runtime/worker.py');
-type Kind = 'codex' | 'claude' | 'dsh' | 'antigravity';
+type Kind = 'codex' | 'claude' | 'antigravity';
 const launchers: Record<Kind, string> = {
   codex: process.env.BATON_CODEX ?? '/Users/river/.local/bin/codex',
   claude: process.env.BATON_CLAUDE ?? '/Users/river/.local/bin/claude',
-  dsh: process.env.BATON_DSH ?? resolve('work/p0/tools/node_modules/.bin/dsh'),
   antigravity: process.env.BATON_AGY ?? '/Users/river/.local/bin/agy',
 };
 /** Version as reported by the binary itself, so evidence never carries a stale label. */
@@ -143,7 +141,7 @@ async function execute(core: Core, driver: NativeDriver, taskId: string) {
 }
 const candidates: { harness: string; taskId: string; candidateId: string }[] = [];
 try {
-  for (const kind of ['codex', 'claude', 'dsh', 'antigravity'] as Kind[]) {
+  for (const kind of ['codex', 'claude', 'antigravity'] as Kind[]) {
     if (!only.has(kind)) continue;
     let config: Integration;
     try {
@@ -152,6 +150,7 @@ try {
       config = registry.register({
         id: kind,
         kind: isAgy ? 'acp' : kind,
+        launcher: launchers[kind],
         command: isAgy ? [binary, 'acp', '--disable-telemetry'] : [binary],
         version: version(binary),
         environment: isAgy ? 'minimal' : 'builtin',

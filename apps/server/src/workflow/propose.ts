@@ -10,6 +10,7 @@ import {
 import { dirname, isAbsolute, join, normalize, relative, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { hash } from '../domain/hash.js';
+import { tr } from '../domain/i18n.js';
 import { localCredentials } from '../domain/secrets.js';
 import type { Task } from '../domain/types.js';
 import type { Store } from '../store/store.js';
@@ -235,7 +236,7 @@ export function checkPaths(
     for (const r of refs) {
       const norm = normalizeRepoRelPath(r);
       if (!norm || !repoIndex.exists(norm)) {
-        if (field) addWarning(field, '引用路径不存在');
+        if (field) addWarning(field, tr('引用路径不存在', 'Referenced path does not exist'));
       } else if (!valid.includes(norm)) {
         valid.push(norm);
       }
@@ -248,14 +249,17 @@ export function checkPaths(
   for (const entry of out.fields.scope.paths) {
     const norm = normalizeRepoRelPath(entry.path);
     if (!norm || !repoIndex.realpathInsideRepo(norm)) {
-      addWarning('scope', '引用路径不存在');
+      addWarning('scope', tr('引用路径不存在', 'Referenced path does not exist'));
       if (!entry.new) {
         generatedQuestions.push({
           target: 'scope',
-          text: `范围路径 "${entry.path}" 在仓库中不存在，是否作为新建路径保留？`,
+          text: tr(
+            `范围路径 "${entry.path}" 在仓库中不存在，是否作为新建路径保留？`,
+            `Scope path "${entry.path}" does not exist in the repository. Keep it as a new path?`,
+          ),
           options: [
-            { text: '作为新建路径保留', recommended: true },
-            { text: '从范围中移除', recommended: false },
+            { text: tr('作为新建路径保留', 'Keep as new path'), recommended: true },
+            { text: tr('从范围中移除', 'Remove from scope'), recommended: false },
           ],
         });
       }
@@ -264,10 +268,13 @@ export function checkPaths(
     if (!entry.new && !repoIndex.exists(norm)) {
       generatedQuestions.push({
         target: 'scope',
-        text: `范围路径 "${norm}" 在仓库中不存在，是否作为新建路径保留？`,
+        text: tr(
+          `范围路径 "${norm}" 在仓库中不存在，是否作为新建路径保留？`,
+          `Scope path "${norm}" does not exist in the repository. Keep it as a new path?`,
+        ),
         options: [
-          { text: '作为新建路径保留', recommended: true },
-          { text: '从范围中移除', recommended: false },
+          { text: tr('作为新建路径保留', 'Keep as new path'), recommended: true },
+          { text: tr('从范围中移除', 'Remove from scope'), recommended: false },
         ],
       });
     }
@@ -705,7 +712,10 @@ export function asRoundOutput(proposed: ProposedTask): CoordinatorDraftOutput {
     typeof s === 'string' ? { path: s, new: false } : { path: s.path, new: s.new },
   );
   return {
-    note: `来自 ${proposed.source.harness} 的方案推送`,
+    note: tr(
+      `来自 ${proposed.source.harness} 的方案推送`,
+      `Proposal pushed from ${proposed.source.harness}`,
+    ),
     fields: {
       goal: { value: proposed.goal, source: 'imported', refs: [] },
       scope: { paths: scopePaths, source: 'imported', refs: [] },
@@ -729,15 +739,8 @@ export function asRoundOutput(proposed: ProposedTask): CoordinatorDraftOutput {
 
 export interface ProposeActor {
   id: string;
-  identity:
-    | 'user'
-    | 'coordinator'
-    | 'developer'
-    | 'reviewer'
-    | 'discussion'
-    | 'external_agent'
-    | 'memory_reader';
-  via: 'command_center' | 'cli' | 'mcp' | 'telegram' | 'agent';
+  identity: 'user' | 'coordinator' | 'developer' | 'reviewer' | 'external_agent' | 'memory_reader';
+  via: 'command_center' | 'cli' | 'mcp' | 'agent';
   projectId: string;
   taskIds?: string[];
 }
@@ -897,28 +900,6 @@ export function proposeTask(
     );
   }
   const proposed = parsed.value;
-
-  // Discussion identity may only update its own bound draft.
-  if (actor.identity === 'discussion') {
-    const refId = proposed.draftRef?.replace(/^draft:/, '');
-    if (!refId || !actor.taskIds?.includes(refId)) {
-      store.tx(() =>
-        appendProposeEvent(
-          store,
-          actor.projectId,
-          null,
-          'draft.propose_denied',
-          { projectId: actor.projectId, actorId: actor.id, reason: 'discussion_scope_denied' },
-          now,
-        ),
-      );
-      throw new ProposeError(
-        403,
-        'discussion_scope_denied',
-        'discussion identity may only update its own bound draft',
-      );
-    }
-  }
 
   // Idempotency check by (projectId, inputId) BEFORE rate limit so retries succeed cleanly.
   const idemKey = `propose:${actor.projectId}:${proposed.inputId}`;

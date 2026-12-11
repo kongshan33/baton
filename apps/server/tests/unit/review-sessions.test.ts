@@ -154,12 +154,12 @@ test('an author-harness reviewer is never selected; the task waits and names wha
 });
 
 test('a verified non-author reviewer is chosen when the first one shares the author harness', () => {
-  const h = scenario('normal', { reviewerKind: 'codex', extraReviewer: 'dsh' });
+  const h = scenario('normal', { reviewerKind: 'codex', extraReviewer: 'acp' });
   try {
     assert.equal(h.run().status, 'DONE');
     const [review] = h.store.all<Review>('reviews');
     assert.equal(review.integrationId, 'reviewer2');
-    assert.equal(review.harness, 'dsh');
+    assert.equal(review.harness, 'acp');
     assert.equal(review.reviewKind, 'independent');
   } finally {
     h.close();

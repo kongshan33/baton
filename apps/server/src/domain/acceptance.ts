@@ -16,3 +16,10 @@ export const resultMatchesCondition = (
   index: number,
   resultId: string,
 ) => resultId === taskAcceptanceIds(task)[index] || resultId === task.acceptance[index];
+
+/** Match the configured tag as a whole token, also allowing tags embedded in a test title. */
+export function hasTestTag(title: string, tag: string): boolean {
+  if (!tag.trim()) return false;
+  const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}_-])${escaped}(?=$|[^\\p{L}\\p{N}_-])`, 'u').test(title);
+}

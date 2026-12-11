@@ -74,7 +74,6 @@ const allowed: Record<string, string[]> = {
     'knowledge',
     'workflow',
     'coordinator',
-    'discussion',
     'projects',
   ],
   cli: [
@@ -89,7 +88,6 @@ const allowed: Record<string, string[]> = {
     'knowledge',
     'workflow',
     'coordinator',
-    'discussion',
     'projects',
     'server',
   ],
@@ -99,7 +97,6 @@ test('src modules only import from lower layers', () => {
   const src = 'apps/server/src';
   const dirs = readdirSync(src, { withFileTypes: true }).filter((d) => d.isDirectory());
   for (const dir of dirs) {
-    if (dir.name === 'web') continue; // Static browser assets, not TypeScript modules.
     assert.ok(allowed[dir.name], `src/${dir.name} has no layer rule`);
     const files = readdirSync(join(src, dir.name), { recursive: true }) as string[];
     for (const file of files.filter((f) => f.endsWith('.ts'))) {

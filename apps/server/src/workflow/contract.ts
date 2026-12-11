@@ -1,7 +1,9 @@
+import { validateChangePlan, type ChangePlan } from '../domain/change-trace.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { hash } from '../domain/hash.js';
+import { tr } from '../domain/i18n.js';
 import { shortAcceptanceIds } from '../domain/acceptance.js';
 import { roleVerified } from '../store/observations.js';
 import { recordIntervention } from '../store/interventions.js';
@@ -36,17 +38,8 @@ export interface DraftInvariant {
   verifier: 'acceptance_test' | 'snapshot_replay' | 'review';
 }
 
-export type AcceptanceVerify =
-  | { kind: 'acceptance_test'; testTag: string }
-  | { kind: 'command'; checkId: string }
-  | { kind: 'review' }
-  | { kind: 'manual' };
-
-export interface AcceptanceItem {
-  id: string;
-  text: string;
-  verify: AcceptanceVerify;
-}
+import type { AcceptanceItem } from '../domain/types.js';
+export type { AcceptanceItem, AcceptanceVerify } from '../domain/types.js';
 
 export interface BlindCheckRef {
   id: string;
@@ -105,7 +98,7 @@ export interface OpenQuestionDoc {
 }
 
 export interface PresentedBlockingQuestion extends OpenQuestionDoc {
-  fixedOptions: readonly [typeof COORDINATOR_DECIDES_OPTION];
+  fixedOptions: readonly [{ readonly id: 'coordinator_decides'; readonly label: string }];
 }
 
 export interface AssumptionDoc {
@@ -124,7 +117,7 @@ export interface DecisionDoc {
   optionId: string | null;
   kind: string;
   decidedBy: string;
-  via: 'command_center' | 'cli' | 'mcp' | 'telegram';
+  via: 'command_center' | 'cli' | 'mcp';
   specVersion: number;
   createdAt: number;
   doc: Record<string, unknown>;
@@ -230,7 +223,12 @@ export function nextBlockingQuestion(
   if (!open.length) return null;
   return {
     ...open[0],
-    fixedOptions: [COORDINATOR_DECIDES_OPTION],
+    fixedOptions: [
+      {
+        id: COORDINATOR_DECIDES_OPTION.id,
+        label: tr(COORDINATOR_DECIDES_OPTION.label, 'Let coordinator decide and record'),
+      },
+    ],
   };
 }
 
@@ -254,6 +252,7 @@ export interface DraftAvailabilityInput {
   scope?: string;
   scopePaths?: string[];
   acceptance?: string[];
+  acceptanceItems?: readonly AcceptanceItem[];
   openQuestions?: readonly OpenQuestionDoc[];
   riskLevel?: RiskLevel;
   authorTestsEnabled?: boolean;
@@ -291,12 +290,20 @@ export function startAvailability(
     draft.acceptance.every((a) => typeof a === 'string' && a.trim().length > 0);
 
   if (!hasGoal) {
-    const r: StartReason = { code: 'missing_field', field: 'goal', message: '缺少必填字段：目标' };
+    const r: StartReason = {
+      code: 'missing_field',
+      field: 'goal',
+      message: tr('缺少必填字段：目标', 'Missing required field: Goal'),
+    };
     confirmReasons.push(r);
     defaultsReasons.push(r);
   }
   if (!hasScope) {
-    const r: StartReason = { code: 'missing_field', field: 'scope', message: '缺少必填字段：范围' };
+    const r: StartReason = {
+      code: 'missing_field',
+      field: 'scope',
+      message: tr('缺少必填字段：范围', 'Missing required field: Scope'),
+    };
     confirmReasons.push(r);
     defaultsReasons.push(r);
   }
@@ -304,10 +311,58 @@ export function startAvailability(
     const r: StartReason = {
       code: 'missing_field',
       field: 'acceptance',
-      message: '缺少必填字段：验收条件',
+      message: tr('缺少必填字段：验收条件', 'Missing required field: Acceptance criteria'),
     };
     confirmReasons.push(r);
     defaultsReasons.push(r);
+  }
+
+  for (const ac of draft.acceptanceItems ?? []) {
+    const v = ac.verify;
+    let issue: string | undefined;
+    if (!v || !['acceptance_test', 'command', 'review', 'manual'].includes(v.kind))
+      issue = tr('缺少验证方式', 'verification method missing');
+    else if (v.kind === 'acceptance_test') {
+      const fields = ['boundary', 'errorPath', 'counterexample'] as const;
+      const missing = fields.filter(
+        (k) =>
+          typeof v.cases?.[k] !== 'string' ||
+          !v.cases[k].trim() ||
+          /^(?:n\/?a|none|无|不适用)[.。]?$/i.test(v.cases[k].trim()),
+      );
+      if (typeof v.testTag !== 'string' || !v.testTag.trim())
+        issue = tr('缺少测试标签', 'test tag missing');
+      else if (v.expectation !== undefined && !['change', 'preserve'].includes(v.expectation))
+        issue = tr('无效的行为预期', 'invalid behavior expectation');
+      else if (missing.length)
+        issue =
+          tr('补充适用场景或写明不适用原因', 'describe applicable cases or why they do not apply') +
+          ' (' +
+          missing.join(', ') +
+          ')';
+      else if (
+        v.oracleFiles &&
+        (!Array.isArray(v.oracleFiles) ||
+          v.oracleFiles.some(
+            (p) =>
+              typeof p !== 'string' ||
+              !p ||
+              p.startsWith('/') ||
+              p.split('/').some((n) => !n || n === '..' || n === '.'),
+          ))
+      )
+        issue = tr('测试文件须为仓库相对路径', 'use repository-relative test paths');
+    } else if (v.kind === 'command' && !v.checkId?.trim())
+      issue = tr('缺少检查标识', 'check ID missing');
+    if (issue) {
+      const r = {
+        code: 'acceptance_not_testable',
+        field: 'acceptance',
+        message: ac.id + ' · ' + issue,
+      };
+      confirmReasons.push(r);
+      defaultsReasons.push(r);
+    }
   }
 
   const openBlocking = (draft.openQuestions ?? []).filter((q) => q.blocking && q.state === 'open');
@@ -315,7 +370,7 @@ export function startAvailability(
     confirmReasons.push({
       code: 'open_blocking_question',
       questionId: q.id,
-      message: `待答阻断性问题：${q.prompt}`,
+      message: tr(`待答阻断性问题：${q.prompt}`, `Unanswered blocking question: ${q.prompt}`),
     });
   }
 
@@ -325,12 +380,15 @@ export function startAvailability(
       gates.checkSet.reason === 'check_set_missing'
         ? {
             code: 'check_set_missing',
-            message: '项目尚无已确认的必需检查集合',
+            message: tr(
+              '项目尚无已确认的必需检查集合',
+              'Project has no confirmed required check set',
+            ),
             settingsLink,
           }
         : {
             code: 'check_set_proposal_open',
-            message: '存在待处理的检查集合更新提议',
+            message: tr('存在待处理的检查集合更新提议', 'Pending check set update proposal exists'),
             proposalId: gates.checkSet.proposalId,
             settingsLink,
           };
@@ -364,7 +422,10 @@ export function startAvailability(
       const r: StartReason = {
         code: 'author_tests_requires_high_risk',
         field: 'riskLevel',
-        message: '仅高危任务（riskLevel = high）允许启用 AUTHOR_TESTS 阶段',
+        message: tr(
+          '仅高危任务（riskLevel = high）允许启用 AUTHOR_TESTS 阶段',
+          'AUTHOR_TESTS stage is only allowed for high-risk tasks (riskLevel = high)',
+        ),
       };
       confirmReasons.push(r);
       defaultsReasons.push(r);
@@ -376,7 +437,10 @@ export function startAvailability(
         const r: StartReason = {
           code: 'missing_field',
           field: 'interfaceSignatures',
-          message: '开启 AUTHOR_TESTS 前必须声明接口签名（interfaceSignatures）',
+          message: tr(
+            '开启 AUTHOR_TESTS 前必须声明接口签名（interfaceSignatures）',
+            'Interface signatures (interfaceSignatures) must be declared before enabling AUTHOR_TESTS',
+          ),
         };
         confirmReasons.push(r);
         defaultsReasons.push(r);
@@ -387,7 +451,10 @@ export function startAvailability(
     const r: StartReason = {
       code: 'blind_checks_requires_high_risk',
       field: 'riskLevel',
-      message: '仅高危任务（riskLevel = high）允许绑定宿主盲测（blindChecks）',
+      message: tr(
+        '仅高危任务（riskLevel = high）允许绑定宿主盲测（blindChecks）',
+        'Host blind checks (blindChecks) are only allowed for high-risk tasks (riskLevel = high)',
+      ),
     };
     confirmReasons.push(r);
     defaultsReasons.push(r);
@@ -529,7 +596,6 @@ const BUILTIN_MODEL_PRESETS: Record<Integration['kind'], { id: string; label: st
     { id: 'o4-mini', label: 'o4-mini' },
     { id: 'gpt-5', label: 'GPT-5' },
   ],
-  dsh: [],
   acp: [],
 };
 
@@ -566,6 +632,7 @@ export interface SubmitDraftInput {
 }
 
 export interface DraftFieldPatch {
+  changePlan?: ChangePlan;
   title?: string;
   goal?: string;
   scope?: string;
@@ -791,6 +858,14 @@ export class ContractBuilder {
       const { extractedFields, ignoredInstructions } = extractImportedDiscussion(input.content);
       const sources = { ...(task.fieldSources ?? {}) };
 
+      if (
+        task.changePlan &&
+        ((extractedFields.goal && sources.goal !== 'user') ||
+          ((extractedFields.scope || extractedFields.scopePaths?.length) &&
+            sources.scope !== 'user') ||
+          (extractedFields.acceptance?.length && sources.acceptance !== 'user'))
+      )
+        delete task.changePlan;
       if (extractedFields.goal && sources.goal !== 'user') {
         task.goal = extractedFields.goal;
         sources.goal = 'imported';
@@ -965,7 +1040,9 @@ export class ContractBuilder {
       q.state = 'answered';
       q.answeredOptionId = input.optionId;
       q.answerText =
-        input.customText?.trim() || chosenOption?.label || COORDINATOR_DECIDES_OPTION.label;
+        input.customText?.trim() ||
+        chosenOption?.label ||
+        tr(COORDINATOR_DECIDES_OPTION.label, 'Let coordinator decide and record');
 
       this.store.sql(
         'UPDATE open_questions SET state=?, doc=? WHERE id=?',
@@ -1097,6 +1174,7 @@ export class ContractBuilder {
    * are NOT overwritten and are returned in `protectedFields`.
    */
   updateDraftFields(input: {
+    authorizingUser?: string;
     taskId: string;
     patch: DraftFieldPatch;
     source: FieldSource;
@@ -1179,12 +1257,26 @@ export class ContractBuilder {
       }
 
       this.applyDraftPatchToTask(task, filtered, input.source);
+      if (input.patch.changePlan !== undefined) {
+        if (!input.authorizingUser || input.source !== 'user')
+          throw new ContractError(403, 'change_plan_requires_user');
+        const plan = validateChangePlan(
+          input.patch.changePlan,
+          shortAcceptanceIds(task.acceptance),
+        );
+        task.changePlan = {
+          ...plan,
+          specVersion: task.specVersion,
+          authorizedBy: input.authorizingUser,
+        };
+      }
       if (nextRisk !== 'high' && task.authorTestsEnabled) task.authorTestsEnabled = false;
       task.version++;
       this.store.put('tasks', task.id, task);
       this.writeEvent(task, 'draft.updated', {
         source: input.source,
-        updatedFields,
+        updatedFields:
+          input.patch.changePlan !== undefined ? [...updatedFields, 'changePlan'] : updatedFields,
         protectedFields,
       });
       return { task, updatedFields, protectedFields };
@@ -1192,6 +1284,13 @@ export class ContractBuilder {
   }
 
   private applyDraftPatchToTask(task: DraftTask, patch: DraftFieldPatch, source: FieldSource) {
+    if (
+      task.changePlan &&
+      [patch.acceptance, patch.acceptanceItems, patch.goal, patch.scope, patch.scopePaths].some(
+        (value) => value !== undefined,
+      )
+    )
+      delete task.changePlan;
     const sources = { ...(task.fieldSources ?? {}) };
     if (patch.title !== undefined) task.title = patch.title;
     if (patch.goal !== undefined) {
@@ -1332,7 +1431,7 @@ export class ContractBuilder {
 
       const seen = new Set<string>();
       const models: IntegrationModelListEntry['models'] = [
-        { id: null, label: '跟随工具默认', source: 'default' },
+        { id: null, label: tr('跟随工具默认', 'Use tool default'), source: 'default' },
       ];
       for (const m of cached) {
         if (!seen.has(m.id)) {
@@ -1465,6 +1564,7 @@ export class ContractBuilder {
         scope: task.scope,
         scopePaths: task.scopePaths,
         acceptance: task.acceptance,
+        acceptanceItems: task.acceptanceItems,
         openQuestions,
         riskLevel: task.riskLevel,
         authorTestsEnabled: task.authorTestsEnabled,
@@ -1526,6 +1626,7 @@ export class ContractBuilder {
           scope: task.scope,
           scopePaths: task.scopePaths,
           acceptance: task.acceptance,
+          acceptanceItems: task.acceptanceItems,
           openQuestions,
           riskLevel: task.riskLevel,
           authorTestsEnabled: task.authorTestsEnabled,
@@ -1692,7 +1793,7 @@ export function rejectScopeViolation(
   input: {
     taskId: string;
     decidedBy: string;
-    via: 'command_center' | 'cli' | 'mcp' | 'telegram';
+    via: 'command_center' | 'cli' | 'mcp';
     reason?: string;
     now?: number;
   },

@@ -1,5 +1,16 @@
+import { confirmedEscapePaths, sampleGreenCompletion } from '../store/delivery-audits.js';
+import { pairFamilyProblem, reviewFamily } from '../domain/review-family.js';
+import { measureReviewDiff, reviewSizeRule } from '../gate/review-size.js';
+import { changeAudit } from '../gate/change-audit.js';
+import { changeTrace } from '../domain/change-trace.js';
+import { addedOracleFiles } from '../workspace/acceptance-oracle.js';
+import { hash } from '../domain/hash.js';
+import { assessAcceptanceQuality } from './acceptance-quality.js';
+import { readAcceptanceRuns } from '../store/acceptance-runs.js';
+import { assessRisk } from '../gate/risk.js';
 import { randomUUID } from 'node:crypto';
 import { Core } from '../core/core.js';
+import { tr } from '../domain/i18n.js';
 import { GateRejected } from '../core/gate.js';
 import { Store } from '../store/store.js';
 import {
@@ -20,9 +31,14 @@ import {
 } from '../domain/types.js';
 import { Registry } from '../agents/registry.js';
 import { Contexts, handoffFacts, validateHandoff } from '../knowledge/context.js';
-import { Workspaces, git, type CheckOptions } from '../workspace/workspace.js';
+import { Workspaces, changedTreePaths, git, type CheckOptions } from '../workspace/workspace.js';
 import { R20_MAX_TIMEOUT_MS } from '../workspace/offline-check.js';
-import { extractFailures } from '../checks/failures.js';
+import { dirname } from 'node:path';
+import { hasTestTag } from '../domain/acceptance.js';
+import { contractTestEvidence } from '../domain/contract-test-evidence.js';
+import { runGate3BlindCheck } from '../gate/gate3.js';
+import { acceptancePairs } from '../domain/acceptance-pair.js';
+import { extractFailures, passedTestTitles, acceptanceObservations } from '../checks/failures.js';
 import { boundChecks, manifestDrift, runPasses } from './bound-checks.js';
 import { Reviews } from './reviews.js';
 import { effectiveSameSourceSetting } from './review-settings.js';
@@ -59,13 +75,109 @@ import {
   restoreTamperedFilesFromBase,
   triageGateResults,
 } from '../gate/triage.js';
-import { latestPolicySnapshot, listTamperEvents } from '../store/v08.js';
+import { latestPolicySnapshot, listGateCheckResults, listTamperEvents } from '../store/v08.js';
 import { formatFailureQuestion } from './review-contract.js';
 import { recordOutcome } from './metrics.js';
 import { latestObservations } from '../store/observations.js';
 import { integrationEligible, missingCapabilities } from '../domain/integration.js';
 import { Experiences } from '../knowledge/experience.js';
 import type { DriverFactory, RunDriver } from '../agents/types.js';
+
+function pairReason(missing: string) {
+  const code = missing.split(':').at(-1)!;
+  const explanations: Record<string, string> = {
+    baseline_green: tr(
+      '行为变更要求基线断言失败，但该测试在基线上已经通过',
+      'The change requires a failing assertion on base, where the test already passed',
+    ),
+    fail_to_pass: tr(
+      '兼容性要求基线也通过，但该测试在基线上断言失败',
+      'Compatibility requires a passing baseline, where the assertion failed',
+    ),
+    baseline_assertion_missing: tr(
+      '基线上没有同一测试的可核实断言结果',
+      'No verifiable result for the same assertion on base',
+    ),
+    oracle_changed: tr(
+      '两次执行的测试文件或配置无法证明一致',
+      'The test inputs or configuration could not be matched',
+    ),
+    environment_changed: tr(
+      '两次执行使用的环境或依赖缓存不同',
+      'The runtime environments or dependency caches differed',
+    ),
+    pair_receipt_unavailable: tr(
+      '配对回执缺失或已清理',
+      'A paired run receipt is missing or was purged',
+    ),
+    pair_receipt_mismatch: tr(
+      '原始检查回执与记录的配对不符',
+      'The recorded pair does not match the original runs',
+    ),
+  };
+  return (explanations[code] ?? code) + ' (' + code + ')';
+}
+
+function missingTestMessage(
+  missing: readonly { condition: string; label: string; missing?: string }[],
+) {
+  return missing
+    .map((r) =>
+      r.missing?.startsWith('acceptance_pair:')
+        ? tr(
+            `验收条件 ${r.label} 缺少契约要求的基线与候选配对证据（${pairReason(r.missing)}）。`,
+            `Acceptance criterion ${r.label} lacks the required baseline/candidate evidence (${pairReason(r.missing)}).`,
+          )
+        : r.condition.startsWith('v08_blind:')
+          ? tr(
+              `盲测 ${r.label} 缺少当前候选的通过结果。请检查宿主盲测定义和沙箱认证后重试。`,
+              `Blind check ${r.label} has no passing result for this candidate. Check the host definition and sandbox certification before retrying.`,
+            )
+          : tr(
+              `验收条件 ${r.label} 缺少测试执行记录。请确认必需检查运行了该标签并输出测试报告。`,
+              `Acceptance criterion ${r.label} has no test execution record. Verify the required check runs that tag and emits a test report.`,
+            ),
+    )
+    .join(' ');
+}
+
+function sameCheckFailure(base: CheckRun, candidate: CheckRun) {
+  if (
+    base.purgedAt ||
+    base.ineligibleAt ||
+    base.error ||
+    candidate.error ||
+    base.failureClass ||
+    candidate.failureClass ||
+    base.manifestDrift ||
+    candidate.manifestDrift ||
+    base.taskId !== candidate.taskId ||
+    base.itemKey !== candidate.itemKey ||
+    base.checkSetVersion !== candidate.checkSetVersion ||
+    base.definitionHash !== candidate.definitionHash ||
+    base.lockfileHash !== candidate.lockfileHash ||
+    !base.exitCode ||
+    base.exitCode !== candidate.exitCode
+  )
+    return false;
+  const a = base.extraction,
+    b = candidate.extraction;
+  if (
+    (base.cleanup as { quiescent?: boolean })?.quiescent !== true ||
+    (candidate.cleanup as { quiescent?: boolean })?.quiescent !== true
+  )
+    return false;
+  if (a?.complete && b?.complete && b.ids.length)
+    return a.ids.length === b.ids.length && b.ids.every((id) => a.ids.includes(id));
+  // For opaque commands only a specific, identical diagnostic qualifies.
+  return (
+    !a?.ids.length &&
+    !b?.ids.length &&
+    base.stdout === candidate.stdout &&
+    base.stderr === candidate.stderr &&
+    /^(?:[\w.]+Error|Error):[ \t]+\S.{3,}$/m.test(candidate.stderr + '\n' + candidate.stdout)
+  );
+}
 
 const MAX_GATE_EVALUATIONS = 3;
 class GateStale extends Error {}
@@ -75,6 +187,7 @@ export class Workflow {
     readonly drivers: DriverFactory,
     readonly artifacts: string,
     readonly now: () => number = Date.now,
+    readonly auditDraw?: () => number,
   ) {}
   get(id: string) {
     const p = this.store.get<Pipeline>('pipelines', id);
@@ -139,6 +252,7 @@ export class Workflow {
         ? resolveTaskAcceptanceTestPaths(this.store, t)
         : undefined;
       const p: Pipeline = {
+        changeAuditVersion: 2,
         id: taskId,
         ...options,
         ...(bound ? { checkSetVersion: bound.version, knownFailures: bound.knownFailures } : {}),
@@ -182,8 +296,28 @@ export class Workflow {
   }
   /** Per-run options: R20 items carry report format, key and failure extraction. */
   private checkOptions(p: Pipeline, d: CheckDefinition, candidateId?: string): CheckOptions {
-    if (p.checkSetVersion == null || !d.itemKey) return {};
+    const task = this.store.get<Task>('tasks', p.id);
+    const items = (task?.acceptanceItems ?? []).flatMap((item) =>
+      item.verify.kind === 'acceptance_test' ? [item.verify] : [],
+    );
+    const tags = items.map((v) => v.testTag);
+    const high = p.riskFloor === 'high' || task?.riskLevel === 'high';
+    const executionEvidence: CheckOptions =
+      tags.length || high
+        ? {
+            acceptance: {
+              oracleFiles: [...new Set(items.flatMap((v) => v.oracleFiles ?? []))],
+              observe: acceptanceObservations,
+            },
+            acceptanceTagsFromReport(format, report) {
+              const titles = passedTestTitles(format, report);
+              return tags.filter((tag) => titles.some((title) => hasTestTag(title, tag)));
+            },
+          }
+        : {};
+    if (p.checkSetVersion == null || !d.itemKey) return executionEvidence;
     return {
+      ...executionEvidence,
       reportFormat: d.reportFormat ?? 'none',
       junitPath: d.junitPath ?? null,
       itemKey: d.itemKey,
@@ -192,26 +326,46 @@ export class Workflow {
       ...(candidateId ? { manifestDrift: manifestDrift(this.store, p, d, candidateId) } : {}),
     };
   }
-  /**
-   * The check command never ran (sandbox or dependency cache). This is not a candidate failure:
-   * no repair round, no infraFailures budget. The task waits for the user; a ready cache
-   * resolves the request and the same check reruns (R20.24–R20.26).
-   */
+  /** Automatic retries for unstarted checks have their own candidate and command budget. */
   private waitForInfra(core: Core, p: Pipeline, check: CheckRun) {
     const reason = check.infraReason ?? 'sandbox_unavailable';
+    const source = p.stage === 'author_tests' ? p.qaRunId : check.candidateId;
+    const key = `unstarted:${p.stage}:${source}:${check.itemKey ?? check.definitionHash}`;
+    const failures = (p.infraFailures[key] ?? 0) + 1;
+    p.infraFailures[key] = failures;
+    this.put(p);
+    if (failures > p.maxInfraRetries) {
+      core.ask(
+        p.id,
+        `检查未运行（${reason}），自动重试预算已耗尽（${failures} 次未启动）。请修复环境后手动恢复。`,
+        'blocker',
+        { meta: { reason, failures, checkId: check.id, candidateId: check.candidateId } },
+      );
+      return core.task(p.id);
+    }
+    if (
+      reason === 'sandbox_unavailable' ||
+      reason === 'worktree_failed' ||
+      reason === 'checker_executable_missing'
+    )
+      return core.task(p.id);
     if (reason === 'dependency_cache_missing')
       core.ask(
         p.id,
-        `依赖缓存缺失（lockfile ${check.lockfileHash}）：构建依赖缓存后检查会自动重跑。`,
+        tr(
+          `依赖缓存缺失（lockfile ${check.lockfileHash}）：构建依赖缓存后检查会自动重跑。`,
+          `Dependency cache missing (lockfile ${check.lockfileHash}): checks will automatically rerun once the dependency cache is built.`,
+        ),
         'dependency_cache_missing',
         { lockfileHash: check.lockfileHash ?? null },
       );
     else
       core.ask(
         p.id,
-        reason === 'sandbox_unavailable'
-          ? '断网沙箱不可用（sandbox_unavailable）：检查没有运行。请在 macOS 上确认 sandbox-exec 自检通过后重试。'
-          : `检查无法运行（${reason}）：请修正依赖声明或 lockfile 后重试。`,
+        tr(
+          `检查无法运行（${reason}）：请修正依赖声明或 lockfile 后重试。`,
+          `Checks cannot run (${reason}): please fix dependency declarations or lockfile and retry.`,
+        ),
         'blocker',
       );
     return core.task(p.id);
@@ -398,6 +552,26 @@ export class Workflow {
     const authorIds = Array.from(
       new Set([p.developer, ...(p.developerHistory ?? []).map((h) => h.integrationId)]),
     );
+    const first = p.firstReviewId && this.store.get<Review>('reviews', p.firstReviewId);
+    if (first && first.candidateId === p.candidateId) authorIds.push(first.integrationId);
+    const high = p.riskFloor === 'high';
+    const observed =
+      high && p.candidateId
+        ? this.store.db
+            .prepare(
+              "SELECT doc FROM reviews WHERE json_extract(doc,'$.candidateId')=? ORDER BY rowid",
+            )
+            .all(p.candidateId)
+            .map((row) => JSON.parse(String(row.doc)) as Review)
+            .filter(
+              (r) =>
+                r.taskId === p.id &&
+                r.specVersion === p.specVersion &&
+                r.valid &&
+                !r.purgedAt &&
+                r.output?.verdict === 'pass',
+            )
+        : [];
     const authors = authorIds.map((id) => {
       const r = registry.get(id);
       return {
@@ -410,8 +584,8 @@ export class Workflow {
     const minLevel = task?.minReviewerIndependence ?? (effective.allowed ? 'L1' : 'L2');
     const v08Sel = selectReviewerV08({
       authors,
-      minReviewerIndependence: minLevel,
-      sameSourceAllowed: effective.allowed,
+      minReviewerIndependence: high && minLevel === 'L1' ? 'L2' : minLevel,
+      sameSourceAllowed: !high && effective.allowed,
       options: p.reviewers.map((id) => {
         const r = registry.get(id),
           latest = latestObservations(this.store, id);
@@ -421,13 +595,23 @@ export class Workflow {
         } catch {
           // An unreadable executable means the fingerprint cannot be confirmed.
         }
+        const configuredFamily = reviewFamily(r.modelFamily);
+        const prior = observed.findLast(
+          (v) => v.integrationId === id && v.fingerprint === r.fingerprint,
+        );
+        const family = prior ? reviewFamily(prior.model) : configuredFamily;
+        const unusable =
+          Boolean(prior && !family) ||
+          Boolean(high && first && family && family === reviewFamily(first.model));
         return {
           id,
           kind: r.kind,
           executable: r.command[0],
           modelFamily: r.modelFamily ?? 'unknown',
-          verified,
-          missing: missingCapabilities(r, 'reviewer', latest),
+          verified: verified && !unusable,
+          missing: unusable
+            ? [family ? '与首审同模型族 ' + family : '缺少运行时模型族证据']
+            : missingCapabilities(r, 'reviewer', latest),
         };
       }),
     });
@@ -444,6 +628,209 @@ export class Workflow {
       author,
     };
   }
+  private qualityReady(
+    core: Core,
+    p: Pipeline,
+    task: Task,
+    candidate: Candidate,
+    policyHash: string,
+    checks: CheckRun[],
+  ) {
+    if (p.riskFloor !== 'high' && candidate.risk?.tier !== 'high' && task.riskLevel !== 'high')
+      return true;
+    const ruleId = 'gate3.acceptance_quality';
+    const previous = listGateCheckResults(this.store, task.id, candidate.id).findLast(
+      (r) =>
+        r.ruleId === ruleId &&
+        r.specVersion === task.specVersion &&
+        r.policyHash === policyHash &&
+        !r.invalidatedAt &&
+        JSON.stringify(r.acceptanceQuality?.checkIds) === JSON.stringify(p.checkIds),
+    );
+    let summary = previous?.summary;
+    if (previous?.status === 'PASS') return true;
+    // An observed disagreement or surviving mutant remains bound to this immutable candidate.
+    if (!previous || (previous.status === 'ERROR' && !previous.flaky)) {
+      const started = this.now();
+      const budget = Math.min(task.phaseMs, task.maxMs - core.task(task.id).spentMs);
+      const overlay = addedOracleFiles(
+        task.workspace,
+        candidate.base,
+        candidate.tree,
+        task.acceptanceItems?.flatMap((a) =>
+          a.verify.kind === 'acceptance_test' ? (a.verify.oracleFiles ?? []) : [],
+        ) ?? [],
+      );
+      const replay = p.acceptanceReplay;
+      const baselineIds =
+        overlay.length &&
+        replay?.candidateId === candidate.id &&
+        replay.specVersion === task.specVersion
+          ? replay.checkRunIds
+          : p.baselineIds;
+      const baseline = baselineIds.flatMap((id) => this.store.get<CheckRun>('checks', id) ?? []);
+      const definitions = new Map(
+        [...baseline, ...checks].map((r) => [
+          r.id,
+          p.checks.find(
+            (d) =>
+              r.definitionHash === hash(JSON.stringify(d.argv)) &&
+              (!r.itemKey || d.itemKey === r.itemKey),
+          ),
+        ]),
+      );
+      const ws = new Workspaces(core, this.artifacts);
+      const diff = git(task.workspace, [
+        'diff',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--no-color',
+        '--no-renames',
+        '-U0',
+        candidate.base,
+        candidate.tree,
+        '--',
+      ]);
+      const seed = String(parseInt(hash(candidate.tree + task.specVersion).slice(0, 8), 16));
+      const quality = assessAcceptanceQuality(
+        baseline,
+        checks,
+        diff,
+        seed,
+        (original, qualitySeed, mutation) => {
+          const left = budget - (this.now() - started),
+            definition = definitions.get(original.id);
+          if (!definition || left <= 0) return undefined;
+          try {
+            return ws.probe(
+              original.candidateId,
+              definition.argv,
+              Math.min(left, definition.timeoutMs),
+              {
+                ...this.checkOptions(p, definition, original.candidateId),
+                qualitySeed,
+                mutation,
+                overlay: original.candidateId === p.baselineCandidateId ? overlay : undefined,
+              },
+            );
+          } catch {
+            return undefined;
+          }
+        },
+        checks.some((c) => !runPasses(p, c)),
+      );
+      appendGateCheckResults(this.store, task.id, [
+        {
+          ...quality,
+          taskId: task.id,
+          attemptId: candidate.writerRunId ?? 'unknown',
+          candidateId: candidate.id,
+          candidateTreeHash: candidate.tree,
+          specVersion: task.specVersion,
+          policyHash,
+          rulePackVersion: GATE_RULE_PACK_VERSION,
+          checkSetVersion: p.checkSetVersion ?? 0,
+          gateLevel: 'GATE_3_SANDBOX_TEST',
+          ruleId,
+          blocking: quality.status !== 'PASS',
+          seed,
+          flaky: quality.acceptanceQuality.repeats.some((r) => r.outcome === 'inconsistent'),
+          evidenceRef: 'quality:' + candidate.id,
+          startedAt: new Date(started).toISOString(),
+          durationMs: Math.max(0, this.now() - started),
+          budgetMs: budget,
+        },
+      ]);
+      core.charge(task.id, Math.max(0, this.now() - started));
+      if (terminal.has(core.task(task.id).status)) return false;
+      if (quality.status === 'PASS') return true;
+      summary = quality.summary;
+    }
+    core.ask(
+      task.id,
+      tr('高风险测试质量待核查', 'High-risk test quality requires investigation') + ' · ' + summary,
+      'blocker',
+      {
+        meta: { gateLevel: 'GATE_3_SANDBOX_TEST', candidateId: candidate.id, ruleId },
+      },
+    );
+    return false;
+  }
+
+  private contractChecksReady(
+    core: Core,
+    p: Pipeline,
+    task: Task,
+    candidate: Candidate,
+    policyHash: string,
+    repoPath: string,
+  ) {
+    if (
+      !task.blindChecks?.length &&
+      !task.acceptanceItems?.some((ac) => ac.verify.kind === 'acceptance_test')
+    )
+      return true;
+    const currentResults = () => listGateCheckResults(this.store, task.id, candidate.id);
+    const evidence = () =>
+      contractTestEvidence(
+        task,
+        candidate,
+        p.checkSetVersion ?? 0,
+        currentResults(),
+        p.checkIds,
+        readAcceptanceRuns(this.store, p),
+      );
+    const blindReceipts = evidence();
+    for (const ref of task.blindChecks ?? []) {
+      if (blindReceipts.some((r) => r.condition === `v08_blind:${ref.id}` && r.evidence)) continue;
+      const started = this.now();
+      const remaining = () =>
+        Math.max(
+          0,
+          Math.min(task.phaseMs, task.maxMs - core.task(task.id).spentMs) - (this.now() - started),
+        );
+      const outcome = runGate3BlindCheck({
+        ctx: {
+          taskId: task.id,
+          attemptId: candidate.writerRunId ?? 'unknown',
+          candidateId: candidate.id,
+          candidateTreeHash: candidate.tree,
+          specVersion: task.specVersion,
+          policyHash,
+          checkSetVersion: p.checkSetVersion ?? 0,
+        },
+        projectId: task.projectId,
+        stateDir: dirname(this.artifacts),
+        repoPath,
+        riskLevel: task.riskLevel,
+        ref,
+        store: this.store,
+        recordEvidence: true,
+        execute: ({ definition }) => {
+          const timeout = Math.min(remaining(), definition.timeoutMs ?? 600_000);
+          if (timeout <= 0) return { exitCode: null, durationMs: 0, errorKind: 'timeout' };
+          return new Workspaces(core, this.artifacts).checkBlind(
+            candidate.id,
+            definition.argv,
+            timeout,
+          );
+        },
+      });
+      core.charge(task.id, Math.max(0, this.now() - started));
+      if (terminal.has(core.task(task.id).status)) return false;
+      if (outcome.draft.status === 'FAIL') {
+        this.repair(core, p, outcome.developerHandoffSummary ?? `gate3.blind:${ref.id}`);
+        return false;
+      }
+    }
+    const missing = evidence().filter((r) => !r.evidence);
+    if (!missing.length) return true;
+    core.ask(task.id, missingTestMessage(missing), 'blocker', {
+      meta: { gateLevel: 'GATE_3_SANDBOX_TEST', candidateId: candidate.id },
+    });
+    return false;
+  }
+
   /**
    * Runs deterministic v0.8 Gate 1 & Gate 2 after candidate freeze, persists chained results,
    * applies hunk-bound waivers, and triages tamper/scope/escalate/code failures (R32.1～32.9).
@@ -451,6 +838,95 @@ export class Workflow {
    */
   private runV08PreChecks(core: Core, p: Pipeline, candidate: Candidate): boolean {
     const t = core.task(p.id);
+    const projRow = this.store.db
+      .prepare('SELECT repo_path, target_branch FROM projects WHERE id=?')
+      .get(t.projectId) as { repo_path: string | null; target_branch: string | null } | undefined;
+    const basePolicy = loadBaseAntiSabotagePolicy(
+      projRow?.repo_path || t.workspace,
+      candidate.base,
+    );
+    const ctx = {
+      taskId: t.id,
+      attemptId: candidate.writerRunId ?? 'unknown',
+      candidateId: candidate.id,
+      candidateTreeHash: candidate.tree,
+      specVersion: t.specVersion,
+      policyHash: basePolicy.policyHash,
+      checkSetVersion: p.checkSetVersion ?? 0,
+      rulePackVersion: GATE_RULE_PACK_VERSION,
+      startedAt: new Date(this.now()).toISOString(),
+    };
+
+    const sizeStarted = Date.now();
+    const size = measureReviewDiff(t.workspace, candidate.base, candidate.tree);
+    const sizeReceipt = {
+      ...ctx,
+      gateLevel: 'GATE_1_BOUNDARY' as const,
+      ruleId: reviewSizeRule,
+      status: size.status,
+      blocking: size.status !== 'PASS',
+      summary: size.summary,
+      evidenceRef: reviewSizeRule + ':' + candidate.id,
+      durationMs: Date.now() - sizeStarted,
+      budgetMs: 20000,
+    };
+    if (size.status !== 'PASS') {
+      this.store.tx(() => {
+        appendGateCheckResults(this.store, t.id, [sizeReceipt]);
+        p.pendingGateCandidateId = candidate.id;
+        p.candidateId = candidate.id;
+        p.runId = null;
+        this.put(p);
+        core.ask(t.id, size.summary, 'blocker', {
+          meta: { candidateId: candidate.id, gateLevel: 'GATE_1_BOUNDARY', ruleId: reviewSizeRule },
+        });
+      });
+      return false;
+    }
+    let changedPaths: string[], diffText: string;
+    try {
+      changedPaths = changedTreePaths(t.workspace, candidate.base, candidate.tree);
+      diffText = git(t.workspace, [
+        'diff',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--no-renames',
+        '-U3',
+        candidate.base,
+        candidate.tree,
+        '--',
+      ]);
+      const modes = git(t.workspace, [
+        'diff',
+        '--no-renames',
+        '--raw',
+        '-z',
+        candidate.base,
+        candidate.tree,
+        '--',
+      ])
+        .split('\0')
+        .filter((_, i) => i % 2 === 0 && _);
+      const previous = p.riskFloor;
+      const risk = assessRisk(
+        changedPaths,
+        basePolicy.policy,
+        t.riskLevel === 'high',
+        previous,
+        modes.every((mode) => /^:(000000|100644) (000000|100644) /.test(mode)),
+        confirmedEscapePaths(this.store, t.projectId),
+      );
+      candidate.risk = { ...risk, policyHash: basePolicy.policyHash };
+      p.riskFloor = risk.tier;
+      this.store.tx(() => {
+        this.store.put('candidates', candidate.id, candidate);
+        this.put(p);
+      });
+    } catch (err) {
+      if (!candidate.scopeViolations?.length)
+        core.ask(t.id, 'Cannot verify frozen diff: ' + String(err), 'blocker');
+      return false;
+    }
     if (candidate.scopeViolations?.length) {
       this.store.tx(() => {
         p.candidateId = candidate.id;
@@ -460,15 +936,11 @@ export class Workflow {
       return false;
     }
 
-    const projRow = this.store.db
-      .prepare('SELECT repo_path, target_branch FROM projects WHERE id=?')
-      .get(t.projectId) as { repo_path: string | null; target_branch: string | null } | undefined;
-    const basePolicy = loadBaseAntiSabotagePolicy(
-      projRow?.repo_path || t.workspace,
-      projRow?.target_branch ?? candidate.base,
-    );
     const trustedSnap = latestPolicySnapshot(this.store, t.projectId);
-    if (basePolicy.present && trustedSnap?.policyHash !== basePolicy.policyHash) {
+    if (
+      basePolicy.error ||
+      (basePolicy.present && trustedSnap?.policyHash !== basePolicy.policyHash)
+    ) {
       this.store.tx(() => {
         p.candidateId = candidate.id;
         p.runId = null;
@@ -481,38 +953,6 @@ export class Workflow {
       );
       return false;
     }
-
-    let diffText = '';
-    let changedPaths: string[] = [];
-    try {
-      diffText = git(t.workspace, [
-        'diff',
-        '--no-ext-diff',
-        '--no-textconv',
-        '-U3',
-        candidate.base,
-        candidate.tree,
-        '--',
-      ]);
-      changedPaths = git(t.workspace, ['diff', '--name-only', candidate.base, candidate.tree])
-        .split(/\r?\n/)
-        .map((s) => s.trim())
-        .filter(Boolean);
-    } catch {
-      // Non-git workspace: run gate with empty diff.
-    }
-
-    const ctx = {
-      taskId: t.id,
-      attemptId: candidate.writerRunId ?? 'unknown',
-      candidateId: candidate.id,
-      candidateTreeHash: candidate.tree,
-      specVersion: t.specVersion,
-      policyHash: basePolicy.policyHash,
-      checkSetVersion: p.checkSetVersion ?? 0,
-      rulePackVersion: GATE_RULE_PACK_VERSION,
-      startedAt: new Date(this.now()).toISOString(),
-    };
 
     const effectivePolicy =
       t.authorTestsLock && !t.authorTestsLock.invalidatedAt
@@ -534,10 +974,23 @@ export class Workflow {
       diffText,
       changedPaths,
     });
-    const g2 = runGate2({ ctx, diffText });
+    const g2 = p.riskFloor === 'docs' ? [] : runGate2({ ctx, diffText });
 
     const waivers = listTaskWaivers(this.store, t.id);
-    const draftsWithWaivers = applyWaiversToResults([...g1.results, ...g2], waivers);
+    const audit = changeAudit(
+      t,
+      ctx,
+      candidate.base,
+      effectivePolicy,
+      dirname(this.artifacts),
+      this.now(),
+    );
+    p.changeAuditVersion = 2;
+    const draftsWithWaivers = [
+      sizeReceipt,
+      ...applyWaiversToResults([...g1.results, ...g2], waivers, this.now()),
+      ...audit,
+    ];
     const chained = appendGateCheckResults(this.store, t.id, draftsWithWaivers);
     const priorTamperCount = listTamperEvents(this.store, t.id).length;
     const outcome = triageGateResults(chained, priorTamperCount);
@@ -584,7 +1037,21 @@ export class Workflow {
       return false;
     }
 
+    const blocked = audit.filter((r) => r.blocking);
+    const repairableFailure =
+      outcome.action === 'code_fail' && [...g1.results, ...g2].some((r) => r.status === 'FAIL');
+    if (blocked.length && !repairableFailure) {
+      p.pendingGateCandidateId = candidate.id;
+      this.put(p);
+      core.ask(t.id, blocked.map((r) => r.ruleId + ' · ' + r.summary).join('；'), 'blocker', {
+        meta: { candidateId: candidate.id, gateLevel: 'GATE_1_BOUNDARY' },
+      });
+      return false;
+    }
+
     if (outcome.action === 'scope_waiting_input' || outcome.action === 'escalate_waiting_input') {
+      p.pendingGateCandidateId = candidate.id;
+      this.put(p);
       core.ask(
         t.id,
         `Gate 1 escalation requires Command Center decision (${outcome.ruleIds.join(', ')}).`,
@@ -608,6 +1075,21 @@ export class Workflow {
     }
     this.repair(core, p, `gate:${outcome.ruleIds.join(',')}`);
     return false;
+  }
+  private beginChecks(core: Core, p: Pipeline, candidate: Candidate) {
+    if (!this.runV08PreChecks(core, p, candidate)) return;
+    this.store.tx(() => {
+      p.pendingGateCandidateId = null;
+      p.candidateId = candidate.id;
+      p.checkIds = [];
+      p.firstReviewId = null;
+      p.reviewId = null;
+      p.series = null;
+      p.runId = null;
+      p.stage = 'check';
+      core.advance(p.id, 'VERIFY', false);
+      this.put(p);
+    });
   }
   /** One bounded controller action. Native supervisors continue independently between calls. */
   tick(taskId: string) {
@@ -663,6 +1145,13 @@ export class Workflow {
         );
         return core.task(taskId);
       }
+      if (!p.runId && p.candidateId && ['check', 'review', 'finalize'].includes(p.stage)) {
+        const frozen = this.store.get<Candidate>('candidates', p.candidateId);
+        if (frozen && (!frozen.risk || p.changeAuditVersion !== 2)) {
+          core.reassessFrozenCandidate(taskId, frozen.id);
+          return core.task(taskId);
+        }
+      }
       if (p.stage === 'author_tests') {
         const pre = validateAuthorTestsPreconditions({
           riskLevel: t.riskLevel,
@@ -692,7 +1181,7 @@ export class Workflow {
             return core.task(taskId);
           }
           driver.context = buildQaAuthorContext(t, acceptanceTestPaths);
-          driver.execution = { workspace: t.workspace, role: 'developer' };
+          driver.execution = { workspace: t.workspace, role: 'qa_author', acceptanceTestPaths };
           this.store.tx(() => {
             core.launch(taskId);
             p.qaAuthor = chosenQa;
@@ -789,6 +1278,18 @@ export class Workflow {
         });
         return core.task(taskId);
       } else if (p.stage === 'develop') {
+        const pending =
+          p.pendingGateCandidateId &&
+          this.store.get<Candidate>('candidates', p.pendingGateCandidateId);
+        if (
+          pending &&
+          pending.specVersion === t.specVersion &&
+          pending.inputSeq === t.inputSeq &&
+          pending.policyVersion === p.policyVersion
+        ) {
+          this.beginChecks(core, p, pending);
+          return core.task(taskId);
+        }
         if (!p.runId) {
           if (
             !new Registry(this.store).eligible(
@@ -802,8 +1303,12 @@ export class Workflow {
           if (p.baselineIds.length < p.checks.length) {
             const ws = new Workspaces(core, this.artifacts);
             if (!p.baselineCandidateId) {
-              const baseline = ws.freeze(taskId, true);
+              const baseline = ws.freeze(taskId, true, {
+                base: p.validationBase,
+                committedOnly: true,
+              });
               this.store.tx(() => {
+                p.validationBase = baseline.base;
                 p.baselineCandidateId = baseline.id;
                 this.put(p);
               });
@@ -847,7 +1352,11 @@ export class Workflow {
             // After a reassignment the new executor gets the structured handoff, not the old session.
             handoff: p.handoff ? { header: p.handoff.header, content: p.handoff.content } : null,
           });
-          driver.execution = { workspace: t.workspace, role: 'developer' };
+          driver.execution = {
+            workspace: t.workspace,
+            role: 'developer',
+            lockedPaths: t.authorTestsLock?.acceptanceTestPaths,
+          };
           this.store.tx(() => {
             core.launch(taskId);
             p.runId = core.task(taskId).activeRun;
@@ -866,19 +1375,15 @@ export class Workflow {
           this.failure(core, p, j?.error ?? 'developer execution failed');
           return core.task(taskId);
         }
-        const candidate = new Workspaces(core, this.artifacts).freeze(taskId);
-        if (!this.runV08PreChecks(core, p, candidate)) {
-          return core.task(taskId);
-        }
-        this.store.tx(() => {
-          p.candidateId = candidate.id;
-          p.checkIds = [];
-          p.reviewId = null;
-          p.runId = null;
-          p.stage = 'check';
-          core.advance(taskId, 'VERIFY', false);
-          this.put(p);
-        });
+        const base =
+          p.validationBase ??
+          this.store.get<Candidate>('candidates', p.baselineCandidateId ?? '')?.base;
+        if (!base) throw new Conflict('missing validation base');
+        this.beginChecks(
+          core,
+          p,
+          new Workspaces(core, this.artifacts).freeze(taskId, false, { base }),
+        );
       } else if (p.stage === 'check') {
         const ws = new Workspaces(core, this.artifacts);
         if (p.checkIds.length < p.checks.length) {
@@ -950,42 +1455,136 @@ export class Workflow {
         });
         // Append Gate 3 evidence records for each CheckRun to the task's SHA-256 chain.
         const candForGate3 = this.store.get<Candidate>('candidates', p.candidateId!);
-        if (candForGate3) {
-          const projRow = this.store.db
-            .prepare('SELECT repo_path, target_branch FROM projects WHERE id=?')
-            .get(t.projectId) as
-            | { repo_path: string | null; target_branch: string | null }
-            | undefined;
-          const basePol = loadBaseAntiSabotagePolicy(
-            projRow?.repo_path || t.workspace,
-            projRow?.target_branch ?? candForGate3.base,
-          );
-          const gate3Drafts: GateCheckResultDraft[] = checks.map((c) => ({
-            taskId,
-            attemptId: candForGate3.writerRunId ?? 'unknown',
-            candidateId: candForGate3.id,
-            candidateTreeHash: candForGate3.tree,
-            specVersion: t.specVersion,
-            policyHash: basePol.policyHash,
-            rulePackVersion: GATE_RULE_PACK_VERSION,
-            checkSetVersion: p.checkSetVersion ?? 0,
-            gateLevel: 'GATE_3_SANDBOX_TEST',
-            ruleId: `gate3.check:${c.itemKey ?? c.id}`,
-            status: c.failureClass === 'infra' ? 'ERROR' : runPasses(p, c) ? 'PASS' : 'FAIL',
-            blocking: !runPasses(p, c),
-            summary: runPasses(p, c)
-              ? `Check ${c.itemKey ?? c.id} passed`
-              : `Check ${c.itemKey ?? c.id} failed`,
-            ...(c.exitCode !== null ? { exitCode: c.exitCode } : {}),
-            evidenceRef: `check:${c.id}`,
-            startedAt: new Date(c.startedAt).toISOString(),
-            durationMs: Math.max(0, this.now() - c.startedAt),
-            budgetMs: 600_000,
-          }));
-          appendGateCheckResults(this.store, taskId, gate3Drafts);
+        if (!candForGate3) throw new Conflict('missing frozen candidate');
+        const projRow = this.store.db
+          .prepare('SELECT repo_path, target_branch FROM projects WHERE id=?')
+          .get(t.projectId) as
+          | { repo_path: string | null; target_branch: string | null }
+          | undefined;
+        const basePol = loadBaseAntiSabotagePolicy(
+          projRow?.repo_path || t.workspace,
+          candForGate3.base,
+        );
+        const base = this.store.get<Candidate>('candidates', p.baselineCandidateId ?? '');
+        const baseline = p.baselineIds.map((id) => this.store.get<CheckRun>('checks', id));
+        const reproduced = new Map<string, string>();
+        if (
+          base?.purpose === 'baseline' &&
+          base.base === candForGate3.base &&
+          base.tree === git(t.workspace, ['rev-parse', candForGate3.base + '^{tree}']) &&
+          base.specVersion === t.specVersion
+        ) {
+          for (const check of checks) {
+            const match = baseline.find(
+              (b) => b?.candidateId === base.id && sameCheckFailure(b, check),
+            );
+            if (match) reproduced.set(check.id, match.id);
+          }
         }
+        const declared =
+          t.acceptanceItems?.flatMap((ac) =>
+            ac.verify.kind === 'acceptance_test' ? (ac.verify.oracleFiles ?? []) : [],
+          ) ?? [];
+        const overlay = addedOracleFiles(
+          t.workspace,
+          candForGate3.base,
+          candForGate3.tree,
+          declared,
+        );
+        if (base && overlay.length) {
+          if (
+            p.acceptanceReplay?.candidateId !== candForGate3.id ||
+            p.acceptanceReplay.specVersion !== t.specVersion
+          )
+            p.acceptanceReplay = {
+              candidateId: candForGate3.id,
+              specVersion: t.specVersion,
+              checkRunIds: [],
+            };
+          if (p.acceptanceReplay.checkRunIds.length < p.checks.length) {
+            const definition = p.checks[p.acceptanceReplay.checkRunIds.length],
+              started = this.now();
+            try {
+              const run = ws.check(
+                base.id,
+                definition.argv,
+                Math.min(definition.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
+                { ...this.checkOptions(p, definition, base.id), overlay },
+              );
+              core.charge(taskId, Math.max(0, this.now() - started));
+              if (terminal.has(core.task(taskId).status)) return core.task(taskId);
+              if (run.failureClass === 'infra') return this.waitForInfra(core, p, run);
+              p.acceptanceReplay.checkRunIds.push(run.id);
+              this.put(p);
+            } catch (e) {
+              core.ask(
+                taskId,
+                'Cannot replay the declared acceptance files on the frozen base: ' +
+                  (e as Error).message,
+                'blocker',
+              );
+            }
+            return core.task(taskId);
+          }
+        }
+        const pairBaseIds = overlay.length
+          ? (p.acceptanceReplay?.checkRunIds ?? [])
+          : p.baselineIds;
+        const gate3Drafts: GateCheckResultDraft[] = checks.map((c, index) => ({
+          ...(t.acceptanceItems?.some((ac) => ac.verify.kind === 'acceptance_test')
+            ? {
+                acceptancePairs: acceptancePairs(
+                  t.acceptanceItems,
+                  this.store.get<CheckRun>('checks', pairBaseIds[index]),
+                  c,
+                ),
+              }
+            : {}),
+          taskId,
+          attemptId: candForGate3.writerRunId ?? 'unknown',
+          candidateId: candForGate3.id,
+          candidateTreeHash: candForGate3.tree,
+          specVersion: t.specVersion,
+          policyHash: basePol.policyHash,
+          rulePackVersion: GATE_RULE_PACK_VERSION,
+          checkSetVersion: p.checkSetVersion ?? 0,
+          gateLevel: 'GATE_3_SANDBOX_TEST',
+          ruleId: `gate3.check:${c.itemKey ?? c.id}`,
+          status: c.failureClass === 'infra' ? 'ERROR' : runPasses(p, c) ? 'PASS' : 'FAIL',
+          blocking: !runPasses(p, c),
+          summary: runPasses(p, c)
+            ? `Check ${c.itemKey ?? c.id} passed`
+            : reproduced.has(c.id)
+              ? `Check ${c.itemKey ?? c.id} reproduced baseline failure (${reproduced.get(c.id)})`
+              : `Check ${c.itemKey ?? c.id} failed without matching baseline evidence`,
+          ...(c.exitCode !== null ? { exitCode: c.exitCode } : {}),
+          ...(c.passedTestTags?.length ? { passedTestTags: c.passedTestTags } : {}),
+          evidenceRef: `check:${c.id}`,
+          startedAt: new Date(c.startedAt).toISOString(),
+          durationMs: Math.max(0, this.now() - c.startedAt),
+          budgetMs: 600_000,
+        }));
+        appendGateCheckResults(this.store, taskId, gate3Drafts);
         const failedChecks = checks.filter((c) => !runPasses(p, c));
         if (failedChecks.length > 0) {
+          if (!this.qualityReady(core, p, t, candForGate3, basePol.policyHash, checks))
+            return core.task(taskId);
+          if (failedChecks.every((c) => reproduced.has(c.id))) {
+            core.ask(
+              taskId,
+              '候选与 base 上同一命令复现相同失败；交付已阻塞，请修复基线或修订检查。',
+              'blocker',
+              {
+                meta: {
+                  candidateId: candForGate3.id,
+                  baselineCandidateId: base!.id,
+                  failedChecks: failedChecks.map((c) => c.id),
+                  baselineChecks: p.baselineIds,
+                },
+              },
+            );
+            return core.task(taskId);
+          }
           this.repair(
             core,
             p,
@@ -995,6 +1594,19 @@ export class Workflow {
               .join(',')}`,
           );
         } else {
+          if (
+            !this.contractChecksReady(
+              core,
+              p,
+              t,
+              candForGate3,
+              basePol.policyHash,
+              projRow?.repo_path || t.workspace,
+            )
+          )
+            return core.task(taskId);
+          if (!this.qualityReady(core, p, t, candForGate3, basePol.policyHash, checks))
+            return core.task(taskId);
           this.store.tx(() => {
             p.stage = 'review';
             p.runId = null;
@@ -1013,7 +1625,12 @@ export class Workflow {
               : null
             : (selection?.chosen ?? null);
           if (!reviewer) {
-            core.ask(taskId, noReviewerQuestion(selection!), 'blocker');
+            core.ask(
+              taskId,
+              (p.firstReviewId ? '高危候选缺少第二份独立审查，须使用不同模型族。 ' : '') +
+                noReviewerQuestion(selection!),
+              'blocker',
+            );
             return core.task(taskId);
           }
           const snapshot = reviews.prepare(p.candidateId!);
@@ -1161,6 +1778,44 @@ export class Workflow {
           p.series = null;
           this.put(p);
         });
+        if (p.changeAuditVersion && r.output?.verdict === 'pass') {
+          const inventory = listGateCheckResults(this.store, t.id, r.candidateId).findLast(
+            (g) =>
+              g.ruleId === 'gate1.change_inventory' &&
+              !g.invalidatedAt &&
+              g.specVersion === t.specVersion,
+          );
+          const trace = changeTrace(t, r, inventory);
+          if (trace.errors.length) {
+            core.ask(t.id, '改动归属待核查 · ' + trace.errors.slice(0, 10).join('; '), 'blocker', {
+              meta: {
+                candidateId: r.candidateId,
+                ruleId: 'change_trace',
+                gateLevel: 'GATE_1_BOUNDARY',
+              },
+            });
+            return core.task(t.id);
+          }
+        }
+        if (p.riskFloor === 'high' && r.output?.verdict === 'pass') {
+          const first = p.firstReviewId
+            ? this.store.get<Review>('reviews', p.firstReviewId)
+            : undefined;
+          const problem = first
+            ? pairFamilyProblem(first.model, r.model)
+            : !reviewFamily(r.model)
+              ? '首审缺少运行时模型族证据'
+              : null;
+          if (problem) {
+            const alternative = this.selection(p).chosen;
+            if (alternative && alternative !== r.integrationId) {
+              core.retry(taskId);
+              return core.task(taskId);
+            }
+            core.ask(taskId, problem + '；请更换审查者并复核当前候选。', 'blocker');
+            return core.task(taskId);
+          }
+        }
         if (r.output!.verdict === 'changes_requested') {
           const fp = `review:${r
             .output!.findings.filter((f) => f.severity !== 'low')
@@ -1168,6 +1823,12 @@ export class Workflow {
             .sort()
             .join(',')}`;
           this.repair(core, p, fp);
+        } else if (p.riskFloor === 'high' && !p.firstReviewId) {
+          this.store.tx(() => {
+            p.firstReviewId = r.id;
+            this.put(p);
+            core.retry(taskId);
+          });
         } else {
           this.store.tx(() => {
             p.stage = 'finalize';
@@ -1176,12 +1837,21 @@ export class Workflow {
           });
         }
       } else if (p.stage === 'finalize') {
+        if (p.pendingGateCandidateId === p.candidateId && p.candidateId) {
+          if (
+            !this.runV08PreChecks(core, p, this.store.get<Candidate>('candidates', p.candidateId)!)
+          )
+            return core.task(taskId);
+          p.pendingGateCandidateId = null;
+          this.put(p);
+        }
         if (
-          p.humanRequired &&
+          (p.humanRequired || p.riskFloor === 'high') &&
           !this.store
             .all<Approval>('approvals')
             .some(
               (a) =>
+                !a.ineligibleAt &&
                 a.taskId === taskId &&
                 a.candidateId === p.candidateId &&
                 a.specVersion === t.specVersion &&
@@ -1196,7 +1866,79 @@ export class Workflow {
           );
           return core.task(taskId);
         }
-        this.finalize(core, driver, p);
+        try {
+          this.finalize(core, driver, p);
+        } catch (err) {
+          if (!(err instanceof GateRejected)) throw err;
+          if (err.failures.some((f) => f.missing === 'expired_or_invalid_waiver')) {
+            const candidate = this.store.get<Candidate>('candidates', p.candidateId!)!;
+            this.runV08PreChecks(core, p, candidate);
+            return core.task(taskId);
+          }
+          if (err.failures.some((f) => f.missing === 'two_independent_reviews_required')) {
+            core.ask(
+              taskId,
+              '高危候选的两份独立审查未同时满足当前认证和契约要求。请核对审查者并重新验证。',
+              'blocker',
+            );
+            return core.task(taskId);
+          }
+          const attribution = err.failures.find((f) => f.condition === 'v08_gate:change_trace');
+          if (attribution) {
+            core.ask(t.id, '改动归属缺少当前审查回执 · ' + attribution.missing, 'blocker', {
+              meta: { candidateId: p.candidateId, gateLevel: 'GATE_1_BOUNDARY' },
+            });
+            return core.task(t.id);
+          }
+          if (
+            err.failures.some((f) =>
+              [
+                'v08_gate:gate1.compatibility',
+                'v08_gate:gate1.supply_chain',
+                'v08_gate:gate1.review_size',
+              ].includes(f.condition),
+            )
+          ) {
+            this.runV08PreChecks(core, p, this.store.get<Candidate>('candidates', p.candidateId!)!);
+            return core.task(t.id);
+          }
+          if (err.failures.some((f) => f.condition === 'v08_gate:gate3.acceptance_quality')) {
+            core.ask(
+              t.id,
+              tr(
+                '缺少当前候选的有效高危复跑与变异回执',
+                'Missing current high-risk stability and mutation evidence',
+              ),
+              'blocker',
+              { meta: { gateLevel: 'GATE_3_SANDBOX_TEST', candidateId: p.candidateId } },
+            );
+            return core.task(t.id);
+          }
+          const missing = err.failures.flatMap((f) => {
+            if (f.condition.startsWith('v08_blind:'))
+              return [{ condition: f.condition, label: f.condition.slice('v08_blind:'.length) }];
+            if (f.missing?.startsWith('acceptance_pair:'))
+              return [
+                {
+                  condition: f.condition,
+                  label: f.condition.slice('v08_acceptance:'.length),
+                  missing: f.missing,
+                },
+              ];
+            if (f.missing?.startsWith('missing_acceptance_test:'))
+              return [
+                {
+                  condition: f.condition,
+                  label: `${f.condition.slice('v08_acceptance:'.length)} (${f.missing.slice('missing_acceptance_test:'.length)})`,
+                },
+              ];
+            return [];
+          });
+          if (!missing.length) throw err;
+          core.ask(t.id, missingTestMessage(missing), 'blocker', {
+            meta: { gateLevel: 'GATE_3_SANDBOX_TEST', candidateId: p.candidateId },
+          });
+        }
       }
       return core.task(taskId);
     } finally {
@@ -1355,6 +2097,7 @@ export class Workflow {
         this.store.tx(() => {
           if (this.marker(p.id) !== seen) throw new GateStale();
           core.finish(p.id, gate);
+          sampleGreenCompletion(this.store, t, p, this.now(), this.auditDraw);
           p.stage = 'done';
           this.put(p);
         });
@@ -1384,7 +2127,7 @@ export class Workflow {
         );
       if (
         !source.trim() ||
-        !p.humanRequired ||
+        (!p.humanRequired && p.riskFloor !== 'high') ||
         p.stage !== 'finalize' ||
         p.candidateId !== candidateId ||
         t.status !== 'WAITING_INPUT' ||
@@ -1437,8 +2180,25 @@ export class Workflow {
         core.facts(taskId).currentPolicy?.version !== p.policyVersion
       )
         throw new Conflict('changed contract requires a new linked task in P3');
-      core.queue(taskId);
-      if (p.stage === 'finalize' || p.stage === 'check') core.systemReady(taskId);
+      this.store.tx(() => {
+        if (
+          p.stage === 'check' &&
+          core
+            .facts(taskId)
+            .requests.some(
+              (r) =>
+                r.status === 'answered' &&
+                r.specVersion === t.specVersion &&
+                r.meta?.gateLevel === 'GATE_3_SANDBOX_TEST' &&
+                r.meta.candidateId === p.candidateId,
+            )
+        ) {
+          p.checkIds = [];
+          this.put(p);
+        }
+        core.queue(taskId);
+        if (p.stage === 'finalize' || p.stage === 'check') core.systemReady(taskId);
+      });
     } finally {
       d.close();
     }

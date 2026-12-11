@@ -1,3 +1,5 @@
+import { HEARTBEAT_TIMEOUT_MS } from '../store/delivery-signals.js';
+import { SAMPLE_PERCENT } from '../store/delivery-audits.js';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, realpathSync, rmSync } from 'node:fs';
@@ -11,6 +13,7 @@ import {
   type Task,
 } from '../domain/types.js';
 import { hash } from '../domain/hash.js';
+import { tr } from '../domain/i18n.js';
 import type { Store } from '../store/store.js';
 import {
   countPurgeItems,
@@ -132,7 +135,7 @@ export function inProgress(task: NeedsYouTaskInput, ctx?: NeedsYouContext): bool
   return !terminal.has(task.status) && !needsYou(task, ctx);
 }
 
-/** Prefixes a Notice summary with `[<projectName>]` across desktop, in-app and Telegram (R23.7). */
+/** Prefixes a Notice summary with `[<projectName>]` across desktop and in-app channels (R23.7). */
 export function formatNoticeSummary(projectName: string, summary: string): string {
   const prefix = `[${projectName}]`;
   return summary.startsWith(prefix) ? summary : `${prefix} ${summary}`;
@@ -278,7 +281,7 @@ export function buildNeedsYouContext(store: Store): {
     openQuestionTaskIds.add(q.task_id);
     const prev = questionInfoByTask.get(q.task_id);
     if (!prev || q.created_at < prev.createdAt) {
-      let summary = '有待确认的问题';
+      let summary = tr('有待确认的问题', 'Question awaiting confirmation');
       try {
         const parsed = JSON.parse(String(q.doc)) as { question?: string; prompt?: string };
         summary = parsed.question ?? parsed.prompt ?? summary;
@@ -455,7 +458,10 @@ function projectNotices(store: Store, projects: ProjectRow[]) {
   const notices = new Map<string, NeedsYouListItem[]>();
   for (const p of byId.values()) {
     if (p.repoStatus !== 'unavailable') continue;
-    const summary = `仓库不可用：${p.repoPath ?? p.repo}`;
+    const summary = tr(
+      `仓库不可用：${p.repoPath ?? p.repo}`,
+      `Repository unavailable: ${p.repoPath ?? p.repo}`,
+    );
     notices.set(p.id, [
       {
         itemId: `repo:${p.id}`,
@@ -469,6 +475,38 @@ function projectNotices(store: Store, projects: ProjectRow[]) {
         link: `/?project=${encodeURIComponent(p.id)}&view=settings`,
       },
     ]);
+  }
+  for (const row of store.db
+    .prepare(
+      `SELECT s.*, (SELECT m.task_id FROM merge_entries m
+    WHERE m.project_id=s.project_id AND m.state IN ('merged','reverted') ORDER BY m.merged_at DESC LIMIT 1) AS task
+    FROM delivery_streams s WHERE contiguous<highest OR heartbeat_at<=?`,
+    )
+    .all(Date.now() - HEARTBEAT_TIMEOUT_MS)) {
+    const project = byId.get(String(row.project_id));
+    if (!project) continue;
+    const gap = Number(row.contiguous) < Number(row.highest);
+    const summary = gap
+      ? tr(
+          `交付事件缺少第 ${Number(row.contiguous) + 1} 号，源端已到 ${row.highest}`,
+          `Delivery event ${Number(row.contiguous) + 1} missing; source at ${row.highest}`,
+        )
+      : tr('交付事件转发心跳超时', 'Delivery forwarder heartbeat overdue');
+    const params = new URLSearchParams({ project: project.id });
+    if (row.task) params.set('report', String(row.task));
+    const list = notices.get(project.id) ?? [];
+    list.push({
+      itemId: 'delivery-stream:' + project.id,
+      projectId: project.id,
+      projectName: project.name,
+      taskId: row.task ? String(row.task) : null,
+      kind: 'delivery_stream',
+      summary,
+      noticeSummary: formatNoticeSummary(project.name, summary),
+      createdAt: Number(row.heartbeat_at ?? 0),
+      link: '/?' + params,
+    });
+    notices.set(project.id, list);
   }
   const rows = store.db
     .prepare(
@@ -487,6 +525,9 @@ function projectNotices(store: Store, projects: ProjectRow[]) {
       AND t.rowid=(SELECT latest.rowid FROM check_trials latest WHERE latest.project_id=t.project_id
                    AND latest.item_key=t.item_key ORDER BY latest.created_at DESC, latest.rowid DESC LIMIT 1)
       AND NOT EXISTS (SELECT 1 FROM check_set_items i WHERE i.project_id=t.project_id AND i.trial_id=t.id)
+    UNION ALL
+    SELECT project_id,task_id,'green_sample',NULL,drawn_at FROM green_samples s WHERE draw < ${SAMPLE_PERCENT}
+      AND NOT EXISTS (SELECT 1 FROM delivery_audits a WHERE a.kind='sample' AND a.ref=s.task_id)
     ORDER BY created_at, project_id, kind, id`,
     )
     .all();
@@ -497,23 +538,33 @@ function projectNotices(store: Store, projects: ProjectRow[]) {
     const params = new URLSearchParams({ project: project.id, view: 'settings' });
     const kind = String(row.kind);
     let summary: string;
-    if (kind === 'check_set_proposal') {
+    if (kind === 'green_sample') {
+      params.delete('view');
+      params.set('report', id);
+      summary = tr('全绿交付已抽中，等待人工深审', 'Green delivery selected for human audit');
+    } else if (kind === 'check_set_proposal') {
       params.set('proposal', id);
-      summary = '确认必需检查集合';
+      summary = tr('确认必需检查集合', 'Confirm required check set');
     } else if (kind.startsWith('check_trial_')) {
       params.set('trial', id);
-      summary = `${row.ecosystem} 试跑${kind === 'check_trial_timeout' ? '超时' : '基线失败'}`;
+      summary =
+        kind === 'check_trial_timeout'
+          ? tr(`${row.ecosystem} 试跑超时`, `${row.ecosystem} trial timed out`)
+          : tr(`${row.ecosystem} 试跑基线失败`, `${row.ecosystem} baseline check failed`);
     } else {
       params.set('ecosystem', String(row.ecosystem));
       params.set('lockfileHash', id);
-      summary = `构建 ${row.ecosystem} 依赖缓存 · ${id}`;
+      summary = tr(
+        `构建 ${row.ecosystem} 依赖缓存 · ${id}`,
+        `Build ${row.ecosystem} dependency cache · ${id}`,
+      );
     }
     const list = notices.get(project.id) ?? [];
     list.push({
       itemId: `${kind}:${project.id}:${row.ecosystem ?? ''}:${id}`,
       projectId: project.id,
       projectName: project.name,
-      taskId: null,
+      taskId: kind === 'green_sample' ? id : null,
       kind,
       summary,
       noticeSummary: formatNoticeSummary(project.name, summary),
@@ -564,14 +615,17 @@ export function listNeedsYou(
       summary = q.summary;
     } else if (!terminal.has(t.status) && ctx.pendingAcceptanceTaskIds?.has(t.id)) {
       kind = 'human_acceptance';
-      summary = `待人工验收：${t.goal}`;
+      summary = tr(`待人工验收：${t.goal}`, `Awaiting human acceptance: ${t.goal}`);
     } else if (!terminal.has(t.status) && t.status === 'WAITING_INPUT') {
       kind = 'waiting_input';
-      summary = t.error ?? `等待处理：${t.goal}`;
+      summary = t.error ?? tr(`等待处理：${t.goal}`, `Waiting for input: ${t.goal}`);
     } else if (needingEntry) {
       kind = mergeEntryNeedsYou(needingEntry)!;
       createdAt = needingEntry.updatedAt ?? needingEntry.createdAt ?? createdAt;
-      summary = `合并需要处理（${kind}）：${t.goal}`;
+      summary = tr(
+        `合并需要处理（${kind}）：${t.goal}`,
+        `Merge needs attention (${kind}): ${t.goal}`,
+      );
       link = `/?project=${encodeURIComponent(project.id)}&view=merge&entry=${encodeURIComponent(needingEntry.id)}`;
     }
 
@@ -867,7 +921,10 @@ export function previewProjectRemove(
     purgeCounts,
     worktrees,
     branches,
-    repoUntouchedNotice: '仓库文件、分支、提交、Git 配置与工作目录不会被修改或删除。',
+    repoUntouchedNotice: tr(
+      '仓库文件、分支、提交、Git 配置与工作目录不会被修改或删除。',
+      'Repository files, branches, commits, Git configuration, and working directory will not be modified or deleted.',
+    ),
     retentionNotice: notice,
     previewDigest,
   };

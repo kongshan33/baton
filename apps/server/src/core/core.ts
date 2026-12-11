@@ -8,6 +8,8 @@ import {
   recordIntervention,
   writeTaskMetrics,
 } from '../store/interventions.js';
+import { GATE_RULE_PACK_VERSION } from '../domain/evidence-chain.js';
+import { listGateCheckResults } from '../store/v08.js';
 import { hash } from '../domain/hash.js';
 import { workspaceAllowed } from '../domain/policy.js';
 import { resultMatchesCondition, shortAcceptanceIds } from '../domain/acceptance.js';
@@ -32,6 +34,8 @@ import {
   type Notice,
   type Gate,
   type GateCheckResult,
+  type Candidate,
+  type Approval,
   type Pipeline,
 } from '../domain/types.js';
 
@@ -514,6 +518,7 @@ export class Core {
         workspace: t.workspace,
         goal: t.goal,
         scope: t.scope,
+        scopePaths: t.scopePaths,
         acceptance: t.acceptance,
         context: this.driver.context ?? '',
         driverConfig: this.driver.launchConfig ?? null,
@@ -571,7 +576,7 @@ export class Core {
     reason: 'wait' | 'policy',
     question: string,
     kind: NonNullable<InputRequest['kind']> = reason === 'policy' ? 'blocker' : 'question',
-    extra: Pick<InputRequest, 'lockfileHash'> = {},
+    extra: Pick<InputRequest, 'lockfileHash' | 'meta'> = {},
   ) {
     if (!this.unresolvedRequests(t).some((r) => r.question === question)) {
       const id = randomUUID();
@@ -593,7 +598,7 @@ export class Core {
     id: string,
     question: string,
     kind: NonNullable<InputRequest['kind']> = 'question',
-    extra: Pick<InputRequest, 'lockfileHash'> = {},
+    extra: Pick<InputRequest, 'lockfileHash' | 'meta'> = {},
   ) {
     if (!question.trim()) throw new Conflict('question required');
     this.store.tx(() => {
@@ -1341,6 +1346,47 @@ export class Core {
       return true; // End an Attempt, never approve a candidate here.
     });
   }
+  /** Re-enter verification on the same immutable archive after frozen-candidate gate rules are installed. */
+  reassessFrozenCandidate(id: string, candidateId: string) {
+    this.store.tx(() => {
+      const task = this.task(id);
+      const pipeline = this.store.get<Pipeline>('pipelines', id);
+      const candidate = this.store.get<Candidate>('candidates', candidateId);
+      if (
+        !pipeline ||
+        !candidate ||
+        (candidate.risk && pipeline.changeAuditVersion === 2) ||
+        candidate.taskId !== id ||
+        pipeline.candidateId !== candidate.id ||
+        candidate.specVersion !== task.specVersion ||
+        !['check', 'review', 'finalize'].includes(pipeline.stage) ||
+        !['RUNNING', 'QUEUED'].includes(task.status) ||
+        pipeline.runId ||
+        task.activeRun ||
+        this.facts(id).ownership.length ||
+        this.facts(id).attempts.some((a) => this.driver.inspect(a.runId) !== 'stopped')
+      )
+        throw new Conflict('risk reassessment requires a stopped current candidate');
+      for (const approval of this.store.all<Approval>('approvals')) {
+        if (
+          approval.taskId === id &&
+          approval.candidateId === candidate.id &&
+          !approval.ineligibleAt
+        )
+          this.store.put('approvals', approval.id, {
+            ...approval,
+            ineligibleAt: this.now(),
+            ineligibleReason: 'risk_reassessment',
+          });
+      }
+      pipeline.pendingGateCandidateId = candidate.id;
+      pipeline.stage = 'develop';
+      pipeline.series = null;
+      this.store.put('pipelines', id, pipeline);
+      task.phase = 'IMPLEMENT';
+      this.change(task, 'QUEUED', 'candidate.risk_reassessment', { candidateId });
+    });
+  }
   advance(id: string, phase: Phase, execute = true) {
     this.store.tx(() => {
       const t = this.task(id);
@@ -1443,8 +1489,32 @@ export class Core {
         )
       )
         throw new Conflict('incomplete gate evidence');
-      validatePipelineGate(this.store, t, gate.candidateId);
-      this.change(t, 'DONE', 'task.completed', { gate });
+      const waiverDecisionIds = validatePipelineGate(this.store, t, gate.candidateId, this.now());
+      const pipeline = this.store.get<Pipeline>('pipelines', id);
+      const c = this.store.get<Candidate>('candidates', gate.candidateId);
+      const receipts =
+        pipeline?.changeAuditVersion === 2 ? listGateCheckResults(this.store, id) : [];
+      this.change(t, 'DONE', 'task.completed', {
+        gate: {
+          ...gate,
+          waiverDecisionIds,
+          rulePackVersion: receipts.some(
+            (r) =>
+              r.ruleId === 'gate1.review_size' &&
+              r.rulePackVersion === GATE_RULE_PACK_VERSION &&
+              r.candidateId === c?.id &&
+              r.specVersion === t.specVersion &&
+              r.status === 'PASS',
+          )
+            ? GATE_RULE_PACK_VERSION
+            : null,
+          evidenceHead: receipts.at(-1)?.evidenceSha256 ?? null,
+          tree: c?.tree ?? null,
+          base: c?.base ?? null,
+          riskTier: pipeline?.riskFloor ?? c?.risk?.tier ?? t.riskLevel ?? null,
+          reviewIds: [pipeline?.firstReviewId, pipeline?.reviewId].filter(Boolean),
+        },
+      });
       this.notice(t, 'DONE');
     });
   }

@@ -21,7 +21,7 @@ const invalidModelArb = fc.oneof(
 
 const integrationArb = (
   id: string,
-  kind: 'claude' | 'codex' | 'dsh' | 'acp',
+  kind: 'claude' | 'codex' | 'acp',
 ): fc.Arbitrary<IntegrationSnapshot> =>
   fc.record({
     id: fc.constant(id),
@@ -91,7 +91,6 @@ test('Property 113: developerPreference applies only on dev/repair, never leaks 
         const chosenKind = (integrations.find((i) => i.id === res.chosen)?.kind ?? 'codex') as
           | 'claude'
           | 'codex'
-          | 'dsh'
           | 'acp';
         const args = buildModelLaunchArgs(chosenKind, res.effectiveModel);
         if (!res.effectiveModel) {

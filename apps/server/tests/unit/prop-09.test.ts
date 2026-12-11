@@ -4,12 +4,7 @@ import assert from 'node:assert/strict';
 import fc from 'fast-check';
 import { routeFull, type IntegrationSnapshot } from '../../src/workflow/router.js';
 
-const kindArb = fc.constantFrom<'claude' | 'codex' | 'dsh' | 'acp'>(
-  'claude',
-  'codex',
-  'dsh',
-  'acp',
-);
+const kindArb = fc.constantFrom<'claude' | 'codex' | 'acp'>('claude', 'codex', 'acp');
 
 const integrationArb = (idx: number): fc.Arbitrary<IntegrationSnapshot> =>
   fc.record({

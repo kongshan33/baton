@@ -3,11 +3,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { invalidateSpecBoundMcArtifacts, type SpecInvalidationReport } from '../core/core.js';
 import { hash } from '../domain/hash.js';
-import {
-  hasVerifiedCapability,
-  integrationEligible,
-  missingCapabilities,
-} from '../domain/integration.js';
+import { integrationEligible, missingCapabilities } from '../domain/integration.js';
 import type { AuthorTestsLock, Integration, RedTestEvidence, Task } from '../domain/types.js';
 import { loadBaseAntiSabotagePolicy } from '../gate/policy-loader.js';
 import {
@@ -58,6 +54,29 @@ export function resolveTaskAcceptanceTestPaths(
   return resolveAcceptanceTestPaths(loaded.policy);
 }
 
+type QaIntegration = Integration & { quotaSnapshot?: { state: string; resetsAt?: number } };
+
+/** Build the same dispatch candidate for task routing and for the fleet card. */
+export function qaAuthorOption(
+  r: QaIntegration,
+  obs: ReturnType<typeof latestObservations>,
+  now: number,
+): QaAuthorOption {
+  const qaWriteScopeVerified = integrationEligible(r, 'qa_author', obs);
+  const missing = qaWriteScopeVerified ? [] : missingCapabilities(r, 'qa_author', obs);
+  const limited =
+    r.quotaSnapshot?.state === 'limited' &&
+    (!r.quotaSnapshot.resetsAt || r.quotaSnapshot.resetsAt > now);
+  return {
+    id: r.id,
+    kind: r.kind,
+    executable: r.command[0] ?? r.kind,
+    qaWriteScopeVerified,
+    quota: limited ? 'limited' : ((r.quotaSnapshot?.state as 'ok' | 'unknown') ?? 'unknown'),
+    missing,
+  };
+}
+
 /**
  * Selects a `QA_Author` integration for a task (R35.2, R35.3):
  * - Requires verified `qa_write_scope` capability (and `execute`, `stop`) under current version & fingerprint.
@@ -68,9 +87,7 @@ export function selectQaAuthorForTask(
   plannedDeveloperId: string | null,
   preferredOrder?: readonly string[],
 ): QaAuthorSelection {
-  const all = store.all<Integration & { quotaSnapshot?: { state: string; resetsAt?: number } }>(
-    'integrations',
-  );
+  const all = store.all<QaIntegration>('integrations');
   const active = all.filter((r) => !r.removed);
   const order = preferredOrder ?? [];
   const sorted = [...active].sort((a, b) => {
@@ -85,23 +102,7 @@ export function selectQaAuthorForTask(
   const dev = plannedDeveloperId ? (active.find((r) => r.id === plannedDeveloperId) ?? null) : null;
   const now = Date.now();
 
-  const options: QaAuthorOption[] = sorted.map((r) => {
-    const obs = latestObservations(store, r.id);
-    const qaWriteScopeVerified =
-      integrationEligible(r, 'qa_author', obs) && hasVerifiedCapability(r, 'qa_write_scope', obs);
-    const missing = missingCapabilities(r, 'qa_author', obs);
-    const limited =
-      r.quotaSnapshot?.state === 'limited' &&
-      (!r.quotaSnapshot.resetsAt || r.quotaSnapshot.resetsAt > now);
-    return {
-      id: r.id,
-      kind: r.kind,
-      executable: r.command[0] ?? r.kind,
-      qaWriteScopeVerified,
-      quota: limited ? 'limited' : ((r.quotaSnapshot?.state as 'ok' | 'unknown') ?? 'unknown'),
-      missing,
-    };
-  });
+  const options = sorted.map((r) => qaAuthorOption(r, latestObservations(store, r.id), now));
 
   return selectQaAuthor({
     plannedDeveloper: dev

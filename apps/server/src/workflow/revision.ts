@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { invalidateSpecBoundMcArtifacts } from '../core/core.js';
 import { hash } from '../domain/hash.js';
+import { tr } from '../domain/i18n.js';
 import { shortAcceptanceIds, taskAcceptanceIds } from '../domain/acceptance.js';
 import { recordIntervention } from '../store/interventions.js';
 import { planSchedule, Scheduler, syncScopeOverlapBlocks } from './scheduler.js';
@@ -14,6 +15,7 @@ import type {
   Effect,
   InputRequest,
   Policy,
+  Pipeline,
   Review,
   Status,
   Task,
@@ -317,7 +319,10 @@ export function revisionPreview(
       revisionId: revision.id,
       taskId: revision.taskId,
       state: revision.state,
-      voidNotice: REVISION_VOID_NOTICE,
+      voidNotice: tr(
+        REVISION_VOID_NOTICE,
+        'If the task finishes before you confirm, this revision will be voided',
+      ),
       specVersion: {
         from: revision.baseSpecVersion,
         to: revision.appliedSpecVersion ?? revision.baseSpecVersion + 1,
@@ -581,6 +586,24 @@ export function applyRevision(
     }
   }
   const mcInvalidation = invalidateSpecBoundMcArtifacts(store, task, task.specVersion, now);
+  const pipeline = store.get<Pipeline>('pipelines', task.id);
+  if (pipeline && !mcInvalidation.requiresAuthorTestsRerun) {
+    task.phase = 'IMPLEMENT';
+    pipeline.stage = 'develop';
+  }
+  if (pipeline) {
+    pipeline.specVersion = task.specVersion;
+    pipeline.pendingGateCandidateId = null;
+    pipeline.candidateId = null;
+    pipeline.reviewId = null;
+    pipeline.firstReviewId = null;
+    pipeline.series = null;
+    pipeline.runId = null;
+    pipeline.baselineCandidateId = null;
+    pipeline.baselineIds = [];
+    pipeline.checkIds = [];
+    store.put('pipelines', pipeline.id, pipeline);
+  }
   writeTaskEvent(store, task, 'evidence.ineligible', {
     revisionId: rev.id,
     fromSpecVersion: prevSpecVersion,
@@ -757,7 +780,10 @@ export class Revisions {
       const task = this.task(input.taskId);
       if (task.status === 'DRAFT') {
         throw new RevisionError(409, 'reject_draft', {
-          message: '任务处于草稿状态，请直接编辑草稿',
+          message: tr(
+            '任务处于草稿状态，请直接编辑草稿',
+            'Task is in draft status; please edit the draft directly',
+          ),
         });
       }
       if (task.status === 'DONE' || task.status === 'FAILED' || task.status === 'CANCELLED') {
@@ -894,7 +920,7 @@ export class Revisions {
         });
       });
       throw new RevisionError(409, 'revision_voided', {
-        message: '任务已结束，这份修改已作废',
+        message: tr('任务已结束，这份修改已作废', 'Task has ended; this revision has been voided'),
         suggestedAction: {
           kind: 'create_related_task',
           fromTaskId: pre.taskId,
@@ -936,7 +962,10 @@ export class Revisions {
       }
       if (plan.kind === 'reject_draft') {
         throw new RevisionError(409, 'reject_draft', {
-          message: '任务处于草稿状态，请直接编辑草稿',
+          message: tr(
+            '任务处于草稿状态，请直接编辑草稿',
+            'Task is in draft status; please edit the draft directly',
+          ),
         });
       }
       if (plan.kind === 'reject_stopping') {
@@ -944,7 +973,10 @@ export class Revisions {
       }
       if (currentDigest !== input.previewDigest) {
         throw new RevisionError(409, 'preview_changed', {
-          message: '预览已变化，请重新查看后确认',
+          message: tr(
+            '预览已变化，请重新查看后确认',
+            'Preview has changed; please review again before confirming',
+          ),
           preview,
           previewDigest: currentDigest,
         });
@@ -1106,9 +1138,15 @@ export class Revisions {
       id: randomUUID(),
       taskId: task.id,
       question: [
-        `契约修订 ${revisionId} 等待停写确认超时，工作区保持隔离。`,
+        tr(
+          `契约修订 ${revisionId} 等待停写确认超时，工作区保持隔离。`,
+          `Contract revision ${revisionId} timed out waiting for stop confirmation; workspace remains isolated.`,
+        ),
         ...details,
-        '请选择：重试（重新发出停写确认请求）或 取消修改。',
+        tr(
+          '请选择：重试（重新发出停写确认请求）或 取消修改。',
+          'Please choose: Retry (re-send stop confirmation request) or Cancel revision.',
+        ),
       ].join('\n'),
       answer: null,
       status: 'open',
@@ -1136,7 +1174,10 @@ export class Revisions {
       const elapsed = pre.stopRequestedAt ? Math.max(0, now - pre.stopRequestedAt) : 0;
       const retryAfterMs = Math.max(0, timeoutMs - elapsed);
       throw new RevisionError(409, 'revision_stop_in_progress', {
-        message: REVISION_STOP_IN_PROGRESS_MESSAGE,
+        message: tr(
+          REVISION_STOP_IN_PROGRESS_MESSAGE,
+          'Stop request has already been sent and cannot be withdrawn; once the revision is applied, you can create a new contract revision to revert it',
+        ),
         retryAfterMs,
       });
     }

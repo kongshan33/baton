@@ -1,19 +1,27 @@
-import { existsSync } from 'node:fs';
-import type { Integrations } from '../agents/integrations.js';
+import type { CertifyState, Integrations } from '../agents/integrations.js';
 import {
-  missingCapabilities,
-  integrationSignature,
+  fingerprintMatches,
+  launcherFor,
+  resolveLauncher,
   REQUIRED_CAPABILITIES,
 } from '../domain/integration.js';
 import type { Integration, Task } from '../domain/types.js';
 import { latestObservations } from '../store/observations.js';
 import type { Store } from '../store/store.js';
+import { qaAuthorOption } from '../workflow/author-tests.js';
+import { selectQaAuthor } from '../workflow/router.js';
 import type { AgentView } from './types.js';
 
 type Setup = ReturnType<Integrations['list']>[number];
 type Run = { integrationId: string; taskStatus: Task['status']; failure: string | null };
 
-export function fleetAgents(store: Store, setups: Setup[], allowed?: Set<string>): AgentView[] {
+export function fleetAgents(
+  store: Store,
+  integrations: Integrations,
+  setups: Setup[],
+  allowed?: Set<string>,
+  certifyStates: CertifyState[] = [],
+): AgentView[] {
   const runs = store.db
     .prepare(
       `SELECT json_extract(a.doc,'$.driver.name') AS integrationId,
@@ -21,17 +29,13 @@ export function fleetAgents(store: Store, setups: Setup[], allowed?: Set<string>
     FROM ownership o JOIN attempts a ON a.id=o.run_id JOIN tasks t ON t.id=o.task_id`,
     )
     .all() as Run[];
+  const supportedKinds = new Set(['codex', 'claude', 'acp']);
   const agents = store
     .all<Integration & { quotaSnapshot?: { state: string; resetsAt?: number } }>('integrations')
-    .filter((i) => !allowed || allowed.has(i.id));
+    .filter((i) => !i.removed && supportedKinds.has(i.kind) && (!allowed || allowed.has(i.id)));
   const registered = agents.map((i): AgentView => {
     const observations = latestObservations(store, i.id);
-    let current = false;
-    try {
-      current = !i.removed && integrationSignature(i) === i.fingerprint;
-    } catch {
-      /* executable unavailable */
-    }
+    const current = !i.identityBlocked && fingerprintMatches(i);
     const certified = (cap: string) =>
       current &&
       observations.some(
@@ -43,9 +47,31 @@ export function fleetAgents(store: Store, setups: Setup[], allowed?: Set<string>
           o.result === 'pass',
       );
     const active = runs.filter((run) => run.integrationId === i.id);
-    const setup = setups.find((s) => s.integrationId === i.id);
+    const setup = setups.find((s) => s.integrationId === i.id && s.status !== 'removed');
+    const cert = certifyStates.find((c) => c.integrationId === i.id);
+    const effectiveStatus = setup && setup.status !== 'removed' ? setup.status : cert?.status;
+    const effectiveFailedStep = setup ? setup.failedStep : cert?.failedStep;
+    const certifications = integrations.certifications(i, observations);
+    const qaCandidate = qaAuthorOption(i, observations, Date.now());
+    const qaSelection = selectQaAuthor({ options: [qaCandidate] });
+    const contract = observations.find((o) => o.capability === 'review_contract');
+    const blockedReviewCall =
+      certifications.reviewer.status === 'blocked' &&
+      contract?.certification?.stage === 'reviewer_run' &&
+      contract.certification.status === 'blocked' &&
+      contract.certification.reason === certifications.reviewer.reason &&
+      contract.envFingerprint === i.fingerprint &&
+      contract.harnessVersion === i.version;
+    const passedForCall = (capability: string) =>
+      observations.some(
+        (o) =>
+          o.capability === capability &&
+          o.result === 'pass' &&
+          o.evidenceRef === contract?.evidenceRef &&
+          o.certification?.probeId === contract?.certification?.probeId,
+      );
     let runtimeStatus: AgentView['runtimeStatus'] = 'idle';
-    if (!existsSync(i.command[0])) runtimeStatus = 'offline';
+    if (!resolveLauncher(launcherFor(i))) runtimeStatus = 'offline';
     else if (
       active.some((run) => run.failure === 'quota') ||
       (i.quotaSnapshot?.state === 'limited' &&
@@ -54,10 +80,10 @@ export function fleetAgents(store: Store, setups: Setup[], allowed?: Set<string>
       runtimeStatus = 'quota_limited';
     else if (
       active.some((run) => ['WAITING_INPUT', 'RECOVERING', 'PAUSED'].includes(run.taskStatus)) ||
-      setup?.failedStep === 'cleanup_unconfirmed'
+      effectiveFailedStep === 'cleanup_unconfirmed'
     )
       runtimeStatus = 'blocked';
-    else if (active.length || setup?.status === 'certifying') runtimeStatus = 'busy';
+    else if (active.length || effectiveStatus === 'certifying') runtimeStatus = 'busy';
     return {
       id: i.id,
       kind: i.kind,
@@ -65,7 +91,10 @@ export function fleetAgents(store: Store, setups: Setup[], allowed?: Set<string>
       modelFamily: i.modelFamily,
       runtimeStatus,
       ...setup,
-      status: setup?.status === 'removed' ? undefined : setup?.status,
+      status: effectiveStatus,
+      failedStep: effectiveFailedStep,
+      reviewCallStoppedReadOnly:
+        blockedReviewCall && passedForCall('readonly_probe') && passedForCall('probe_stop'),
       roles:
         setup?.roles ??
         (['developer', 'reviewer'] as const).filter(
@@ -73,8 +102,25 @@ export function fleetAgents(store: Store, setups: Setup[], allowed?: Set<string>
             i.declared.includes(role) ||
             REQUIRED_CAPABILITIES[role].every((c) => i.declared.includes(c)),
         ),
-      developer: current && missingCapabilities(i, 'developer', observations).length === 0,
-      reviewer: current && missingCapabilities(i, 'reviewer', observations).length === 0,
+      identity: {
+        registered: { version: i.version, fingerprint: i.fingerprint },
+        previous: cert?.previous,
+        changedFrom: cert?.changedFrom,
+        probed: cert?.probed,
+        observed: cert?.observed,
+        canCheck: !integrations.identityCheckBlocker(i.id),
+      },
+      certifications,
+      developer: certifications.developer.status === 'passed',
+      reviewer: certifications.reviewer.status === 'passed',
+      qaAuthor: {
+        status: qaSelection.chosen
+          ? 'available'
+          : qaSelection.excluded[0]?.reasons.includes('quota_limited')
+            ? 'quota_limited'
+            : 'pending',
+        missing: qaCandidate.missing,
+      },
       qaWriteScopeCertified: certified('qa_write_scope'),
       filesystemSandboxCertified: certified('filesystem_sandbox'),
     };
@@ -95,6 +141,7 @@ export function fleetAgents(store: Store, setups: Setup[], allowed?: Set<string>
             : 'offline',
       developer: false,
       reviewer: false,
+      qaAuthor: { status: 'pending', missing: [...REQUIRED_CAPABILITIES.qa_author] },
       qaWriteScopeCertified: false,
       filesystemSandboxCertified: false,
     });

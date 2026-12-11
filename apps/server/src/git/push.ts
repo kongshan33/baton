@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { tr } from '../domain/i18n.js';
 import { redactGitOutput } from './sign.js';
 
 export const FORBIDDEN_PUSH_FLAGS = [
@@ -181,16 +182,20 @@ export function pushStatusLabel(entry: {
   signWaitReason?: string | null;
 }): string {
   if (entry.state === 'signing_wait') {
-    return `等待签名解锁（${entry.signWaitReason ?? 'locked'}）`;
+    const reason = entry.signWaitReason ?? 'locked';
+    return tr(`等待签名解锁（${reason}）`, `Waiting for signing unlock (${reason})`);
   }
   if (entry.pushStatus === 'pushed') {
-    return `已推送到 ${entry.remoteName ?? 'origin'}/${entry.targetBranch}`;
+    const target = `${entry.remoteName ?? 'origin'}/${entry.targetBranch}`;
+    return tr(`已推送到 ${target}`, `Pushed to ${target}`);
   }
-  if (entry.pushStatus === 'pushing') return '推送中';
+  if (entry.pushStatus === 'pushing') return tr('推送中', 'Pushing');
   if (entry.pushStatus === 'failed') {
-    return `推送失败（${entry.pushError ?? 'unknown'}）`;
+    const err = entry.pushError ?? 'unknown';
+    return tr(`推送失败（${err}）`, `Push failed (${err})`);
   }
-  return `未推送（${entry.pushError ?? 'auto_push_disabled'}）`;
+  const err = entry.pushError ?? 'auto_push_disabled';
+  return tr(`未推送（${err}）`, `Not pushed (${err})`);
 }
 
 /**

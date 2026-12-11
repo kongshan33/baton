@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hash } from '../domain/hash.js';
-import { certificationStopped } from '../agents/integrations.js';
+import { certificationSlotBlocker } from '../agents/integrations.js';
 import { Registry } from '../agents/registry.js';
 import { CheckSets } from '../checks/sets.js';
 import { CheckTrials, type ConfirmOnPassOptions, type TrialJob } from '../checks/trial.js';
@@ -1069,21 +1069,8 @@ export class ImportWizard {
   }
 
   private checkCertificationSlot(integrationId: string) {
-    const rows = this.store.db
-      .prepare(
-        "SELECT state,error,progress FROM project_jobs WHERE ref_id=? AND kind='certify' AND (state IN ('running','queued','interrupted') OR error='cleanup_unconfirmed')",
-      )
-      .all(integrationId);
-    for (const row of rows) {
-      if (row.state === 'running' || row.state === 'queued')
-        throw new WizardError(409, 'certification_busy');
-      const { probe } = JSON.parse(String(row.progress));
-      if (
-        (probe || row.error === 'cleanup_unconfirmed') &&
-        (!probe || !certificationStopped(probe))
-      )
-        throw new WizardError(409, 'cleanup_unconfirmed');
-    }
+    const reason = certificationSlotBlocker(this.store, integrationId);
+    if (reason) throw new WizardError(409, reason);
   }
 
   async retryTrial(projectId: string, id: string) {

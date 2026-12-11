@@ -41,7 +41,7 @@ export class SuggestionError extends Error {
 
 export interface SuggestionActor {
   id: string;
-  via: 'command_center' | 'cli' | 'mcp' | 'telegram' | 'agent';
+  via: 'command_center' | 'cli' | 'mcp' | 'agent';
 }
 
 /**
@@ -219,13 +219,13 @@ export function confirmInferredAnswer<T>(
     taskId: string;
     questionId: string;
     optionIndex: number;
-    via: 'command_center' | 'cli' | 'mcp' | 'telegram';
+    via: 'command_center' | 'cli' | 'mcp';
     answerFn: (args: {
       taskId: string;
       questionId: string;
       optionId: string;
       decidedBy: 'user';
-      via: 'command_center' | 'cli' | 'mcp' | 'telegram';
+      via: 'command_center' | 'cli' | 'mcp';
     }) => T;
   },
 ): T {

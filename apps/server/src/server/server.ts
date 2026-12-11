@@ -14,6 +14,7 @@ import { identityOf, viaOf } from './permissions.js';
 import { PROTOCOL_VERSION, type Lifecycle } from './discovery.js';
 import { serveStatic } from './static.js';
 import { menubarStatus } from './menubar-status.js';
+import { parseLocale, withLocale } from '../domain/i18n.js';
 import { selectProject } from '../projects/projects.js';
 import type { NotificationChannel } from './notify.js';
 async function body(req: IncomingMessage, options: { allowEmpty?: boolean } = {}) {
@@ -148,189 +149,221 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
     });
     res.end(JSON.stringify(value));
   }
-  const server = createServer(async (req, res) => {
-    res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader(
-      'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-    );
-    try {
-      if (!isAllowedHostOrigin(req.headers.host, req.headers.origin, origins()))
-        throw new ApiError(403, 'untrusted host or origin');
-      const url = new URL(req.url ?? '/', origin);
-      if (req.method === 'GET' && url.pathname === '/health') {
-        json(res, 200, {
-          ok: true,
-          pid: process.pid,
-          protocolVersion: PROTOCOL_VERSION,
-          lifecycle,
-        });
-        return;
-      }
-      if (req.method === 'GET' && url.pathname === '/open') {
-        const redeemed = openCodes.redeemWithTarget(url.searchParams.get('code') ?? '');
-        if (!redeemed) throw new ApiError(401, 'open link expired or already used');
-        const currentPrincipal = auth.current(redeemed.principal);
-        if (redeemed.selectProjectId) {
-          try {
-            selectProject(app.store, redeemed.selectProjectId);
-          } catch {
-            // Still redirect even if the project was removed or unavailable.
-          }
-        }
-        startSession(res, currentPrincipal);
-        res.writeHead(302, { Location: redeemed.redirectTo || '/', 'Cache-Control': 'no-store' });
-        res.end();
-        return;
-      }
-      if (req.method === 'GET') {
-        if ((url.pathname === '/' || url.pathname === '/workspace') && !hasActiveSession(req)) {
-          const local = auth.localOwner();
-          if (local) startSession(res, local);
-        }
-        if (serveStatic(url.pathname, res)) return;
-      }
-      if (req.method === 'POST' && url.pathname === '/session') {
-        if (!origins().includes(req.headers.origin ?? ''))
-          throw new ApiError(403, 'same-origin session required');
-        const local = auth.localOwner();
-        if (!local) throw new ApiError(401, 'no local owner credential');
-        startSession(res, local);
-        json(res, 200, { id: local.id, role: local.role });
-        return;
-      }
-      if (req.method === 'POST' && url.pathname === '/login') {
-        if (!origins().includes(req.headers.origin ?? ''))
-          throw new ApiError(403, 'same-origin login required');
-        const data = await body(req),
-          p = auth.principal(data.token);
-        startSession(res, p);
-        json(res, 200, { id: p.id, role: p.role });
-        return;
-      }
-      const p = principal(req);
-      if (req.method === 'POST' && url.pathname === '/logout') {
-        const key = cookieKey(req);
-        if (key) forgetSession(key);
-        res.setHeader('Set-Cookie', 'baton_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0');
-        json(res, 200, { loggedOut: true });
-        return;
-      }
-      if (req.method === 'POST' && url.pathname === '/exchange') {
-        // Only the local user's credential over the CLI channel may mint links; a browser session,
-        // an MCP bridge or an agent cannot (R15.3).
-        if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
-          throw new ApiError(403, 'local credential required');
-        const payload = await body(req, { allowEmpty: true });
-        const resolved = app.resolveExchangeTarget(p, {
-          projectId: typeof payload.projectId === 'string' ? payload.projectId : undefined,
-          taskId: typeof payload.taskId === 'string' ? payload.taskId : undefined,
-          itemId: typeof payload.itemId === 'string' ? payload.itemId : undefined,
-          target: typeof payload.target === 'string' ? payload.target : undefined,
-        });
-        json(res, 200, createOpenLink(p, resolved));
-        return;
-      }
-      if (req.method === 'GET' && url.pathname === '/menubar/status') {
-        if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
-          throw new ApiError(403, 'local credential required');
-        owner(p);
-        const { body: statusBody, etag } = menubarStatus(
-          app.store,
-          p,
-          app.activeExecutions(),
-          lifecycle === 'draining',
-        );
-        if (req.headers['if-none-match'] === etag) {
-          res.writeHead(304, {
-            ETag: etag,
-            'Cache-Control': 'private, no-cache',
-            Vary: 'Authorization',
+  const server = createServer((req, res) => {
+    const reqLocale = parseLocale(req.headers['x-baton-locale']);
+    void withLocale(reqLocale, async () => {
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'no-referrer');
+      res.setHeader(
+        'Content-Security-Policy',
+        "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+      );
+      try {
+        if (!isAllowedHostOrigin(req.headers.host, req.headers.origin, origins()))
+          throw new ApiError(403, 'untrusted host or origin');
+        const url = new URL(req.url ?? '/', origin);
+        if (req.method === 'GET' && url.pathname === '/health') {
+          json(res, 200, {
+            ok: true,
+            pid: process.pid,
+            protocolVersion: PROTOCOL_VERSION,
+            lifecycle,
           });
+          return;
+        }
+        if (req.method === 'GET' && url.pathname === '/open') {
+          const redeemed = openCodes.redeemWithTarget(url.searchParams.get('code') ?? '');
+          if (!redeemed) throw new ApiError(401, 'open link expired or already used');
+          const currentPrincipal = auth.current(redeemed.principal);
+          if (redeemed.selectProjectId) {
+            try {
+              selectProject(app.store, redeemed.selectProjectId);
+            } catch {
+              // Still redirect even if the project was removed or unavailable.
+            }
+          }
+          startSession(res, currentPrincipal);
+          res.writeHead(302, { Location: redeemed.redirectTo || '/', 'Cache-Control': 'no-store' });
           res.end();
           return;
         }
-        res.writeHead(200, {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Cache-Control': 'private, no-cache',
-          Vary: 'Authorization',
-          ETag: etag,
-        });
-        res.end(JSON.stringify(statusBody));
-        return;
-      }
-      const receiptMatch =
-        req.method === 'POST' ? /^\/notices\/([^/]+)\/receipt$/.exec(url.pathname) : null;
-      if (receiptMatch) {
-        if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
-          throw new ApiError(403, 'local credential required');
-        owner(p);
-        const noticeId = decodeURIComponent(receiptMatch[1]!);
-        const b = await body(req);
-        const channel = b.channel as NotificationChannel;
-        const status = b.status;
-        if (channel !== 'desktop' && channel !== 'in_app' && channel !== 'telegram') {
-          throw new ApiError(400, 'invalid notification channel');
+        if (req.method === 'GET') {
+          if (url.pathname === '/' && !hasActiveSession(req)) {
+            const local = auth.localOwner();
+            if (local) startSession(res, local);
+          }
+          if (serveStatic(url.pathname, res)) return;
         }
-        if (status !== 'sent' && status !== 'failed' && status !== 'unknown') {
-          throw new ApiError(400, 'invalid receipt status');
+        if (req.method === 'POST' && url.pathname === '/session') {
+          if (!origins().includes(req.headers.origin ?? ''))
+            throw new ApiError(403, 'same-origin session required');
+          const local = auth.localOwner();
+          if (!local) throw new ApiError(401, 'no local owner credential');
+          startSession(res, local);
+          json(res, 200, { id: local.id, role: local.role });
+          return;
         }
-        const updated = app.notifier.recordReceipt(noticeId, channel, {
-          status,
-          error: typeof b.error === 'string' ? b.error : null,
-          receipt: b.receipt && typeof b.receipt === 'object' ? b.receipt : null,
-        });
-        json(res, 200, updated);
-        return;
-      }
-      if (req.method === 'POST' && (url.pathname === '/shutdown' || url.pathname === '/stop')) {
-        owner(p);
-        const b = url.pathname === '/stop' ? await body(req) : {};
-        const result = requestStop(b.cancelRunning === true);
-        json(res, result.status === 'refused' ? 409 : 202, result);
-        return;
-      }
-      if (req.method === 'GET' && url.pathname === '/status') {
-        owner(p);
-        json(res, 200, { lifecycle, ...app.summary(p) });
-        return;
-      }
-      if (req.method === 'POST' && url.pathname === '/api') {
-        const b = await body(req);
-        const result = await app.dispatch(
-          p,
-          b.method,
-          b.params ?? {},
-          via(req, p),
-          req.headers.authorization ? undefined : cookieKey(req),
-        );
-        app.syncEvents();
-        json(res, 200, result);
-        return;
-      }
-      if (req.method === 'GET' && url.pathname === '/events') {
-        const scope = url.searchParams.get('scope');
-        let cursor = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0);
-        if (scope === 'service') {
+        if (req.method === 'POST' && url.pathname === '/login') {
+          if (!origins().includes(req.headers.origin ?? ''))
+            throw new ApiError(403, 'same-origin login required');
+          const data = await body(req),
+            p = auth.principal(data.token);
+          startSession(res, p);
+          json(res, 200, { id: p.id, role: p.role });
+          return;
+        }
+        const p = principal(req);
+        if (req.method === 'POST' && url.pathname === '/logout') {
+          const key = cookieKey(req);
+          if (key) forgetSession(key);
+          res.setHeader(
+            'Set-Cookie',
+            'baton_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0',
+          );
+          json(res, 200, { loggedOut: true });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/exchange') {
+          // Only the local user's credential over the CLI channel may mint links; a browser session,
+          // an MCP bridge or an agent cannot (R15.3).
           if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
             throw new ApiError(403, 'local credential required');
-          const initial = app.serviceEvents(p, cursor, { strictCursor: true });
+          const payload = await body(req, { allowEmpty: true });
+          const resolved = app.resolveExchangeTarget(p, {
+            projectId: typeof payload.projectId === 'string' ? payload.projectId : undefined,
+            taskId: typeof payload.taskId === 'string' ? payload.taskId : undefined,
+            itemId: typeof payload.itemId === 'string' ? payload.itemId : undefined,
+            target: typeof payload.target === 'string' ? payload.target : undefined,
+          });
+          json(res, 200, createOpenLink(p, resolved));
+          return;
+        }
+        if (req.method === 'GET' && url.pathname === '/menubar/status') {
+          if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
+            throw new ApiError(403, 'local credential required');
+          owner(p);
+          const { body: statusBody, etag } = menubarStatus(
+            app.store,
+            p,
+            app.activeExecutions(),
+            lifecycle === 'draining',
+          );
+          if (req.headers['if-none-match'] === etag) {
+            res.writeHead(304, {
+              ETag: etag,
+              'Cache-Control': 'private, no-cache',
+              Vary: 'Authorization',
+            });
+            res.end();
+            return;
+          }
+          res.writeHead(200, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'private, no-cache',
+            Vary: 'Authorization',
+            ETag: etag,
+          });
+          res.end(JSON.stringify(statusBody));
+          return;
+        }
+        const receiptMatch =
+          req.method === 'POST' ? /^\/notices\/([^/]+)\/receipt$/.exec(url.pathname) : null;
+        if (receiptMatch) {
+          if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
+            throw new ApiError(403, 'local credential required');
+          owner(p);
+          const noticeId = decodeURIComponent(receiptMatch[1]!);
+          const b = await body(req);
+          const channel = b.channel as NotificationChannel;
+          const status = b.status;
+          if (channel !== 'desktop' && channel !== 'in_app') {
+            throw new ApiError(400, 'invalid notification channel');
+          }
+          if (status !== 'sent' && status !== 'failed' && status !== 'unknown') {
+            throw new ApiError(400, 'invalid receipt status');
+          }
+          const updated = app.notifier.recordReceipt(noticeId, channel, {
+            status,
+            error: typeof b.error === 'string' ? b.error : null,
+            receipt: b.receipt && typeof b.receipt === 'object' ? b.receipt : null,
+          });
+          json(res, 200, updated);
+          return;
+        }
+        if (req.method === 'POST' && (url.pathname === '/shutdown' || url.pathname === '/stop')) {
+          owner(p);
+          const b = url.pathname === '/stop' ? await body(req) : {};
+          const result = requestStop(b.cancelRunning === true);
+          json(res, result.status === 'refused' ? 409 : 202, result);
+          return;
+        }
+        if (req.method === 'GET' && url.pathname === '/status') {
+          owner(p);
+          json(res, 200, { lifecycle, ...app.summary(p) });
+          return;
+        }
+        if (req.method === 'POST' && url.pathname === '/api') {
+          const b = await body(req);
+          const result = await app.dispatch(
+            p,
+            b.method,
+            b.params ?? {},
+            via(req, p),
+            req.headers.authorization ? undefined : cookieKey(req),
+          );
+          app.syncEvents();
+          json(res, 200, result);
+          return;
+        }
+        if (req.method === 'GET' && url.pathname === '/events') {
+          const scope = url.searchParams.get('scope');
+          let cursor = Number(req.headers['last-event-id'] ?? url.searchParams.get('after') ?? 0);
+          if (scope === 'service') {
+            if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
+              throw new ApiError(403, 'local credential required');
+            const initial = app.serviceEvents(p, cursor, { strictCursor: true });
+            res.writeHead(200, {
+              'Content-Type': 'text/event-stream',
+              'Cache-Control': 'no-cache',
+              Connection: 'keep-alive',
+            });
+            res.write(': connected\n\n');
+            for (const e of initial) {
+              res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
+              cursor = e.cursor;
+            }
+            streams.add(res);
+            const timer = setInterval(() => {
+              try {
+                const current = principal(req);
+                for (const e of app.serviceEvents(current, cursor)) {
+                  res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
+                  cursor = e.cursor;
+                }
+                res.write(': heartbeat\n\n');
+              } catch {
+                res.end();
+              }
+            }, 500);
+            res.on('close', () => {
+              clearInterval(timer);
+              streams.delete(res);
+            });
+            return;
+          }
+          const projectId = url.searchParams.get('projectId') ?? '';
+          app.events(p, projectId, cursor, { strictCursor: true });
           res.writeHead(200, {
             'Content-Type': 'text/event-stream',
             'Cache-Control': 'no-cache',
             Connection: 'keep-alive',
           });
           res.write(': connected\n\n');
-          for (const e of initial) {
-            res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
-            cursor = e.cursor;
-          }
           streams.add(res);
           const timer = setInterval(() => {
             try {
               const current = principal(req);
-              for (const e of app.serviceEvents(current, cursor)) {
+              for (const e of app.events(current, projectId, cursor)) {
                 res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
                 cursor = e.cursor;
               }
@@ -345,43 +378,17 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
           });
           return;
         }
-        const projectId = url.searchParams.get('projectId') ?? '';
-        app.events(p, projectId, cursor, { strictCursor: true });
-        res.writeHead(200, {
-          'Content-Type': 'text/event-stream',
-          'Cache-Control': 'no-cache',
-          Connection: 'keep-alive',
-        });
-        res.write(': connected\n\n');
-        streams.add(res);
-        const timer = setInterval(() => {
-          try {
-            const current = principal(req);
-            for (const e of app.events(current, projectId, cursor)) {
-              res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
-              cursor = e.cursor;
-            }
-            res.write(': heartbeat\n\n');
-          } catch {
-            res.end();
-          }
-        }, 500);
-        res.on('close', () => {
-          clearInterval(timer);
-          streams.delete(res);
-        });
-        return;
+        throw new ApiError(404, 'not found');
+      } catch (error) {
+        if (!res.headersSent)
+          json(res, error instanceof ApiError ? error.status : 409, {
+            error: error instanceof Error ? error.message : 'operation failed',
+            ...(error instanceof ApiError && error.code ? { code: error.code } : {}),
+            ...(error instanceof ApiError && error.details ? error.details : {}),
+          });
+        else res.end();
       }
-      throw new ApiError(404, 'not found');
-    } catch (error) {
-      if (!res.headersSent)
-        json(res, error instanceof ApiError ? error.status : 409, {
-          error: error instanceof Error ? error.message : 'operation failed',
-          ...(error instanceof ApiError && error.code ? { code: error.code } : {}),
-          ...(error instanceof ApiError && error.details ? error.details : {}),
-        });
-      else res.end();
-    }
+    });
   });
   server.requestTimeout = 30000;
   server.headersTimeout = 10000;

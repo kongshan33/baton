@@ -1,5 +1,11 @@
+import { GATE_RULE_PACK_VERSION } from '../domain/evidence-chain.js';
+import { pairFamilyProblem } from '../domain/review-family.js';
+import { changeTrace } from '../domain/change-trace.js';
+import { readAcceptanceRuns } from '../store/acceptance-runs.js';
+import { coveringWaivers, type WaiverRecord } from '../domain/waiver.js';
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { contractTestEvidence } from '../domain/contract-test-evidence.js';
 import { hash } from '../domain/hash.js';
 import { verifyEvidenceChain } from '../domain/evidence-chain.js';
 import { roleVerified } from '../store/observations.js';
@@ -55,6 +61,7 @@ export type GateCondition =
   | 'v08_tamper_unresolved'
   | 'v08_reviewer_independence'
   | `v08_gate:${string}`
+  | `v08_blind:${string}`
   | `v08_acceptance:${string}`
   | `v08_invariant:${string}`
   | `evidence_purged:${string}`
@@ -83,6 +90,8 @@ export interface GateFailure {
 export interface V08GateFacts {
   /** All GateCheckResult rows for the task in append order (checked for SHA-256 chain integrity). */
   gateResults: GateCheckResult[];
+  waiverDecisions?: WaiverRecord[];
+  evaluatedAt?: number;
   /** All TamperEvents for the task; unresolved events block DONE. */
   tamperEvents: TamperEvent[];
   /** Local trusted PolicySnapshot hash (null when no snapshot recorded). */
@@ -116,6 +125,7 @@ export interface GateFacts {
   latestCandidateId: string | undefined;
   /** Check runs aligned with `pipeline.checkIds`; undefined where the record is missing. */
   checkRuns: (CheckRun | undefined)[];
+  acceptanceRuns?: ReadonlyMap<string, CheckRun>;
   /**
    * Required items of the bound version read from `check_set_items`; null when the task has no
    * bound version, in which case `pipeline.checks` is judged as before (P3).
@@ -123,7 +133,11 @@ export interface GateFacts {
   requiredChecks?: RequiredCheck[] | null;
   review: Review | undefined;
   /** Reviewer integration as registered now; undefined when it is no longer registered. */
-  reviewer: { eligible: boolean; fingerprint: string } | undefined;
+  reviewer:
+    | { eligible: boolean; fingerprint: string; kind?: string; executable?: string }
+    | undefined;
+  firstReview?: Review;
+  firstReviewer?: GateFacts['reviewer'];
   findings: Finding[];
   approvals: Approval[];
   runtime: RuntimeFacts;
@@ -238,6 +252,62 @@ export function evaluateGate(f: GateFacts): { ok: boolean; failures: GateFailure
       evidenceIds: f.review ? [f.review.id] : [],
       missing: reviewGap,
     });
+  const highRisk =
+    p.riskFloor === 'high' || candidate?.risk?.tier === 'high' || task.riskLevel === 'high';
+  if (highRisk) {
+    const quality = f.v08?.gateResults.findLast(
+      (r) =>
+        r.ruleId === 'gate3.acceptance_quality' &&
+        r.taskId === task.id &&
+        r.candidateId === candidate?.id &&
+        r.candidateTreeHash === candidate?.tree &&
+        r.specVersion === task.specVersion &&
+        r.checkSetVersion === (p.checkSetVersion ?? 0) &&
+        !r.invalidatedAt,
+    );
+    if (
+      quality?.status !== 'PASS' ||
+      JSON.stringify(quality.acceptanceQuality?.checkIds) !== JSON.stringify(p.checkIds)
+    )
+      failures.push({
+        condition: 'v08_gate:gate3.acceptance_quality',
+        missing: 'quality_evidence_required',
+        evidenceIds: quality ? [quality.id] : [],
+      });
+    const first = f.firstReview,
+      last = f.review;
+    if (first && last && first.id !== last.id) {
+      const problem = pairFamilyProblem(first.model, last.model);
+      if (problem)
+        failures.push({
+          condition: 'review_pass',
+          missing: problem,
+          evidenceIds: [first.id, last.id],
+        });
+    }
+    const minimum = task.minReviewerIndependence === 'L3' ? 3 : 2;
+    if (
+      !first ||
+      !last ||
+      first.purgedAt ||
+      reviewMissing({ ...f, review: first, reviewer: f.firstReviewer }) ||
+      [first, last].some(
+        (r) => !r.independent || V08_INDEPENDENCE_RANK[r.independenceLevel ?? 'L0'] < minimum,
+      ) ||
+      pairFamilyProblem(first.model, last.model) !== null ||
+      first.integrationId === last.integrationId ||
+      first.sessionId === last.sessionId ||
+      !f.firstReviewer?.kind ||
+      f.firstReviewer.kind === f.reviewer?.kind ||
+      !f.firstReviewer.executable ||
+      f.firstReviewer.executable === f.reviewer?.executable
+    )
+      failures.push({
+        condition: 'review_pass',
+        missing: 'two_independent_reviews_required',
+        evidenceIds: [first?.id, last?.id].filter((id): id is string => !!id),
+      });
+  }
   for (const x of f.findings)
     if (
       x.taskId === task.id &&
@@ -246,7 +316,7 @@ export function evaluateGate(f: GateFacts): { ok: boolean; failures: GateFailure
     )
       failures.push({ condition: `finding:${x.id}`, evidenceIds: [x.id], missing: 'resolution' });
   if (
-    p.humanRequired &&
+    (p.humanRequired || highRisk) &&
     !f.approvals.some(
       (a) =>
         !a.ineligibleAt &&
@@ -263,6 +333,60 @@ export function evaluateGate(f: GateFacts): { ok: boolean; failures: GateFailure
       evidenceIds: candidateIds,
       missing: 'approval',
     });
+  for (const receipt of contractTestEvidence(
+    task,
+    candidate,
+    p.checkSetVersion ?? 0,
+    f.v08?.gateResults ?? [],
+    f.checkRuns.filter((c) => c && !c.purgedAt && !c.ineligibleAt).map((c) => c!.id),
+    f.acceptanceRuns,
+  )) {
+    if (!receipt.evidence)
+      failures.push({ condition: receipt.condition, evidenceIds: [], missing: receipt.missing });
+  }
+  if (
+    p.changeAuditVersion ||
+    f.v08?.gateResults.some(
+      (g) => g.candidateId === candidate?.id && g.ruleId.startsWith('gate1.') && candidate?.risk,
+    )
+  ) {
+    const current =
+      f.v08?.gateResults.filter(
+        (g) =>
+          g.taskId === task.id &&
+          g.candidateId === candidate?.id &&
+          g.candidateTreeHash === candidate?.tree &&
+          g.specVersion === task.specVersion &&
+          g.checkSetVersion === (p.checkSetVersion ?? 0) &&
+          !g.invalidatedAt,
+      ) ?? [];
+    const inventory = current.findLast((g) => g.ruleId === 'gate1.change_inventory');
+    for (const review of highRisk ? [f.firstReview, f.review] : [f.review]) {
+      const gap = changeTrace(task, review, inventory).errors[0];
+      if (gap)
+        failures.push({
+          condition: 'v08_gate:change_trace',
+          missing: gap,
+          evidenceIds: inventory ? [inventory.id] : [],
+        });
+    }
+    for (const id of ['gate1.compatibility', 'gate1.supply_chain', 'gate1.review_size']) {
+      const r = current.findLast(
+        (g) =>
+          g.ruleId === id &&
+          (id !== 'gate1.review_size' || g.rulePackVersion === GATE_RULE_PACK_VERSION),
+      );
+      const expired = r?.supplyEvidence?.some(
+        (e) => Date.parse(e.checkedAt) + 86400000 <= (f.v08?.evaluatedAt ?? Date.now()),
+      );
+      if (r?.status !== 'PASS' || expired)
+        failures.push({
+          condition: `v08_gate:${id}`,
+          missing: expired ? 'supply evidence expired' : (r?.summary ?? 'missing audit receipt'),
+          evidenceIds: r ? [r.id] : [],
+        });
+    }
+  }
   if (f.v08) failures.push(...v08GateFailures(f));
   failures.push(...runtimeFailures(f.runtime, 'after'));
   return { ok: failures.length === 0, failures };
@@ -276,13 +400,14 @@ const V08_INDEPENDENCE_RANK: Record<'L0' | ReviewerIndependence, number> = {
 };
 
 function acceptanceItemSatisfied(
-  item: AcceptanceItem,
+  id: string,
+  verify: Exclude<AcceptanceItem['verify'], { kind: 'acceptance_test' }>,
   f: GateFacts,
   v08: V08GateFacts,
 ): { ok: boolean; evidenceId?: string; reason?: string } {
   const candidateId = f.candidate?.id;
   if (!candidateId) return { ok: false, reason: 'no_candidate' };
-  const explicit = v08.acceptanceEvidence?.[item.id];
+  const explicit = v08.acceptanceEvidence?.[id];
   if (explicit) {
     if (
       explicit.passed &&
@@ -293,10 +418,10 @@ function acceptanceItemSatisfied(
     }
     return { ok: false, evidenceId: explicit.evidenceId, reason: 'evidence_mismatch_or_failed' };
   }
-  switch (item.verify.kind) {
+  switch (verify.kind) {
     case 'review': {
       const matched = f.review?.output?.acceptance_results.find(
-        (a) => a.id === item.id && a.status === 'pass',
+        (a) => a.id === id && a.status === 'pass',
       );
       return matched &&
         f.review?.candidateId === candidateId &&
@@ -316,7 +441,7 @@ function acceptanceItemSatisfied(
       return ok ? { ok: true } : { ok: false, reason: 'missing_manual_approval' };
     }
     case 'command': {
-      const checkId = item.verify.checkId;
+      const checkId = verify.checkId;
       const run = f.checkRuns.find(
         (c) =>
           c &&
@@ -338,18 +463,6 @@ function acceptanceItemSatisfied(
         ? { ok: true, evidenceId: gateRun.id }
         : { ok: false, reason: `missing_command_pass:${checkId}` };
     }
-    case 'acceptance_test': {
-      const gateRun = v08.gateResults.find(
-        (g) =>
-          g.candidateId === candidateId &&
-          g.specVersion === f.task.specVersion &&
-          g.gateLevel === 'GATE_3_SANDBOX_TEST' &&
-          g.status === 'PASS',
-      );
-      return gateRun
-        ? { ok: true, evidenceId: gateRun.id }
-        : { ok: false, reason: `missing_acceptance_test:${item.verify.testTag}` };
-    }
   }
 }
 
@@ -363,6 +476,25 @@ function acceptanceItemSatisfied(
  * 6. Effective invariants (user-authored or confirmed coordinator invariants) all satisfied.
  * 7. Reviewer independence >= project/task floor.
  */
+function waiverScope(r: GateCheckResult) {
+  return JSON.stringify([
+    r.ruleId,
+    r.candidateTreeHash,
+    r.specVersion,
+    r.checkSetVersion,
+    r.policyHash,
+    (r.offending ?? []).map((h) => [h.file, h.hunkHash]).sort(),
+  ]);
+}
+
+function waiverReceipts(results: GateCheckResult[]) {
+  return new Map(
+    results
+      .filter((r) => r.status === 'WAIVED' || r.status === 'ESCALATE')
+      .map((r) => [waiverScope(r), r]),
+  );
+}
+
 function v08GateFailures(f: GateFacts): GateFailure[] {
   const out: GateFailure[] = [];
   const v08 = f.v08!;
@@ -391,24 +523,78 @@ function v08GateFailures(f: GateFacts): GateFailure[] {
   const currentResults = v08.gateResults.filter(
     (r) => r.candidateId === candidateId && r.specVersion === f.task.specVersion,
   );
+  if (
+    f.candidate &&
+    !f.candidate.risk &&
+    currentResults.some((r) => r.ruleId.startsWith('gate1.'))
+  ) {
+    out.push({
+      condition: 'candidate_current',
+      evidenceIds: [f.candidate.id],
+      missing: 'risk_assessment_required',
+    });
+  }
+  // A missing host definition or unavailable sandbox can recover on the same candidate.
+  // Keep every receipt in the hash chain, and judge a retried blind check by its latest run.
+  const latestBlind = new Map(
+    currentResults
+      .filter((r) => r.blindContentHash)
+      .map((r) => [r.ruleId + ':' + r.blindContentHash, r.id]),
+  );
+  const latestWaiver = waiverReceipts(currentResults);
+  const latestQuality = currentResults.findLast((r) => r.ruleId === 'gate3.acceptance_quality');
   for (const r of currentResults) {
+    if (
+      [
+        'gate1.change_inventory',
+        'gate1.compatibility',
+        'gate1.supply_chain',
+        'gate1.review_size',
+      ].includes(r.ruleId) &&
+      (r.status === 'ERROR' || (r.ruleId === 'gate1.supply_chain' && r.status === 'FAIL')) &&
+      currentResults.findLast(
+        (g) =>
+          g.ruleId === r.ruleId &&
+          g.candidateTreeHash === r.candidateTreeHash &&
+          g.checkSetVersion === r.checkSetVersion &&
+          !g.invalidatedAt,
+      )?.id !== r.id
+    )
+      continue;
+    if (
+      r.ruleId === 'gate3.acceptance_quality' &&
+      r.status === 'ERROR' &&
+      !r.flaky &&
+      latestQuality?.id !== r.id
+    )
+      continue;
+    if (
+      r.blindContentHash &&
+      r.status === 'ERROR' &&
+      latestBlind.get(r.ruleId + ':' + r.blindContentHash) !== r.id
+    )
+      continue;
     if (
       r.status === 'FAIL' ||
       r.status === 'SKIPPED' ||
       r.status === 'ERROR' ||
-      r.status === 'ESCALATE'
+      (r.status === 'ESCALATE' && latestWaiver.get(waiverScope(r))?.status !== 'WAIVED')
     ) {
       out.push({
         condition: `v08_gate:${r.ruleId}`,
         evidenceIds: [r.id],
         missing: r.status.toLowerCase(),
       });
-    } else if (r.status === 'WAIVED' && !r.waiverDecisionId) {
-      out.push({
-        condition: `v08_gate:${r.ruleId}`,
-        evidenceIds: [r.id],
-        missing: 'missing_waiver_decision',
-      });
+    } else if (r.status === 'WAIVED' && latestWaiver.get(waiverScope(r))?.id === r.id) {
+      const ids = r.waiverDecisionIds ?? [r.waiverDecisionId];
+      const decisions = (v08.waiverDecisions ?? []).filter((w) => ids.includes(w.id));
+      if (!coveringWaivers(r, decisions, v08.evaluatedAt ?? Date.now())) {
+        out.push({
+          condition: `v08_gate:${r.ruleId}`,
+          evidenceIds: [r.id],
+          missing: 'expired_or_invalid_waiver',
+        });
+      }
     }
     if (
       v08.trustedPolicyHash !== null &&
@@ -435,7 +621,8 @@ function v08GateFailures(f: GateFacts): GateFailure[] {
 
   // 5. Acceptance traceability matrix (R32.11, Property 117)
   for (const item of f.task.acceptanceItems ?? []) {
-    const check = acceptanceItemSatisfied(item, f, v08);
+    if (item.verify.kind === 'acceptance_test') continue;
+    const check = acceptanceItemSatisfied(item.id, item.verify, f, v08);
     if (!check.ok) {
       out.push({
         condition: `v08_acceptance:${item.id}`,
@@ -603,7 +790,6 @@ export function collectGateFacts(
   const candidate = store.get<Candidate>('candidates', pipeline.candidateId ?? '');
   const policy = store.get<Policy>('policies', task.projectId);
   const review = store.get<Review>('reviews', pipeline.reviewId ?? '');
-  const integration = review && store.get<Integration>('integrations', review.integrationId);
   let candidateArchiveSha256: string | null = null;
   if (candidate)
     try {
@@ -611,16 +797,24 @@ export function collectGateFacts(
     } catch {
       candidateArchiveSha256 = null;
     }
-  let reviewer: GateFacts['reviewer'];
-  if (integration) {
+  function reviewerState(r: Review | undefined) {
+    const integration = r && store.get<Integration>('integrations', r.integrationId);
+    if (!integration) return undefined;
     let eligible = false;
     try {
       eligible = roleVerified(store, integration, 'reviewer');
     } catch {
-      // An unreadable binary or runtime file means the fingerprint cannot be confirmed.
+      /* no current fingerprint */
     }
-    reviewer = { eligible, fingerprint: integration.fingerprint };
+    return {
+      eligible,
+      fingerprint: integration.fingerprint,
+      kind: integration.kind,
+      executable: integration.command[0],
+    };
   }
+  const reviewer = reviewerState(review);
+  const firstReview = store.get<Review>('reviews', pipeline.firstReviewId ?? '');
   const v08 = collectV08GateFacts(store, task, review);
   return {
     task,
@@ -634,10 +828,13 @@ export function collectGateFacts(
       .all<Candidate>('candidates')
       .filter((c) => c.taskId === task.id && c.purpose !== 'baseline')
       .at(-1)?.id,
+    acceptanceRuns: readAcceptanceRuns(store, pipeline),
     checkRuns: pipeline.checkIds.map((id) => store.get<CheckRun>('checks', id)),
     requiredChecks: readRequiredChecks(store, task, pipeline),
     review,
     reviewer,
+    firstReview,
+    firstReviewer: reviewerState(firstReview),
     findings: store.all<Finding>('findings').filter((f) => f.taskId === task.id),
     approvals: store.all<Approval>('approvals').filter((a) => a.taskId === task.id),
     runtime: collectRuntimeFacts(store, task),
@@ -690,6 +887,7 @@ export function collectV08GateFacts(
   const currentBasePolicyHash = readCurrentBasePolicyHash(store, task.projectId);
   const hasV08Contract = Boolean(
     task.acceptanceItems?.length ||
+      task.blindChecks?.length ||
       task.invariants?.length ||
       task.minReviewerIndependence ||
       gateResults.length ||
@@ -700,6 +898,12 @@ export function collectV08GateFacts(
   if (!hasV08Contract) return undefined;
   return {
     gateResults,
+    waiverDecisions: (
+      store.db
+        .prepare("SELECT doc FROM decisions WHERE task_id=? AND kind='waiver'")
+        .all(task.id) as { doc: string }[]
+    ).map((row) => JSON.parse(row.doc) as WaiverRecord),
+    evaluatedAt: Date.now(),
     tamperEvents,
     trustedPolicyHash: trustedSnap?.policyHash ?? null,
     currentBasePolicyHash,
@@ -756,6 +960,7 @@ const messages: [prefix: string, message: string][] = [
   ['v08_tamper_unresolved', 'unresolved tamper event blocks completion'],
   ['v08_reviewer_independence', 'reviewer independence level below required minimum'],
   ['v08_gate:', 'v0.8 deterministic gate check not satisfied'],
+  ['v08_blind:', 'required blind check missing a current passing result'],
   ['v08_acceptance:', 'acceptance traceability matrix item missing passing evidence'],
   ['v08_invariant:', 'confirmed contract invariant not verified'],
 ];
@@ -769,13 +974,35 @@ export class GateRejected extends Conflict {
  * Runs inside Core.finish's transaction; no caller-supplied boolean can approve a pipeline.
  * Tasks without a pipeline (P1's simulated fixtures) are held only to the quiet-state conditions.
  */
-export function validatePipelineGate(store: Store, task: Task, requestedCandidateId: string) {
+export function validatePipelineGate(
+  store: Store,
+  task: Task,
+  requestedCandidateId: string,
+  now = Date.now(),
+) {
   const facts = collectGateFacts(store, task, requestedCandidateId);
+  if (facts?.v08) facts.v08.evaluatedAt = now;
   const failures = facts
     ? evaluateGate(facts).failures
     : [
+        ...contractTestEvidence(task, undefined, 0, [], []).map((r) => ({
+          condition: r.condition,
+          evidenceIds: [],
+          missing: r.missing,
+        })),
         ...runtimeFailures(collectRuntimeFacts(store, task), 'before'),
         ...runtimeFailures(collectRuntimeFacts(store, task), 'after'),
       ];
   if (failures.length) throw new GateRejected(failures);
+  const current =
+    facts?.v08?.gateResults.filter(
+      (r) => r.candidateId === requestedCandidateId && r.specVersion === task.specVersion,
+    ) ?? [];
+  return [
+    ...new Set(
+      [...waiverReceipts(current).values()]
+        .filter((r) => r.status === 'WAIVED')
+        .flatMap((r) => r.waiverDecisionIds ?? [r.waiverDecisionId!]),
+    ),
+  ];
 }

@@ -1,3 +1,4 @@
+import { scan } from '../domain/secrets.js';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -320,10 +321,13 @@ export function enqueueMerge(
     projectId: string;
     taskId: string;
     candidateId: string;
+    commitMessage?: string;
     idempotencyKey: string;
     now?: number;
   },
 ): MergeEntryRow {
+  if (input.commitMessage && scan(input.commitMessage).length)
+    throw new Conflict('commit_message_secret: 提交说明包含凭据，请删除后重试');
   const existing = store.db
     .prepare('SELECT * FROM merge_entries WHERE idempotency_key=?')
     .get(input.idempotencyKey) as Record<string, unknown> | undefined;
@@ -339,6 +343,9 @@ export function enqueueMerge(
   if (task.status !== 'DONE') {
     throw new Conflict(`task must be DONE before merge_enqueue (is ${task.status})`);
   }
+  const override = input.commitMessage ?? task.commitMessageEdit?.text ?? null;
+  if (override && scan(override).length)
+    throw new Conflict('commit_message_secret: 提交说明包含凭据，请删除后重试');
   const pipeline = store.get<Pipeline>('pipelines', task.id);
   const latestCand = store
     .all<Candidate>('candidates')
@@ -378,7 +385,7 @@ export function enqueueMerge(
       position,
       input.idempotencyKey,
       targetBranch,
-      task.commitMessageEdit?.text ?? null,
+      override,
       pipeline?.checkSetVersion ?? 0,
       now,
       now,
@@ -678,7 +685,7 @@ export function processMergeEntry(
         hookModifiedFiles: hookRes.hookModifiedFiles,
         preCommitKey: hookRes.preCommitKey,
         hookFingerprint: hookRes.hookFingerprint,
-        text: messageFinal,
+        text: scan(messageFinal).length ? '' : messageFinal,
         output: `${hookRes.stdout}\n${hookRes.stderr}`.trim(),
         since: now,
       };

@@ -13,6 +13,7 @@ import { appendObservation, latestObservation, roleVerified } from '../store/obs
 import { hash } from '../domain/hash.js';
 import {
   integrationSignature,
+  resolveLauncher,
   validEnvironmentReference,
   type Role,
 } from '../domain/integration.js';
@@ -21,8 +22,8 @@ export class Registry {
   register(config: IntegrationConfig): Integration {
     if (
       !/^[a-z0-9_-]+$/.test(config.id) ||
-      !['codex', 'claude', 'dsh', 'acp'].includes(config.kind) ||
-      !['builtin', 'dsh', 'minimal'].includes(config.environment) ||
+      !['codex', 'claude', 'acp'].includes(config.kind) ||
+      !['builtin', 'minimal'].includes(config.environment) ||
       !config.command.length ||
       config.command.some((v) => typeof v !== 'string' || v.includes('\0')) ||
       !config.version ||
@@ -36,7 +37,15 @@ export class Registry {
     const command = [realpathSync(config.command[0]), ...config.command.slice(1)];
     const fingerprint = Registry.signature({ ...config, command });
     const previous = this.store.get<Integration>('integrations', config.id);
-    const result: Integration = { ...config, command, fingerprint };
+    const result: Integration = {
+      ...config,
+      launcher:
+        config.launcher && resolveLauncher(config.launcher) === command[0]
+          ? config.launcher
+          : config.command[0],
+      command,
+      fingerprint,
+    };
     this.store.tx(() => {
       this.store.put('integrations', config.id, result);
       // Declarations are recorded once per (version, fingerprint); they never grant a role.
@@ -129,6 +138,16 @@ export class Registry {
     for (const cap of ['execute', 'stop', 'workspace_write', 'check'])
       this.observe(id, cap, 'pass', `run:${job.runId};candidate:${candidate.id};check:${check.id}`);
     // No review role is inferred from a developer probe.
+  }
+  independentDeveloper(reviewer: Integration) {
+    return this.store
+      .all<Integration>('integrations')
+      .find(
+        (author) =>
+          author.kind !== reviewer.kind &&
+          author.command[0] !== reviewer.command[0] &&
+          this.eligible(author.id, 'developer'),
+      );
   }
   eligible(id: string, role: Role) {
     return roleVerified(this.store, this.get(id), role);

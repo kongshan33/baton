@@ -334,10 +334,50 @@ export class CheckSets {
       return { branch };
     });
   }
+  private isTrialStale(
+    t: TrialRow,
+    resolvedCommand: string | undefined,
+    timeoutMs: number | undefined,
+    targetRevision: string,
+    digest: string,
+    now: number,
+  ) {
+    if (resolvedCommand !== undefined && t.resolved_command_hash !== hash(resolvedCommand))
+      return true;
+    if (timeoutMs !== undefined && t.timeout_ms !== timeoutMs) return true;
+    return (
+      t.target_revision !== targetRevision &&
+      (t.manifest_digest !== digest || t.created_at > now || now - t.created_at > 86400000)
+    );
+  }
   get(projectId: string) {
     const { branch } = this.project(projectId),
       { currentVersion } = checkSetState(this.store, projectId);
     const p = this.proposal(projectId);
+    const currentItems = this.items(projectId, currentVersion);
+    const detection = p ? (JSON.parse(p.detection) as Detection) : null;
+    const resolvedByKey = new Map<string, string>();
+    for (const item of currentItems) resolvedByKey.set(item.key, item.resolvedCommand);
+    if (detection) {
+      for (const e of detection.excluded) resolvedByKey.set(e.key, e.resolvedCommand);
+      for (const c of detection.candidates) resolvedByKey.set(c.key, c.resolvedCommand);
+    }
+    let currentTarget: { revision: string; digest: string } | null = null;
+    if (branch) {
+      try {
+        const target = this.target(projectId);
+        currentTarget = {
+          revision: target.revision,
+          digest: manifestDigest(this.hashes(projectId, target)),
+        };
+      } catch {
+        currentTarget = null;
+      }
+    }
+    const proposalStale = Boolean(
+      currentTarget && (!p || p.manifest_digest !== currentTarget.digest),
+    );
+    const now = this.now();
     const seen = new Set<string>();
     const trials = this.trials(projectId)
       .filter((t) => {
@@ -345,19 +385,33 @@ export class CheckSets {
         seen.add(t.item_key);
         return true;
       })
-      .map((t) => ({ ...t, actions: trialActions(t) }));
+      .map((t) => ({
+        ...t,
+        actions: trialActions(t),
+        stale: currentTarget
+          ? this.isTrialStale(
+              t,
+              resolvedByKey.get(t.item_key),
+              undefined,
+              currentTarget.revision,
+              currentTarget.digest,
+              now,
+            )
+          : false,
+      }));
     return {
       currentVersion,
-      items: this.items(projectId, currentVersion),
+      items: currentItems,
       targetBranch: branch,
+      proposalStale,
       openProposal:
-        p?.state === 'open'
+        p?.state === 'open' && detection
           ? {
               id: p.id,
               baseVersion: p.base_version,
               revision: p.target_revision,
               manifestDigest: p.manifest_digest,
-              detection: JSON.parse(p.detection) as Detection,
+              detection,
               diff: JSON.parse(p.diff) as Diff,
             }
           : null,
@@ -628,10 +682,7 @@ export class CheckSets {
         const t = trials.find((t) => t.item_key === s.key);
         if (
           !t ||
-          t.resolved_command_hash !== hash(d.resolvedCommand) ||
-          t.timeout_ms !== d.timeoutMs ||
-          (t.target_revision !== target.revision &&
-            (t.manifest_digest !== digest || t.created_at > now || now - t.created_at > 86400000))
+          this.isTrialStale(t, d.resolvedCommand, d.timeoutMs, target.revision, digest, now)
         )
           throw new CheckSetError(409, 'trial_stale', { key: s.key });
         let knownFailures: string[] | null = null;

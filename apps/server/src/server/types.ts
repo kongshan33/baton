@@ -1,5 +1,7 @@
 import type {
   AcceptanceItem,
+  CertificationRole,
+  RoleCertification,
   Assumption,
   BlindCheckRef,
   Decision,
@@ -19,17 +21,11 @@ import type {
 } from '../domain/types.js';
 export type Role = 'owner' | 'coordinator' | 'developer' | 'reviewer' | 'memory_reader';
 /** Who the credential speaks for (design 1.2, R32.4). */
-export type Identity =
-  | 'user'
-  | 'coordinator'
-  | 'developer'
-  | 'reviewer'
-  | 'discussion'
-  | 'memory_reader';
+export type Identity = 'user' | 'coordinator' | 'developer' | 'reviewer' | 'memory_reader';
 /** The channel a credential is issued for; fixed at issue time. */
-export type ChannelClass = 'local' | 'mcp' | 'agent' | 'telegram';
+export type ChannelClass = 'local' | 'mcp' | 'agent';
 /** The channel of one request, derived by the server from credential and transport, never from params. */
-export type Via = 'command_center' | 'cli' | 'mcp' | 'agent' | 'telegram';
+export type Via = 'command_center' | 'cli' | 'mcp' | 'agent';
 export interface Principal {
   id: string;
   role: Role;
@@ -153,11 +149,31 @@ export interface AgentView {
   runtimeStatus: 'idle' | 'busy' | 'blocked' | 'quota_limited' | 'offline';
   modelFamily?: string;
   qaWriteScopeCertified: boolean;
+  qaAuthor: { status: 'pending' | 'available' | 'quota_limited'; missing: string[] };
   filesystemSandboxCertified: boolean;
   roles: ('developer' | 'reviewer')[];
   setupId?: string;
   name?: string;
-  status?: 'checking' | 'certifying' | 'ready' | 'connection_failed' | 'certification_failed';
+  status?:
+    | 'checking'
+    | 'certifying'
+    | 'ready'
+    | 'connection_failed'
+    | 'certification_failed'
+    | 'certification_blocked';
+  certifications?: Record<Exclude<CertificationRole, 'qa_author'>, RoleCertification> & {
+    qa_author?: RoleCertification;
+  };
+  identity?: {
+    changedFrom?: { version: string; fingerprint: string };
+    registered: { version: string; fingerprint: string };
+    previous?: { version: string; fingerprint: string };
+    probed?: { version: string; fingerprint: string };
+    observed?: { version: string; fingerprint: string };
+    canCheck: boolean;
+  };
+  canRetryConnection?: boolean;
+  reviewCallStoppedReadOnly?: boolean;
   failedStep?: string;
   developer: boolean;
   reviewer: boolean;

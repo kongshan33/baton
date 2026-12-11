@@ -34,6 +34,8 @@ try {
       config,
       process.env.BATON_PYTHON ?? resolve('work/p0/venv/bin/python'),
       resolve('packages/harness/runtime/worker.py'),
+      undefined,
+      store,
     );
     const core = new Core(store, driver);
     const contexts = new Contexts(core);

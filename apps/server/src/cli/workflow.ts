@@ -23,6 +23,8 @@ try {
       registry.get(id),
       process.env.BATON_PYTHON ?? resolve('work/p0/venv/bin/python'),
       resolve('packages/harness/runtime/worker.py'),
+      undefined,
+      db,
     );
   const flow = new Workflow(db, factory, resolve(directory, 'artifacts'));
   let result: unknown;

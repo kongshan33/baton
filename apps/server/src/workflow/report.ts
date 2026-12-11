@@ -1,16 +1,25 @@
+import { readAcceptanceRuns } from '../store/acceptance-runs.js';
 import type {
   Attempt,
   Candidate,
+  DeliveryAssurance,
   CheckRun,
   Gate,
   GateCheckResult,
   GateStatus,
   Phase,
+  Pipeline,
   Review,
   Status,
   Task,
 } from '../domain/types.js';
+import {
+  contractTestEvidence,
+  type ContractTestEvidence,
+} from '../domain/contract-test-evidence.js';
+import { deliveryAssurance } from './assurance.js';
 import type { Store } from '../store/store.js';
+import { tr } from '../domain/i18n.js';
 
 export interface ReportRoutingDecision {
   id: string;
@@ -87,9 +96,11 @@ export type ReportTaskInput = Pick<
   >;
 
 export interface ReportFacts {
+  assurance?: DeliveryAssurance;
   task: ReportTaskInput;
   gate?: Gate | null;
   gateChecks?: readonly GateCheckResult[];
+  contractTests?: readonly ContractTestEvidence[];
   checks?: readonly CheckRun[];
   reviews?: readonly Review[];
   attempts?: readonly Attempt[];
@@ -127,7 +138,7 @@ export interface ReportDeviation {
   oldSpecVersion?: number;
   newSpecVersion?: number;
   waitSeconds?: number;
-  stopOutcome?: '已停止' | '未确认停止' | '等待停止';
+  stopOutcome?: string;
 }
 
 export interface ReportTag {
@@ -179,6 +190,7 @@ export interface ReportV08Details {
 }
 
 export interface ReportCard {
+  assurance?: DeliveryAssurance;
   taskId: string;
   l0: string;
   l0Parts: { result: string; evidence: string; action: string };
@@ -189,7 +201,7 @@ export interface ReportCard {
   deviations: ReportDeviation[];
   l2: ReportPhaseLine[];
   l3: ReportReference[];
-  summary: { label: '摘要'; text: string } | null;
+  summary: { label: string; text: string } | null;
   evidencePurged: boolean;
   evidencePurgedNotice: string | null;
   v08: ReportV08Details;
@@ -219,35 +231,35 @@ function cpSlice(s: string, max: number): string {
 function statusResultText(status: Status): string {
   switch (status) {
     case 'DONE':
-      return '已完成';
+      return tr('已完成', 'Done');
     case 'FAILED':
-      return '已失败';
+      return tr('已失败', 'Failed');
     case 'CANCELLED':
-      return '已取消';
+      return tr('已取消', 'Cancelled');
     case 'WAITING_INPUT':
-      return '待处理';
+      return tr('待处理', 'Needs Input');
     case 'PAUSED':
-      return '已暂停';
+      return tr('已暂停', 'Paused');
     case 'RECOVERING':
-      return '恢复中';
+      return tr('恢复中', 'Recovering');
     case 'RUNNING':
-      return '进行中';
+      return tr('进行中', 'Running');
     case 'QUEUED':
-      return '排队中';
+      return tr('排队中', 'Queued');
     case 'DRAFT':
-      return '草稿';
+      return tr('草稿', 'Draft');
   }
 }
 
 function actionText(task: ReportTaskInput, mergePreview?: ReportMergePreview | null): string {
-  if (task.status === 'WAITING_INPUT') return '需要处理';
-  if (task.status === 'FAILED') return '查看失败';
+  if (task.status === 'WAITING_INPUT') return tr('需要处理', 'Action Needed');
+  if (task.status === 'FAILED') return tr('查看失败', 'View Failure');
   if (task.status === 'DONE') {
-    if (mergePreview?.result === 'conflict') return '解决冲突';
-    return '可合并';
+    if (mergePreview?.result === 'conflict') return tr('解决冲突', 'Resolve Conflict');
+    return tr('可合并', 'Ready to Merge');
   }
-  if (task.status === 'DRAFT') return '确认启动';
-  return '无需操作';
+  if (task.status === 'DRAFT') return tr('确认启动', 'Confirm & Start');
+  return tr('无需操作', 'No Action');
 }
 
 function buildL0(
@@ -264,12 +276,13 @@ function buildL0(
   const fixedOverhead = cpLen(result) + cpLen(action) + 2; // two '·'
   const availForEv = MAX_L0_CODEPOINTS - fixedOverhead;
   if (availForEv >= 1) {
-    const shortest = evidenceCandidates[evidenceCandidates.length - 1] ?? '未知';
+    const shortest = evidenceCandidates[evidenceCandidates.length - 1] ?? tr('未知', 'Unknown');
     const clipped = cpSlice(shortest, availForEv);
     return { l0: `${result}·${clipped}·${action}`, evidence: clipped };
   }
-  const fallback = cpSlice(`${result}·无·${action}`, MAX_L0_CODEPOINTS);
-  return { l0: fallback, evidence: '无' };
+  const noneEv = tr('无', 'None');
+  const fallback = cpSlice(`${result}·${noneEv}·${action}`, MAX_L0_CODEPOINTS);
+  return { l0: fallback, evidence: noneEv };
 }
 
 function isEvidencePurged(facts: ReportFacts): boolean {
@@ -304,8 +317,8 @@ export function computeReportDeviations(facts: ReportFacts): {
     const count = Math.max(1, reassignments);
     deviations.push({
       kind: 'reassignment',
-      label: '改派',
-      detail: `${count}次`,
+      label: tr('改派', 'Reassigned'),
+      detail: tr(`${count}次`, `${count}x`),
       sourceRef: reassignEvent ? `event:${reassignEvent.id}` : `task:${task.id}`,
     });
   }
@@ -314,11 +327,13 @@ export function computeReportDeviations(facts: ReportFacts): {
   const prefDev = routingDecisions.find((r) => r.deviatedFromUserChoice === true);
   if (prefDev) {
     const wanted =
-      prefDev.preferredIntegrationId ?? task.developerPreference?.integrationId ?? '指定工具';
-    const actual = prefDev.chosenIntegrationId ?? '其他工具';
+      prefDev.preferredIntegrationId ??
+      task.developerPreference?.integrationId ??
+      tr('指定工具', 'Preferred tool');
+    const actual = prefDev.chosenIntegrationId ?? tr('其他工具', 'Other tool');
     deviations.push({
       kind: 'developer_preference_deviation',
-      label: '偏离指定',
+      label: tr('偏离指定', 'Preference Deviated'),
       detail: `${wanted}→${actual}`,
       sourceRef: `routing:${prefDev.id}`,
     });
@@ -328,8 +343,11 @@ export function computeReportDeviations(facts: ReportFacts): {
   if (task.repairRounds > 0) {
     deviations.push({
       kind: 'repair_rounds',
-      label: '修复轮数',
-      detail: `${task.repairRounds}轮`,
+      label: tr('修复轮数', 'Repair Rounds'),
+      detail: tr(
+        `${task.repairRounds}轮`,
+        `${task.repairRounds} round${task.repairRounds === 1 ? '' : 's'}`,
+      ),
       sourceRef: `task:${task.id}`,
     });
   }
@@ -342,8 +360,8 @@ export function computeReportDeviations(facts: ReportFacts): {
   if (scopeRev || scopeEvent) {
     deviations.push({
       kind: 'scope_expansion',
-      label: '范围扩大',
-      detail: '已扩大',
+      label: tr('范围扩大', 'Scope Expanded'),
+      detail: tr('已扩大', 'Expanded'),
       sourceRef: scopeRev ? `revision:${scopeRev.id}` : `event:${scopeEvent!.id}`,
     });
   }
@@ -353,8 +371,11 @@ export function computeReportDeviations(facts: ReportFacts): {
     const count = facts.mergePreview.conflictFiles.length;
     deviations.push({
       kind: 'conflict_warning',
-      label: '冲突预警',
-      detail: count > 0 ? `${count}处冲突` : '存在冲突',
+      label: tr('冲突预警', 'Conflict Warning'),
+      detail:
+        count > 0
+          ? tr(`${count}处冲突`, `${count} conflict${count === 1 ? '' : 's'}`)
+          : tr('存在冲突', 'Conflicts detected'),
       sourceRef: `merge_preview:${facts.mergePreview.id}`,
     });
   }
@@ -364,7 +385,7 @@ export function computeReportDeviations(facts: ReportFacts): {
     const pct = Math.round((task.spentMs / task.maxMs) * 100);
     deviations.push({
       kind: 'budget_warning',
-      label: '预算',
+      label: tr('预算', 'Budget'),
       detail: `${pct}%`,
       sourceRef: `task:${task.id}`,
     });
@@ -375,7 +396,7 @@ export function computeReportDeviations(facts: ReportFacts): {
   if (sameSourceRev) {
     deviations.push({
       kind: 'same_source_review',
-      label: '同源审查',
+      label: tr('同源审查', 'Same-Source Review'),
       detail: sameSourceRev.integrationId,
       sourceRef: `review:${sameSourceRev.id}`,
     });
@@ -388,16 +409,19 @@ export function computeReportDeviations(facts: ReportFacts): {
     const startAt = rev.stopRequestedAt ?? endAt;
     const waitSeconds = Math.max(0, Math.round((endAt - startAt) / 1000));
     const newSpec = rev.appliedSpecVersion ?? rev.baseSpecVersion;
-    const stopOutcome: '已停止' | '未确认停止' | '等待停止' =
+    const stopOutcome =
       rev.stopStatus === 'confirmed'
-        ? '已停止'
+        ? tr('已停止', 'Stopped')
         : rev.stopStatus === 'timed_out' || rev.stopPath === 'unconfirmed'
-          ? '未确认停止'
-          : '等待停止';
+          ? tr('未确认停止', 'Stop Unconfirmed')
+          : tr('等待停止', 'Waiting for Stop');
     deviations.push({
       kind: 'contract_revision',
-      label: '契约修改',
-      detail: `v${rev.baseSpecVersion}→v${newSpec} 等待${waitSeconds}s(${stopOutcome})`,
+      label: tr('契约修改', 'Contract Revision'),
+      detail: tr(
+        `v${rev.baseSpecVersion}→v${newSpec} 等待${waitSeconds}s(${stopOutcome})`,
+        `v${rev.baseSpecVersion}→v${newSpec} waited ${waitSeconds}s (${stopOutcome})`,
+      ),
       sourceRef: `revision:${rev.id}`,
       oldSpecVersion: rev.baseSpecVersion,
       newSpecVersion: newSpec,
@@ -410,10 +434,11 @@ export function computeReportDeviations(facts: ReportFacts): {
   const waivedChecks = gateChecks.filter((c) => c.status === 'WAIVED');
   if (waivers.length > 0 || waivedChecks.length > 0) {
     const first = waivers[0];
+    const waiverCount = Math.max(waivers.length, waivedChecks.length);
     deviations.push({
       kind: 'waiver',
-      label: '豁免',
-      detail: `${Math.max(waivers.length, waivedChecks.length)}项`,
+      label: tr('豁免', 'Waivers'),
+      detail: tr(`${waiverCount}项`, `${waiverCount} item${waiverCount === 1 ? '' : 's'}`),
       sourceRef: first ? `waiver:${first.id}` : `gate_check:${waivedChecks[0].id}`,
     });
   }
@@ -423,8 +448,11 @@ export function computeReportDeviations(facts: ReportFacts): {
   if (warnOrFlaky.length > 0) {
     deviations.push({
       kind: 'warn_or_flaky',
-      label: '告警/抖动',
-      detail: `${warnOrFlaky.length}项`,
+      label: tr('告警/抖动', 'Warn/Flaky'),
+      detail: tr(
+        `${warnOrFlaky.length}项`,
+        `${warnOrFlaky.length} item${warnOrFlaky.length === 1 ? '' : 's'}`,
+      ),
       sourceRef: `gate_check:${warnOrFlaky[0].id}`,
     });
   }
@@ -436,8 +464,8 @@ export function computeReportDeviations(facts: ReportFacts): {
   if (failedRedlineReview) {
     deviations.push({
       kind: 'redline_fail',
-      label: '审查红线',
-      detail: '未通过',
+      label: tr('审查红线', 'Review Redline'),
+      detail: tr('未通过', 'Failed'),
       sourceRef: `review:${failedRedlineReview.id}`,
     });
   }
@@ -447,12 +475,13 @@ export function computeReportDeviations(facts: ReportFacts): {
   if (task.status === 'DONE') {
     const hasChecks = checks.length > 0;
     const hasReviews = reviews.length > 0;
-    if (!hasChecks && !hasReviews && !facts.gate) {
+    const missingTests = facts.contractTests?.filter((r) => !r.evidence) ?? [];
+    if ((!hasChecks && !hasReviews && !facts.gate) || missingTests.length) {
       missingEvidence = true;
       deviations.push({
         kind: 'missing_item',
-        label: '证据缺失',
-        detail: '未知',
+        label: tr('证据缺失', 'Missing Evidence'),
+        detail: missingTests.map((r) => r.label).join(', ') || tr('未知', 'Unknown'),
         sourceRef: null,
       });
     }
@@ -498,24 +527,40 @@ export function buildReport(facts: ReportFacts): ReportCard {
   }
 
   const evidenceCandidates: string[] = [];
-  if (purged) {
-    evidenceCandidates.push('证据已过期清除', '证据已清除', '已清除');
+  if (facts.assurance) {
+    const ac = facts.assurance.acceptance;
+    const n = ac.filter((a) => a.basis === 'execution').length;
+    evidenceCandidates.push(tr(`AC 执行证据 ${n}/${ac.length}`, `AC executed ${n}/${ac.length}`));
+  } else if (purged) {
+    evidenceCandidates.push(
+      tr('证据已过期清除', 'Evidence expired & purged'),
+      tr('证据已清除', 'Evidence purged'),
+      tr('已清除', 'Purged'),
+    );
   } else if (missingEvidence) {
-    evidenceCandidates.push('证据未知', '未知');
+    evidenceCandidates.push(tr('证据未知', 'Evidence unknown'), tr('未知', 'Unknown'));
   } else {
-    const checkPart = totalChecks > 0 ? `检查${passedChecks.length}/${totalChecks}` : '无检查';
+    const checkPart =
+      totalChecks > 0
+        ? tr(
+            `检查${passedChecks.length}/${totalChecks}`,
+            `Checks ${passedChecks.length}/${totalChecks}`,
+          )
+        : tr('无检查', 'No checks');
     const reviewPart = latestReview
       ? latestReview.reviewKind === 'same_source'
-        ? '同源审查'
+        ? tr('同源审查', 'Same-source review')
         : latestReview.independenceLevel
-          ? `${latestReview.independenceLevel}审查`
-          : '独立审查'
-      : '未审查';
+          ? tr(`${latestReview.independenceLevel}审查`, `${latestReview.independenceLevel} review`)
+          : tr('独立审查', 'Independent review')
+      : tr('未审查', 'Unreviewed');
     evidenceCandidates.push(
       `${checkPart}+${reviewPart}`,
       `${checkPart}·${reviewPart}`,
-      totalChecks > 0 ? `检${passedChecks.length}/${totalChecks}` : reviewPart,
-      latestReview ? reviewPart : '无证据',
+      totalChecks > 0
+        ? tr(`检${passedChecks.length}/${totalChecks}`, `Chk ${passedChecks.length}/${totalChecks}`)
+        : reviewPart,
+      latestReview ? reviewPart : tr('无证据', 'No evidence'),
     );
   }
 
@@ -565,15 +610,15 @@ export function buildReport(facts: ReportFacts): ReportCard {
   // Fill remaining slots (up to 5) with factual non-deviation tags
   if (totalChecks > 0 && !purged) {
     pushTag({
-      label: '检查',
+      label: tr('检查', 'Checks'),
       value: `${passedChecks.length}/${totalChecks}`,
       sourceRef: `check:${checks[0].id}`,
       deviation: false,
     });
   } else if (task.status === 'DONE' && totalChecks === 0 && !purged) {
     pushTag({
-      label: '检查',
-      value: '未知',
+      label: tr('检查', 'Checks'),
+      value: tr('未知', 'Unknown'),
       sourceRef: null,
       deviation: true,
     });
@@ -582,7 +627,7 @@ export function buildReport(facts: ReportFacts): ReportCard {
   if (latestReview && !purged && latestReview.reviewKind !== 'same_source') {
     const level = latestReview.independenceLevel ?? (latestReview.independent ? 'L2' : 'L1');
     pushTag({
-      label: '审查',
+      label: tr('审查', 'Review'),
       value: `${level} ${latestReview.output?.verdict ?? (latestReview.valid ? 'pass' : 'invalid')}`,
       sourceRef: `review:${latestReview.id}`,
       deviation: false,
@@ -592,7 +637,7 @@ export function buildReport(facts: ReportFacts): ReportCard {
   if (task.maxMs > 0 && task.spentMs / task.maxMs <= 0.7) {
     const pct = Math.round((task.spentMs / task.maxMs) * 100);
     pushTag({
-      label: '预算',
+      label: tr('预算', 'Budget'),
       value: `${pct}%`,
       sourceRef: `task:${task.id}`,
       deviation: false,
@@ -600,7 +645,12 @@ export function buildReport(facts: ReportFacts): ReportCard {
   }
 
   const expandedByDefault = deviations.length > 0;
-  const l1Summary = expandedByDefault ? `存在 ${deviations.length} 项偏差` : '全部正常';
+  const l1Summary = expandedByDefault
+    ? tr(
+        `存在 ${deviations.length} 项偏差`,
+        `${deviations.length} deviation${deviations.length === 1 ? '' : 's'} detected`,
+      )
+    : tr('未记录偏差', 'No recorded deviations');
 
   // L2: one line per phase from attempts + routingDecisions
   const routingByPhase = new Map<string, ReportRoutingDecision>();
@@ -628,7 +678,7 @@ export function buildReport(facts: ReportFacts): ReportCard {
     l3.push({
       kind: 'candidate',
       id: c.id,
-      label: `候选 ${c.id.slice(0, 8)}`,
+      label: tr(`候选 ${c.id.slice(0, 8)}`, `Candidate ${c.id.slice(0, 8)}`),
       endpoint: `/api/candidates/${c.id}`,
     });
   }
@@ -637,7 +687,7 @@ export function buildReport(facts: ReportFacts): ReportCard {
     l3.push({
       kind: 'check',
       id: c.id,
-      label: `检查 ${c.itemKey ?? c.id.slice(0, 8)}`,
+      label: tr(`检查 ${c.itemKey ?? c.id.slice(0, 8)}`, `Check ${c.itemKey ?? c.id.slice(0, 8)}`),
       endpoint: `/api/checks/${c.id}`,
     });
   }
@@ -646,7 +696,7 @@ export function buildReport(facts: ReportFacts): ReportCard {
     l3.push({
       kind: 'review',
       id: r.id,
-      label: `审查 ${r.integrationId}`,
+      label: tr(`审查 ${r.integrationId}`, `Review ${r.integrationId}`),
       endpoint: `/api/reviews/${r.id}`,
     });
   }
@@ -654,7 +704,7 @@ export function buildReport(facts: ReportFacts): ReportCard {
     l3.push({
       kind: 'gate_check',
       id: gc.id,
-      label: `门禁 ${gc.ruleId}`,
+      label: tr(`门禁 ${gc.ruleId}`, `Gate ${gc.ruleId}`),
       endpoint: `/api/gate-checks/${gc.id}`,
     });
   }
@@ -662,14 +712,14 @@ export function buildReport(facts: ReportFacts): ReportCard {
     l3.push({
       kind: 'waiver',
       id: w.id,
-      label: `豁免 ${w.ruleId}`,
+      label: tr(`豁免 ${w.ruleId}`, `Waiver ${w.ruleId}`),
       endpoint: `/api/waivers/${w.id}`,
     });
   }
 
   // Coordinator summary labeled '摘要', never overrides L0/L1 facts
   const trimmedSummary = facts.coordinatorSummary?.trim();
-  const summary = trimmedSummary ? { label: '摘要' as const, text: trimmedSummary } : null;
+  const summary = trimmedSummary ? { label: tr('摘要', 'Summary'), text: trimmedSummary } : null;
 
   // v0.8 details
   const acIds =
@@ -682,14 +732,31 @@ export function buildReport(facts: ReportFacts): ReportCard {
       reviewAcMap.set(ar.id, { status: ar.status, sourceRef: `review:${latestReview.id}` });
     }
   }
-  const acTraceItems = acIds.map((id) => {
-    const found = reviewAcMap.get(id);
-    return {
-      id,
-      status: found?.status ?? ('unknown' as const),
-      sourceRef: found?.sourceRef ?? null,
-    };
-  });
+  const acTraceItems =
+    facts.assurance?.acceptance.map((ac) => ({
+      id: ac.id,
+      status: ac.basis === 'unknown' ? ('unknown' as const) : ('pass' as const),
+      sourceRef: ac.sourceRef,
+    })) ??
+    acIds.map((id) => {
+      const item = task.acceptanceItems?.find((ac) => ac.id === id);
+      if (item?.verify.kind === 'acceptance_test') {
+        const receipt = facts.contractTests?.find(
+          (r) => r.condition === `v08_acceptance:${id}`,
+        )?.evidence;
+        return {
+          id,
+          status: receipt ? ('pass' as const) : ('unknown' as const),
+          sourceRef: receipt ? `gate_check:${receipt.id}` : null,
+        };
+      }
+      const found = reviewAcMap.get(id);
+      return {
+        id,
+        status: found?.status ?? ('unknown' as const),
+        sourceRef: found?.sourceRef ?? null,
+      };
+    });
   const verifiedAc = acTraceItems.filter((i) => i.status === 'pass').length;
   const coverage = acTraceItems.length > 0 ? verifiedAc / acTraceItems.length : 0;
 
@@ -730,6 +797,7 @@ export function buildReport(facts: ReportFacts): ReportCard {
 
   return {
     taskId: task.id,
+    ...(facts.assurance ? { assurance: facts.assurance } : {}),
     l0,
     l0Parts: { result, evidence, action },
     l0SourceRefs,
@@ -741,7 +809,7 @@ export function buildReport(facts: ReportFacts): ReportCard {
     l3,
     summary,
     evidencePurged: purged,
-    evidencePurgedNotice: purged ? '证据已过期清除' : null,
+    evidencePurgedNotice: purged ? tr('证据已过期清除', 'Evidence expired and purged') : null,
     v08: {
       acceptanceTraceability: {
         total: acTraceItems.length,
@@ -781,7 +849,11 @@ export function buildDigestEvent(
 }
 
 /** Loads ReportFacts for a task from SQLite Store (read-only queries). */
-export function collectReportFacts(store: Store, taskId: string): ReportFacts | null {
+export function collectReportFacts(
+  store: Store,
+  taskId: string,
+  includeAssurance = true,
+): ReportFacts | null {
   const task = store.get<Task>('tasks', taskId);
   if (!task) return null;
 
@@ -895,7 +967,7 @@ export function collectReportFacts(store: Store, taskId: string): ReportFacts | 
       .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='gate_check_results'")
       .get(),
   );
-  const gateChecks: GateCheckResult[] = hasGateChecks
+  const allGateChecks: GateCheckResult[] = hasGateChecks
     ? (
         store.db
           .prepare('SELECT doc FROM gate_check_results WHERE task_id=? ORDER BY rowid')
@@ -903,27 +975,106 @@ export function collectReportFacts(store: Store, taskId: string): ReportFacts | 
       ).map((r) => JSON.parse(String(r.doc)) as GateCheckResult)
     : [];
 
+  const storedPipeline = store.get<Pipeline>('pipelines', taskId);
+  const done = task.status === 'DONE';
+  const completion = events.findLast((e) => e.kind === 'task.completed')?.body?.gate as
+    | Gate
+    | undefined;
+  const candidate = candidates.find(
+    (c) =>
+      c.id === (done ? completion?.candidateId : storedPipeline?.candidateId) &&
+      c.specVersion === task.specVersion,
+  );
+  const pipeline =
+    !done ||
+    (candidate &&
+      completion?.specVersion === task.specVersion &&
+      storedPipeline?.candidateId === candidate.id &&
+      storedPipeline.specVersion === task.specVersion)
+      ? storedPipeline
+      : undefined;
+  const boundChecks = checks.filter(
+    (c) =>
+      pipeline?.checkIds.includes(c.id) &&
+      c.candidateId === candidate?.id &&
+      (c.checkSetVersion ?? 0) === (pipeline?.checkSetVersion ?? 0),
+  );
+  const boundReviews = reviews.filter(
+    (r) =>
+      (r.id === pipeline?.firstReviewId || r.id === pipeline?.reviewId) &&
+      r.candidateId === candidate?.id &&
+      r.specVersion === task.specVersion &&
+      !r.ineligibleAt,
+  );
+  const boundReview = boundReviews.find((r) => r.id === pipeline?.reviewId);
+  const gateChecks = done
+    ? allGateChecks.filter(
+        (r) =>
+          candidate &&
+          pipeline &&
+          !r.invalidatedAt &&
+          r.candidateId === candidate.id &&
+          r.candidateTreeHash === candidate.tree &&
+          r.specVersion === task.specVersion &&
+          r.checkSetVersion === (pipeline.checkSetVersion ?? 0),
+      )
+    : allGateChecks;
+  const contractTests = contractTestEvidence(
+    task,
+    candidate,
+    pipeline?.checkSetVersion ?? 0,
+    gateChecks,
+    (pipeline?.checkIds ?? []).filter((id) =>
+      checks.some((c) => c.id === id && !c.purgedAt && !c.ineligibleAt),
+    ),
+    readAcceptanceRuns(store, pipeline),
+  );
+
   // Waivers from decisions table (kind = 'waiver')
   const waiverRows = store.db
     .prepare("SELECT id, doc FROM decisions WHERE task_id=? AND kind='waiver' ORDER BY created_at")
     .all(taskId) as { id: string; doc: string }[];
-  const waivers: ReportWaiver[] = waiverRows.map((w) => {
-    const d = JSON.parse(String(w.doc)) as Record<string, unknown>;
-    const meta = (d.meta ?? {}) as Record<string, unknown>;
-    return {
-      id: String(w.id),
-      ruleId: String(meta.ruleId ?? d.ruleId ?? ''),
-      file: String(meta.file ?? d.file ?? ''),
-      hunkHash: String(meta.hunkHash ?? d.hunkHash ?? ''),
-      reason: String(meta.reason ?? d.text ?? ''),
-      issuedBy: typeof d.decidedBy === 'string' ? d.decidedBy : undefined,
-    };
-  });
+  const usedIds = new Set(
+    completion?.waiverDecisionIds ??
+      gateChecks
+        .filter((g) => g.status === 'WAIVED')
+        .flatMap((g) => g.waiverDecisionIds ?? [g.waiverDecisionId]),
+  );
+  const waivers: ReportWaiver[] = waiverRows
+    .filter((w) => !done || usedIds.has(w.id))
+    .map((w) => {
+      const d = JSON.parse(String(w.doc)) as Record<string, unknown>;
+      const meta = (d.meta ?? {}) as Record<string, unknown>;
+      return {
+        id: String(w.id),
+        ruleId: String(meta.ruleId ?? d.ruleId ?? ''),
+        file: String(meta.file ?? d.file ?? ''),
+        hunkHash: String(meta.hunkHash ?? d.hunkHash ?? ''),
+        reason: String(d.reason ?? meta.reason ?? d.text ?? ''),
+        issuedBy: typeof d.issuedBy === 'string' ? d.issuedBy : undefined,
+      };
+    });
 
   return {
     task,
-    checks,
-    reviews,
+    ...(done && includeAssurance
+      ? {
+          assurance: deliveryAssurance(
+            store,
+            task,
+            candidate,
+            pipeline,
+            boundChecks,
+            boundReview,
+            gateChecks,
+            contractTests,
+            waivers,
+            completion?.waiverDecisionIds,
+          ),
+        }
+      : {}),
+    checks: done ? boundChecks : checks,
+    reviews: done ? boundReviews : reviews,
     attempts,
     candidates,
     routingDecisions,
@@ -931,6 +1082,7 @@ export function collectReportFacts(store: Store, taskId: string): ReportFacts | 
     mergePreview,
     contractRevisions,
     gateChecks,
+    contractTests,
     waivers,
   };
 }
