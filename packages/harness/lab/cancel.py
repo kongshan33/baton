@@ -8,7 +8,7 @@ from adapters import cancel_case
 
 if __name__ == '__main__':
     p=argparse.ArgumentParser()
-    p.add_argument('harness',choices=['claude','codex','dsh'])
+    p.add_argument('harness',choices=['claude','codex'])
     p.add_argument('--mode',choices=['native','forced','crash'],default='native')
     a=p.parse_args()
     result=cancel_case(a.harness,a.mode)

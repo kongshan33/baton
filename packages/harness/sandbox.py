@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -271,6 +272,98 @@ def qa_write_scope_profile(
     return developer_sandbox_profile(workspace, paths, writable_runtime, deny_read)
 
 
+def writer_role_home(native_dir: Path, workspace: Path, role: str, temp: Path,
+                     role_state_dir: str | None, integration_id: str | None) -> tuple[Path, list[Path]]:
+    """Resolve the service-owned role slot and validate separation from its worktree."""
+    if role not in ('developer', 'qa_author'):
+        raise ValueError('invalid_agy_writer_role')
+    native_dir = native_dir.resolve()
+    state = native_dir.parent
+    ws = workspace.resolve(strict=True)
+    temp = temp.resolve(strict=True)
+    service_state = Path(role_state_dir).resolve() if role_state_dir else state
+    for private in (state, service_state):
+        if _is_within(ws, private) and private / 'workspaces' not in ws.parents:
+            raise ValueError('workspace_overlaps_private_state')
+    if temp.parent != native_dir / 'runtime':
+        raise ValueError('invalid_run_temp')
+
+    # These slots are provisioned by the service owner, never by workspace contents.
+    slots = service_state / 'native' / 'role-homes'
+    slots.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if slots.resolve() != slots:
+        raise ValueError('invalid_role_home_root')
+    if integration_id is not None:
+        if not re.fullmatch(r'[a-z0-9_-]+', integration_id):
+            raise ValueError('invalid_role_home_integration')
+        slots = slots / 'by-integration' / integration_id
+        if slots.resolve() != slots:
+            raise ValueError('invalid_role_home_root')
+        slots.mkdir(parents=True, exist_ok=True, mode=0o700)
+    own_slot = slots / role
+    home = own_slot.resolve()
+    peer = (slots / ('developer' if role == 'qa_author' else 'qa_author')).resolve()
+    host = Path.home().resolve()
+    secrets = [host / p for p in ('.claude', '.claude.json', '.codex', '.ssh', '.config/agy',
+                                   '.gemini', 'Library/Keychains')]
+    if (integration_id is not None and home != own_slot) or (home == host or _is_within(host, home) or
+            (home != own_slot and (not _is_within(home, host) or
+                                   any(_is_within(home, p) or _is_within(p, home) for p in (state, service_state)))) or
+            any(_is_within(home, p) or _is_within(p, home) for p in [ws, peer, temp, *secrets])):
+        raise ValueError('unsafe_agy_role_home')
+    home.mkdir(mode=0o700, exist_ok=True)
+    if not home.is_dir() or home.stat().st_uid != os.getuid():
+        raise ValueError('invalid_agy_role_home')
+
+    return home, [peer, *secrets]
+
+
+def writer_role_profile(native_dir: Path, workspace: Path, role: str, options: dict, temp: Path,
+                     role_state_dir: str | None = None, *, integration_id: str | None = None,
+                        allow_parent_metadata: bool = False) -> tuple[str, Path]:
+    """Seatbelt for writers with managed role HOMEs, including worktrees inside Baton state."""
+    home, denied = writer_role_home(native_dir, workspace, role, temp, role_state_dir, integration_id)
+    ws = workspace.resolve(strict=True)
+    state = native_dir.resolve().parent
+    service_state = Path(role_state_dir).resolve() if role_state_dir else state
+    host = Path.home().resolve()
+    denied.extend(options.get('denyReadPaths', []))
+    if role == 'qa_author':
+        profile = qa_write_scope_profile(ws, options.get('acceptanceTestPaths'), [home, temp], denied)
+    else:
+        profile = developer_sandbox_profile(ws, options.get('scopePaths') or [], [home, temp], denied)
+
+    # Deny even newly created state entries. The only readable subtrees inside state
+    # are the assigned worktree, role HOME and run temp; their write rules stay scoped.
+    for private in _dedupe_paths([state, service_state, host / '.baton']):
+        exempt = [p for p in (ws, home, temp) if private in p.parents]
+        filters = [f'(subpath {sbpl_string(str(private))})']
+        filters.extend(f'(require-not (subpath {sbpl_string(str(p))}))' for p in exempt)
+        rule = filters[0] if len(filters) == 1 else f"(require-all {' '.join(filters)})"
+        profile += f'(deny file-read* file-write* {rule})\n'
+        if allow_parent_metadata and exempt:
+            # Claude resolves absolute paths component by component before authorizing a tool.
+            # Permit stat on the assigned path's ancestors, never listing them or reading siblings.
+            parents = sorted({p for leaf in exempt for p in leaf.parents if p == private or private in p.parents})
+            literals = ' '.join(f'(literal {sbpl_string(str(p))})' for p in parents)
+            profile += f'(allow file-read-metadata {literals})\n'
+
+    locked = options.get('lockedPaths') or []
+    write_denials = [f'(subpath {sbpl_string(str(ws / ".git"))})']
+    if locked:
+        locked_rules, _ = workspace_write_rules(ws, locked)
+        write_denials.extend(locked_rules)
+    profile += f"(deny file-write* {' '.join(write_denials)})\n"
+    if integration_id is not None:
+        return profile, home
+    profile += """(deny file-read* file-write* (regex #"^/dev/ttys[0-9]+$"))
+(allow pseudo-tty)
+(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))
+(allow file-read* file-write* (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))
+"""
+    return profile, home
+
+
 _CANARY_SCRIPT = r"""
 import json, os, sys
 from pathlib import Path
@@ -339,3 +432,43 @@ def run_sandbox_canary(
     obs['returncode'] = proc.returncode
     obs['passed'] = bool(proc.returncode == 0 and obs.get('passed') is True)
     return obs
+
+
+def codex_qa_filesystem(workspace: Path, paths: Sequence[str] | None,
+                        denied: Sequence[Path]) -> dict[str, str]:
+    """Compile the task's scope to native permission paths, never a writable cwd."""
+    ws = workspace.resolve(strict=True)
+    scopes = DEFAULT_ACCEPTANCE_TEST_PATHS if paths is None else paths
+    if not isinstance(scopes, (list, tuple)) or not scopes:
+        raise ValueError('empty_write_scope')
+    fs = {':minimal': 'read', str(ws): 'read', '/System/Library/Perl': 'read'}
+    protected = [ws / '.git', ws / '.codex', ws / '.baton', *(Path(p).resolve() for p in denied)]
+    parents = set()
+    for scope in scopes:
+        pattern, subtree = normalize_repo_pattern(ws, scope)
+        path = ws / pattern.removesuffix('/**')
+        if any(c in str(path) for c in '*?[]') or path == ws:
+            raise ValueError('unsupported_codex_qa_scope')
+        if any(part.casefold() in ('.git', '.codex', '.baton') for part in path.relative_to(ws).parts):
+            raise ValueError('unsafe_codex_qa_path')
+        if path.resolve() != path or any(_is_within(path, d) or _is_within(d, path) for d in protected):
+            raise ValueError('unsafe_codex_qa_path')
+        if path.exists() and path.is_dir() != subtree:
+            raise ValueError('unexpected_codex_qa_file_type')
+        entries = path.rglob('*') if subtree and path.exists() else [path]
+        for entry in entries:
+            if entry.is_symlink() or (entry.exists() and not entry.is_dir() and
+                                      (not entry.is_file() or entry.stat().st_nlink != 1)):
+                raise ValueError('unsafe_codex_qa_file')
+        fs[str(path)] = 'write'
+        if not subtree:
+            # A native path grant covers descendants if the entry becomes a directory.
+            fs[str(path) + '/**/*'] = 'deny'
+        parents.add(path if subtree else path.parent)
+    for p in protected:
+        fs[str(p)] = 'deny'
+    # Create only the authorized directory chain so a missing tests/ parent
+    # never requires granting the model write access to its siblings.
+    for parent in parents:
+        parent.mkdir(parents=True, exist_ok=True)
+    return fs

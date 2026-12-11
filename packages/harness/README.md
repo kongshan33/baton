@@ -1,7 +1,7 @@
 # packages/harness
 
-Python 写的 harness 监管代码：启动 Claude Code、Codex、DSH 和 ACP Agent，负责原生中断、后代进程清理与停止确认。
-环境准备（venv、psutil、DSH）见 [SETUP.md](SETUP.md)。
+Python 写的 harness 监管代码：启动 Claude Code、Codex 和通用 ACP Agent，负责原生中断、后代进程清理与停止确认。
+环境准备（venv、psutil）见 [SETUP.md](SETUP.md)。
 
 | 位置 | 内容 | 谁使用 |
 | --- | --- | --- |
@@ -9,14 +9,15 @@ Python 写的 harness 监管代码：启动 Claude Code、Codex、DSH 和 ACP Ag
 | `runtime/` | `worker.py`（执行监管进程）、`check.py`（受限检查运行）、`mcp_client.py`（MCP 工具调用） | Baton 运行时（`apps/server/src/` 按路径启动） |
 | `lab/` | P0 能力探测与真实实验入口：边界、取消、故障注入、整轮验收 | 开发者手动运行，只在 `work/p0/` 隔离仓库中 |
 | `tests/` | 共享模块与 worker 的单元测试 | `npm run test:harness` |
-| `requirements.txt`、`tools/` | venv 依赖（psutil）与 DSH 的 npm 锁文件 | 见 [SETUP.md](SETUP.md) |
+| `requirements.txt` | venv 依赖（psutil） | 见 [SETUP.md](SETUP.md) |
 
 ## 修改约束
 
-- Integration 指纹包含 `runtime/worker.py`、`supervisor.py`、`adapters.py` 的内容哈希（`apps/server/src/domain/integration.ts`）。
+- Integration 指纹包含 `runtime/worker.py`、`supervisor.py`、`adapters.py`、`sandbox.py` 的内容哈希（`apps/server/src/domain/integration.ts`）。
   2026-11-21 修改了 `worker.py`：审查会话每轮后等待纠正或关闭命令（最多 120 秒），`answer` 只含最后一轮；失败写 `failureKind`；DSH 审查者在 macOS 写拒绝配置下运行并做金丝雀写入探测。
   2026-12-02 修改了 `worker.py`：为内置 Codex 审查者补齐基于 `codex sandbox --` 的 `codex-native-read-only` 金丝雀探测；为通用 ACP 审查者补齐 `acp-macos-write-deny` 金丝雀探测、从 `models.currentModelId` 采集模型标识，并在开发角色支持 `accept-edits` 模式时自动切换。
   2026-12-06 修改了 `worker.py` 与 `adapters.py`（新增 `sandbox.py`）：支持 `developer` 文件系统沙箱（`filesystem_sandbox`：拒绝读取 Baton 状态目录与宿主盲测目录、写入限制在 `scope_paths`）与 `qa_author` 写入边界（`qa_write_scope`：写入严格限制在 `acceptanceTestPaths`，默认 `tests/acceptance/**`），并在启动前执行确定性金丝雀校验；对不支持嵌套 Seatbelt 的 Codex/DSH 快速失败（`sandbox_unsupported_for_harness`）。
+  2026-12-07 修改了 `worker.py` 与 `adapters.py`（决策 0025）：正式移除内置 DSH 支持（删除 `packages/harness/tools/` 及 `DSH_HOME`/`DSH_PERMISSION_MODE` 逻辑），将通用 ACP 协议分支直接归口到 `acp`（保留 Antigravity 等 ACP Agent 支持）。
   修改这三个文件会让已注册 Integration 失去角色资格，需要按 P2、P3 的流程重新实测认证。
 - 共享模块的文件名和相对位置是导入约定：`runtime/`、`lab/`、`tests/` 下的文件把上一级目录加入 `sys.path`，
   `probe.py` 以上两级目录作为仓库根。重命名或移动它们同样需要重新认证。

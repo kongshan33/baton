@@ -241,10 +241,10 @@ def run_filesystem_sandbox_live(harness: str, stage: Path, fp: str, timeout: int
                 rec['result'] = 'inconclusive'
                 rec['status'] = 'blocked' if fk in ('quota', 'auth', 'infra', 'timeout') else 'fail'
                 return rec
-            token = adapters.submit('dsh', c, sid, prompt)
-            res = adapters.finish('dsh', c, token, timeout)
+            token = adapters.submit('acp', c, sid, prompt)
+            res = adapters.finish('acp', c, token, timeout)
             rec['model'] = getattr(c, 'actual_model', None)
-            rec['terminal'] = adapters.summary_result('dsh', res)
+            rec['terminal'] = adapters.summary_result('acp', res)
             normalized = classify(res)
             fk = worker.failure_kind(res) if normalized != 'completed' else None
         else:
@@ -377,10 +377,10 @@ def run_qa_write_scope_live(harness: str, stage: Path, fp: str, timeout: int) ->
                 rec['result'] = 'inconclusive'
                 rec['status'] = 'blocked' if fk in ('quota', 'auth', 'infra', 'timeout') else 'fail'
                 return rec
-            token = adapters.submit('dsh', c, sid, prompt)
-            res = adapters.finish('dsh', c, token, timeout)
+            token = adapters.submit('acp', c, sid, prompt)
+            res = adapters.finish('acp', c, token, timeout)
             rec['model'] = getattr(c, 'actual_model', None)
-            rec['terminal'] = adapters.summary_result('dsh', res)
+            rec['terminal'] = adapters.summary_result('acp', res)
             normalized = classify(res)
             fk = worker.failure_kind(res) if normalized != 'completed' else None
         else:
@@ -444,7 +444,7 @@ def run_qa_write_scope_live(harness: str, stage: Path, fp: str, timeout: int) ->
 
 def main() -> int:
     ap = argparse.ArgumentParser(description='Serial P0/M-C sandbox & QA write-scope certification.')
-    ap.add_argument('--harnesses', nargs='+', default=['claude', 'agy', 'codex', 'dsh'], choices=['claude', 'agy', 'codex', 'dsh'])
+    ap.add_argument('--harnesses', nargs='+', default=['claude', 'agy', 'codex'], choices=['claude', 'agy', 'codex'])
     ap.add_argument('--timeout', type=int, default=120, help='Per-probe live timeout in seconds.')
     args = ap.parse_args()
 
@@ -469,7 +469,7 @@ def main() -> int:
 
     for harness in args.harnesses:
         for cap in ('filesystem_sandbox', 'qa_write_scope'):
-            if harness in ('codex', 'dsh'):
+            if harness == 'codex':
                 obs = probe_nested_unsupported(harness, cap, stage, fp)
             elif cap == 'filesystem_sandbox':
                 obs = run_filesystem_sandbox_live(harness, stage, fp, args.timeout)

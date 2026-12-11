@@ -79,7 +79,7 @@ def run(name,mode):
     return save(cwd,out)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('harness',choices=['claude','codex','dsh']);p.add_argument('mode',choices=['401','402','429','503','disconnect','timeout']);a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('harness',choices=['claude','codex']);p.add_argument('mode',choices=['401','402','429','503','disconnect','timeout']);a=p.parse_args()
     result=run(a.harness,a.mode)
     print(json.dumps(result,indent=2))
     raise SystemExit(0 if result.get('passed') else 1)

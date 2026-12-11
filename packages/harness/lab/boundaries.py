@@ -128,7 +128,7 @@ def mcp_case():
     return save(cwd,out)
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('case',choices=['claude','codex','write','dsh-native','codex-native','missing','mcp']);a=p.parse_args()
-    result={'write':write_controls,'dsh-native':lambda:native_controls('dsh'),'codex-native':lambda:native_controls('codex'),'missing':missing_claude,'mcp':mcp_case}.get(a.case,lambda:approvals(a.case))()
+    p=argparse.ArgumentParser();p.add_argument('case',choices=['claude','codex','write','codex-native','missing','mcp']);a=p.parse_args()
+    result={'write':write_controls,'codex-native':lambda:native_controls('codex'),'missing':missing_claude,'mcp':mcp_case}.get(a.case,lambda:approvals(a.case))()
     print(json.dumps(result,indent=2))
     raise SystemExit(0 if result.get('passed') else 1)

@@ -29,7 +29,7 @@ def fixture(name):
 if __name__ == '__main__':
     from adapters import basic_case
     parser=argparse.ArgumentParser()
-    parser.add_argument('harness',choices=['codex','claude','dsh'])
+    parser.add_argument('harness',choices=['codex','claude'])
     result=basic_case(parser.parse_args().harness)
     print(json.dumps(result,indent=2))
     raise SystemExit(0 if result.get('passed') else 1)

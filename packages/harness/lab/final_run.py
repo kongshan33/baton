@@ -11,7 +11,7 @@ from supervisor import TreeGuard
 
 if __name__=='__main__':
     rows=[]
-    for harness in ('claude','codex','dsh'):
+    for harness in ('claude','codex'):
         p=subprocess.Popen([sys.executable,str(ROOT/'packages/harness/probe.py'),harness],cwd=ROOT,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,start_new_session=True)
         guard=TreeGuard(p)
         try:stdout,_=p.communicate(timeout=360)

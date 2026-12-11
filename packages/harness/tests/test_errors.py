@@ -6,6 +6,9 @@ from errors import classify
 class FailureTests(unittest.TestCase):
     def test_false_success(self):
         self.assertEqual(classify({'type':'result','subtype':'success','is_error':True,'result':'Not logged in'}),'authentication')
+    def test_role_home_authentication_at_session_creation(self):
+        self.assertEqual(classify(exception=RuntimeError('authentication required for role HOME')), 'authentication')
+        self.assertEqual(classify(exception=RuntimeError('session_new_failed')), 'unknown')
     def test_cancellation_requires_quiescence(self):
         self.assertEqual(classify({'is_error':True},cancel_requested=True,quiescent=False),'stop_unconfirmed')
         self.assertEqual(classify({'is_error':True},cancel_requested=True,quiescent=True),'cancelled')

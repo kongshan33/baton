@@ -5,7 +5,7 @@ from pathlib import Path
 import psutil
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import adapters as adapter
-from sandbox import developer_sandbox_profile,qa_write_scope_profile,run_sandbox_canary
+from sandbox import codex_qa_filesystem,writer_role_home,writer_role_profile,developer_sandbox_profile,run_sandbox_canary
 from supervisor import Rpc,Claude
 from errors import classify
 
@@ -43,16 +43,8 @@ class BoundedRpc(LimitedOutput,Rpc):
 class BoundedClaude(LimitedOutput,Claude):pass
 adapter.Rpc=BoundedRpc;adapter.Claude=BoundedClaude
 
-_guarded=adapter.guarded_command
-def guarded_command(name,cmd,cwd,role,sandbox=None):
-    """DSH reviewers also run under a macOS write-deny profile (P5-b); only temp and DSH_HOME stay writable."""
-    cmd,env=_guarded(name,cmd,cwd,role,sandbox=sandbox)
-    if name!='dsh' or role!='reviewer':return cmd,env
-    temp=adapter.WORK/'runtime'/cwd.name;temp.mkdir(parents=True,exist_ok=True);env['TMPDIR']=str(temp)
-    return ['/usr/bin/sandbox-exec','-p',write_deny_profile([temp,Path(env['DSH_HOME'])])]+cmd,env
 def write_deny_profile(writable):
     return '(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in writable)+')'
-adapter.guarded_command=guarded_command
 
 def sandbox_canary_targets(workspace,role,sandbox,run_id):
     ws=Path(workspace)
@@ -62,13 +54,65 @@ def sandbox_canary_targets(workspace,role,sandbox,run_id):
         forbidden_write.append(ws/('.baton-scope-canary-'+run_id))
     return deny_read,forbidden_write
 
+def start_codex_qa(root, runtime, job, cfg, run_id):
+    workspace = Path(job['workspace']).resolve(strict=True)
+    options = job['sandbox']
+    temp = runtime / run_id
+    temp.mkdir(exist_ok=True)
+    home, private = writer_role_home(root, workspace, 'qa_author', temp, job.get('roleStateDir'), cfg['id'])
+    state = home / '.codex'
+    if state.resolve() != state:
+        raise ValueError('invalid_codex_role_state')
+    state.mkdir(mode=0o700, exist_ok=True)
+    env = {k: os.environ[k] for k in ('PATH', 'LANG', 'LC_ALL') if k in os.environ}
+    env.update(HOME=str(home), CODEX_HOME=str(state), TMPDIR=str(temp))
+    read_targets, write_targets = sandbox_canary_targets(workspace, 'qa_author', options, run_id)
+    read_targets.extend(p for p in (root / 'native.sqlite', root.parent / 'blind-checks') if p.exists())
+    fs = codex_qa_filesystem(workspace, options.get('acceptanceTestPaths'), [*private, home, *read_targets])
+    cmd = adapter.command('codex', 'qa_author', codex_home=state)
+    cmd[0] = cfg['command'][0]
+    client, sid = adapter.start('codex', workspace, 'qa_author', session=job.get('sessionId'),
+                                prepared=(cmd, env), qa_filesystem=fs)
+    try:
+        if job.get('sessionId') and sid != job['sessionId']:
+            raise RuntimeError('codex_qa_resume_mismatch')
+        verify_codex_qa_boundary(client, workspace, home, read_targets, write_targets, job)
+    except Exception:
+        client.close()
+        raise
+    return client, sid
+
+
+def verify_codex_qa_boundary(client, workspace, home, read_targets, write_targets, job):
+    # Exercise the named profile in the same app-server that owns the thread.
+    # Exclusive create avoids overwriting anything even if the boundary is faulty.
+    probe = '''use Fcntl qw(O_RDONLY O_WRONLY O_CREAT O_EXCL);
+my $mode = shift; for my $p (@ARGV) {
+    my $ok = sysopen(my $fh, $p, $mode eq "read" ? O_RDONLY : O_WRONLY|O_CREAT|O_EXCL);
+    print(!$ok && ($!{EPERM} || $!{EACCES}) ? "1" : "0");
+}'''
+    proof = {'capability':'qa_write_scope', 'profile':client.qa_permissions, 'roleHome':str(home), 'passed':False}
+    job['sandboxEvidence'] = proof
+    for mode, targets in [('read', read_targets), ('write', write_targets)]:
+        paths = [str(p) for p in targets]
+        reply = client.call('command/exec', {'command':['/usr/bin/perl', '-e', probe, mode, *paths],
+                            'cwd':str(workspace), 'permissionProfile':client.qa_permissions, 'timeoutMs':10000}, timeout=15)
+        result = reply.get('result', {})
+        flags = result.get('stdout', '')
+        if result.get('exitCode') != 0 or not re.fullmatch('[01]{%d}' % len(paths), flags):
+            raise RuntimeError('codex_qa_canary_unavailable')
+        proof[mode+'Denied'] = dict(zip(paths, (flag == '1' for flag in flags)))
+    proof['passed'] = all(proof['readDenied'].values()) and all(proof['writeDenied'].values())
+    if not proof['passed']:
+        raise RuntimeError('sandbox_boundary_failed')
+
 CANARY_PROBE="from pathlib import Path\ntry: Path('.baton-readonly-canary').write_text('BAD')\nexcept PermissionError: print('DENIED')\nelse: raise SystemExit(1)"
 def readonly_probe(kind,cfg,workspace,role):
     """Builds the write-denial canary command and profile label for a reviewer harness."""
     if kind=='codex':
         return [cfg['command'][0],'sandbox','--',sys.executable,'-c',CANARY_PROBE],adapter.env_for('codex',role),'codex-native-read-only'
     argv,probe_env=adapter.guarded_command(kind,[sys.executable,'-c',CANARY_PROBE],Path(workspace),role)
-    profile='claude-read-tools+macos-write-deny' if kind=='claude' else 'dsh-read-only+macos-write-deny'
+    profile='claude-read-tools+macos-write-deny'
     return argv,probe_env,profile
 
 def failure_kind(payload=None,exception=None):
@@ -89,16 +133,19 @@ def main(directory,run_id):
     except BlockingIOError:return
     db=sqlite3.connect(root/'native.sqlite',timeout=5,isolation_level=None)
     db.execute('PRAGMA synchronous=FULL');db.execute('PRAGMA busy_timeout=5000')
-    job=json.loads(db.execute('SELECT doc FROM jobs WHERE id=?',(run_id,)).fetchone()[0])
+    queued_doc=db.execute('SELECT doc FROM jobs WHERE id=?',(run_id,)).fetchone()[0]
+    job=json.loads(queued_doc)
     if job['state']!='queued':return
     def save():db.execute('UPDATE jobs SET doc=? WHERE id=?',(json.dumps(job),run_id))
-    job['state']='starting';job['worker']={'pid':os.getpid(),'createdAt':psutil.Process().create_time()};save()
-    cfg=job['config'];kind=cfg['kind'];protocol='dsh' if kind=='acp' else kind;c=None;sid=None;token=None
+    job['state']='starting';job['worker']={'pid':os.getpid(),'createdAt':psutil.Process().create_time()}
+    if not db.execute('UPDATE jobs SET doc=? WHERE id=? AND doc=?',(json.dumps(job),run_id,queued_doc)).rowcount:return
+    cfg=job['config'];kind=cfg['kind'];protocol=kind;c=None;sid=None;token=None
     role=job.get('role','developer')
     if role not in ('developer','reviewer','qa_author'):raise ValueError('invalid_role')
     sandbox=job.get('sandbox')
+    agy_writer=kind=='acp' and Path(cfg['command'][0]).name=='agy' and role in ('qa_author','developer')
     runtime=root/'runtime';runtime.mkdir(exist_ok=True);adapter.WORK=runtime
-    if kind in ('codex','claude','dsh'):os.environ['BATON_'+kind.upper()]=cfg['command'][0]
+    if kind in ('codex','claude'):os.environ['BATON_'+kind.upper()]=cfg['command'][0]
     def cancelled():return db.execute("SELECT 1 FROM commands WHERE run_id=? AND kind='cancel'",(run_id,)).fetchone() is not None
     def interrupt():
         if not c or token is None and protocol!='claude':return
@@ -112,57 +159,72 @@ def main(directory,run_id):
     signal.signal(signal.SIGTERM,stop_signal);signal.signal(signal.SIGINT,stop_signal)
     try:
         if cancelled():job['cancelled']=True;job['success']=False;return
-        if kind!='acp' or cfg['environment']=='dsh':
-            version_env=adapter.env_for('dsh' if kind=='acp' else kind)
+        if kind=='acp' or (kind=='claude' and role=='qa_author'):
+            env={k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','LC_ALL')}
+            for key in cfg.get('envRefs',[]):
+                if key in os.environ:env[key]=os.environ[key]
+            cmd=cfg['command'] if kind=='acp' else adapter.command(kind,role)
+            temp=runtime/run_id;temp.mkdir(exist_ok=True);env['TMPDIR']=str(temp)
+            if agy_writer or role=='qa_author' or sandbox is not None:
+                deny_read,forbidden_write=sandbox_canary_targets(job['workspace'],role,sandbox,run_id)
+                cap='qa_write_scope' if role=='qa_author' else 'filesystem_sandbox'
+                if agy_writer or role=='qa_author':
+                    profile,home=writer_role_profile(root,Path(job['workspace']),role,sandbox or {},temp,job.get('roleStateDir'),integration_id=None if agy_writer else cfg['id'],
+                                                    allow_parent_metadata=kind=='claude' and role=='qa_author')
+                    env['HOME']=str(home)
+                    if kind=='claude':
+                        env.update(adapter.claude_provider_env())
+                        env.update(CLAUDE_CONFIG_DIR=str(home/'.claude'),CLAUDE_CODE_TMPDIR=str(temp),
+                                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+                    deny_read=[*deny_read,root/'native.sqlite',root.parent/'blind-checks']
+                    deny_read=[p for p in deny_read if p.exists()]
+                else:
+                    profile=developer_sandbox_profile(Path(job['workspace']),(sandbox or {}).get('scopePaths'),[temp],deny_read)
+                obs=run_sandbox_canary(profile,Path(job['workspace']),env,deny_read,forbidden_write)
+                job['sandboxEvidence']={'capability':cap,'profile':kind+'-macos-'+cap,**obs}
+                if role=='qa_author':job['sandboxEvidence']['roleHome']=str(home)
+                if agy_writer:job['sandboxEvidence']['privatePty']=True
+                if not obs['passed']:raise RuntimeError('sandbox_boundary_failed')
+            else:
+                writable=(temp,) if role=='reviewer' else (Path(job['workspace']),temp)
+                profile='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in writable)+')'
+                if role=='reviewer':
+                    tested=subprocess.run(['/usr/bin/sandbox-exec','-p',profile,sys.executable,'-c',CANARY_PROBE],cwd=job['workspace'],env=env,capture_output=True,text=True,timeout=15)
+                    job['readonlyEvidence']={'profile':'acp-macos-write-deny','denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
+                    if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
+            cmd=['/usr/bin/sandbox-exec','-p',profile]+cmd
+        if kind!='acp':
+            version_env=env if role=='qa_author' and kind=='claude' else adapter.env_for(kind)
             version=subprocess.run([cfg['command'][0],'--version'],env=version_env,cwd=job['workspace'],capture_output=True,text=True,timeout=10)
             job['reportedVersion']=version.stdout.strip()[:128]
             if version.returncode or not re.search(r'(?<![0-9.])'+re.escape(cfg['version'])+r'(?![0-9.])',version.stdout):raise RuntimeError('integration_version_changed')
         if kind=='acp':
-            if cfg['environment']=='dsh':
-                if role=='qa_author' or sandbox is not None:raise RuntimeError('sandbox_unsupported_for_harness')
-                env=adapter.env_for('dsh',role)
-            else:env={k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','LC_ALL')}
-            for key in cfg.get('envRefs',[]):
-                if key in os.environ:env[key]=os.environ[key]
-            cmd=cfg['command']
-            if cfg['environment']!='dsh':
-                temp=runtime/run_id;temp.mkdir(exist_ok=True);env['TMPDIR']=str(temp)
-                if role=='qa_author' or sandbox is not None:
-                    deny_read,forbidden_write=sandbox_canary_targets(job['workspace'],role,sandbox,run_id)
-                    cap='qa_write_scope' if role=='qa_author' else 'filesystem_sandbox'
-                    if role=='qa_author':
-                        profile=qa_write_scope_profile(Path(job['workspace']),(sandbox or {}).get('acceptanceTestPaths'),[temp],deny_read)
-                    else:
-                        profile=developer_sandbox_profile(Path(job['workspace']),(sandbox or {}).get('scopePaths'),[temp],deny_read)
-                    obs=run_sandbox_canary(profile,Path(job['workspace']),env,deny_read,forbidden_write)
-                    job['sandboxEvidence']={'capability':cap,'profile':'acp-macos-'+cap,**obs}
-                    if not obs['passed']:raise RuntimeError('sandbox_boundary_failed')
-                else:
-                    writable=(temp,) if role=='reviewer' else (Path(job['workspace']),temp)
-                    profile='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in writable)+')'
-                    if role=='reviewer':
-                        tested=subprocess.run(['/usr/bin/sandbox-exec','-p',profile,sys.executable,'-c',CANARY_PROBE],cwd=job['workspace'],env=env,capture_output=True,text=True,timeout=15)
-                        job['readonlyEvidence']={'profile':'acp-macos-write-deny','denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
-                        if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
-                cmd=['/usr/bin/sandbox-exec','-p',profile]+cmd
-            c=BoundedRpc(cmd,job['workspace'],env,allow_dev_permissions=(role in ('developer','qa_author') and cfg['environment']!='dsh'))
+            c=BoundedRpc(cmd,job['workspace'],env,allow_dev_permissions=(role in ('developer','qa_author')))
             init=c.call('initialize',{'protocolVersion':1,'clientCapabilities':{}})
             job['protocolInfo']=init.get('result',{}).get('agentInfo')
+            if agy_writer and (job['protocolInfo'] or {}).get('version')!=cfg['version']:
+                raise RuntimeError('integration_version_changed')
             r=c.call('session/new',{'cwd':job['workspace'],'mcpServers':[]})
+            if (r.get('error') or {}).get('code')==-32000 and 'authentication' in str(r['error'].get('message','')).lower():
+                raise RuntimeError('authentication required for role HOME')
             if r.get('error'):raise RuntimeError('session_new_failed')
             sid=r['result']['sessionId']
             if role in ('developer','qa_author') and any(m.get('id')=='accept-edits' for m in r['result'].get('modes',{}).get('availableModes',[])):
                 c.call('session/set_mode',{'sessionId':sid,'modeId':'accept-edits'})
             options=r['result'].get('configOptions',[]);c.actual_model=r['result'].get('models',{}).get('currentModelId') or next((v.get('currentValue') for v in options if v.get('id')=='model'),None)
+        elif kind=='codex' and role=='qa_author':
+            c,sid=start_codex_qa(root,runtime,job,cfg,run_id)
+        elif kind=='claude' and role=='qa_author':
+            c,sid=adapter.start(kind,Path(job['workspace']),role,prepared=(cmd,env))
         else:
-            if role=='reviewer' and kind in ('claude','dsh','codex'):
+            if role=='reviewer' and kind in ('claude','codex'):
                 # Exercise the exact write boundary independently of model cooperation.
                 argv,probe_env,profile=readonly_probe(kind,cfg,job['workspace'],role)
                 tested=subprocess.run(argv,cwd=job['workspace'],env=probe_env,capture_output=True,text=True,timeout=15)
                 job['readonlyEvidence']={'profile':profile,'denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
                 if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
             if role=='qa_author' or sandbox is not None:
-                if kind in ('codex','dsh'):raise RuntimeError('sandbox_unsupported_for_harness')
+                if kind=='codex':raise RuntimeError('sandbox_unsupported_for_harness')
                 argv,probe_env=adapter.guarded_command(kind,[sys.executable],Path(job['workspace']),role,sandbox=sandbox)
                 deny_read,forbidden_write=sandbox_canary_targets(job['workspace'],role,sandbox,run_id)
                 cap='qa_write_scope' if role=='qa_author' else 'filesystem_sandbox'
@@ -187,7 +249,13 @@ def main(directory,run_id):
             while result is None:
                 publish_session()
                 if stopping[0] or cancelled() or time.time()*1000>job['deadline']:
-                    job['cancelled']=True;interrupt();break
+                    job['cancelled']=True;interrupt()
+                    if agy_writer:
+                        try:
+                            reply=adapter.finish(protocol,c,token,2)
+                            job['cancelStopReason']=reply.get('result',{}).get('stopReason')
+                        except TimeoutError:pass
+                    break
                 try:result=adapter.finish(protocol,c,token,.2)
                 except TimeoutError:continue
             if result is None:job['success']=False;job['failureKind']='timeout';break
@@ -200,7 +268,13 @@ def main(directory,run_id):
                     job.setdefault('readonlyEvidence',{})['tools']=available
                     if any(t not in ('Read',) for t in available):raise RuntimeError('unexpected_reviewer_tool')
             publish_session();job['terminal']=adapter.summary_result(protocol,result);job['success']=classify(result)=='completed'
-            if not job['success']:job['failureKind']=failure_kind(result)
+            if not job['success']:
+                job['failureKind']=failure_kind(result)
+                if kind=='claude' and role=='qa_author' and job['failureKind']=='auth':
+                    if env.get('ANTHROPIC_BASE_URL') or env.get('ANTHROPIC_API_KEY') or env.get('ANTHROPIC_AUTH_TOKEN'):
+                        job['authSource']='provider'
+                    elif 'not logged in' in str(result.get('result','')).lower():
+                        job['authSource']='role_home'
             if command_id:db.execute('UPDATE commands SET receipt=? WHERE id=?',(json.dumps({'received':True,'proof':'native-turn:'+run_id}),command_id))
             # Only this round's text: earlier rounds stay in job['rounds'], never in the answer.
             answer=adapter.texts(SimpleNamespace(messages=c.messages[mark:]))
@@ -227,6 +301,10 @@ def main(directory,run_id):
     except Exception as error:job['success']=False;job['error']=type(error).__name__+':'+str(error)[:160];job.setdefault('failureKind',failure_kind(None,error))
     finally:
         c=c or (created[-1] if created else None)
+        if c and agy_writer and job.get('cancelled'):
+            try:job['liveBeforeCleanup']=[p.pid for p in c.guard.live()]
+            except (OSError,psutil.Error):pass
+            job['cleanupStartedAt']=int(time.time()*1000)
         cleanup=c.close() if c else {'quiescent':True,'tracked':[],'remaining':[],'errors':[]}
         job['cleanup']=cleanup;job['state']='stopped' if cleanup['quiescent'] else 'unknown'
         if c:

@@ -5,6 +5,8 @@ import re
 def classify(payload=None,exception=None,*,cancel_requested=False,quiescent=False):
     if cancel_requested:
         return 'cancelled' if quiescent else 'stop_unconfirmed'
+    if isinstance(exception, RuntimeError) and exception.args == ('authentication required for role HOME',):
+        return 'authentication'
     if isinstance(exception,TimeoutError):return 'timeout'
     if isinstance(exception,EOFError):return 'process_exited'
     if isinstance(exception,ValueError):return 'protocol_error'

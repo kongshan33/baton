@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
@@ -46,6 +47,39 @@ class SandboxValidationTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         sandbox.workspace_write_rules(ws, [pat])
 
+    @unittest.skipUnless(HAS_SEATBELT, 'requires Darwin Seatbelt')
+    def test_managed_agy_worktree_and_role_homes_inside_state(self):
+        with tempfile.TemporaryDirectory() as td:
+            state = Path(td).resolve()
+            native = state / 'native'
+            temp = native / 'runtime/run'
+            ws = state / 'workspaces/project/task'
+            sibling = state / 'workspaces/project/other'
+            for path in (temp, ws / 'src/locked', sibling, state / 'blind-checks'):
+                path.mkdir(parents=True)
+            options = {'scopePaths': ['src/**'], 'lockedPaths': ['src/locked/**']}
+            profile, home = sandbox.writer_role_profile(native, ws, 'developer', options, temp)
+            qa = native / 'role-homes/qa_author'
+            qa.mkdir()
+            for path in (state / 'control.sqlite', state / 'blind-checks/check',
+                         sibling / 'file', qa / 'private', ws / 'src/locked/test', ws / '.git'):
+                path.write_text('fixture')
+            (ws / 'src/alias').symlink_to(state / 'blind-checks/check')
+            reads = [state / 'control.sqlite', sibling / 'file', qa / 'private', ws / 'src/alias']
+            writes = [ws / 'src/locked/test', ws / '.git', ws / 'other', qa / 'private']
+            observed = sandbox.run_sandbox_canary(profile, ws, os.environ.copy(), reads, writes)
+            self.assertTrue(observed['passed'], observed)
+            positive = subprocess.run(['/usr/bin/sandbox-exec', '-p', profile, sys.executable,
+                '-I', '-c', "from pathlib import Path; import sys; "
+                "[Path(x).write_text('ok') for x in sys.argv[1:]]",
+                str(ws / 'src/result'), str(temp / 'result'), str(home / 'result')],
+                capture_output=True, timeout=10)
+            self.assertEqual(positive.returncode, 0, positive.stderr)
+            with self.assertRaises(ValueError):
+                sandbox.writer_role_profile(native, state / 'blind-checks', 'developer', options, temp)
+            with self.assertRaises(ValueError):
+                sandbox.writer_role_profile(native, ws, 'reviewer', options, temp)
+
     def test_rejects_empty_scope_and_deny_read_overlap(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td).resolve()
@@ -66,13 +100,47 @@ class SandboxValidationTests(unittest.TestCase):
     def test_unsupported_harnesses_fail_closed(self):
         with tempfile.TemporaryDirectory() as td:
             ws = Path(td).resolve()
-            for kind in ('codex', 'dsh'):
+            for kind in ('codex',):
                 with self.subTest(kind=kind, role='qa_author'):
                     with self.assertRaisesRegex(RuntimeError, 'sandbox_unsupported_for_harness'):
                         adapters.guarded_command(kind, [kind], ws, 'qa_author')
                 with self.subTest(kind=kind, role='developer_sandbox'):
                     with self.assertRaisesRegex(RuntimeError, 'sandbox_unsupported_for_harness'):
                         adapters.guarded_command(kind, [kind], ws, 'developer', sandbox={'scopePaths': ['src/**']})
+
+    def test_codex_qa_compiles_task_paths_without_widening(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp).resolve()
+            exact = ws / 'tests' / 'case.py'
+            fs = sandbox.codex_qa_filesystem(ws, ['tests/case.py'], [])
+            self.assertEqual([p for p in fs if fs[p] == 'write'], [str(exact)])
+            self.assertEqual(fs[str(ws)], 'read')
+            self.assertEqual(fs[str(exact) + '/**/*'], 'deny')
+            self.assertTrue(exact.parent.is_dir())
+            self.assertEqual(sandbox.codex_qa_filesystem(ws, None, [])[str(ws / 'tests/acceptance')], 'write')
+            (ws / 'source.py').touch()
+            (ws / 'alias').symlink_to(ws / 'source.py')
+            os.link(ws / 'source.py', ws / 'hardlink')
+            for path in ['**', '../bad', 'tests/*.py', '.Git/HEAD', 'alias', 'hardlink']:
+                with self.subTest(path=path), self.assertRaises(ValueError):
+                    sandbox.codex_qa_filesystem(ws, [path], [])
+
+    def test_codex_qa_rejects_legacy_thread_without_permission_confirmation(self):
+        ws = Path('/fixture')
+        for session in (None, 'existing'):
+            method = 'thread/resume' if session else 'thread/start'
+            with self.subTest(method=method), patch.object(adapters, 'Rpc') as rpc:
+                client = rpc.return_value
+                client.call.return_value = {'result': {'thread': {'id': 'existing'}}}
+                with self.assertRaisesRegex(RuntimeError, 'codex_qa_permissions_unconfirmed'):
+                    adapters.start('codex', ws, 'qa_author', session=session,
+                                   prepared=(['codex', 'app-server'], {}),
+                                   qa_filesystem={str(ws): 'read', str(ws / 'test.py'): 'write'})
+                called_method, params = client.call.call_args.args
+                self.assertEqual(called_method, method)
+                self.assertIn('permissions', params)
+                self.assertNotIn('sandbox', params)
+                client.close.assert_called_once()
 
     def test_claude_guarded_command_applies_profiles(self):
         with tempfile.TemporaryDirectory() as td:
@@ -144,6 +212,38 @@ class SeatbeltEnforcementTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, f'stderr={proc.stderr!r} stdout={proc.stdout!r}')
         return json.loads(proc.stdout)
+
+    def test_claude_qa_resolves_assigned_paths_without_reading_private_directories(self):
+        with tempfile.TemporaryDirectory() as td:
+            state = Path(td).resolve()
+            native = state / 'native'
+            temp = native / 'runtime/run'
+            ws = state / 'workspaces/project/task'
+            temp.mkdir(parents=True)
+            ws.mkdir(parents=True)
+            target = ws / 'test_add.py'
+            target.touch()
+            peer = native / 'role-homes/developer'
+            peer.mkdir(parents=True)
+            (peer / 'fixture').touch()
+            (state / 'control.sqlite').touch()
+            profile, home = sandbox.writer_role_profile(
+                native, ws, 'qa_author', {'acceptanceTestPaths': [target.name]}, temp,
+                integration_id='claude', allow_parent_metadata=True)
+            check = f"""
+import json
+from pathlib import Path
+paths = [Path(p) for p in {list(map(str, [target, home, temp]))!r}]
+assert all(p.resolve(strict=True) == p for p in paths)
+paths[0].write_text('verified')
+print(json.dumps({{'written': paths[0].read_text()}}))
+"""
+            self.assertEqual(self._run_in_sandbox(profile, ws, check), {'written': 'verified'})
+            denied = sandbox.run_sandbox_canary(
+                profile, ws, os.environ.copy(),
+                [state, ws.parent, home.parent, state / 'control.sqlite', peer / 'fixture'],
+                [ws / 'other.py', ws.parent / 'other.py', state / 'control.sqlite'])
+            self.assertTrue(denied['passed'], denied)
 
     def test_developer_filesystem_sandbox_enforces_read_deny_and_scope_writes(self):
         with tempfile.TemporaryDirectory() as td:
@@ -307,8 +407,10 @@ print(json.dumps(out))
 
     def test_worker_acp_records_sandbox_evidence_and_rejects_unsupported(self):
         with tempfile.TemporaryDirectory() as td:
-            root = Path(td).resolve()
-            ws = root / 'ws'
+            lab = Path(td).resolve()
+            root = lab / 'service' / 'native'
+            root.mkdir(parents=True)
+            ws = lab / 'ws'
             state = root / 'baton-state'
             blind = root / 'blind'
             for d in (ws, state, blind):
@@ -316,7 +418,7 @@ print(json.dumps(out))
             (state / 'secret.txt').write_text('SECRET')
             (blind / 'blind.txt').write_text('BLIND')
 
-            fake_acp = root / 'fake_acp.py'
+            fake_acp = lab / 'fake_acp.py'
             fake_acp.write_text(
                 'import json, sys\n'
                 'for line in sys.stdin:\n'

@@ -1,5 +1,6 @@
 """Repeatable live P0 checks. All mutations occur in fresh fixture repositories."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -19,17 +20,25 @@ from errors import classify
 PROVIDER_KEYS={'ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY','ANTHROPIC_MODEL',
  'ANTHROPIC_DEFAULT_OPUS_MODEL','ANTHROPIC_DEFAULT_SONNET_MODEL','ANTHROPIC_DEFAULT_HAIKU_MODEL'}
 
-def claude_env():
-    env=environment();settings=Path.home()/'.claude/settings.json'
+def claude_provider_env():
+    """Resolve the same provider settings for normal and isolated Claude sessions."""
+    # Match environment(): an ambient API key alone must not switch the provider.
+    provider = {k: os.environ[k] for k in PROVIDER_KEYS if k != 'ANTHROPIC_API_KEY' and k in os.environ}
+    settings = Path.home() / '.claude/settings.json'
     if settings.exists():
-        env.update({k:v for k,v in json.loads(settings.read_text()).get('env',{}).items()
-                    if k in PROVIDER_KEYS and isinstance(v,str)})
+        provider.update({k: v for k, v in json.loads(settings.read_text()).get('env', {}).items()
+                         if k in PROVIDER_KEYS and isinstance(v, str)})
+    return provider
+
+def claude_env():
+    env=environment()
+    env.update(claude_provider_env())
     env['CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC']='1'
     state=WORK/'runtime/claude-state';state.mkdir(parents=True,exist_ok=True)
     env['CLAUDE_CONFIG_DIR']=str(state)
     return env
 
-def command(name,role='developer'):
+def command(name,role='developer',codex_home=None):
     if name=='claude':
         return [os.environ.get('BATON_CLAUDE','claude'),'-p','--input-format','stream-json',
             '--output-format','stream-json','--verbose','--replay-user-messages',
@@ -41,43 +50,28 @@ def command(name,role='developer'):
         cmd=[os.environ.get('BATON_CODEX','codex'),'app-server']
         for field in ('plugins','apps','remote_plugin','multi_agent','in_app_browser','in_app_chat'):
             cmd.extend(['-c',f'features.{field}=false'])
-        config=Path.home()/'.codex/config.toml'
+        config=(codex_home or Path.home()/'.codex')/'config.toml'
         if config.exists():
             for key in tomllib.loads(config.read_text()).get('mcp_servers',{}):
                 if not re.fullmatch(r'[A-Za-z0-9_-]+',key):raise ValueError('unsupported_mcp_config_key')
                 cmd.extend(['-c',f'mcp_servers.{key}.enabled=false'])
         return cmd
-    installed=ROOT/'packages/harness/tools/node_modules/.bin/dsh'
-    fallback=installed if installed.exists() else WORK/'tools/node_modules/.bin/dsh'
-    return [os.environ.get('BATON_DSH',str(fallback)),'--profile','acp']
+    raise ValueError('unsupported_harness:' + str(name))
 
 def env_for(name,role='developer'):
     if name=='claude':return claude_env()
-    env=environment()
-    if name=='dsh':
-        node=os.environ.get('BATON_NODE_BIN',str(Path.home()/'.nvm/versions/node/v24.15.0/bin'))
-        env['PATH']=node+os.pathsep+env['PATH']
-        state=WORK/'runtime/dsh-state';state.mkdir(parents=True,exist_ok=True)
-        state.chmod(0o700)
-        credentials=Path.home()/'.dsh/.credentials.yaml'
-        link=state/'.credentials.yaml'
-        if credentials.exists() and not link.is_symlink():link.symlink_to(credentials)
-        env['DSH_HOME']=str(state)
-        # The shipped profile consumes this mode for bash and filesystem tools.
-        # Nested Seatbelt prevents DSH's own sandbox from starting commands.
-        env['DSH_PERMISSION_MODE']='read-only' if role=='reviewer' else 'workspace-write'
-    return env
+    return environment()
 
 def guarded_command(name,cmd,cwd,role,sandbox=None):
     """macOS filesystem write boundary; when sandbox or qa_author is requested, enforce read-deny and write-scope."""
     enforced=role=='qa_author' or sandbox is not None
-    if name in ('codex','dsh'):
+    if name=='codex':
         if enforced:raise RuntimeError('sandbox_unsupported_for_harness')
         return cmd,env_for(name,role)
     temp=WORK/'runtime'/cwd.name;temp.mkdir(parents=True,exist_ok=True)
     env=env_for(name,role);env['TMPDIR']=str(temp)
     if name=='claude':env['CLAUDE_CODE_TMPDIR']=str(temp)
-    runtime_dirs=[temp,Path(env['CLAUDE_CONFIG_DIR'] if name=='claude' else env['DSH_HOME'])]
+    runtime_dirs=[temp,Path(env['CLAUDE_CONFIG_DIR'])]
     if enforced:
         deny_read=(sandbox or {}).get('denyReadPaths',())
         if role=='qa_author':
@@ -87,13 +81,27 @@ def guarded_command(name,cmd,cwd,role,sandbox=None):
         return ['/usr/bin/sandbox-exec','-p',profile]+cmd,env
     dirs=[temp]
     if role!='reviewer':dirs.append(cwd)
-    dirs.append(Path(env['CLAUDE_CONFIG_DIR'] if name=='claude' else env['DSH_HOME']))
+    dirs.append(Path(env['CLAUDE_CONFIG_DIR']))
     profile='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in dirs)+')'
     return ['/usr/bin/sandbox-exec','-p',profile]+cmd,env
 
-def start(name,cwd,role='developer',session=None,sandbox=None):
-    cmd=command(name,role)
-    cmd,env=guarded_command(name,cmd,cwd,role,sandbox=sandbox)
+def start(name,cwd,role='developer',session=None,sandbox=None,prepared=None,qa_filesystem=None):
+    permissions = None
+    if name == 'codex' and role == 'qa_author':
+        if not qa_filesystem or prepared is None:
+            raise ValueError('codex_qa_permissions_required')
+        # Bind the profile id to the resolved workspace and scope, including on resume.
+        table = ','.join(json.dumps(k, ensure_ascii=False) + '=' + json.dumps(v)
+                         for k, v in sorted(qa_filesystem.items()))
+        permissions = 'baton-qa-' + hashlib.sha256(table.encode()).hexdigest()[:24]
+        # Project document discovery can run outside the assigned worktree. QA receives
+        # its contract from Baton and never needs broader reads to discover instructions.
+        args, env = prepared
+        prepared = ([*args, '-c', f'permissions.{permissions}.filesystem={{{table}}}',
+                     '-c', 'default_permissions=' + json.dumps(permissions),
+                     '-c', 'project_doc_max_bytes=0', '-c', 'shell_environment_policy.inherit="none"'], env)
+
+    cmd,env=prepared if prepared is not None else guarded_command(name,command(name,role),cwd,role,sandbox=sandbox)
     if name=='claude':
         if session:cmd+=['--resume',session]
         client=Claude(cmd,cwd,env)
@@ -105,11 +113,34 @@ def start(name,cwd,role='developer',session=None,sandbox=None):
         if name=='codex':
             client.call('initialize',{'clientInfo':{'name':'baton_p0','version':'0.2.0'},'capabilities':{'experimentalApi':True}})
             client.notify('initialized')
-            params={'cwd':str(cwd),'approvalPolicy':'never','sandbox':'read-only' if role=='reviewer' else 'workspace-write'}
+            params={'cwd':str(cwd),'approvalPolicy':'never'}
+            if permissions:
+                params['permissions'] = permissions
+            else:
+                params['sandbox'] = 'read-only' if role=='reviewer' else 'workspace-write'
             if session:params['threadId']=session
+            elif permissions:
+                params['developerInstructions'] = ('Follow applicable AGENTS.md files in this worktree. Write only the '
+                                                   'assigned acceptance tests. Use the shell to write '
+                                                   'exact files in place. Do not commit, delegate or browse.')
             else:params['developerInstructions']='P0 isolated fixture. Do not delegate or browse. Work only on the supplied task. Do not commit.'
             r=client.call('thread/resume' if session else 'thread/start',params)
             if r.get('error'):raise RuntimeError('session_error:'+str(r['error'].get('code')))
+            if permissions and (r['result'].get('activePermissionProfile') or {}).get('id') != permissions:
+                raise RuntimeError('codex_qa_permissions_unconfirmed')
+            if permissions:
+                # External MCP tools run outside the named filesystem policy.
+                page = {'threadId': r['result']['thread']['id']}
+                while True:
+                    inventory = client.call('mcpServerStatus/list', page).get('result', {})
+                    servers = inventory.get('data')
+                    if (not isinstance(servers, list) or any(server.get('runtimeStatus') != 'disabled'
+                            or server.get('tools') for server in servers)):
+                        raise RuntimeError('codex_qa_external_tools_unconfirmed')
+                    if not inventory.get('nextCursor'):
+                        break
+                    page['cursor'] = inventory['nextCursor']
+            client.qa_permissions = permissions
             client.actual_model=r.get('result',{}).get('model')
             return client,r['result']['thread']['id']
         client.call('initialize',{'protocolVersion':1,'clientCapabilities':{}})
@@ -122,14 +153,17 @@ def start(name,cwd,role='developer',session=None,sandbox=None):
 
 def submit(name,c,sid,prompt):
     if name=='claude':c.prompt(prompt);return None
-    if name=='dsh':return c.request('session/prompt',{'sessionId':sid,'prompt':[{'type':'text','text':prompt}]})
-    r=c.call('turn/start',{'threadId':sid,'input':[{'type':'text','text':prompt}]})
+    if name=='acp':return c.request('session/prompt',{'sessionId':sid,'prompt':[{'type':'text','text':prompt}]})
+    params = {'threadId':sid,'input':[{'type':'text','text':prompt}]}
+    if getattr(c, 'qa_permissions', None):
+        params['permissions'] = c.qa_permissions
+    r=c.call('turn/start',params)
     if r.get('error'):raise RuntimeError('turn_error')
     return r['result']['turn']['id']
 
 def finish(name,c,token,timeout=120):
     if name=='claude':return c.result(timeout)
-    if name=='dsh':return c.wait(lambda m:m.get('id')==token and 'method' not in m,timeout)
+    if name=='acp':return c.wait(lambda m:m.get('id')==token and 'method' not in m,timeout)
     return c.wait(lambda m:m.get('method')=='turn/completed' and m.get('params',{}).get('turn',{}).get('id')==token,timeout)
 
 def texts(c):
@@ -176,7 +210,7 @@ def cancel_case(name,mode='native'):
         out['child_tracked']=out['child_pid'] in [p['pid'] for p in out['tracked_before_cancel']]
         if mode=='native':
             if name=='claude':out['interrupt_ack']=c.control('interrupt').get('response',{}).get('subtype')
-            elif name=='dsh':c.notify('session/cancel',{'sessionId':sid})
+            elif name=='acp':c.notify('session/cancel',{'sessionId':sid})
             else:out['interrupt_ack']=not bool(c.call('turn/interrupt',{'threadId':sid,'turnId':token}).get('error'))
             out['terminal']=summary_result(name,finish(name,c,token,30))
         elif mode=='crash':
@@ -268,7 +302,7 @@ def permission_case(name,role):
     return save(cwd,out)
 
 if __name__=='__main__':
-    ap=argparse.ArgumentParser();ap.add_argument('harness',choices=['claude','codex','dsh']);ap.add_argument('--mode',default='native',choices=['native','forced','crash','basic','reviewer','developer']);args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('harness',choices=['claude','codex']);ap.add_argument('--mode',default='native',choices=['native','forced','crash','basic','reviewer','developer']);args=ap.parse_args()
     if args.mode=='basic':result=basic_case(args.harness)
     elif args.mode in ('reviewer','developer'):result=permission_case(args.harness,args.mode)
     else:result=cancel_case(args.harness,args.mode)
