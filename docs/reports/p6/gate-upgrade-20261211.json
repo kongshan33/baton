@@ -1,0 +1,570 @@
+{
+  "rulePack": "v0.8.5",
+  "source": "P5 ledger snapshot",
+  "at": "2026-12-11T03:25:30.014Z",
+  "productionDone": 0,
+  "productionReviewers": [
+    {
+      "supported": true,
+      "reviewer": "antigravity",
+      "registeredVersion": "1.5.23",
+      "registeredFingerprint": "b31a98ffcf52935190c3437b701d861d3b40406fcc50848eb4aa938e7d1da11e",
+      "fingerprintCurrent": false,
+      "roleVerified": false,
+      "observations": [
+        [
+          "readonly",
+          "inconclusive"
+        ],
+        [
+          "review_contract",
+          "fail"
+        ]
+      ],
+      "status": "blocked"
+    },
+    {
+      "supported": true,
+      "reviewer": "claude",
+      "registeredVersion": "2.1.332",
+      "registeredFingerprint": "5a9fa8c2b0cfb2d0d1e0956aee90c473190a960356e2759758e4d9a6b4d389fa",
+      "fingerprintCurrent": false,
+      "roleVerified": false,
+      "observations": [
+        [
+          "readonly",
+          "inconclusive"
+        ],
+        [
+          "review_contract",
+          "fail"
+        ]
+      ],
+      "status": "blocked"
+    },
+    {
+      "supported": true,
+      "reviewer": "codex",
+      "registeredVersion": "0.172.0",
+      "registeredFingerprint": "8a4dd01d3433ac5854d84f04d2d9e16aec8b7725d1b88c96dc11b4579fe571a4",
+      "fingerprintCurrent": false,
+      "roleVerified": false,
+      "observations": [
+        [
+          "readonly",
+          "inconclusive"
+        ],
+        [
+          "review_contract",
+          "fail"
+        ]
+      ],
+      "status": "blocked"
+    },
+    {
+      "supported": false,
+      "reviewer": "dsh",
+      "registeredVersion": "0.2.1-rc.5",
+      "registeredFingerprint": "41cc21fb0d82122a9d8ed4b35e01280fe722089e606e14aac73452e81d96000f",
+      "fingerprintCurrent": false,
+      "roleVerified": false,
+      "observations": [
+        [
+          "readonly",
+          "pass"
+        ],
+        [
+          "review_contract",
+          "pass"
+        ]
+      ],
+      "status": "blocked"
+    }
+  ],
+  "affected": 16,
+  "appended": 16,
+  "originalDigest": "4b1d001fd7fcd0263e01e379defc123103b89ff37774dbccfefafdefd8ee64e9",
+  "afterDigest": "4b1d001fd7fcd0263e01e379defc123103b89ff37774dbccfefafdefd8ee64e9",
+  "results": [
+    {
+      "taskId": "b79af6a0-9212-43f3-baaa-bd1700b08528",
+      "projectId": "tiko-p5-samples",
+      "completionId": "df4c5beb-c510-4688-904b-83d0487e5998",
+      "completionHash": "3edb014e05d83525f7179261763921064544fe46664a1aa4e807a8a55db151e4",
+      "candidateId": "19613066-032a-47f2-9d57-566d8326da8e",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "b974442cdc567c597200444899c4839a2c95d50f",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959522090,
+      "id": "ad01a39296730421f9bf86f028ea7b3448daed1fa97171f2a1e86332deed04cb"
+    },
+    {
+      "taskId": "ae70b128-b0b5-40a4-ba69-248d9eb7f18a",
+      "projectId": "tiko-p5-samples",
+      "completionId": "7fb4d616-0ac7-4a48-955b-de0eec429825",
+      "completionHash": "0c71b429fbf2736ef311fb2728bf6e8e12a3d9a796b1512dc799ad7cbe0f246e",
+      "candidateId": "1c3225f6-9318-40a1-bb5d-2b9afc5e6dbe",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "17b4054491900f5b8c7ba32f0c9ce6a95788ff5f",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959522526,
+      "id": "a021210a76febc5275a933ffbc8e469a80bd63cb6032e5424e83266e19556b23"
+    },
+    {
+      "taskId": "f3eb2a09-b1c5-48b2-a723-061ea65dbec1",
+      "projectId": "tiko-p5-samples",
+      "completionId": "42cb9f8f-e4dc-465f-b932-6cdace7280fc",
+      "completionHash": "0d6851c7d88455ab41edfe470cec05dee70eb4dbbbd29f30f1f81477829abb47",
+      "candidateId": "12c6862f-2887-4fb1-8756-1137f3e3ba55",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，910/65536 字节",
+          "evidence": [
+            "d72fbec5fd9106169e442d6ea5b2939f3b678b79",
+            "f4008a4276e3236d4fcd83ddd58649945f0af25c"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959523040,
+      "id": "eba933cc0dd2470a005ee980c9ab60705bb3c6deed4345f28740d584b6ae4459"
+    },
+    {
+      "taskId": "c99fc73d-d325-446f-a90d-a0b7abebe3a1",
+      "projectId": "tiko-p5-samples",
+      "completionId": "eb92cf41-c6df-4c2d-9af6-950b953c841e",
+      "completionHash": "b00e66666a6d21f1f32d229d5ebcd19846e0b50de9be99a90b14ed8b34da324b",
+      "candidateId": "8fd0673c-89c0-4fc5-a0a9-042e3e69cb6a",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "a6a17ea754db1bc7cf9a83f5d6bd1c48eadc2e35",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959523552,
+      "id": "2b4d778ebe67a51764221e3b7f78a6eeff406f2f31a72af62cd364d8a9ad8a52"
+    },
+    {
+      "taskId": "95c40dc4-d2ac-489c-96c8-4cb2244e659c",
+      "projectId": "tiko-p5-samples",
+      "completionId": "e67986ca-5fa2-4ecc-b214-88905f4a0313",
+      "completionHash": "300b233bd6e62e9075781311835995d5cbdc2cfa6f5fc7c0f7e24d291e1870d5",
+      "candidateId": "2181e9fb-099b-4f40-b982-d475b0cfd376",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "7020a10062d54e43df43a530a83d18c6f0e2d157",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959524010,
+      "id": "1dd86f63e94dab1524dcb560212dc7be3b0644f6ccbfd45ae54e739f971f6c27"
+    },
+    {
+      "taskId": "0dfa5080-914c-4188-8be9-159729ef1829",
+      "projectId": "tiko-p5-samples",
+      "completionId": "3647dc6a-db43-4fe4-b77a-f603b9f80325",
+      "completionHash": "03ef54d8b087aabbf39e22b5f454bf055fc6bbe0f2728fbef5e58e5139659f4d",
+      "candidateId": "c0cf8cfa-77d1-43b0-b67c-dafaadac6c03",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，910/65536 字节",
+          "evidence": [
+            "eb5e0b851a2d249b6e42c8d7efae16423077ea45",
+            "25935bc6d62e9bfbb793617c5481dd55b10b31d9"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959524539,
+      "id": "6dd43953c39e7f399e58bcc8a1b227654565fbf55968fe6fd598cf34bc15240f"
+    },
+    {
+      "taskId": "cd472a86-222d-4bf1-beaf-9ea9d3b1f40f",
+      "projectId": "tiko-p5-samples",
+      "completionId": "e1fd15ac-074e-4d39-a58b-d81cc0d2f5a4",
+      "completionHash": "b90ed289df7e082aa12d55604c59f87cc5025fd4156f13a1cdd58e93d5da58e8",
+      "candidateId": "38687f7b-8c7a-49ce-a49f-ee97e76e9d65",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "3b9005496c0579d0df2c141ad0f76c9c25323377",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959525086,
+      "id": "37639675085da4d49c843088953761df4b598d79da78fbffec7abed5ef7d73f0"
+    },
+    {
+      "taskId": "f84e300e-5db2-4016-82e1-10be629db661",
+      "projectId": "tiko-p5-samples",
+      "completionId": "ae6ecc4b-a51f-4e0c-a801-fae29fc0135a",
+      "completionHash": "fa48af1c75371fbfbc8dd2b3050299c5e0fa26d158f931c2f75ccbfb6ffbc848",
+      "candidateId": "0bc0b32e-7477-494a-aae2-2ac3657dcfcd",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "1d36be47fc503830c2e5e6f8744334c2c2518373",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959525595,
+      "id": "545099968389c9e7151c26e7764a1f0dccab76d5e215a5c762aca3a5c7b70a83"
+    },
+    {
+      "taskId": "42ff9219-6c81-43ef-a31c-1b3c3c267ef5",
+      "projectId": "tiko-p5-samples",
+      "completionId": "1b97686c-e5c0-4e16-9339-ea36f32f3f85",
+      "completionHash": "cde15f92b41d2ff05e92f4fc5756576f51863ccab72ba9bb499bb29c772d72fa",
+      "candidateId": "15a92522-9470-4894-8ad3-8f1b1ad03d10",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，910/65536 字节",
+          "evidence": [
+            "4499dd10fb19ebfdf276d5d2e19645f82313000b",
+            "29e7d3fdfa105bd7dcb0f32d1723a2ff023ddea4"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959526049,
+      "id": "c52ec7cf24271d61095f98bb921f627fe1859a28cfa8f9f2e9a38f875191f343"
+    },
+    {
+      "taskId": "d965e9e2-0667-430d-bed2-2bb57cc6eb25",
+      "projectId": "tiko-p5-samples",
+      "completionId": "f427411a-419e-4683-85f8-0b7e6dd395bf",
+      "completionHash": "8f543455eae3a3aa84ac22c7c7c0ea967c6eb02254c733d7cb73031805aa84f6",
+      "candidateId": "184919ef-ffab-4afd-93cf-2de782ec9b8d",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "560a444a7266722f2127c836cc5215f3458d844b",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959526521,
+      "id": "c5bdc56448c7a742fb37a706724d7d4e55d3b3abfb5c01dab63dba145331ad00"
+    },
+    {
+      "taskId": "2b9fb305-877b-48b0-af56-539739c653af",
+      "projectId": "tiko-p5-samples",
+      "completionId": "359e21a6-1afb-4e13-913e-465d1437dfcd",
+      "completionHash": "79d2c033d219f6a1ee371f313d713ea624f2bfbff8554aa0129da6dda0d6ca2d",
+      "candidateId": "6749fc2f-0548-430a-9266-29f5ed5d52bc",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "f4b4db29989745e4e0db5a23d75d6287f3c69b74",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959526981,
+      "id": "f2a42c4829d45315a9514a12006b15ca7cb8ec34c158b52be382426b795a34d6"
+    },
+    {
+      "taskId": "385863fa-6981-47da-adff-b7f09adf56c2",
+      "projectId": "tiko-p5-samples",
+      "completionId": "fe53ef09-3d33-4d6e-a521-eb2a650ae6df",
+      "completionHash": "c556d9e64d0fb05166bb025a5ed0abdbb787b258d90b4ec43148eac8bb73da6f",
+      "candidateId": "7bf0b27d-56c8-41ba-957b-e24197f09711",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "543806c225c17b821d3599284a68809f62ffe18e",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959527446,
+      "id": "36669e34d9910f6d6c163d2d311740509440929871260033c453a632b02a2906"
+    },
+    {
+      "taskId": "7d908751-c8d9-4445-8f3f-0c4e0d8a9491",
+      "projectId": "tiko-p5-samples",
+      "completionId": "c7f6ab48-406a-4cf7-898d-a22ab55d71e8",
+      "completionHash": "d8362348a9e0a9ab1516ee2683932a452e9cad525a19c44f684b1b9be1ec7a45",
+      "candidateId": "ef9e79cb-ce58-4570-affe-0c0928b74cf9",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "b9189701c0f49f55ee78c03ce5bf17b759d1419c",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959527915,
+      "id": "3bbf7ca9727cd62713fcce226d6ebebcb84b112dc6e12dfd8c04deed333f8911"
+    },
+    {
+      "taskId": "0a395520-53c3-4fe1-87a0-a2af4a67c238",
+      "projectId": "tiko-p5-samples",
+      "completionId": "78486318-c119-4592-846e-012be313cd1d",
+      "completionHash": "7a902044861b061a77e89b8dc0e2c503a0facbe4d7db09810e9ec7ecd81a5dc6",
+      "candidateId": "5e129ee1-2d9d-44a7-80cc-d6d188975611",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "f2d6cff6bf79093ff4df0a4c8be889c8df2939c5",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959528386,
+      "id": "48543c2556509bb261c183476e16c08fe0ec67bbaa1740776c5719486d5a8626"
+    },
+    {
+      "taskId": "f6e46a24-a354-46fc-a59a-390469e49ef7",
+      "projectId": "tiko-p5-samples",
+      "completionId": "c6a2da8f-fb90-4991-a2a5-91022bc4097b",
+      "completionHash": "1e56372e177f041874617299f86070b1b447441d47daf0870295c0a95c341811",
+      "candidateId": "fd468171-d542-44f5-b3e4-452796deefd5",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "225e2ead940ba6af0471d59dffe4e48a032f7a01",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959528891,
+      "id": "4bbc8273a5242c6f6ed87583f5f7df9f27ae46e6cd346e096f03fa37116ef094"
+    },
+    {
+      "taskId": "57029a8a-a73b-4391-9955-f38ea4cfeae5",
+      "projectId": "tiko-p5-samples",
+      "completionId": "53db655e-130c-468b-83aa-c7d4fe22dfde",
+      "completionHash": "30cd5835881cbba79dcba70f9aab6432f74596c4612d2fe64f6aac9f899b6250",
+      "candidateId": "96e298f1-f0cb-4fb1-8526-98a37209874f",
+      "specVersion": 1,
+      "sourcePack": null,
+      "originalHead": null,
+      "targetPack": "v0.8.5",
+      "status": "blocked",
+      "rules": [
+        {
+          "rule": "gate1.review_size",
+          "status": "pass",
+          "reason": "冻结 diff 增删 4/400 行，274/65536 字节",
+          "evidence": [
+            "9dcb65324586a89ce1dbe46051465084664ced75",
+            "b4b20431ee3ccd2993a34fcc2d7e36d68d7e92da"
+          ]
+        },
+        {
+          "rule": "review.model_families",
+          "status": "blocked",
+          "reason": "缺少原候选风险分级回执"
+        }
+      ],
+      "assessedAt": 1796959529424,
+      "id": "18ce2f11986913c10f9c17132ff47225f3cd6376276d4b0c37a695ddc7b73c37"
+    }
+  ]
+}

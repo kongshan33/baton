@@ -1,0 +1,157 @@
+{
+  "task": "39.1",
+  "case": "agy QA native active shell and writer cancellation",
+  "platform": "macOS 15.8.1 (24H32)",
+  "disposition": "unsupported",
+  "scope": "agy acp 1.5.28, authorized QA HOME, existing QA Seatbelt profile",
+  "supportedNativeNoPtyModeFound": false,
+  "basis": "The published CLI/configuration surfaces and installed CLI/ACP options expose no native command backend that runs without a PTY. --stdio selects the ACP client transport.",
+  "nativeWriterStarted": false,
+  "nativeWriterPid": null,
+  "activeShellCancellation": "not_run",
+  "postCancelWriteObservation": "not_run",
+  "hostPipeControlCountsAsPass": false,
+  "blindTestingEnabledByDrill": false,
+  "productionCapabilityWritten": false,
+  "localCheck": {
+    "profileSha256": "a64c3b7d0e9fa16575a6008350fa57ce6b34a95702ccea3a038f93ccb98b780a",
+    "sameRoleHome": true,
+    "flags": {
+      "cli": [
+        "--add-dir",
+        "--agent",
+        "--continue",
+        "--conversation",
+        "--dangerously-skip-permissions",
+        "--disable-slash-commands",
+        "--effort",
+        "--input-format",
+        "--json-schema",
+        "--log-file",
+        "--mode",
+        "--model",
+        "--new-project",
+        "--output-format",
+        "--print",
+        "--print-timeout",
+        "--project",
+        "--prompt",
+        "--prompt-interactive",
+        "--remote-agent",
+        "--remote-control",
+        "--resume",
+        "--sandbox",
+        "--settings"
+      ],
+      "acp": [
+        "--add-dir",
+        "--agent",
+        "--app-data-dir",
+        "--app_data_dir",
+        "--cli_dir_name",
+        "--cli_log_file",
+        "--cloud_code_endpoint",
+        "--dangerously-skip-permissions",
+        "--disable-telemetry",
+        "--disable_telemetry",
+        "--gemini-dir",
+        "--gemini_dir",
+        "--help",
+        "--ide-mcp-port",
+        "--ide_mcp_port",
+        "--include-default-customizations",
+        "--is_google3_workspace",
+        "--is_google_internal",
+        "--log-file",
+        "--login",
+        "--override_user_agent_name",
+        "--process-per-session",
+        "--sandbox",
+        "--stdio",
+        "--use_stubby_auth",
+        "--worker"
+      ]
+    },
+    "version": "1.5.28",
+    "nativeVersion": "1.5.28",
+    "capabilityKeys": [
+      "_meta",
+      "auth",
+      "loadSession",
+      "load_session",
+      "mcpCapabilities",
+      "mcp_capabilities",
+      "promptCapabilities",
+      "sessionCapabilities",
+      "session_capabilities"
+    ],
+    "sessionConfigIds": [
+      "model",
+      "thought_level",
+      "mode"
+    ],
+    "sessionModeIds": [
+      "default",
+      "accept-edits",
+      "auto",
+      "plan"
+    ],
+    "cleanupQuiescent": true,
+    "remainingCount": 0,
+    "modelTurnStarted": false
+  },
+  "localHelp": [
+    {
+      "path": "work/p0/role-home-391/qa-shell-support-WpRzI5vE/cli.help.txt",
+      "sha256": "ed10fdb0647cf857fa7f5335731842b6db0dcc34b262533bbc0de30a06aefdae"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-shell-support-WpRzI5vE/acp.help.txt",
+      "sha256": "08cedbbc6d63dc2dbd9f3c108d949e048ee3a6696c31e41914384c2057d27747"
+    }
+  ],
+  "sourceDocs": [
+    {
+      "name": "cliReference",
+      "url": "https://antigravity.google/docs/cli/reference/",
+      "localSnapshot": {
+        "path": "work/p0/role-home-391/qa-shell-support-WpRzI5vE/reference.official.txt",
+        "sha256": "e93b85b900ce18155aee9785016b17c2988f6ec694d906548ab38d116ae62ace"
+      }
+    },
+    {
+      "name": "cliSettings",
+      "url": "https://antigravity.google/docs/settings/",
+      "localSnapshot": {
+        "path": "work/p0/role-home-391/qa-shell-support-WpRzI5vE/settings.official.txt",
+        "sha256": "e9d0828a40973fee6caf20aa85fe7c31d6eef8c04727e6378cc1b4200d51e460"
+      }
+    },
+    {
+      "name": "acp",
+      "url": "https://antigravity.google/docs/cli/acp/",
+      "localSnapshot": {
+        "path": "work/p0/role-home-391/qa-shell-support-WpRzI5vE/acp.official.txt",
+        "sha256": "ad0bfe8b67aa15ec4e0c4847f76a0d19d4e07c8d62eb2b1e7e66e57781a50238"
+      }
+    },
+    {
+      "name": "publicSettingsSchema",
+      "url": "https://antigravity.google/schemas/v1/settings.json",
+      "localSnapshot": {
+        "path": "work/p0/role-home-391/qa-shell-support-WpRzI5vE/settings.schema.json",
+        "sha256": "0ca83898db20013e3e2df2049a60b389be43535882c649380a54c3d0fe685d64"
+      },
+      "rootPropertyCount": 39,
+      "terminalSettings": [
+        "enableTerminalSandbox",
+        "sandboxProxy",
+        "useTerminalCursor"
+      ]
+    }
+  ],
+  "previousLaunchEvidence": {
+    "path": "docs/reports/p0/mc-agy-qa-shell-pty-20261210.json",
+    "sha256": "46e9e4a6f1e288d66ea5b9e7b4cde8fb1a063056f5ff49069603db91100d634d"
+  }
+}

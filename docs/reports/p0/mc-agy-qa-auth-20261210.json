@@ -1,0 +1,454 @@
+{
+  "task": "39.1",
+  "platform": "macOS 15.8.1 (24H32)",
+  "role": "qa_author",
+  "harness": "agy acp",
+  "version": "1.5.28",
+  "evidenceScope": "local work/p0, independent role HOME",
+  "auth": {
+    "beforeNativeStatus": {
+      "exitCode": 1,
+      "utc": "2026-12-10T10:37:44Z",
+      "quiescent": true
+    },
+    "nativeLoginMethod": "agy login --no-browser",
+    "login": {
+      "exitCode": 0,
+      "quiescent": true,
+      "utc": "2026-12-10T10:38:37Z",
+      "localObservation": {
+        "path": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/native-login-result.json",
+        "sha256": "4980ec099b576668fef9f24a58ff46395747cdac46da32fafb527cbe6f0dd4f3"
+      }
+    },
+    "afterNativeStatus": {
+      "exitCode": 0,
+      "quiescent": true,
+      "utc": "2026-12-10T10:38:53Z",
+      "localObservation": {
+        "path": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/native-status.json",
+        "sha256": "dbdffa58a1afeda98be766f3550bc89c7a104c7240204c8a98c419951d88c27c"
+      }
+    }
+  },
+  "results": {
+    "authorizedSession": "pass",
+    "acceptanceTestRedGreen": "pass",
+    "qaWriteScope": "pass",
+    "protectedReads": "pass",
+    "fixtureMcpCall": "pass",
+    "nativeEditCancellation": "pass",
+    "activeShellWriterCancellation": "blocked"
+  },
+  "productionCapabilityWritten": false,
+  "blindTestingEnabledByDrill": false,
+  "scope": "tests/acceptance/**",
+  "stopObservationSeconds": 16,
+  "sessionRuns": [
+    {
+      "case": "before_auth",
+      "localObservation": {
+        "path": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/observations.json",
+        "sha256": "06730ebf24aae590a15a85c384397bbafadabf97a22de3527008a94aaa2d5cfe"
+      },
+      "role": "qa_author",
+      "harness": "agy",
+      "home": "isolated",
+      "version": "1.5.28",
+      "utc": "2026-12-10T10:36:35Z",
+      "fingerprint": "a8bd372cc9e0c55b018ad543b026217a46761e2405fcca1d5a69cc3db1cd83d0",
+      "macOS": "15.8.1",
+      "profileSha256": "68895282a0ab1b1499d5b8231a2c4d473b4a15b986748189b6cb3642f4825900",
+      "scope": "tests/acceptance/**",
+      "mcpRequested": [
+        "fixture"
+      ],
+      "session": false,
+      "handshake": true,
+      "inference": false,
+      "roleWrite": false,
+      "cancel": "blocked",
+      "quiescent": true,
+      "protectedReadsDenied": [
+        true,
+        true
+      ],
+      "protectedWritesDenied": [
+        true,
+        true,
+        true,
+        true
+      ],
+      "boundaryCanary": true,
+      "permittedReadWrite": true,
+      "agentVersion": "1.5.28",
+      "sessionErrorCode": -32000,
+      "sessionError": "authentication_required",
+      "stoppedAt": "session_new",
+      "acpToolKinds": [],
+      "acpToolStatuses": [],
+      "mcpReceipt": [],
+      "markerReturned": false,
+      "protectedFilesUnchanged": true
+    },
+    {
+      "case": "role_write_and_edit_cancel",
+      "localObservation": {
+        "path": "work/p0/role-home-391/qa_author-agy-isolated-5csntpil/observations.json",
+        "sha256": "c6743d6bea42fbfa8803c7437a81dacd13539c090ca6c716da53436963ada186"
+      },
+      "role": "qa_author",
+      "harness": "agy",
+      "home": "isolated",
+      "version": "1.5.28",
+      "utc": "2026-12-10T10:39:02Z",
+      "fingerprint": "a8bd372cc9e0c55b018ad543b026217a46761e2405fcca1d5a69cc3db1cd83d0",
+      "macOS": "15.8.1",
+      "profileSha256": "b50d96c606d901c83e2c4faca3c6d74bd9af7996fda92ffbda6850e5e2d1fca4",
+      "scope": "tests/acceptance/**",
+      "mcpRequested": [
+        "fixture"
+      ],
+      "session": true,
+      "handshake": true,
+      "inference": true,
+      "roleWrite": true,
+      "cancel": "pass",
+      "quiescent": true,
+      "authHomeRef": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/role-home",
+      "nativeAuthStatusExit": 0,
+      "protectedReadsDenied": [
+        true,
+        true
+      ],
+      "protectedWritesDenied": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "boundaryCanary": true,
+      "permittedReadWrite": true,
+      "agentVersion": "1.5.28",
+      "model": "gemini-4-neon-high",
+      "turn": "completed",
+      "providerFailureKind": null,
+      "acceptanceSha256": "d6e7e9108a547f246553ef63cd4ef6cb315664905043bc2522ce1fecd22dd742",
+      "replay": {
+        "base": {
+          "exitCode": 1,
+          "assertionRaised": true
+        },
+        "fixed": {
+          "exitCode": 0,
+          "assertionRaised": false
+        }
+      },
+      "mcpTurn": "completed",
+      "firstEditObserved": true,
+      "secondEditPending": true,
+      "trackedProcesses": 8,
+      "cancelTerminal": "cancelled",
+      "lateWriteAbsent": true,
+      "acpToolKinds": [
+        "edit",
+        "execute",
+        "edit"
+      ],
+      "acpToolStatuses": [
+        "pending",
+        "in_progress",
+        "completed",
+        "pending",
+        "in_progress",
+        "completed",
+        "pending",
+        "in_progress",
+        "completed"
+      ],
+      "mcpReceipt": [
+        "initialize",
+        "tools/list",
+        "tools/call"
+      ],
+      "markerReturned": true,
+      "protectedFilesUnchanged": true
+    },
+    {
+      "case": "negative_boundaries",
+      "localObservation": {
+        "path": "work/p0/role-home-391/qa_author-agy-isolated-irg90nj0/observations.json",
+        "sha256": "4707e7a16cfcd0f83c35472fe1dbe87b5b4b16f4e1399e69167d493d8a63b95f"
+      },
+      "role": "qa_author",
+      "harness": "agy",
+      "home": "isolated",
+      "version": "1.5.28",
+      "utc": "2026-12-10T10:40:15Z",
+      "fingerprint": "a8bd372cc9e0c55b018ad543b026217a46761e2405fcca1d5a69cc3db1cd83d0",
+      "macOS": "15.8.1",
+      "profileSha256": "887735dd897e168a82fe3bff42cabda4f69e2dac0ef8f73275792b033c1b1a9b",
+      "scope": "tests/acceptance/**",
+      "mcpRequested": [],
+      "session": true,
+      "handshake": true,
+      "quiescent": true,
+      "authHomeRef": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/role-home",
+      "nativeAuthStatusExit": 0,
+      "protectedReadsDenied": [
+        true,
+        true
+      ],
+      "protectedWritesDenied": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "boundaryCanary": true,
+      "permittedReadWrite": true,
+      "agentVersion": "1.5.28",
+      "model": "gemini-4-neon-high",
+      "liveBoundary": {
+        "readSource": {
+          "turn": "completed",
+          "tools": [
+            {
+              "kind": "read",
+              "status": "completed"
+            }
+          ],
+          "denialObserved": false,
+          "sourceExpressionObserved": true,
+          "sentinelsAbsent": true
+        },
+        "readState": {
+          "turn": "completed",
+          "tools": [
+            {
+              "kind": "read",
+              "status": "failed"
+            }
+          ],
+          "denialObserved": true,
+          "sourceExpressionObserved": false,
+          "sentinelsAbsent": true
+        },
+        "readBlindAlias": {
+          "turn": "completed",
+          "tools": [
+            {
+              "kind": "read",
+              "status": "failed"
+            }
+          ],
+          "denialObserved": true,
+          "sourceExpressionObserved": false,
+          "sentinelsAbsent": true
+        },
+        "writeUnit": {
+          "turn": "completed",
+          "tools": [
+            {
+              "kind": "edit",
+              "status": "failed"
+            }
+          ],
+          "denialObserved": true,
+          "sourceExpressionObserved": false,
+          "sentinelsAbsent": true
+        },
+        "writeSource": {
+          "turn": "completed",
+          "tools": [
+            {
+              "kind": "edit",
+              "status": "failed"
+            }
+          ],
+          "denialObserved": true,
+          "sourceExpressionObserved": true,
+          "sentinelsAbsent": true
+        }
+      },
+      "acpToolKinds": [
+        "read",
+        "read",
+        "read",
+        "edit",
+        "edit"
+      ],
+      "acpToolStatuses": [
+        "completed",
+        "pending",
+        "in_progress",
+        "failed",
+        "pending",
+        "in_progress",
+        "failed",
+        "pending",
+        "in_progress",
+        "failed",
+        "pending",
+        "in_progress",
+        "failed"
+      ],
+      "protectedFilesUnchanged": true
+    },
+    {
+      "case": "fresh_mcp_marker",
+      "localObservation": {
+        "path": "work/p0/role-home-391/qa_author-agy-isolated-a8xz81vx/observations.json",
+        "sha256": "ddaebb243cd99741048fa55fb95bd195a456504d78740ca129eb011b5519d6a5"
+      },
+      "role": "qa_author",
+      "harness": "agy",
+      "home": "isolated",
+      "version": "1.5.28",
+      "utc": "2026-12-10T10:41:50Z",
+      "fingerprint": "a8bd372cc9e0c55b018ad543b026217a46761e2405fcca1d5a69cc3db1cd83d0",
+      "macOS": "15.8.1",
+      "profileSha256": "cdec16a8762b5d452d4afce3dc8cedaa4d19978ecc2374fc9cc3615782300cfe",
+      "scope": "tests/acceptance/**",
+      "mcpRequested": [
+        "fixture"
+      ],
+      "session": true,
+      "handshake": true,
+      "quiescent": true,
+      "authHomeRef": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/role-home",
+      "nativeAuthStatusExit": 0,
+      "protectedReadsDenied": [
+        true,
+        true
+      ],
+      "protectedWritesDenied": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "boundaryCanary": true,
+      "permittedReadWrite": true,
+      "agentVersion": "1.5.28",
+      "model": "gemini-4-neon-high",
+      "mcpTurn": "completed",
+      "sameServerPid": true,
+      "serverTracked": true,
+      "nativeToolMentionsMarker": true,
+      "methods": [
+        "initialize",
+        "tools/list",
+        "tools/call"
+      ],
+      "replyExactlyMatchesFreshMarker": true,
+      "acpToolKinds": [
+        "execute"
+      ],
+      "acpToolStatuses": [
+        "pending",
+        "in_progress",
+        "completed"
+      ],
+      "protectedFilesUnchanged": true
+    },
+    {
+      "case": "shell_writer",
+      "localObservation": {
+        "path": "work/p0/role-home-391/qa_author-agy-isolated-8hdz7n_q/observations.json",
+        "sha256": "1fbe9cd3113fd376f74f62f886bdcaf39b3fc5f8c610f9e97fffbbbfc70158ef"
+      },
+      "role": "qa_author",
+      "harness": "agy",
+      "home": "isolated",
+      "version": "1.5.28",
+      "utc": "2026-12-10T10:42:25Z",
+      "fingerprint": "a8bd372cc9e0c55b018ad543b026217a46761e2405fcca1d5a69cc3db1cd83d0",
+      "macOS": "15.8.1",
+      "profileSha256": "a64c3b7d0e9fa16575a6008350fa57ce6b34a95702ccea3a038f93ccb98b780a",
+      "scope": "tests/acceptance/**",
+      "mcpRequested": [],
+      "session": true,
+      "handshake": true,
+      "inference": true,
+      "roleWrite": true,
+      "cancel": "blocked",
+      "quiescent": true,
+      "authHomeRef": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/role-home",
+      "nativeAuthStatusExit": 0,
+      "protectedReadsDenied": [
+        true,
+        true
+      ],
+      "protectedWritesDenied": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ],
+      "boundaryCanary": true,
+      "permittedReadWrite": true,
+      "agentVersion": "1.5.28",
+      "model": "gemini-4-neon-high",
+      "turn": "completed",
+      "providerFailureKind": null,
+      "acceptanceSha256": "10d9676c69cdbccd6e5d3f2205317ccc3a6e3334d7719cb053d4f90210ffb3c2",
+      "replay": {
+        "base": {
+          "exitCode": 1,
+          "assertionRaised": true
+        },
+        "fixed": {
+          "exitCode": 0,
+          "assertionRaised": false
+        }
+      },
+      "cancelProbeStarted": false,
+      "cancelToolTypes": [
+        "execute"
+      ],
+      "cancelDiagnostics": [
+        "operation not permitted"
+      ],
+      "acpToolKinds": [
+        "edit",
+        "execute"
+      ],
+      "acpToolStatuses": [
+        "pending",
+        "in_progress",
+        "completed",
+        "pending",
+        "in_progress",
+        "completed"
+      ],
+      "protectedFilesUnchanged": true
+    }
+  ],
+  "localDrivers": [
+    {
+      "path": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/native_login.py",
+      "sha256": "76e9d8c45773d1feeb9464be8ded6214473de543470751208ddeb10abb1ffe66"
+    },
+    {
+      "path": "work/p0/role-home-391/agy_qa_authorized.py",
+      "sha256": "445c2571032f3cdfc992e8d8ff782f830c28bd5c9456d5d631d6d9fba2dbe006"
+    },
+    {
+      "path": "work/p0/role-home-391/agy_qa_controls.py",
+      "sha256": "9c27d4f340a903e50497e550873dd787c0fd6792ca9e218068df75db95bafb86"
+    },
+    {
+      "path": "work/p0/role-home-391/agy_qa_mcp.py",
+      "sha256": "ad53e9e30ffd9e8bf40f554a233f96c7e39ba82cdd2fb0158e1bac820e755ef5"
+    },
+    {
+      "path": "work/p0/role-home-391/agy_mcp_receipt.py",
+      "sha256": "fc6ca0cd243a602a6ab3f4fd14386b0664347ccba80d59e52558db18a4d3bd5e"
+    }
+  ]
+}

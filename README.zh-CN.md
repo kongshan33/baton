@@ -31,14 +31,14 @@
 
 在终端里跑一个 coding agent 很容易；但当你要把真实仓库的开发任务交给多个 Agent 自主推进，同时防止越界改动、自写自审、静默降级或破坏性提交时，仅靠提示词和 Agent 自评远远不够。
 
-**Baton** 是一个本地优先的多 Agent 协调器，运行在你现有的 coding agent 之上（内置 **Claude Code**、**Codex**、**DSH** 适配器，并支持接入任意兼容 **ACP 协议** 的 Agent，如 Antigravity、Devin 等）。Baton 基于持久化 SQLite 控制内核，用确定性程序控制业务状态、权限边界、必需检查与验收门禁，而不是把判断交给提示词。
+**Baton** 是一个本地优先的多 Agent 协调器，运行在你现有的 coding agent 之上（内置 **Claude Code**、**Codex** 适配器，并支持接入任意兼容 **ACP 协议** 的 Agent，如 Antigravity、Devin 等）。Baton 基于持久化 SQLite 控制内核，用确定性程序控制业务状态、权限边界、必需检查与验收门禁，而不是把判断交给提示词。
 
 ---
 
 ## 核心特性
 
-- **契约先行的任务编排** — 通过只读协调者起草结构化任务契约（目标、`scope_paths` 修改范围、验收条件、不变量与风险级别），也支持从本机已有 Agent 会话导入讨论，确认后再进入写操作。
-- **多 Agent 舰队与 ACP 接入** — 内置 Claude Code、Codex、DSH 适配器，支持通过指挥台添加任意 ACP Agent，并按运行时指纹执行连接探测与角色能力认证。
+- **契约先行的任务编排** — 通过只读协调者起草结构化任务契约（目标、`scope_paths` 修改范围、验收条件、不变量与风险级别），也支持通过 MCP 推送（`baton_propose_task`）或粘贴导入讨论，确认后再进入写操作。
+- **多 Agent 舰队与 ACP 接入** — 内置 Claude Code、Codex 适配器，支持通过指挥台添加任意 ACP Agent，并按运行时指纹执行连接探测与角色能力认证。点「认证 QA 撰写者」可验证测试文件写入范围。Codex QA 支持把项目 `acceptanceTestPaths` 配成具体文件或目录子树（如 `tests/acceptance/**`），新建与恢复会话都使用该任务的原生沙箱权限。Codex 从 `<服务状态目录>/native/role-homes/by-integration/<id>/qa_author/.codex/` 读取该角色的供应商配置。Claude QA 沿用普通 Claude 的供应商配置，包括 Magpie。若会话明确要求角色登录，在卡片显示的 QA HOME 授权后点「重试 QA 撰写者」。
 - **三道程序化防雷门禁** — Gate 1/2/3 覆盖范围越界检测、必需检查、篡改恢复、hunk 级豁免（Waiver）、可选的 `snapshot_replay` 与 `sql_explain` 门禁插件，以及高危先红测试锁定（`AUTHOR_TESTS`）与宿主盲测支持（需先通过沙箱实测认证才可开启）。
 - **独立跨 Harness 审查与熔断** — 审查派单自动排除作者所属 harness（`L0`–`L3` 独立性分级），强制只读边界与结构化审查契约；失败时自动分流，支持二修换人与三不过熔断三出口。
 - **证据链与离线验签** — 以 `base` 分支 `.baton/policy.json` 为策略信任根，构建 SHA-256 证据链并写入结构化 Git Commit Trailers，支持无守护进程的离线命令 `baton verify <commit>` 随时核验。
@@ -75,7 +75,7 @@ flowchart LR
 - **Git**（本机常规配置）
 - **Python 3**（用于受监管的 harness worker；环境配置见 [packages/harness/SETUP.md](packages/harness/SETUP.md)）
 - **macOS**（推荐；Seatbelt 沙箱与原生菜单栏应用依赖 macOS）
-- 至少一个已在本机完成登录认证的 coding agent CLI（Claude Code、Codex、DSH 或任意 ACP Agent）
+- 至少一个已在本机完成登录认证的 coding agent CLI（Claude Code、Codex 或任意 ACP Agent）
 
 ### 安装与构建
 
@@ -148,6 +148,8 @@ baton
 ---
 
 ## 安全与信任边界
+
+在任务草稿展开「维护项与兼容性授权」，为具体文件声明维护项，或批准门禁指出的公开接口、schema 和配置键变更。在交付保证度卡中可逐处查看改动归属。更新依赖时，宿主操作者须为冻结锁文件采集漏洞与许可证快照。[支持格式和采集命令](docs/reports/p6/change-attribution-20261211.md)
 
 Baton 明确区分「已程序化强制的边界」与「不宣称的保证」：
 

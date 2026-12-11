@@ -1,0 +1,208 @@
+{
+  "scope": "rehearsal-only",
+  "productionMetricsEligible": false,
+  "repository": "kongshan33/baton-authority-rehearsal",
+  "repositoryId": 1492023641,
+  "hook": {
+    "id": 723570376,
+    "active": true,
+    "events": [
+      "workflow_run",
+      "push"
+    ],
+    "created_at": "2026-12-11T05:24:00Z",
+    "transport": "stable",
+    "activeAfterAcceptance": true
+  },
+  "taskId": "e99f5c13-269e-483d-a901-cb55a78969f5",
+  "candidateId": "27e7f6d7-1449-4839-92b1-30e064c87f8c",
+  "mergeEntry": "8581c9c4-9b79-40c7-a5c8-11c8e26efea9",
+  "mergedSha": "3c704aa9dce8b4ea8c8749c617816f2ef9bb4d73",
+  "targetBranch": "codex/native-webhook-20261211",
+  "remoteSha": "3c704aa9dce8b4ea8c8749c617816f2ef9bb4d73",
+  "pushStatus": "pushed",
+  "ci": {
+    "id": 48720454439,
+    "html_url": "https://github.com/kongshan33/baton-authority-rehearsal/actions/runs/48720454439",
+    "status": "completed",
+    "conclusion": "failure",
+    "head_sha": "3c704aa9dce8b4ea8c8749c617816f2ef9bb4d73",
+    "head_branch": "codex/native-webhook-20261211",
+    "event": "push",
+    "run_attempt": 1
+  },
+  "first": {
+    "deliveryId": "3858956572967305216",
+    "guid": "2cc5fcd2-f523-11f1-8eb7-f3e04b9bf6bc",
+    "redelivery": false,
+    "httpStatus": 200,
+    "deliveredAt": "2026-12-11T05:24:45.462Z"
+  },
+  "redelivery": {
+    "deliveryId": "3858956655928541184",
+    "guid": "2cc5fcd2-f523-11f1-8eb7-f3e04b9bf6bc",
+    "redelivery": true,
+    "httpStatus": 200,
+    "deliveredAt": "2026-12-11T05:25:24.067Z"
+  },
+  "verifiedLocalAttempts": 2,
+  "beforeRedelivery": {
+    "signals": [
+      {
+        "entry": "8581c9c4-9b79-40c7-a5c8-11c8e26efea9",
+        "kind": "ci_failure",
+        "source": "48720454439"
+      }
+    ],
+    "totalTasks": 2,
+    "repairs": [
+      {
+        "taskId": "1f980a9e-ec0c-48dc-ad22-f887bc268918",
+        "revision": "3c704aa9dce8b4ea8c8749c617816f2ef9bb4d73"
+      }
+    ],
+    "escaped": {
+      "merged": 1,
+      "affected": 1,
+      "rate": 1
+    },
+    "stream": {
+      "status": "healthy",
+      "contiguous": 4,
+      "highest": 4,
+      "heartbeatAt": 1796966700900,
+      "stale": false,
+      "pendingAttribution": 0
+    }
+  },
+  "afterRedelivery": {
+    "signals": [
+      {
+        "entry": "8581c9c4-9b79-40c7-a5c8-11c8e26efea9",
+        "kind": "ci_failure",
+        "source": "48720454439"
+      }
+    ],
+    "totalTasks": 2,
+    "repairs": [
+      {
+        "taskId": "1f980a9e-ec0c-48dc-ad22-f887bc268918",
+        "revision": "3c704aa9dce8b4ea8c8749c617816f2ef9bb4d73"
+      }
+    ],
+    "escaped": {
+      "merged": 1,
+      "affected": 1,
+      "rate": 1
+    },
+    "stream": {
+      "status": "healthy",
+      "contiguous": 4,
+      "highest": 4,
+      "heartbeatAt": 1796966722124,
+      "stale": false,
+      "pendingAttribution": 0
+    }
+  },
+  "repairStatus": "DRAFT",
+  "repairParent": "e99f5c13-269e-483d-a901-cb55a78969f5",
+  "transport": "GitHub repository webhook via Smee to signed loopback ingress; HTTP status is from relay, local receipt counters from HMAC-verified inbox",
+  "actors": "scripted developer and reviewer, real checks, merge queue and remote push",
+  "afterReceiverRestart": {
+    "deliveryId": "3858957486291697664",
+    "guid": "2cc5fcd2-f523-11f1-8eb7-f3e04b9bf6bc",
+    "redelivery": true,
+    "httpStatus": 200,
+    "deliveredAt": "2026-12-11T05:31:50.785Z",
+    "receiptDigest": "6df8dd9c1f99d1f097955f6bc29fca5b35d182550689114772a041e3630496ed",
+    "verifiedLocalAttempts": 3,
+    "repairs": [
+      {
+        "taskId": "1f980a9e-ec0c-48dc-ad22-f887bc268918",
+        "revision": "3c704aa9dce8b4ea8c8749c617816f2ef9bb4d73"
+      }
+    ],
+    "signals": 1,
+    "projectTasks": 2
+  },
+  "productionReadOnlyCheck": {
+    "before": {
+      "merge_entries": 0,
+      "delivery_signals": 0
+    },
+    "after": {
+      "merge_entries": 0,
+      "delivery_signals": 0
+    },
+    "matchingProjectTaskEntryRunIds": 0,
+    "unchangedAfterGapRecovery": true
+  },
+  "liveness": {
+    "method": "GitHub native hook ping every 60s; heartbeat timestamp from last authenticated arrival",
+    "verifiedGuid": "2a8313a0-f524-11f1-8731-704cabce4cde",
+    "status": "healthy",
+    "transport": "Smee public-repository rehearsal channel with loopback receiver under login-session launchd"
+  },
+  "upstreamGapRecovery": {
+    "before": {
+      "status": "healthy",
+      "contiguous": 4,
+      "highest": 4,
+      "heartbeatAt": 1796967410858,
+      "stale": false,
+      "pendingAttribution": 0
+    },
+    "upstreamWithoutLocalReceipt": {
+      "id": "3858958236942073856",
+      "guid": "fa825250-f524-11f1-9c01-1b638374c42f",
+      "upstreamHttp": 200,
+      "tag": "refs/tags/delivery-webhook-rehearsal-20261211",
+      "localReceiptsBeforeRecovery": 0
+    },
+    "stale": {
+      "stream": {
+        "status": "stale",
+        "contiguous": 4,
+        "highest": 4,
+        "heartbeatAt": 1796967410858,
+        "stale": true,
+        "pendingAttribution": 0
+      },
+      "observedAt": 1796967604343,
+      "consoleNotice": "交付事件转发心跳超时"
+    },
+    "observedGap": null,
+    "automaticNativeRedeliveryId": "3858958743683203072",
+    "automaticNativeGuid": "fa825250-f524-11f1-9c01-1b638374c42f",
+    "receivedAttempts": 1,
+    "after": {
+      "status": "healthy",
+      "contiguous": 5,
+      "highest": 5,
+      "heartbeatAt": 1796967694506,
+      "stale": false,
+      "pendingAttribution": 0
+    },
+    "repairCount": 1
+  },
+  "causalReproduction": {
+    "path": "calc.py",
+    "downstreamInput": [
+      -3,
+      1
+    ],
+    "expected": 0,
+    "parentResult": 0,
+    "mergedResult": -3
+  },
+  "console": {
+    "browser": "158.0.8127.108",
+    "label": "复核逃逸缺陷致因路径 · calc.py",
+    "decision": "causal",
+    "survivedReload": true,
+    "repairs": [
+      "打开修复任务 1f980a9e-ec0c-48dc-ad22-f887bc268918"
+    ],
+    "operator": "isolated rehearsal owner via browser automation"
+  }
+}

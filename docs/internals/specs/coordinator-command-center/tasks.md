@@ -818,6 +818,7 @@
   - [x] 26.1 实现汇报卡生成
     - 新建 `apps/server/src/workflow/report.ts`：纯函数 `buildReport(facts)`：L0 ≤40 码点（结果·证据强度·动作，超长缩写证据部分）、L1 ≤5 个带 `sourceRef` 的标签（缺来源时“未知”并加偏差）、L2 每阶段一行、L3 只存引用；Coordinator 摘要标“摘要”且不覆盖事实；偏差含改派、偏离用户指定的开发工具或模型、修复轮数、范围扩大、冲突预警、预算 >70%、同源审查、契约修改（新旧 spec_version、等待时长与结果）、缺失项及 v0.8 字段（验收追溯覆盖率、审查独立性等级、豁免、`WARN`/`flaky`、审查 4 条红线 `file:line`、Trailer 预览）；已清除证据不生成 L3 引用；digest 事件带 `source_event_refs`
     - _Requirements: R2.17, R3.9, R4.6, R8.1, R8.2, R8.3, R8.6, R8.8, R8.9, R19.15, R22.10_
+    - 第 6 项增量涵盖版本绑定的失败基线与执行平台、交付事件序号对账与修复去重，以及带分母的人工复核和全绿深审。GitHub 原生 webhook 从正常队列合并实测，重投与接收器重启共用同一条缺陷修复；人工确认的致因路径参与后续候选风险裁决。[验收报告](../../../reports/p6/delivery-closure-20261211.md)
   - [x]* 26.2 编写汇报卡事实来源性质测试
     - **Property 29: 汇报卡由事实生成**
     - 测试文件 `apps/server/tests/unit/prop-29.test.ts`
@@ -1046,6 +1047,7 @@
     - `apps/server/src/gate/`（`diff-parser.ts`、`policy-loader.ts`、`evidence-chain.ts`、`gate1.ts`、`gate2.ts`、`gate3.ts`）：`immutable_eval_paths`、`protected_paths`、`check-definition drift`（默认保护集合）、防作弊扫描（`@ts-ignore`、`eslint-disable`、`it.skip`/`xit`/`it.only`、删断言、空 `catch`）、安全降级与敏感能力 diff / 密钥扫描、依赖与 lockfile 差异 `ESCALATE`；Gate 2 增量类型/Lint、测试稀有字面量查重、原代码删除与空白改动比例 `WARN`；Gate 3 断网沙箱必需检查、reporter JSON 校验（通过数不降、无新增 skipped/todo/only、AC 测试实际运行）、首次失败单次重跑记 `flaky`、记录随机 `seed`；耗时按预算计，超预算记 `WARN`
     - _Requirements: R32.2, R32.5, R32.6, R32.7_
   - [x] 35.3 实现失败分流、篡改自动恢复与 hunk 绑定豁免（Waiver）
+    - 可信交付第 2 项扩展了 R32.9、R32.13～14 的单候选限时豁免、风险分级、基线失败对照与未启动重试。正常入口用例见[阶段报告](../../../reports/p6/risk-waiver-20261211.md)。
     - `apps/server/src/gate/triage.ts` 与 `apps/server/src/server/app.ts`（`waiver_issue`）：触碰 `immutable_eval_paths` 或 `check-definition drift` 从 `base` 恢复并记 `TamperEvent`（不扣修复轮，累计 2 次进 `WAITING_INPUT`）；越界与 `protected_paths` 进 `WAITING_INPUT`；环境故障记 `ERROR`（不扣修复轮、未解决前不放行）；`ESCALATE` 支持在 Command_Center 签发绑定文件 + `hunkHash` 的 Waiver Decision（计 1 次介入，改动该 hunk 即失效）
     - _Requirements: R32.3, R32.4, R32.8, R32.9_
   - [x] 35.4 实现审查独立性 L0～L3、审查 4 条红线校验与修复熔断三出口
@@ -1098,7 +1100,13 @@
     - _Requirements: R3.3, R4.1_
 
 - [ ] 39. v0.8 M-C：开发者文件系统沙箱认证、高危先红测试（`AUTHOR_TESTS`）与宿主盲测（R35.1～35.6，决策 0023）
-  - [ ] 39.1 开发者 harness 文件系统沙箱（拒绝读 Baton 状态目录与宿主盲测目录、写仅限 `scope_paths`）与 QA 角色 `acceptanceTestPaths` 写入边界在 `work/p0` 的实测认证
+  - [x] 可信交付第 3 项：逐 AC 的行为变更/兼容回执、契约场景检查、高危复跑与改动行变异。独立 QA 盲测试点单列。[验收记录](../../../reports/p6/acceptance-quality-20261211.md)
+  - [x] 可信交付第 4 项：逐 hunk 归属、兼容性、依赖审计及提交说明密钥检查。[正常入口验收](../../../reports/p6/change-attribution-20261211.md)
+  - [x] 可信交付第 5 项本地门禁、分组校准与追加式历史复评。[正常入口、原生 Claude 实测及证据边界](../../../reports/p6/review-calibration-20261211.md)
+  - [ ] 生产审查者校准。三种受支持集成的当前指纹与角色认证未通过。
+  - [x] 39.1 开发者 harness 文件系统沙箱（拒绝读 Baton 状态目录与宿主盲测目录、写仅限 `scope_paths`）与 QA 角色 `acceptanceTestPaths` 写入边界在 `work/p0` 的实测认证
+    - 2026-12-11：agy 1.5.28 在专属 PTY 配置下经正常调度完成 QA、开发和修复三角色实测；指纹失效、进程归属、取消停写和零残留均有[脱敏回执](../../../reports/p0/mc-agy-pty-normal-entry-20261211.json)。生产登记与盲测启用状态见[验收范围](../../../reports/p0/mc-sandbox-certification.md)。
+    - 2026-12-10：Claude 开发者与原生授权后的 agy QA 均已完成独立 HOME 实测。QA 写入的验收测试在原始实现上断言失败、修正后通过；读写边界、MCP 和活动编辑取消均有真实回执。配对文件边界实测已收口。agy 1.5.28 未提供已确认受支持的无 PTY 原生终端路径，活动 shell 取消在当前 QA Seatbelt 配置下为 `unsupported`（无写入器 PID，取消与停写未执行），盲测保持禁用，见[报告](../../../reports/p0/mc-sandbox-certification.md)。
     - 2026-12-06：已实现 `packages/harness/sandbox.py`、更新 `adapters.py`/`runtime/worker.py`（指纹变更）并新增 `packages/harness/tests/test_sandbox.py` 与 `packages/harness/lab/mc_certify.py`（`npm run test:harness` 30/30 通过；`claude` 与 `agy` Seatbelt 金丝雀通过）。真实 P0 推理在 `work/p0/` 串行运行后记为阻塞/受限：`claude` 上游本地代理异常、`agy` 需认证（`blocked`），`codex`/`dsh` 嵌套 Seatbelt `rc=71` 失败关闭（`unsupported`）；详见 [mc-sandbox-certification](../../../reports/p0/mc-sandbox-certification.md)，盲测保持禁用直至真实 P0 通过。
     - _Requirements: R35.2, R35.6_
   - [x] 39.2 实现 `AUTHOR_TESTS` 阶段编排、“断言级初始必红”校验、`acceptanceTestPaths` 只读锁定与 `spec_version` 递增失效

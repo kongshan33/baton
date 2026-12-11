@@ -8,3 +8,6 @@ dist/
 .baton/
 .DS_Store
 build/
+.archify/
+
+

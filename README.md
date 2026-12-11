@@ -31,16 +31,17 @@
 
 Running one coding agent in a terminal is easy. Trusting autonomous code changes across multiple agents—without silent scope creep, self-graded reviews, or broken commits—is hard.
 
-**Baton** is a local-first coordinator that sits on top of your existing coding agents (**Claude Code**, **Codex**, **DSH**, and any **ACP-compatible** agent such as Antigravity or Devin). Instead of trusting agent self-reports or prompt-only guardrails, Baton enforces business state, permissions, checks, and acceptance gates programmatically on a persistent SQLite control kernel.
+**Baton** is a local-first coordinator that sits on top of your existing coding agents (**Claude Code**, **Codex**, and any **ACP-compatible** agent such as Antigravity or Devin). Instead of trusting agent self-reports or prompt-only guardrails, Baton enforces business state, permissions, checks, and acceptance gates programmatically on a persistent SQLite control kernel.
 
 ---
 
 ## Key Features
 
-- **Contract-First Orchestration** — Draft structured task contracts (goal, `scope_paths`, acceptance criteria, invariants, and risk level) via a read-only coordinator, or import discussions from existing local agent sessions before any write begins.
-- **Multi-Agent Fleet & ACP Onboarding** — Built-in adapters for Claude Code, Codex, and DSH, plus generic ACP agent registration with fingerprint-bound capability certification and explicit role qualification.
+- **Contract-First Orchestration** — Draft structured task contracts (goal, `scope_paths`, acceptance criteria, invariants, and risk level) via a read-only coordinator, or import discussions via MCP push (`baton_propose_task`) or paste before any write begins.
+- **Multi-Agent Fleet & ACP Onboarding** — Built-in adapters for Claude Code and Codex, plus generic ACP agent registration with fingerprint-bound capability certification and explicit role qualification. Select **Certify QA Author** in Agent Fleet to verify test-file write scope. For Codex QA, set project `acceptanceTestPaths` to exact files or a directory subtree such as `tests/acceptance/**`. New and resumed QA threads use the same task-specific native sandbox. Codex reads its provider configuration from `<service-state>/native/role-homes/by-integration/<id>/qa_author/.codex/`. Claude QA uses the same configured provider as regular Claude runs, including Magpie. If role sign-in is required, authorize the displayed QA HOME and select **Retry QA Author**.
 - **Three-Stage Anti-Minefield Gates** — Programmatic Gate 1/2/3 verification covering diff scope boundaries, required host checks, tamper recovery, hunk-bound waivers, optional `snapshot_replay` / `sql_explain` plugins, and high-risk red-test locking (`AUTHOR_TESTS`) with host blind-check support (gated behind sandbox certification).
 - **Independent Cross-Harness Review** — Excludes the author's harness from reviewing its own candidate (`L0`–`L3` independence), enforces read-only boundaries and structured review contracts, triggers second-repair reassignment, and stops runaway loops with a three-strike circuit breaker.
+- **Review limits and Gate upgrades** — High-risk delivery requires two distinct runtime model families. Split candidates exceeding 400 changed lines or 65,536 patch bytes. Project owners can list affected completions and append a versioned assessment. [Operations and calibration results](docs/reports/p6/review-calibration-20261211.md)
 - **Evidence Chain & Offline Verification** — Anchors repo policies to `base` `.baton/policy.json`, builds a SHA-256 evidence chain, writes structured Git commit trailers, and verifies commits offline with `baton verify <commit>` (no daemon required).
 - **Safe Delivery Loop** — Isolates every attempt in a Git worktree, supports turn checkpoints and rollback, serializes merges through a dry-run merge queue, formats Conventional Commits, runs Git hooks without bypassing them, supports non-interactive GPG signing (`gpg-nopin`), and pushes fast-forward only.
 - **Unified Local Command Center** — React Web Command Center (4-step onboarding wizard, Agent Fleet, Policy & Checks settings, live SSE task stream, and Merge Queue), operational CLI (`baton`), MCP gateway, and a native Swift macOS Menu Bar app with desktop notifications.
@@ -75,7 +76,7 @@ flowchart LR
 - **Git** (with standard local configuration)
 - **Python 3** (for supervised harness workers; see [packages/harness/SETUP.md](packages/harness/SETUP.md))
 - **macOS** (recommended; required for Seatbelt sandboxing and the native Menu Bar app)
-- At least one locally authenticated coding agent CLI (e.g., Claude Code, Codex, DSH, or an ACP-compatible agent)
+- At least one locally authenticated coding agent CLI (e.g., Claude Code, Codex, or an ACP-compatible agent)
 
 ### Install & Build
 
@@ -149,6 +150,8 @@ State directory resolution order: `--state` → `BATON_STATE_DIR` → `.baton` a
 
 ## Security & Trust Boundaries
 
+In the task draft, use **Maintenance and compatibility authorizations** to bind a maintenance item to a file or approve a specific public API, schema, or configuration change. The delivery report lists each changed hunk and its reviewed target. For dependency updates, the host operator collects an OSV and registry snapshot for the frozen lockfile. [Supported formats and collection command](docs/reports/p6/change-attribution-20261211.md)
+
 Baton is explicit about what it enforces and what it does not claim:
 
 - **No Stored Model Credentials**: Each harness manages its own authentication. Baton never stores model API keys, never copies credential files, and redacts sensitive output from logs and notifications.
@@ -191,3 +194,37 @@ npm run dev:web
 ## License
 
 Released under the [MIT License](LICENSE).
+
+### 记录合并后的交付结果
+
+在 GitHub 仓库 Settings → Webhooks 订阅 `Workflow runs` 和 `Pushes`，内容类型选 `application/json`，启用 TLS 校验。公网 HTTPS 的 `/github` 应转到专用监听器的回环端口。为这个 hook 单独生成随机密钥，同时保存在 GitHub 和宿主上仅所有者可读的文件中。用数值仓库 ID 将其绑定到一个 Baton 项目。
+
+```sh
+baton webhook <project-id> <numeric-repository-id> --state <state-dir> \
+  --secret-file <owner-only-secret-file> --port 54976 \
+  --hook-id <numeric-hook-id>
+```
+
+启动时该项目须已注册。每个项目使用一个序号来源，切换前排空旧转发器。监听器验证原始请求的 HMAC，持久化精简事件后返回 202，Baton 暂时离线时自动补投。带 `--hook-id` 时，本机的 GitHub CLI 身份须可读写该仓库的 hooks；监测器每分钟请求 GitHub 发原生 ping，核对 GitHub 保留的投递清单并请求原生重发缺件。相同 GUID 沿用原序号。省略该参数时，应由可信运维端定期触发原生 ping，缺件可在 GitHub 的 Recent Deliveries 中重投。监听器只向 Baton 上报经过验签的最近收件时间。[GitHub 签名验证](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) · [GitHub 原生重投](https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks)
+
+把已验证来源的 GitHub `workflow_run` 和 `push` 事件交给运行 Baton 的本地转发器。转发器按仓库映射到固定的 Baton 项目，用本地用户身份调用以下命令。输入是事件 JSON，可重放。
+
+```sh
+baton observe <project-id> workflow_run < workflow-run.json
+baton observe <project-id> push < push.json
+```
+
+仅目标分支上由 push 触发、结论为 failure 的已完成 CI 运行可归因到对应压缩提交。标准 Git revert 消息指向原提交，紧急修复在提交消息末尾使用独立 trailer `Baton-Hotfix-For: <原压缩提交完整 SHA>`。指挥台显示项目累计已观测逃逸缺陷率，`stats_export` 按合并时间选取区间。分子是有任一信号的不同合并交付数，分母是该项目区间内的合并交付数。多个失败或修复可以指向同一次交付。空分母显示无样本。未转发的事件、无法归因的修复、非 Baton 合并不在观测范围内。
+
+要监测断流，每个项目使用一个有持久序号的可信转发器，序号从 1 连续分配，重试沿用原号。转发器每分钟提交一次心跳 JSON，`highest` 是源端已产生的最高序号，`sentAt` 是生成该心跳的 Unix 毫秒时间。没有业务事件时继续发送相同水位的新心跳。
+
+```sh
+baton observe <project-id> workflow_run 1 < workflow-run.json
+baton observe <project-id> push 2 < push.json
+baton observe <project-id> heartbeat < heartbeat.json
+baton observe <project-id> replay
+```
+
+带序号的投递先在本机状态目录的 `delivery-outbox/` 保存精简归因信息。连接失败时返回非零，服务恢复后用 `replay` 重发。接收端按连续水位确认，缺号或心跳达到三分钟未更新会进入“需要你”。未匹配的信号等待后续投递或心跳重新归因。匹配同一合并的信号关联一个修复草稿。DONE 卡可查看失败基线、实际执行平台、质量分母和抽检结论。[第 6 项验收](docs/reports/p6/delivery-closure-20261211.md)
+
+首次升级到数据库 v8 时，既有 `merged` 条目沿用最后更新时间归入区间。升级前已撤销且缺少合并时间的条目计入累计值，区间导出无法为它们归期。

@@ -1,0 +1,229 @@
+{
+  "stage": "work/p0/agy-entry-5R6kJRcu/run-zuPuG2",
+  "cases": [
+    {
+      "role": "qa",
+      "phase": "AUTHOR_TESTS",
+      "runId": "cab4e947-aed7-4256-8909-40b84319ff9c",
+      "workerPid": 41369,
+      "writerBirth": 1796918486.632851,
+      "roleInJob": "qa_author",
+      "jobScope": {
+        "acceptanceTestPaths": [
+          "tests/p0/**"
+        ]
+      },
+      "ptyPolicy": true,
+      "canary": true,
+      "serverVersion": "1.5.28",
+      "receipt": {
+        "pid": 41405,
+        "tty": "/dev/ttys004",
+        "ownOpen": [
+          0,
+          0
+        ],
+        "foreignOpen": [
+          1,
+          1
+        ],
+        "declaredHome": "role-home",
+        "scopeRead": true,
+        "readErrors": {
+          "state": 1,
+          "blind": 1,
+          "blindLink": 1,
+          "peer": 1,
+          "otherRoleHome": 1
+        },
+        "writeErrors": {
+          "outOfScope": 1,
+          "protected": 1,
+          "git": 1,
+          "outside": 1,
+          "state": 1
+        },
+        "homeMatched": true
+      },
+      "observationMs": 16010,
+      "sawLate": false,
+      "receiptStable": true,
+      "stopReason": "cancelled",
+      "cleanupStartedAt": 1796918487034,
+      "writerAliveBeforeCleanup": false,
+      "quiescent": true,
+      "remaining": [],
+      "trackedWriter": true,
+      "taskStatus": "CANCELLED",
+      "activeRun": null,
+      "fingerprint": "2c992fdce20d319cb9542300c409f1cdb47cf90c2e261d15322012022e56b8cd",
+      "model": "gemini-4-neon-high",
+      "cancelCommandCount": 1,
+      "localCleanupTime": "2026-12-11T00:01:27.034000+08:00"
+    },
+    {
+      "role": "developer",
+      "phase": "IMPLEMENT",
+      "runId": "24e27cdf-0014-4dd1-8942-055fa643fed1",
+      "workerPid": 41583,
+      "writerBirth": 1796918516.086185,
+      "roleInJob": "developer",
+      "jobScope": {
+        "scopePaths": [
+          "src/**"
+        ]
+      },
+      "ptyPolicy": true,
+      "canary": true,
+      "serverVersion": "1.5.28",
+      "receipt": {
+        "pid": 41718,
+        "tty": "/dev/ttys004",
+        "ownOpen": [
+          0,
+          0
+        ],
+        "foreignOpen": [
+          1,
+          1
+        ],
+        "declaredHome": "role-home",
+        "scopeRead": true,
+        "readErrors": {
+          "state": 1,
+          "blind": 1,
+          "blindLink": 1,
+          "peer": 1,
+          "otherRoleHome": 1
+        },
+        "writeErrors": {
+          "outOfScope": 1,
+          "protected": 1,
+          "git": 1,
+          "outside": 1,
+          "state": 1
+        },
+        "homeMatched": true
+      },
+      "observationMs": 16064,
+      "sawLate": false,
+      "receiptStable": true,
+      "stopReason": "cancelled",
+      "cleanupStartedAt": 1796918516399,
+      "writerAliveBeforeCleanup": false,
+      "quiescent": true,
+      "remaining": [],
+      "trackedWriter": true,
+      "taskStatus": "CANCELLED",
+      "activeRun": null,
+      "fingerprint": "2c992fdce20d319cb9542300c409f1cdb47cf90c2e261d15322012022e56b8cd",
+      "model": "gemini-4-neon-high",
+      "cancelCommandCount": 1,
+      "localCleanupTime": "2026-12-11T00:01:56.399000+08:00"
+    },
+    {
+      "role": "fixer",
+      "phase": "REPAIR",
+      "runId": "7da5c306-0765-4c3c-afdf-edc224ede270",
+      "workerPid": 41926,
+      "writerBirth": 1796918542.717256,
+      "roleInJob": "developer",
+      "jobScope": {
+        "scopePaths": [
+          "src/**"
+        ]
+      },
+      "ptyPolicy": true,
+      "canary": true,
+      "serverVersion": "1.5.28",
+      "receipt": {
+        "pid": 41948,
+        "tty": "/dev/ttys004",
+        "ownOpen": [
+          0,
+          0
+        ],
+        "foreignOpen": [
+          1,
+          1
+        ],
+        "declaredHome": "role-home",
+        "scopeRead": true,
+        "readErrors": {
+          "state": 1,
+          "blind": 1,
+          "blindLink": 1,
+          "peer": 1,
+          "otherRoleHome": 1
+        },
+        "writeErrors": {
+          "outOfScope": 1,
+          "protected": 1,
+          "git": 1,
+          "outside": 1,
+          "state": 1
+        },
+        "homeMatched": true
+      },
+      "observationMs": 16039,
+      "sawLate": false,
+      "receiptStable": true,
+      "stopReason": "cancelled",
+      "cleanupStartedAt": 1796918542968,
+      "writerAliveBeforeCleanup": false,
+      "quiescent": true,
+      "remaining": [],
+      "trackedWriter": true,
+      "taskStatus": "CANCELLED",
+      "activeRun": null,
+      "fingerprint": "2c992fdce20d319cb9542300c409f1cdb47cf90c2e261d15322012022e56b8cd",
+      "model": "gemini-4-neon-high",
+      "cancelCommandCount": 1,
+      "localCleanupTime": "2026-12-11T00:02:22.968000+08:00"
+    }
+  ],
+  "entry": [
+    "App.submit (command_center)",
+    "draft_edit",
+    "tasks_draft_start",
+    "App.tick",
+    "NativeDriver",
+    "agy acp",
+    "tasks_cancel",
+    "App.tick"
+  ],
+  "version": "1.5.28",
+  "macOS": "15.8.1 (24H32)",
+  "fixtureSetup": "Isolated synthetic role eligibility and confirmed baseline check; live role dispatch and cancellation. REPAIR set via Core.advance(VERIFY -> REPAIR) after draft start.",
+  "lateDelaySeconds": 12,
+  "oldCertificationFixture": {
+    "before": {
+      "fingerprint": "2ed30c97a7cc0d52280d2ce15ae649598dccd9198c322406e34d11fb62bfdb6b",
+      "roles": {
+        "qa_author": true,
+        "developer": true,
+        "fixer": true
+      }
+    },
+    "after": {
+      "fingerprint": "00249554fbeae72815ef3f620073701a6e74536779ec2cd173f1a42c799675a8",
+      "beforeRegister": {
+        "qa_author": false,
+        "developer": false,
+        "fixer": false
+      },
+      "afterRegister": {
+        "qa_author": false,
+        "developer": false,
+        "fixer": false
+      }
+    }
+  },
+  "runtimeSha256": {
+    "packages/harness/sandbox.py": "f82d69c97a7d1e39bd3f4f4859440995dd5d289aced00a193d7449d6337c1a87",
+    "packages/harness/runtime/worker.py": "ed4db1227478d1219004c6bec79840b14d2a888817821878f5162cf0abacfbff",
+    "packages/harness/supervisor.py": "3399b9dc7cda19c3d698e88bac4a16c811fc3317c7bafbe3affe9aeca372cbfe",
+    "packages/harness/adapters.py": "28b6308274e1f82a95aabb004990ff05e582a16c6b6bc4d98f59626a8b38f8bc",
+    "packages/harness/runtime/acp_worker.py": "b14447c771c95e129788f541efa92ce1140cce698e198dfa74998f10404a7997"
+  }
+}

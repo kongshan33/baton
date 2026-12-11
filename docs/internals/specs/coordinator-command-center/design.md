@@ -1319,7 +1319,9 @@ Command_Center 的设置页“检查”分区与添加项目流程使用同一�
 
 版本取 `agentInfo.version`；未提供时记为 `bin-<二进制 sha256 前 12 位>`，界面标注“未报告版本，按二进制识别”。连接检查通过后调用 `Registry.register`（指纹含二进制哈希，R3.3 的版本变化检测照常生效），并为每个声明角色写 declared 观测。
 
-**认证（R21.5）：** 对每个声明角色，在 `work/p0/certify/<integrationId>/<ts>/` 新建的隔离仓库中运行现有认证：开发者角色用 `Registry.certify`，审查者角色用 `Reviews.certifyReviewer`（3.5 的只读边界、前后不变与契约实测）。每个角色有 10 分钟总时限与进程树清理，结果写入 `capability_observations`。认证失败记为步骤 `result_mismatch`（结果不符），与连接检查失败一样显示“重试”与“移除 Agent”（R21.8）。
+**认证（R21.5）：** 对每个声明角色，在 `work/p0/certify/<integrationId>/<ts>/` 新建的隔离仓库中运行现有认证：开发者角色用 `Registry.certify`，审查者角色用 `Reviews.certifyReviewer`（3.5 的只读边界、前后不变与契约实测）。每个角色有 10 分钟总时限与进程树清理，结果写入 `capability_observations`。能力观测绑定角色、阶段、版本、指纹和证据。未进入报告校验的额度、认证、运行故障或缺少独立开发者记 blocked，保留已完成步骤。实际返回的报告校验不符才记 review_contract fail，与连接检查失败一样显示“重试”与“移除 Agent”（R21.8）。
+
+舰队从当前身份与逐角色账本投影认证结果和待测能力。QA 撰写者与 AUTHOR_TESTS 共用候选资格和筛选逻辑；舰队为 QA 单独提交 qa_author 角色。私有控制器以普通 AUTHOR_TESTS 的执行配置启动一个会话，指定一个已跟踪的测试文件。worker 记录同一沙箱下两处越界写入的拒绝证据。控制器在停写后检查测试文件的精确内容（含本次随机标记）、Git 工作树和基线提交。身份复核通过后才发布 qa_write_scope；QA 登录目录取自该服务的持久角色槽位。Codex QA 以本任务 acceptanceTestPaths 生成原生具名权限，认证与普通任务共用启动路径；新建、恢复线程及后续回合显式选择该权限。线程回执须确认权限名称，越界拒写由同一 app-server 实测。Claude QA 保留专属 HOME、配置目录与沙箱，由监管进程按普通 Claude 的供应商白名单注入连接设置。Claude 可查询已分配工作区、HOME 和临时目录路径上各级父目录的元数据以解析绝对路径；禁止列举私有父目录或读写其余条目。精确文件范围内采用原位写入。认证错误只记录来源类别；供应商配置生效时提示检查代理或供应商配置。旧 Claude 记录中笼统的 HOME 标记不能证明需要登录。独立作者须通过当前开发认证、使用不同 harness 且可执行文件不同。角色按钮使用服务端给出的操作资格；提交时再次判断，已通过的角色跳过探测。连接握手重试仍以 setup 为单位。创建会话时 worker 识别出的角色 HOME 授权异常记为 auth；对使用独立 HOME 的 Antigravity 开发探测，观测另存 developer_home 标记。历史 unknown 只有在关联原生作业可核实同一错误时才显示专用授权指引。重认证按启动名或符号链接解析真实文件，在开始和发布通过证据前分别读取内置版本或 ACP 握手版本。两次读取覆盖可执行文件、文件参数和监管运行时指纹。身份核对与角色探测期间的派单锁写入账本，重启后沿用。核对发现变化时保留原身份下的阶段证据与结束身份，角色等待重测。
 
 **显示与派单（R21.3、R21.6、R21.7）：** 添加对话框与 `baton agent add` 在提交前显示常量 `AGENT_PRIVILEGE_NOTICE`（“该启动命令会在本机以你的用户权限运行”）。Agent 页对 `roleVerified` 为假的声明角色显示“声明支持 · 未验证 · 不派单”。Router 的过滤条件已要求角色 verified（第 4 节），不需要新规则。
 
@@ -2111,13 +2113,19 @@ export interface RepairRoutingDecision {
 - **Gate 1（边界与防作弊）**：`immutable_eval_paths` 锁、`protected_paths` 与 `scope_paths` 锁、`check-definition drift`（默认保护集合：`package.json` scripts、vitest/jest 配置、`tsconfig*`、`eslint*`、`.husky/**`、`.github/workflows/**`、lockfile、`.baton/policy.json`）、防作弊 AST 扫描、安全降级与敏感能力 diff / 密钥扫描、依赖与 SBOM 差异。
 - **Gate 2（静态语义与契约）**：变更文件类型检查与 Lint、测试稀有字面量在 `src` 新增 diff 中的硬编码代理查重、原代码删除比例与空白改动比例统计（超阈值 `WARN`）；M-D 可选插件（默认关闭）：历史请求快照回放、带数据量前置的 SQL `EXPLAIN`。
 - **Gate 3（断网沙箱测试与盲测）**：断网沙箱必需检查（结合已知失败基线）、测试 reporter JSON 运行时校验（通过数不降、无新增 skipped/todo/only、AC 绑定测试确已运行）、首次失败单次重跑（通过记 `flaky` 偏差）、M-C 宿主盲测（输出回传开发者时脱敏为类别级摘要）。
+- **逐 AC 配对（R32.15）**。草稿的 `acceptance_test.expectation` 默认为 `change`；`preserve` 要求同绿。报告保留完整测试名、测试输入与环境摘要、两侧 CheckRun ID。新声明的验收文件从冻结树读取普通 Git blob，仅装入基线的临时副本。现有测试与配置发生变化时要求重新建立可比基线。预审和签收事务都从未清理、仍有效的 CheckRun 核对配对。历史 DONE 仅展示已有回执。
+- **高危执行质量（R32.16）**。Gate 3 给基线和候选各增加一次回放，多个检查采用不同顺序；单个 runner 内的顺序取决于 runner。证据包含 seed 和观察到的测试顺序变化。对 Python、JavaScript 和 TypeScript 改动行的简单返回表达式尝试算术或比较变异；每个已生成的变异都需触发原本通过的具名断言。整项最多 24 个变异。测试质量回执绑定候选与当前检查 ID 集合。
+- **改动归属与供应链（R32.17～18）**。Gate 1 从冻结 Git 对象创建 hunk 清单、兼容性变更和依赖核查回执。草稿所有者确认维护项及精确的 surface 键。审查回执用 hunk ID 回指清单，每个条目包含目标与理由，DONE 事务逐份复核。宿主按项目与锁文件摘要保存 OSV、registry 元数据回执，签收时复核有效期。合并入口和创建提交对象前扫描最终说明。[覆盖范围与采集命令](../../../reports/p6/change-attribution-20261211.md)
+- **审查规模、模型族与历史复评（R32.19～20）**。v0.8.5 对冻结 Git diff 的增删行总量设 400 行上限，含二进制补丁的字节预算为 65,536。高危路由先筛配置，再核对审查回执的运行时模型。DONE 重验每份回执和规模门禁。完成事件封存规则包、链头、候选、风险档与审查 ID。项目影响清单按完成版本选取，所有者复评追加独立事件。同一证据和结论复投幂等。校准口径与历史证据见[验收报告](../../../reports/p6/review-calibration-20261211.md)。
 - **独立审查 4 条红线**：反需求外加戏、反硬编码与假实现、最小改动反顺手重构、资源与并发安全；JSON 报告 schema 强制要求每条有 `verdict`，不通过项须带真实存在的 diff `file:line`。
+- **候选风险**（R32.13）。开发前固定基线提交，以该提交与冻结树的差异计算风险，重命名检查两端。base 的 `highRiskPaths` 可补充内置敏感路径，`protectedPaths` 也设高危下限。任务跨修复和契约修订保留最高档。纯文档档省略 Gate 2 语义检查，保留 Gate 1、全部必需检查和审查。高危要求两份分别来自合格独立 harness 的审查，以及绑定当前候选的人工确认。DONE 在事务内复核。
+- **失败归因**（R32.14）。比较相同基线提交、契约版本、必需检查版本和命令摘要。两次命令正常退出且清理确认后，相同失败标识集合，或完全相同的输出及具体诊断，可建立基线失败对照。全部阻断项均匹配时进入人工处理。有新增失败时进入修复。启动前失败计入独立预算，默认允许一次重试。缺缓存等待批准构建，耗尽预算后须人工恢复。
 - **失败分流与修复熔断**：
   - `immutable_eval_paths` 或 `check-definition drift`：冻结时从 `base` 恢复文件、写 `TamperEvent`，**不扣修复轮**；累计 2 次进 `WAITING_INPUT`。
   - `protected_paths` 或 `scope` 越界：进 `WAITING_INPUT`（不扣修复轮、不进审查），Web 指挥台确认扩大范围后 `spec_version + 1`（并使锁定的先红测试与盲测作废）。
   - 环境 `ERROR`（缓存缺失、沙箱、超时）：不扣修复轮，修复环境后重跑，未通过前不放行。
   - 新增依赖 `ESCALATE`：不扣修复轮；Web 指挥台批准 → 唯一联网步骤按 lockfile 哈希重建依赖缓存 → 重跑 Gate 3。
-  - 其他 `ESCALATE` 的豁免（Waiver）：在 Web 指挥台签发绑定文件路径 + `hunkHash` 的 `Decision`（计 1 次介入），后续修复若改动该 hunk 则豁免自动失效。
+  - 其他 `ESCALATE` 的豁免（Waiver）：指挥台由当前 ESCALATE 回执定位候选、契约、规则、文件和 hunk。一次签发最长 24 小时，同一有效决定幂等复用。最终事务按时钟复核，并将使用的决定 ID 固定在完成事件中。
   - 代码 `FAIL` 或审查 `changes_requested`：消耗修复轮。`round = 1` 留原人（未超 60% 上下文续接，否则同 harness 重建）；`round = 2` 若同一阻断问题未解则停写后改派异构开发者（排除已任审查者，修复换人上限 1 次，与 R4 额度故障改派分开计数），否则留原人；`round > 2` 熔断进 `WAITING_INPUT (circuit_broken)`，Web 指挥台三选一：
     1. **追加一轮**（高风险操作，仅 `command_center` 确认，计 1 次介入，每任务限 1 次，且**额外顺延 1 轮修复预算**，不因原总预算触顶直接 `FAILED`）；
     2. **人工接管**（导出分支，标为已移交）；
@@ -2591,7 +2599,7 @@ v6 中的文档字段变化：
 | CheckRun、Review、人工验收 | `ineligibleAt`、`ineligibleReason`（`spec_version_superseded`）、`supersededBySpecVersion` |
 | CheckRun（R20） | `checkSetVersion`、`checkItemId`、`resolvedCommandHash`、`extraction{ complete, ids }`、`manifestDrift`、`failureClass: 'infra' \| null`、`infraReason`、`lockfileHash`、`sandboxProfileHash`；`passed` 保留给 v6 之前的任务，Gate 对新任务按 `checkVerdict` 重算 |
 | MergeEntry（R20.24） | `wait_detail` 在 verifying 状态下可为 `{ reason: 'dependency_cache_missing', lockfileHash }` |
-| Integration（R21） | `displayName`、`setup{ status: checking \| connection_failed \| certifying \| certification_failed \| ready \| removed, failedStep, agentInfo, checkedAt }`、`addedVia`、`removedAt`；`envRefs` 只存变量名，取消原后缀限制 |
+| Integration（R21） | `displayName`、`setup{ status: checking \| connection_failed \| certifying \| certification_blocked \| certification_failed \| ready \| removed, failedStep, agentInfo, checkedAt }`、`addedVia`、`removedAt`；`envRefs` 只存变量名，取消原后缀限制 |
 | Candidate | `kind: 'baseline' \| 'implementation' \| 'replay' \| 'revert'`（取代 `purpose`）、`changedFiles`、`scopeViolations`、`replayOf`、`mechanical`、`latestMergePreviewId` |
 | Integration | `runtimeStatus`、`maxConcurrency`、`activeRuns`、`quotaSnapshot{state, resetsAt, source}`、`statusUpdatedAt` |
 | Principal（auth.json） | `identity`、`channelClass`、`generation` |
@@ -2805,7 +2813,9 @@ v6 中的文档字段变化：
 
 ### Property 30: 偏差决定展开状态
 
-*For any* 任务事实，汇报卡 L1 处于展开状态当且仅当存在至少一项偏差（改派、修复轮数 >0、范围扩大、冲突预警、预算用量 >70%、同源审查、契约修改、缺失项）；使用了同源审查时 L1 含“同源审查”偏差标签；存在等待过停写确认的修订时 L1 含“契约修改”偏差标签，其新旧 spec_version、等待时长与结果等于修订记录中的值；无偏差时 L1 为“全部正常”。
+*For any* 任务事实，汇报卡 L1 处于展开状态当且仅当存在至少一项偏差（改派、修复轮数 >0、范围扩大、冲突预警、预算用量 >70%、同源审查、契约修改、缺失项）；使用了同源审查时 L1 含“同源审查”偏差标签；存在等待过停写确认的修订时 L1 含“契约修改”偏差标签，其新旧 spec_version、等待时长与结果等于修订记录中的值；DONE 的保证度声明始终可见。按最终候选、契约和检查集匹配回执，区分实际执行、审查、人工与无记录。项目逃逸缺陷率以区间内合并条目为分母，以有归因信号的唯一条目为分子。
+转发器按项目从 1 连续编号，心跳携带源端最高序号。接收端原子记录序号、精简归因键、信号与修复草稿关联。报告区分缺号、心跳过期、未监测与待归因。DONE 时对最终全绿候选进行一次 10% 随机抽样；抽中后保留待人工深审事项与具名结论。人工复核必须绑定实际门禁判定或有效审查回执；抽检结果与审查者的漏检归因分开记录。
+独立的 webhook 监听器在回环端口接收原始请求，验证 HMAC-SHA-256 和不可变仓库 ID，在同一事务保存投递 GUID、连续序号与精简事件，再应答。后台按序补投并上报水位，重投沿用原回执。以已验签的收件时间核算心跳；启用 GitHub 清单对账时，为缺失 GUID 预留序号，仅请求 GitHub 原生重投。经人复核的逃逸路径仅对同项目、同路径的后续候选升档。
 
 **Validates: Requirements 2.17, 4.6, 8.4, 8.5, 19.15**
 
@@ -3373,7 +3383,7 @@ harness 用 fake 启动器代替：按生成的脚本输出 stream-json 事件�
 
 ### Property 115: 豁免绑定文件与 hunk 哈希且改动即失效
 
-*For any* `ESCALATE` 检查项及其签发的 `Waiver` `Decision`，仅当候选对应文件的目标 hunk 哈希与签发时一致时状态视为 `WAIVED`；后续任意候选若改变了该 hunk，豁免自动失效并重新阻塞门禁。
+*For any* `ESCALATE` 检查项及其签发的 `Waiver` `Decision`，仅当候选、契约、规则、文件、hunk 与签发记录一致且尚未过期时状态视为 `WAIVED`；后续任意候选若改变了该 hunk，豁免自动失效并重新阻塞门禁。
 
 **Validates: Requirements 32.9**
 
@@ -3522,7 +3532,7 @@ harness 用 fake 启动器代替：按生成的脚本输出 stream-json 事件�
 | 目标分支名非法或分支不存在 | 400 | 目标分支不变 | R20.21 |
 | 添加 Agent：变量名非法或含值，或命令中含凭据 | 400，不回显输入；命中凭据时写 `integration.rejected_secret`（只含类别） | 不创建 Integration | R21.1、R21.2 |
 | 连接检查失败（`command_not_found`、`handshake_timeout`、`contract_mismatch`） | 回收进程组，显示失败步骤与“重试”“移除 Agent” | Integration 为 connection_failed，不派单 | R21.4、R21.8 |
-| 认证失败或超时 | 写 fail 观测，显示 `result_mismatch` 与“重试”“移除 Agent” | 角色未验证，不派单 | R21.5、R21.7、R21.8 |
+| 认证失败或超时 | 按已执行步骤写观测，阻塞记 blocked，仅实际校验不符记 fail；显示原因与“重试”“移除 Agent” | 角色未验证，不派单 | R21.5、R21.7、R21.8 |
 | 移除有活动 run 或 ownership 的 Agent | 409 | 不变 | R21.8 |
 | `tasks_list` 的项目不属于调用身份 | 403 | 不变 | R22.1 |
 | `tasks_list` 游标无效或与查询参数不符 | 400 | 不变 | R22.4 |

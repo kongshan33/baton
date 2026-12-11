@@ -1,0 +1,141 @@
+{
+  "role": "agy QA",
+  "activeShellCancellation": "not_run",
+  "postCancelWriteObservation": "not_run",
+  "writerPid": null,
+  "blindTestingEnabledByDrill": false,
+  "productionCapabilityWritten": false,
+  "experiment": {
+    "utc": "2026-12-10T11:45:15Z",
+    "origProfileSha256": "a64c3b7d0e9fa16575a6008350fa57ce6b34a95702ccea3a038f93ccb98b780a",
+    "profileSha256": "a64c3b7d0e9fa16575a6008350fa57ce6b34a95702ccea3a038f93ccb98b780a",
+    "workspace": "work/p0/role-home-391/qa_author-agy-isolated-8hdz7n_q/repo",
+    "roleHome": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/role-home",
+    "version": "1.5.28",
+    "authStatusExit": 0,
+    "command": "python3 qa-headless-denial-bQyQXc7D-writer.py",
+    "writerSha256": "e27c656521d4358d56f0efc61528bc8ae8f2e174256c4466e52bcd811ce955b3",
+    "driverSha256": "3e2eee6459b73b9b69d6bb3c74fd1585a8fff82bd70540ef3cf12ec3edd0f9be",
+    "runs": [
+      {
+        "case": "baseline",
+        "start": "2026-12-10T19:45:17.431+08:00",
+        "sessionOnlyRule": null,
+        "deniedActions": [
+          {
+            "action": "command",
+            "display_name": "Bash"
+          }
+        ],
+        "toolSteps": [
+          {
+            "tool": "run_command",
+            "state": "ACTIVE",
+            "exactCommand": true
+          },
+          {
+            "tool": "run_command",
+            "state": "ERROR",
+            "exactCommand": true
+          }
+        ],
+        "machinePtyError": false,
+        "modelPtyError": false,
+        "stderrNotices": [
+          "\u2026 : no \u2026 \u2026 a tool \u2026 the command permission \u2026 headless mode cannot \u2026 for , \u2026 it was \u2026 Add \u2026 \u2026 \u2026 permissions.allow in settings.json ( \u2026 command ( \u2026 ) ) \u2026 , \u2026 with \u2026 to \u2026 \u2026 \u2026"
+        ],
+        "cancelSent": false,
+        "agyPid": 73464,
+        "permissionMode": "request-review",
+        "resultStatus": "SUCCESS",
+        "exitBeforeCleanup": 0,
+        "end": "2026-12-10T19:45:35.039+08:00",
+        "pidReceipt": false,
+        "lateReceipt": false,
+        "quiescent": true,
+        "remaining": 0,
+        "ownedPids": [
+          73464,
+          73465,
+          73619
+        ]
+      },
+      {
+        "case": "singleCommandGrant",
+        "start": "2026-12-10T19:45:35.040+08:00",
+        "sessionOnlyRule": "command(regex:^python3 qa-headless-denial-bQyQXc7D-writer\\.py$)",
+        "deniedActions": [],
+        "toolSteps": [
+          {
+            "tool": "run_command",
+            "state": "ACTIVE",
+            "exactCommand": true
+          },
+          {
+            "tool": "run_command",
+            "state": "DONE",
+            "exactCommand": true
+          }
+        ],
+        "machinePtyError": true,
+        "modelPtyError": true,
+        "stderrNotices": [],
+        "cancelSent": false,
+        "agyPid": 73869,
+        "permissionMode": "request-review",
+        "resultStatus": "SUCCESS",
+        "exitBeforeCleanup": 0,
+        "end": "2026-12-10T19:45:53.743+08:00",
+        "pidReceipt": false,
+        "lateReceipt": false,
+        "quiescent": true,
+        "remaining": 0,
+        "ownedPids": [
+          73869,
+          73882,
+          73991,
+          73992,
+          74221
+        ]
+      }
+    ],
+    "ptmxErrno": 1
+  },
+  "kernel": {
+    "logShowExit": 0,
+    "scope": "per-run wall clock window and owned process IDs",
+    "events": {
+      "baseline": [],
+      "singleCommandGrant": [
+        {
+          "pid": 73869,
+          "timestamp": "2026-12-10 19:45:46.873898+0800",
+          "operation": "file-write-data",
+          "device": "/dev/ptmx"
+        }
+      ]
+    }
+  },
+  "sourceFiles": [
+    {
+      "path": "work/p0/role-home-391/qa-headless-denial-bQyQXc7D/probe.py",
+      "sha256": "3e2eee6459b73b9b69d6bb3c74fd1585a8fff82bd70540ef3cf12ec3edd0f9be"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-headless-denial-bQyQXc7D/kernel.py",
+      "sha256": "7250e5de3d706cd2a1b8a49e4e9bc942947e14578d99343eb4f7a8320cc98e5e"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-headless-denial-bQyQXc7D/observations.json",
+      "sha256": "f3b03108fae7a91b5e1c3ec83565b78f1d21a1b684b46234b761c6e23738a52b"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-headless-denial-bQyQXc7D/kernel.json",
+      "sha256": "e5a879ca727b3933a4f734836084be42ef1e16eacc2d8b1cc1f163d9356b6bc4"
+    },
+    {
+      "path": "work/p0/role-home-391/qa_author-agy-isolated-8hdz7n_q/repo/qa-headless-denial-bQyQXc7D-writer.py",
+      "sha256": "e27c656521d4358d56f0efc61528bc8ae8f2e174256c4466e52bcd811ce955b3"
+    }
+  ]
+}

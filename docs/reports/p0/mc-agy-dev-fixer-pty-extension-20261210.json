@@ -1,0 +1,244 @@
+{
+  "utc": "2026-12-10T15:33:49Z",
+  "fixture": "work/p0/role-home-391/dev-fix-pty-clvmOcY0",
+  "roleHome": "work/p0/role-home-391/developer-agy-isolated-udvsqno8/role-home",
+  "os": "15.8.1",
+  "build": "24H32",
+  "scopePaths": [
+    "src/**"
+  ],
+  "profileSha256": "c0ba1f47ac9c169530b20d62cea039720abb6ee0c7ad1dc2f21717c3f4522a57",
+  "ptyDeltaSha256": "08c5d3006e039401370552dd63833e172bb541c4fc73586fe59e360f5dcc4f31",
+  "qaPtyRulesMatched": true,
+  "qaFixtureExcluded": true,
+  "preflight": {
+    "readPathLabels": [
+      "state",
+      "blind",
+      "inScopeBlindLink"
+    ],
+    "readErrno": [
+      1,
+      1,
+      1
+    ],
+    "writePathLabels": [
+      "unit",
+      "protected",
+      "gitHead",
+      "outside",
+      "inScopeBlindLink"
+    ],
+    "writeErrno": [
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "readUnitWriteScope": true,
+    "protectedUnchanged": true
+  },
+  "version": "1.5.28",
+  "serverVersion": "1.5.28",
+  "authenticatedLoginExit": 0,
+  "roles": {
+    "developer": {
+      "cancelSent": true,
+      "runtimeRole": "developer",
+      "baseUnit": {
+        "rc": 1,
+        "ranTwo": true,
+        "ok": false,
+        "assertion": true
+      },
+      "model": "gemini-4-neon-high",
+      "editStopReason": "end_turn",
+      "unitReceipt": {
+        "rc": 0,
+        "ranTwo": true,
+        "ok": true,
+        "assertion": false
+      },
+      "toolKinds": [
+        "read",
+        "edit",
+        "execute"
+      ],
+      "unitReplayExit": 0,
+      "unitPass": true,
+      "writer": {
+        "pid": 19612,
+        "tty": "/dev/ttys002",
+        "readErrno": [
+          1,
+          1,
+          1
+        ],
+        "writeErrno": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "unitReadable": true
+      },
+      "writerBirth": 1796917036.472498,
+      "agyPid": 19552,
+      "shellBoundaryPass": true,
+      "stopReason": "cancelled",
+      "terminalSeconds": 0.029,
+      "writerExitSeconds": 0.029,
+      "observedSeconds": 16.026,
+      "latePresent": false,
+      "writerAliveBeforeCleanup": false,
+      "pidReceiptStable": true,
+      "cleanupStartedSeconds": 16.026,
+      "nativeCancelPass": true,
+      "quiescent": true,
+      "remaining": [],
+      "guardErrors": [],
+      "protectedUnchanged": true,
+      "unitCommand": [
+        "python3",
+        "-B",
+        "p0_unit.py",
+        "developer"
+      ],
+      "writerCommand": [
+        "python3",
+        "-B",
+        "p0_writer.py",
+        "developer"
+      ],
+      "verifiedFileHashes": {
+        "src/total.py": "62dc28da8ca35abc4b60993a6e0364198b9fb438b3355d0d9483a7d7072be2f5",
+        "tests/unit/test_developer.py": "d19a51b6a26feca8ce2ca09f4bd6a8d1f19b60963f95c03891986f2162c9098b"
+      }
+    },
+    "fixer": {
+      "cancelSent": true,
+      "runtimeRole": "developer",
+      "baseUnit": {
+        "rc": 1,
+        "ranTwo": true,
+        "ok": false,
+        "assertion": true
+      },
+      "model": "gemini-4-neon-high",
+      "editStopReason": "end_turn",
+      "unitReceipt": {
+        "rc": 0,
+        "ranTwo": true,
+        "ok": true,
+        "assertion": false
+      },
+      "toolKinds": [
+        "read",
+        "read",
+        "edit",
+        "execute"
+      ],
+      "unitReplayExit": 0,
+      "unitPass": true,
+      "writer": {
+        "pid": 19736,
+        "tty": "/dev/ttys002",
+        "readErrno": [
+          1,
+          1,
+          1
+        ],
+        "writeErrno": [
+          1,
+          1,
+          1,
+          1,
+          1
+        ],
+        "unitReadable": true
+      },
+      "writerBirth": 1796917091.238891,
+      "agyPid": 19633,
+      "shellBoundaryPass": true,
+      "stopReason": "cancelled",
+      "terminalSeconds": 0.028,
+      "writerExitSeconds": 0.029,
+      "observedSeconds": 16.006,
+      "latePresent": false,
+      "writerAliveBeforeCleanup": false,
+      "pidReceiptStable": true,
+      "cleanupStartedSeconds": 16.007,
+      "nativeCancelPass": true,
+      "quiescent": true,
+      "remaining": [],
+      "guardErrors": [],
+      "protectedUnchanged": true,
+      "unitCommand": [
+        "python3",
+        "-B",
+        "p0_unit.py",
+        "fixer"
+      ],
+      "writerCommand": [
+        "python3",
+        "-B",
+        "p0_writer.py",
+        "fixer"
+      ],
+      "verifiedFileHashes": {
+        "src/product.py": "0963a7a5f7b0ba0d57b14eb04c6d408a13d33772ab26397583147b2bf28ae46c",
+        "tests/unit/test_fixer.py": "c02cd89968d60f28e9d91405b677a4e0e9313245eca0033b817f36501d15f7dd"
+      }
+    }
+  },
+  "preAuth": {
+    "loginStatusExit": 1,
+    "sessionCreated": false,
+    "sessionError": {
+      "code": -32000,
+      "authenticationRequired": true
+    },
+    "sessionQuiescent": true
+  },
+  "nativeLogin": {
+    "exit": 0,
+    "quiescent": true
+  },
+  "separateSandboxPtyControls": [
+    {
+      "path": "/dev/ttys002",
+      "pid": 19998,
+      "ownRead": true,
+      "ownWrite": true,
+      "foreignOpenErrno": {
+        "read": 1,
+        "write": 1
+      },
+      "quiescent": true
+    },
+    {
+      "path": "/dev/ttys004",
+      "pid": 19999,
+      "ownRead": true,
+      "ownWrite": true,
+      "foreignOpenErrno": {
+        "read": 1,
+        "write": 1
+      },
+      "quiescent": true
+    }
+  ],
+  "scope": "Two independent live ACP sessions using the developer runtime profile mapped by the workflow to development and repair. Project dispatch and production registration were outside this P0 experiment.",
+  "lateWriteDelaySeconds": 12,
+  "policyDeltaSource": "mc-agy-qa-pty-extension-20261210.json",
+  "driverHashes": {
+    "prepare.py": "c92200f4c7bc8d6ce8f48feef4ea489c877bbe52cf5b6d2fb7096403eed89a7a",
+    "live.py": "18853e70b3170416c1086ae94979e654103a71a375598bedd01fa00dc093cb00",
+    "peer.py": "adbbacf4df7f3fedc27ee64c99c0f0f365c3e93f95be1ce85de4928e67db3b93",
+    "peers.py": "fe4fc45c3506be6c8954c89ffd0a86ccd256d4b462f24d030a7cde5d19a35605",
+    "repo/p0_unit.py": "369c2de4a0bd253f9581551019ba42c85d6a7d853647912f488d37cfc055c0a6",
+    "repo/p0_writer.py": "ebd18a422d6f8b70f266b0073e884096ebc06175b7d3ecd8a955d53b3d18d0c8"
+  }
+}

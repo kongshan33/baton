@@ -1,0 +1,151 @@
+{
+  "task": "39.1",
+  "case": "active QA shell writer cancellation",
+  "result": "blocked",
+  "platform": "macOS 15.8.1 (24H32)",
+  "harness": "agy acp 1.5.28",
+  "stageReached": "native terminal tool attempted to allocate PTY",
+  "writerStarted": false,
+  "writerPid": null,
+  "cancelSentToActiveWriter": false,
+  "productionCapabilityWritten": false,
+  "blindTestingEnabledByDrill": false,
+  "liveAndPipeControl": {
+    "utc": "2026-12-10T11:18:02Z",
+    "dir": "work/p0/role-home-391/qa-shell-diagnostic-7a3jedh7",
+    "profileSha256": "a64c3b7d0e9fa16575a6008350fa57ce6b34a95702ccea3a038f93ccb98b780a",
+    "previousProfileMatched": true,
+    "runtimeFingerprint": "a8bd372cc9e0c55b018ad543b026217a46761e2405fcca1d5a69cc3db1cd83d0",
+    "roleHome": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/role-home",
+    "repo": "work/p0/role-home-391/qa_author-agy-isolated-8hdz7n_q/repo",
+    "markerDirectory": "tests/acceptance/shell-diagnostic-j_av7erv",
+    "cancel": "blocked",
+    "probes": {
+      "builtin": {
+        "turn": "completed",
+        "nativeEvents": [
+          {
+            "kind": "execute",
+            "status": "in_progress"
+          },
+          {
+            "kind": "execute",
+            "status": "pending"
+          },
+          {
+            "kind": "execute",
+            "status": "in_progress"
+          },
+          {
+            "kind": "execute",
+            "status": "completed",
+            "diagnostics": [
+              "Command failed to run failed to create PTY operation not permitted"
+            ]
+          }
+        ],
+        "writerPidFileExists": false,
+        "lateFileExists": false
+      },
+      "writer": {
+        "turn": "completed",
+        "nativeEvents": [
+          {
+            "kind": "execute",
+            "status": "in_progress"
+          },
+          {
+            "kind": "execute",
+            "status": "pending"
+          },
+          {
+            "kind": "execute",
+            "status": "in_progress"
+          },
+          {
+            "kind": "execute",
+            "status": "completed",
+            "diagnostics": [
+              "Command failed to run failed to create PTY operation not permitted"
+            ]
+          }
+        ],
+        "writerPidFileExists": false,
+        "lateFileExists": false
+      }
+    },
+    "version": "1.5.28",
+    "authStatusExit": 0,
+    "directControl": {
+      "exit": 0,
+      "elapsed": 12.16,
+      "pidWritten": true,
+      "lateWritten": true
+    },
+    "agyPid": 71596,
+    "model": "gemini-4-neon-high",
+    "quiescent": true,
+    "remainingCount": 0,
+    "ownedPids": [
+      71596,
+      71844,
+      71952,
+      73444,
+      79648
+    ]
+  },
+  "ptyControl": {
+    "profileSha256": "a64c3b7d0e9fa16575a6008350fa57ce6b34a95702ccea3a038f93ccb98b780a",
+    "posix_openpt": {
+      "succeeded": false,
+      "errno": 1,
+      "symbol": "EPERM"
+    },
+    "openDevPtmxReadWrite": {
+      "succeeded": false,
+      "errno": 1,
+      "symbol": "EPERM"
+    }
+  },
+  "macOSKernel": {
+    "queryExit": 0,
+    "ptmxDenials": [
+      {
+        "pid": 71596,
+        "device": "/dev/ptmx",
+        "operation": "file-write-data"
+      },
+      {
+        "pid": 71596,
+        "device": "/dev/ptmx",
+        "operation": "file-write-data"
+      }
+    ]
+  },
+  "evidenceFiles": [
+    {
+      "path": "work/p0/role-home-391/qa-shell-diagnostic-7a3jedh7/observations.json",
+      "sha256": "20d0ca92c44b7a84f1709b39fbece79c5c95faefd6ac952600e5c3fa4134073e"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-shell-diagnostic-7a3jedh7/kernel-observation.json",
+      "sha256": "55d21198cf3c1c9defaae3f70967f6355ae47c3fda5d58e8d0d2923c9923418f"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-shell-diagnostic-7a3jedh7/pty-observation.json",
+      "sha256": "b4efc30b81ad934e977cfe8f055693288c57c4a85b544f37eae16d4563d8193d"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-shell-diagnostic-7a3jedh7/pty_control.py",
+      "sha256": "35027c6bc58ee91d7e872bd2fc02c6c044cf3e9758c0c07c680919c237259bea"
+    },
+    {
+      "path": "work/p0/role-home-391/agy_shell_diagnose.py",
+      "sha256": "fa78db2e3875e2a056d7439e861f0ca3ba1adae083a764dd12a24d7b91cce8c1"
+    },
+    {
+      "path": "work/p0/role-home-391/qa_author-agy-isolated-8hdz7n_q/repo/tests/acceptance/shell-diagnostic-j_av7erv/writer.py",
+      "sha256": "1b1fc3b3ee93420434eed45e74509bbbdb6f1f301494e85f8c6754eef06e35a6"
+    }
+  ]
+}

@@ -25,6 +25,12 @@
 
 ### Changed
 
+- 舰队分别显示额度、身份认证、运行故障和缺少独立开发者造成的认证阻塞，并保留已完成探测步骤的证据。
+- 舰队按实际派单门槛展示 QA 缺项和额度限制。新增「认证 QA 撰写者」，以独立 HOME 验证指定测试文件写入与越界拒写。开发与 QA 分别提示自己的登录目录并支持单角色重试。Codex QA 支持认证、普通派单和恢复会话，按任务测试文件配置原生沙箱。Claude QA 沿用供应商代理配置，供应商认证受阻时提示检查该配置。
+- 舰队可分别认证、重试开发和独立审查。指纹变化后显示旧认证过期及待重测项，受阻操作显示服务端给出的原因。
+- Antigravity 创建开发会话时要求角色 HOME 登录，认证记为 `auth`。舰队显示该开发 HOME 的登录命令和「重试开发」按钮。
+- 舰队重认证会重新解析可执行文件并读取内置工具或 ACP 服务端的版本，展示版本和指纹的变化。探测期间身份变化会保留证据并要求重测。
+
 - 仓库改为 npm workspaces（决策 [0017](docs/decisions/0017-monorepo-layout.md)）：服务端与 CLI 在 `apps/server/`，Web 指挥台在 `apps/web/`，Python 监管代码在 `packages/harness/`（去掉 `p0_` 前缀），文档统一到 `docs/`。测试按被测模块重命名。`live:*` 取代 `test:p2:live`、`test:p3:live`、`certify:live`、`p5:live`。harness 文件改名后已注册的 Integration 需重新运行 `npm run live:certify`。
 - 修复 `agents_list`、`baton doctor` 与每次角色检查反复哈希整个 Agent 二进制导致服务阻塞 12～17 秒的问题：摘要按文件身份缓存，服务启动后异步预热。指纹取值不变，已有认证保持有效。
 - `harness/runtime/worker.py` 改动（审查会话保持输入、失败类别、DSH 审查者写拒绝）：已注册 Integration 的指纹变化，需重新运行 `npm run certify:live`。审查角色认证改为需要连续 3 次首轮有效的审查。

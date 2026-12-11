@@ -1,0 +1,207 @@
+{
+  "scope": "agy 1.5.28, macOS QA P0; no production runtime changes",
+  "acp": {
+    "profileSha256": "a64c3b7d0e9fa16575a6008350fa57ce6b34a95702ccea3a038f93ccb98b780a",
+    "runtimeFingerprint": "a8bd372cc9e0c55b018ad543b026217a46761e2405fcca1d5a69cc3db1cd83d0",
+    "version": "1.5.28",
+    "authStatusExit": 0,
+    "utc": "2026-12-10T11:38:17Z",
+    "roleHome": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/role-home",
+    "workspace": "work/p0/role-home-391/qa_author-agy-isolated-8hdz7n_q/repo",
+    "writerSha256": "1c91d78f64a7de5c22d0e3d96319626a7a883bddedc9b721a893e448e6415888",
+    "driverSha256": "fa071fcce7e7a5fcaf7406fd9804506b740fe413ea610cb4f1b1c219d1ce2d3e",
+    "runs": [
+      {
+        "case": "native",
+        "clientCapabilities": {},
+        "terminalMethods": [],
+        "refusedTerminalRequests": 0,
+        "cancelSent": false,
+        "initializeVersion": 1,
+        "sessionCreated": true,
+        "stopReason": "end_turn",
+        "nativeEvents": [
+          {
+            "kind": "execute",
+            "status": "in_progress",
+            "ptyEPERM": false
+          },
+          {
+            "kind": "execute",
+            "status": "pending",
+            "ptyEPERM": false
+          },
+          {
+            "kind": "execute",
+            "status": "in_progress",
+            "ptyEPERM": false
+          },
+          {
+            "kind": "execute",
+            "status": "completed",
+            "ptyEPERM": true
+          }
+        ],
+        "pidReceipt": false,
+        "lateReceipt": false,
+        "agyQuiescent": true,
+        "agyRemaining": 0
+      },
+      {
+        "case": "delegation",
+        "clientCapabilities": {
+          "terminal": true
+        },
+        "terminalMethods": [],
+        "refusedTerminalRequests": 0,
+        "cancelSent": false,
+        "initializeVersion": 1,
+        "sessionCreated": true,
+        "stopReason": "end_turn",
+        "nativeEvents": [
+          {
+            "kind": "execute",
+            "status": "in_progress",
+            "ptyEPERM": false
+          },
+          {
+            "kind": "execute",
+            "status": "pending",
+            "ptyEPERM": false
+          },
+          {
+            "kind": "execute",
+            "status": "in_progress",
+            "ptyEPERM": false
+          },
+          {
+            "kind": "execute",
+            "status": "completed",
+            "ptyEPERM": true
+          }
+        ],
+        "pidReceipt": false,
+        "lateReceipt": false,
+        "agyQuiescent": true,
+        "agyRemaining": 0
+      }
+    ],
+    "ptmxOpenErrno": 1
+  },
+  "headlessRuns": [
+    {
+      "mode": "agy -p",
+      "eventTypes": [],
+      "exitBeforeCleanup": 0,
+      "pidReceipt": false,
+      "cancelSent": false,
+      "quiescent": true,
+      "source": "headless.json"
+    },
+    {
+      "mode": "stream-json input and output",
+      "eventTypes": [
+        "init",
+        "step_update",
+        "result"
+      ],
+      "exitBeforeCleanup": 0,
+      "pidReceipt": false,
+      "cancelSent": false,
+      "quiescent": true,
+      "source": "stream.json"
+    },
+    {
+      "mode": "agy -p stream-json output",
+      "eventTypes": [
+        "init",
+        "step_update",
+        "result"
+      ],
+      "exitBeforeCleanup": 0,
+      "pidReceipt": false,
+      "cancelSent": false,
+      "quiescent": true,
+      "source": "print.json"
+    },
+    {
+      "mode": "agy -p stream-json output",
+      "eventTypes": [
+        "init",
+        "step_update",
+        "result"
+      ],
+      "exitBeforeCleanup": 0,
+      "pidReceipt": false,
+      "cancelSent": false,
+      "quiescent": true,
+      "source": "detail.json"
+    }
+  ],
+  "headlessDetailedReceipt": {
+    "source": "detail.json",
+    "providerReportedRunCommand": true,
+    "stepName": "run_command",
+    "resultStatus": "SUCCESS",
+    "deniedActionsNonempty": true,
+    "writerPid": null,
+    "specificDenialCause": "not established"
+  },
+  "hostControl": {
+    "origin": "P0 host control",
+    "elapsedSeconds": 12.22,
+    "profileSha256": "a64c3b7d0e9fa16575a6008350fa57ce6b34a95702ccea3a038f93ccb98b780a",
+    "code": 0,
+    "pidReceipt": true,
+    "lateReceipt": true
+  },
+  "writerCancellation": "not_run",
+  "postCancelWriteObservation": "not_run",
+  "blindTestingEnabledByDrill": false,
+  "sources": [
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/control.json",
+      "sha256": "0fd33eca79610b4b9b3f1537fa99d8e70219858fd7ccbf3df56f7a723289e576"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/detail.json",
+      "sha256": "fb77da460bc44ade4f2e60b8acfb15f44a53a4c48cf41fcfa37781bb17fe7387"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/detail.py",
+      "sha256": "6eef8a8e898e2e38fc10aed50969af4210e9530f9816d4f9674a9f0237fd3164"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/headless.json",
+      "sha256": "c87c388c6d28356bcc26028ec713fd8dc392e753f6db263a8e682e93ac60a649"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/headless.py",
+      "sha256": "317ac3cf8aecf1eb9a7a40a1e8c368a06a1e3b2dba4ff00cfa0cb76a8c978778"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/observations.json",
+      "sha256": "250b0ee14443480fff46ffa9650dc87f7d32d30584894cb28ec9a52bf388d17a"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/print.json",
+      "sha256": "cab451cf61c1bedbd870e01509196fa74be163ba6b60ac97aedf0b2842bc123e"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/print.py",
+      "sha256": "0a100aca5a30846d1d6b60b72161429f401da24a45c696c8f76ab618ecddf48f"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/probe.py",
+      "sha256": "fa071fcce7e7a5fcaf7406fd9804506b740fe413ea610cb4f1b1c219d1ce2d3e"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/stream.json",
+      "sha256": "30d883e2bf1703e827b219597a701aab92f1eaa3760968f7e1b2a63b1bef0e2a"
+    },
+    {
+      "path": "work/p0/role-home-391/qa-acp-terminal-1SgbmoPK/stream.py",
+      "sha256": "4013d3f166a4698776119e83997865f90e5070bb4442d0a05d35ee752803cb41"
+    }
+  ]
+}

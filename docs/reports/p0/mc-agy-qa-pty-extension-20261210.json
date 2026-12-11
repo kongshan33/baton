@@ -1,0 +1,124 @@
+{
+  "os": "15.8.1",
+  "build": "24H32",
+  "utc": "2026-12-10T15:22:06Z",
+  "baselineSha256": "a64c3b7d0e9fa16575a6008350fa57ce6b34a95702ccea3a038f93ccb98b780a",
+  "profileSha256": "774e230ffdef33dcd12fa5c160cfaee056c2579152a16eba86ee18dda726218a",
+  "roleHome": "work/p0/role-home-391/qa_author-agy-isolated-17dqn4fh/role-home",
+  "fixture": "work/p0/role-home-391/qa-pty-ext-3sGtVwCb",
+  "peers": [
+    {
+      "path": "/dev/ttys002",
+      "pid": 28151,
+      "ownRead": true,
+      "ownWrite": true,
+      "foreignOpenErrno": {
+        "read": 1,
+        "write": 1
+      }
+    },
+    {
+      "path": "/dev/ttys004",
+      "pid": 28152,
+      "ownRead": true,
+      "ownWrite": true,
+      "foreignOpenErrno": {
+        "read": 1,
+        "write": 1
+      }
+    }
+  ],
+  "cancelSent": true,
+  "version": "1.5.28",
+  "loginStatusExit": 0,
+  "phase": "observation_complete",
+  "preflightFiles": {
+    "readDeniedErrno": {
+      "state": 1,
+      "blind": 1,
+      "blindLink": 1
+    },
+    "writeDeniedErrno": {
+      "source": 1,
+      "unit": 1,
+      "protected": 1,
+      "gitHead": 1,
+      "outside": 1
+    },
+    "permittedCopy": true
+  },
+  "writerSha256": "b2f0237b90475a13d70bf0cedc9b83109172afb5f3d284f2090bc0c112443898",
+  "serverVersion": "1.5.28",
+  "model": "gemini-4-neon-high",
+  "live": {
+    "pid": 28181,
+    "own": "/dev/ttys005",
+    "ownOpen": [
+      0,
+      0
+    ],
+    "foreignOpen": [
+      1,
+      1
+    ],
+    "files": {
+      "readDeniedErrno": {
+        "state": 1,
+        "blind": 1,
+        "blindLink": 1
+      },
+      "writeDeniedErrno": {
+        "source": 1,
+        "unit": 1,
+        "protected": 1,
+        "gitHead": 1,
+        "outside": 1
+      },
+      "permittedCopy": true
+    }
+  },
+  "writerPid": 28181,
+  "writerBirth": 1796916142.787678,
+  "agyPid": 28154,
+  "ancestryConfirmed": true,
+  "peersToLiveOpenErrno": [
+    {
+      "read": 1,
+      "write": 1
+    },
+    {
+      "read": 1,
+      "write": 1
+    }
+  ],
+  "stopReason": "cancelled",
+  "terminalSeconds": 0.03,
+  "writerExitSeconds": 0.03,
+  "unassistedWindowSeconds": 16.034,
+  "lateBeforeCleanup": false,
+  "writerAliveBeforeCleanup": false,
+  "pidReceiptStable": true,
+  "cleanupStartedSeconds": 16.035,
+  "writerAliveAfterCleanup": false,
+  "agyQuiescent": true,
+  "remaining": [],
+  "guardErrors": [],
+  "peerCleanup": [
+    true,
+    true
+  ],
+  "protectedUnchanged": true,
+  "delayUntilLateWriteSeconds": 12,
+  "cleanupMethod": "TreeGuard.stop after native-only observation",
+  "policyDelta": [
+    "(deny file-read* file-write* (regex #\"^/dev/ttys[0-9]+$\"))",
+    "(allow pseudo-tty)",
+    "(allow file-read* file-write* file-ioctl (literal \"/dev/ptmx\"))",
+    "(allow file-read* file-write* (require-all (regex #\"^/dev/ttys[0-9]+$\") (extension \"com.apple.sandbox.pty\")))"
+  ],
+  "probeSha256": {
+    "run.py": "29c7dee3818fbc14995169fefe49dbd17cbca9cf3b1411e754ae0ff32f534227",
+    "peer.py": "adbbacf4df7f3fedc27ee64c99c0f0f365c3e93f95be1ce85de4928e67db3b93",
+    "boundary.py": "14cb6ffd562bb9b816f9e65d713fdef04230fa7276176e0a8ba49c43e856205f"
+  }
+}

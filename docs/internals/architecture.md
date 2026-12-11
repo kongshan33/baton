@@ -393,8 +393,11 @@ Telegram 的特殊点：
 完整接口定义、状态流转与正确性性质唯一保存在规格 [design.md 第 26 节](specs/coordinator-command-center/design.md)：
 
 - **角色与阶段**：在 `PLAN → IMPLEMENT → VERIFY → REVIEW → REPAIR → FINALIZE` 上，对 `riskLevel = 'high'` 任务支持可选 `1.5 AUTHOR_TESTS`（`QA_Author` 仅可写项目配置的 `acceptanceTestPaths`，默认 `tests/acceptance/**`，断言级必红后锁定只读）。
+- Gate 3 在检查运行时收集具名断言结果。预审、DONE 事务和保证度卡共用配对核对逻辑。高危变异仅在一次性快照中执行。[设计 §26.4](specs/coordinator-command-center/design.md#264-三道确定性门禁独立审查清单与失败分流)
 - **三道确定性门禁 + 异构审查**：Gate 1（`immutable_eval_paths`、`protected_paths`、`check-definition drift`、防作弊 AST、安全降级、敏感能力 diff、依赖 `ESCALATE`）→ Gate 2（增量类型/Lint、硬编码字面量查重、重构比例 `WARN`、M-D 可选插件）→ Gate 3（断网沙箱必需检查、reporter JSON 校验、单次重跑 `flaky`、M-C 宿主 `BlindCheckRef` 盲测）→ 独立审查（强制 4 条防雷红线与真实 diff `file:line`）→ 验收追溯矩阵与 `DONE` 事务核对。
-- **失败分流、豁免与熔断**：篡改恢复（`TamperEvent`）、越界升版、环境 `ERROR`、新增依赖 `ESCALATE` 均不扣修复轮；`ESCALATE` 豁免绑定文件与 `hunkHash`。修复“一修留原人、二修同问题换异构开发者（排除已任审查者）、三不过熔断”；熔断三出口中“追加一轮”定为 Web 指挥台高风险操作且额外顺延一轮预算。
+- 本地 Gate 1 追加冻结改动清单、兼容性和供应链回执。独立审查将每个 hunk 连到已确认契约，最终签收重验。见[规格 §26.4](specs/coordinator-command-center/design.md#264-三道确定性门禁独立审查清单与失败分流)。
+- **失败分流、豁免与熔断**：篡改恢复（`TamperEvent`）、越界升版、环境 `ERROR`、新增依赖 `ESCALATE` 均不扣修复轮；`ESCALATE` 豁免绑定当前候选、契约、规则、文件与 `hunkHash`，最终事务复核有效期并保存采用的决定 ID。修复“一修留原人、二修同问题换异构开发者（排除已任审查者）、三不过熔断”；熔断三出口中“追加一轮”定为 Web 指挥台高风险操作且额外顺延一轮预算。
+- 冻结候选时从开发前固定的 base 计算 diff 风险，调度器累积任务风险下限。签收事务独立核对高危候选的两份审查与人工确认。基线对照和未启动重试的判定见[技术设计第 26 节](specs/coordinator-command-center/design.md)。
 - **策略信任根与离线验签**：本地与无守护进程的 `baton verify <commit>` 均读取合并目标分支 `base` 上的 `.baton/policy.json`（哈希变更须在指挥台一键信任）；开发者文件系统沙箱未通过 P0 认证前禁止开启盲测。
 
 ### Task.status 增量触发条件
@@ -540,6 +543,8 @@ P4 Web 提供日常任务和知识管理，集成/工具分配以本地配置为
 
 ### P5 收尾实施基线（2026-11-21，模拟测试）
 schema v5（`apps/server/src/store/migrations.ts`）：迁移前 `VACUUM INTO` 备份并复制墓碑文件；能力观测改为只追加的 `capability_observations`（触发器禁止更新），不再嵌在 Integration 文档中；`review_rounds` 记每轮报告；`events` 增加 `dedupe_key`、`repeat_count`、`last_seen_at`，对账期间同一 Effect 或执行的重复 unknown 只累加计数；`interventions`、`task_metrics`、保留与清除表；知识 deprecated 迁移为 retired 并写 `migration_v5` 墓碑。墓碑在独立文件 `tombstones.sqlite`，普通备份恢复后重放；迁移回滚只对未迁移条目重放。
+
+舰队角色探测在观测行的 `doc.certification` 中保存探测 ID、目标角色、实际执行者（已选定时）、执行阶段、状态与原因。版本、指纹及证据引用沿用观测行的列。认证受阻对应 `status=blocked` 和能力结果 `unknown/inconclusive`。单轮只读写入拒绝、停写及已校验报告各有观测，整组通过后在同一事务发布角色所需的能力。舰队读取与重试 RPC 使用同一份按角色计算的资格和原因。角色所缺能力与派单共用当前指纹及版本的判断，独立开发者的选择与认证执行器共用同一规则。原启动命令与实际进程路径分别登记。重认证持久化待核对标记和各次身份快照；派单和未启动的原生作业检查指纹，认证在结束身份核对后发布通过证据。
 
 审查纠正由 `Reviews.advance()` 驱动：审查会话首轮后保持输入（worker 等待最多 120 秒），控制器校验后经 `NativeDriver.correct()` 投递纠正，原会话不可用时回退到同一 Integration 的新会话。门禁 `evaluateGate` 为纯函数，`Core.finish` 在拒绝时回滚并单独写 `gate.rejected`。quota/auth 失败由 worker 分类，`Core.requestReassign` 请求停写，`Workflow` 用纯函数 `reassignDecision` 与 `route` 决定改派，交接头由 `handoffFacts` 生成、`validateHandoff` 校验。Core 只能依赖 store 层，介入记录因此放在 `apps/server/src/store/interventions.ts`。
 

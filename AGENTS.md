@@ -21,7 +21,7 @@ Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库
 ## 工程与运行约束
 
 - Python 监管代码在 `packages/harness/`；修改 `packages/harness/runtime/worker.py`、`packages/harness/supervisor.py`、`packages/harness/adapters.py` 会改变 Integration 指纹，须重新认证（见 `packages/harness/README.md`）。
-- Web 指挥台在顶层 `apps/web/`（React + TypeScript + CSS Modules，决策 0016）；只允许对 `apps/server/src/domain/types.ts` 与 `apps/server/src/server/types.ts` 做 `import type`（`apps/server/tests/unit/web-boundary.test.ts` 检查）。旧工作台页面在 `apps/server/src/web/`，迁完前保留。
+- Web 指挥台在顶层 `apps/web/`（React + TypeScript + CSS Modules，决策 0016）；只允许对 `apps/server/src/domain/types.ts` 与 `apps/server/src/server/types.ts` 做 `import type`（`apps/server/tests/unit/web-boundary.test.ts` 检查）。旧原生 JS 工作台已移除（决策 0025）。
 - `apps/server/src/` 按职责分目录，依赖只能指向下层（见 `docs/internals/architecture.md`「代码布局」，`apps/server/tests/unit/layers.test.ts` 检查）；新模块放入对应职责目录，不按阶段建目录。
 - 在现有 TypeScript、Node.js、SQLite 控制内核上增量实现；业务状态、权限和验收门禁由程序控制，不能仅依赖 Agent 自评或提示词。
 - 保留持久化副作用、恢复对账、候选与契约版本绑定，以及停止确认。无法确认执行者停写时，不释放工作区或冻结候选。

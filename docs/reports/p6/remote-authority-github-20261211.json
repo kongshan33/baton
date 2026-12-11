@@ -1,0 +1,170 @@
+{
+  "repo": "kongshan33/baton-authority-rehearsal",
+  "branch": "certified-main",
+  "protectedTip": "5db7831dd1d69c2cdd948cbaba5f1e79e74657ea",
+  "cases": [
+    {
+      "pr": "https://github.com/kongshan33/baton-authority-rehearsal/pull/1",
+      "head": "5db7831dd1d69c2cdd948cbaba5f1e79e74657ea",
+      "merged": true,
+      "run": "https://github.com/kongshan33/baton-authority-rehearsal/actions/runs/48687160316",
+      "trigger": "workflow_dispatch",
+      "workflowBase": "9f284ebf1d0cd434dd792a81c07b0df566ab1971",
+      "conclusion": "success"
+    },
+    {
+      "pr": "https://github.com/kongshan33/baton-authority-rehearsal/pull/2",
+      "head": "387e6e8b26a8111848f5de1319067b80b6e60d43",
+      "merged": false,
+      "run": "https://github.com/kongshan33/baton-authority-rehearsal/actions/runs/48687185416",
+      "trigger": "workflow_dispatch",
+      "workflowBase": "9f284ebf1d0cd434dd792a81c07b0df566ab1971",
+      "conclusion": "success"
+    },
+    {
+      "pr": "https://github.com/kongshan33/baton-authority-rehearsal/pull/3",
+      "head": "1bfcac7e46081bd07df3b12e0b15beed4ffb1d1f",
+      "merged": false,
+      "run": "https://github.com/kongshan33/baton-authority-rehearsal/actions/runs/48687209020",
+      "trigger": "workflow_dispatch",
+      "workflowBase": "9f284ebf1d0cd434dd792a81c07b0df566ab1971",
+      "conclusion": "failure"
+    }
+  ],
+  "issuerPublicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA1gLnQl02PbyY8U9qXdZySMX1GeS7gvEP5Gr29h1ckoo=\n-----END PUBLIC KEY-----\n",
+  "receipt": {
+    "statement": {
+      "version": 1,
+      "binding": {
+        "project": "kongshan33/baton-authority-rehearsal",
+        "ref": "refs/heads/certified-main",
+        "base": "9f284ebf1d0cd434dd792a81c07b0df566ab1971",
+        "commit": "5db7831dd1d69c2cdd948cbaba5f1e79e74657ea",
+        "tree": "3f12b3d98180d14015370e21cf911695714ff58b",
+        "contractHash": "00a858dc43ecbd3676d36f63ffb9257e3b0d1cf3a7dfa38e868fe767f4d8b712",
+        "policyHash": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+        "kernelTagObject": "2fb3216ea68628277c859e0b22e5833296cada4d",
+        "kernelCommit": "9ac876f5d76c0d387e4551d6e0bc1a931b5dc032",
+        "highRisk": false
+      },
+      "task": "T-add",
+      "specVersion": 1,
+      "checkSetVersion": 1,
+      "ruleVersion": "v0.8.0",
+      "localChainHead": "b29e39a1b474c4377d5a9691c70a5bd33c1b55f8a67f0336efebf687b0bae6ac",
+      "remoteChainHead": "fbe28d093fdd7b8dbde8f2faa38e7ea9f2525fe27379ecb69a7885bec526ac92",
+      "result": "PASS"
+    },
+    "signature": "GSoqhZfZnteUs5mNbfqvow4/oEEEQPDbsAHTjFx69V9cKCM59jBXHMVJM7/ODkcjloSk/e7IjMnB7lHId5ItBA==",
+    "remote": [
+      {
+        "taskId": "T-add",
+        "attemptId": "remote",
+        "candidateId": "5db7831dd1d69c2cdd948cbaba5f1e79e74657ea",
+        "candidateTreeHash": "3f12b3d98180d14015370e21cf911695714ff58b",
+        "specVersion": 1,
+        "policyHash": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+        "rulePackVersion": "v0.8.0",
+        "checkSetVersion": 1,
+        "gateLevel": "GATE_3_SANDBOX_TEST",
+        "ruleId": "gate3.check:AC-1",
+        "status": "PASS",
+        "blocking": false,
+        "summary": "Check AC-1 passed",
+        "exitCode": 0,
+        "evidenceRef": "gate3:AC-1:5db7831dd1d69c2cdd948cbaba5f1e79e74657ea",
+        "startedAt": "2026-12-11T01:06:12.415Z",
+        "durationMs": 44,
+        "budgetMs": 600000,
+        "reruns": {
+          "count": 0,
+          "outcomes": [
+            "PASS"
+          ]
+        },
+        "flaky": false,
+        "id": "e20bf120-33aa-4856-b878-6b2fe5a61585",
+        "prevEvidenceHash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "evidenceSha256": "79a56f4ffbe83cd0fc7f96c8abb0b4921336215ab87beffb5cf56466bb27912c"
+      },
+      {
+        "taskId": "T-add",
+        "attemptId": "remote",
+        "candidateId": "5db7831dd1d69c2cdd948cbaba5f1e79e74657ea",
+        "candidateTreeHash": "3f12b3d98180d14015370e21cf911695714ff58b",
+        "specVersion": 1,
+        "policyHash": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+        "rulePackVersion": "v0.8.0",
+        "checkSetVersion": 1,
+        "gateLevel": "GATE_3_SANDBOX_TEST",
+        "ruleId": "gate3.check:AC-2",
+        "status": "PASS",
+        "blocking": false,
+        "summary": "Check AC-2 passed",
+        "exitCode": 0,
+        "evidenceRef": "gate3:AC-2:5db7831dd1d69c2cdd948cbaba5f1e79e74657ea",
+        "startedAt": "2026-12-11T01:06:12.437Z",
+        "durationMs": 22,
+        "budgetMs": 600000,
+        "reruns": {
+          "count": 0,
+          "outcomes": [
+            "PASS"
+          ]
+        },
+        "flaky": false,
+        "id": "cdcb699f-7d4c-4653-a187-de6beb69b480",
+        "prevEvidenceHash": "79a56f4ffbe83cd0fc7f96c8abb0b4921336215ab87beffb5cf56466bb27912c",
+        "evidenceSha256": "fbe28d093fdd7b8dbde8f2faa38e7ea9f2525fe27379ecb69a7885bec526ac92"
+      }
+    ]
+  },
+  "ruleset": {
+    "id": 29244401,
+    "name": "Only the receipt-verifying receiver may update the rehearsal target",
+    "bypass_actors": [
+      {
+        "actor_id": null,
+        "actor_type": "DeployKey",
+        "bypass_mode": "always"
+      }
+    ],
+    "conditions": {
+      "ref_name": {
+        "exclude": [],
+        "include": [
+          "refs/heads/certified-main"
+        ]
+      }
+    },
+    "enforcement": "active",
+    "rules": [
+      {
+        "type": "update"
+      }
+    ]
+  },
+  "requiredChecks": {
+    "url": "https://api.github.com/repos/kongshan33/baton-authority-rehearsal/branches/certified-main/protection/required_status_checks",
+    "strict": true,
+    "contexts": [
+      "Baton / signed admission"
+    ],
+    "contexts_url": "https://api.github.com/repos/kongshan33/baton-authority-rehearsal/branches/certified-main/protection/required_status_checks/contexts",
+    "checks": [
+      {
+        "context": "Baton / signed admission",
+        "app_id": null
+      }
+    ]
+  },
+  "enforceAdmins": true,
+  "codeownerReview": true,
+  "unsignedPR": "{\"message\":\"Required status check \\\"Baton / signed admission\\\" is expected.\",\"documentation_url\":\"https://docs.github.com/articles/about-protected-branches\",\"status\":\"405\"}",
+  "unsignedReceiverPush": [
+    "remote: - Changes must be made through a pull request.",
+    "remote: - Required status check \"Baton / signed admission\" is expected."
+  ],
+  "highRiskDecision": "independent approval for this statement is missing",
+  "writeDeployKeysAfterRetirement": 0
+}

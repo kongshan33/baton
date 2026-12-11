@@ -1,0 +1,146 @@
+{
+  "tag": "baton-trust-bootstrap-v1",
+  "tagObject": "2fb3216ea68628277c859e0b22e5833296cada4d",
+  "kernelCommit": "9ac876f5d76c0d387e4551d6e0bc1a931b5dc032",
+  "checks": [
+    {
+      "name": "local green alone",
+      "result": "rejected"
+    },
+    {
+      "name": "candidate attempts to replace the protected check set",
+      "result": "rejected"
+    },
+    {
+      "name": "tampered local chain",
+      "result": "rejected"
+    },
+    {
+      "name": "independent clean check with pinned kernel",
+      "result": "accepted"
+    },
+    {
+      "name": "wrong issuer",
+      "result": "rejected"
+    },
+    {
+      "name": "candidate denied read of controller canary",
+      "result": "accepted"
+    },
+    {
+      "name": "receipt replay for a different tree",
+      "result": "rejected"
+    },
+    {
+      "name": "signed exact candidate",
+      "result": "accepted"
+    },
+    {
+      "name": "control change judged with prior rules",
+      "result": "accepted"
+    },
+    {
+      "name": "control change without reviewer signature",
+      "result": "rejected"
+    },
+    {
+      "name": "CI key cannot approve its own control change",
+      "result": "rejected"
+    },
+    {
+      "name": "control change with separate rehearsal reviewer signature",
+      "result": "accepted"
+    }
+  ],
+  "issuerPublicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAxpGXZxeSgpKRz/fn0zwGFDWeSZ0M70qmMW9OrxNBy8A=\n-----END PUBLIC KEY-----\n",
+  "reviewerPublicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAm4c94Hs72P3WR66al2atwbOE5LgAOqG6pO/fnCQH5Xs=\n-----END PUBLIC KEY-----\n",
+  "admitted": {
+    "statement": {
+      "version": 1,
+      "binding": {
+        "project": "baton-rehearsal",
+        "ref": "refs/heads/main",
+        "base": "45e1bdc39a9995130500ce4240788c5dde1fa2fb",
+        "commit": "23265c897b6f238cf2acddde369bd41a7a59a942",
+        "tree": "eb7856c5499867f7f78b0a4e1a8f787df356c921",
+        "contractHash": "00a858dc43ecbd3676d36f63ffb9257e3b0d1cf3a7dfa38e868fe767f4d8b712",
+        "policyHash": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+        "kernelTagObject": "2fb3216ea68628277c859e0b22e5833296cada4d",
+        "kernelCommit": "9ac876f5d76c0d387e4551d6e0bc1a931b5dc032",
+        "highRisk": true
+      },
+      "task": "T-add",
+      "specVersion": 1,
+      "checkSetVersion": 1,
+      "ruleVersion": "v0.8.0",
+      "localChainHead": "f823a978d292f10a5cadddd714058c49cf209b0791060bcf9e4d3c6193e42cd1",
+      "remoteChainHead": "2adfe0e059f2208a83039558b0f3df285a91fbebab536efd65e45019a441eb52",
+      "result": "PASS"
+    },
+    "signature": "QBLhhsFSInb1/nts1sNdcogi/w3W8j1lyBTsvH5MH62hpHNfyp+lWs7rKlMkgor3muagHsYthTUWYUqgJxXGCQ==",
+    "remote": [
+      {
+        "taskId": "T-add",
+        "attemptId": "remote",
+        "candidateId": "23265c897b6f238cf2acddde369bd41a7a59a942",
+        "candidateTreeHash": "eb7856c5499867f7f78b0a4e1a8f787df356c921",
+        "specVersion": 1,
+        "policyHash": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+        "rulePackVersion": "v0.8.0",
+        "checkSetVersion": 1,
+        "gateLevel": "GATE_3_SANDBOX_TEST",
+        "ruleId": "gate3.check:AC-1",
+        "status": "PASS",
+        "blocking": false,
+        "summary": "Check AC-1 passed",
+        "exitCode": 0,
+        "evidenceRef": "gate3:AC-1:23265c897b6f238cf2acddde369bd41a7a59a942",
+        "startedAt": "2026-12-11T00:57:53.208Z",
+        "durationMs": 76,
+        "budgetMs": 600000,
+        "reruns": {
+          "count": 0,
+          "outcomes": [
+            "PASS"
+          ]
+        },
+        "flaky": false,
+        "id": "f868e66e-2ea5-4d45-9e04-52cbed2cba54",
+        "prevEvidenceHash": "0000000000000000000000000000000000000000000000000000000000000000",
+        "evidenceSha256": "0fc90bdfa4dab4652875bf36fe5b15e063edbbc98a9dd5ab8f3b504d612de515"
+      },
+      {
+        "taskId": "T-add",
+        "attemptId": "remote",
+        "candidateId": "23265c897b6f238cf2acddde369bd41a7a59a942",
+        "candidateTreeHash": "eb7856c5499867f7f78b0a4e1a8f787df356c921",
+        "specVersion": 1,
+        "policyHash": "ca3d163bab055381827226140568f3bef7eaac187cebd76878e0b63e9e442356",
+        "rulePackVersion": "v0.8.0",
+        "checkSetVersion": 1,
+        "gateLevel": "GATE_3_SANDBOX_TEST",
+        "ruleId": "gate3.check:AC-2",
+        "status": "PASS",
+        "blocking": false,
+        "summary": "Check AC-2 passed",
+        "exitCode": 0,
+        "evidenceRef": "gate3:AC-2:23265c897b6f238cf2acddde369bd41a7a59a942",
+        "startedAt": "2026-12-11T00:57:53.278Z",
+        "durationMs": 70,
+        "budgetMs": 600000,
+        "reruns": {
+          "count": 0,
+          "outcomes": [
+            "PASS"
+          ]
+        },
+        "flaky": false,
+        "id": "1f60e121-38d0-4aee-823d-662f261d2c94",
+        "prevEvidenceHash": "0fc90bdfa4dab4652875bf36fe5b15e063edbbc98a9dd5ab8f3b504d612de515",
+        "evidenceSha256": "2adfe0e059f2208a83039558b0f3df285a91fbebab536efd65e45019a441eb52"
+      }
+    ]
+  },
+  "reviewApproval": "5c6K9+jIdpqAnV1GMQCxOOEVs2/AxFqpXqrA6t+3Vg0BdJI04hpU3MaeGTPNuGVm0cRh8gdAWGs7EtCwvIGVBQ==",
+  "receiverMain": "23265c897b6f238cf2acddde369bd41a7a59a942"
+}

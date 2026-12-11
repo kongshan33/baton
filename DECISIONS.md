@@ -19,13 +19,15 @@
 | [0015：Web 优先 CLI](docs/decisions/0015-web-first-cli.md) | accepted（由 0022 收窄） | `baton` 打开 Web；CLI 管理服务、诊断与只读验签；TUI deferred |
 | [0016：React 前端技术栈](docs/decisions/0016-react-frontend-stack.md) | accepted | Vite + React 19 + TypeScript + CSS Modules；「今天」页已迁移，路由、控件库、国际化暂缓 |
 | [0017：仓库布局](docs/decisions/0017-monorepo-layout.md) | accepted | `apps/server`、`apps/web`、`packages/harness` 的 npm workspaces；文档统一到 `docs/`；harness 需重新认证 |
-| [0018：讨论会话](docs/decisions/0018-discussion-session.md) | deferred（见 0024） | 讨论会话在临时 worktree 中以全部能力运行；v0.8 延后实施 |
+| [0018：讨论会话](docs/decisions/0018-discussion-session.md) | superseded（由 0025 移出范围） | 原设计为临时 worktree 全能力讨论会话；已由 0025 正式移出范围 |
 | [0019：阶段调整](docs/decisions/0019-phase-adjustments.md) | accepted（由 0024 更新） | P5 出口收窄；P6 与 P7 穿插排期，v0.8 并入 M-A～M-D 并延后外围项 |
 | [0020：跨 Agent 项目记忆](docs/decisions/0020-cross-agent-memory.md) | planned | 跨 Agent 项目记忆系统规划（不在 P6/v0.8 范围） |
 | [0021：起草页选择开发模型](docs/decisions/0021-draft-developer-model.md) | accepted | 默认自动分配，起草页按需先选已认证开发工具再选模型；仅作用于开发/修复、不重测能力认证；不可用或故障时允许自动改派并清模型覆盖、记偏差 |
 | [0022：CLI 运维与只读验签](docs/decisions/0022-cli-ops-and-verify-only.md) | accepted | CLI 仅保留 `open/start/stop/status/logs/doctor/serve` + `verify`；业务与高风险确认全部收敛到 Web 指挥台 |
 | [0023：v0.8 可信门禁与策略](docs/decisions/0023-v08-trusted-gates-and-policy.md) | accepted | 三道确定性防雷门禁 + 异构审查（默认 L2）、base 策略信任根、修复熔断追加顺延预算、QA `acceptanceTestPaths`、盲测需沙箱认证 |
-| [0024：v0.8 范围聚焦与延后](docs/decisions/0024-v08-scope-focus-and-deferrals.md) | accepted | 延后讨论会话、方案拆任务组与 Telegram；优先补齐 Codex 与 Antigravity 认证，重排 M-A～M-D 里程碑 |
+| [0024：v0.8 范围聚焦与延后](docs/decisions/0024-v08-scope-focus-and-deferrals.md) | accepted（由 0025 进一步收敛） | 优先补齐 Codex 与 Antigravity 认证，重排 M-A～M-D 里程碑；讨论会话与 Telegram 已由 0025 正式移出，方案拆任务组保持延后 |
+| [0025：首批范围瘦身](docs/decisions/0025-scope-trim-batch1.md) | accepted | 正式移出讨论会话（R30）、Telegram 通知/答复、本机会话文件解析、旧工作台残余与内置 DSH 支持；保留 Claude Code、Codex 与通用 ACP |
+| [0026：v0.9 架构与性能/冗余计算门禁边界](docs/decisions/0026-v09-architecture-and-performance-gates.md) | proposed（planned） | 确立“运行期测量发现、审查者解释分诊”原则，补充 preload 探针与观测覆盖率、审查轮拆分+覆盖回执、`advisory` 证据门槛与不可解决边界，归入 v0.9 分四期推进 |
 
 新增记录使用 `docs/decisions/NNNN-short-title.md`，写明背景、选择、影响、验证与状态
 （proposed / accepted / superseded）。替代旧决策时保留原因并链接新记录；不把未决定的方案写成现状。

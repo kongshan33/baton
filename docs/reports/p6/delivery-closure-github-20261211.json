@@ -1,0 +1,129 @@
+{
+  "scope": "rehearsal-only",
+  "productionMetricsEligible": false,
+  "repository": "kongshan33/baton-authority-rehearsal",
+  "projectId": "delivery-github-rehearsal",
+  "stateStore": "isolated work/p0 database",
+  "reviewAndDeveloper": "scripted fixture integrations; real Command Center HTTP, check trial, candidate checks, merge queue and remote push",
+  "eventSource": "GitHub Actions REST completed push run, collected by exact repository, workflow, branch and merge SHA, forwarded over a stoppable loopback relay; no GitHub webhook",
+  "task": {
+    "id": "9db5628d-8358-4b0f-8995-9cd96e83e21e",
+    "start": "DRAFT",
+    "end": "DONE",
+    "candidateId": "439ab4f3-e89d-409a-a946-451035732be5",
+    "checkTrial": "0363765e-12fd-44e2-a02a-e5b8712e9ffb",
+    "mergeEntry": "714a7153-222c-4ed8-9946-35d92af9d957",
+    "targetBranch": "codex/delivery-closure-20261211",
+    "pushStatus": "pushed",
+    "signatureStatus": "unsigned",
+    "mergeSHA": "3abbcb320dd745ab5a56bc00d05291ca3a0354be",
+    "remoteRefSHA": "3abbcb320dd745ab5a56bc00d05291ca3a0354be",
+    "gitTaskTrailer": "9db5628d-8358-4b0f-8995-9cd96e83e21e"
+  },
+  "hostedCI": {
+    "baseline": {
+      "id": 48718507963,
+      "run_number": 1,
+      "run_attempt": 1,
+      "path": ".github/workflows/delivery-closure.yml",
+      "head_branch": "codex/delivery-closure-20261211",
+      "head_sha": "e5c82059f1c5773fd46c6361e0e82a991e10a718",
+      "event": "push",
+      "conclusion": "success",
+      "status": "completed",
+      "created_at": "2026-12-11T05:09:16Z",
+      "updated_at": "2026-12-11T05:09:23Z",
+      "html_url": "https://github.com/kongshan33/baton-authority-rehearsal/actions/runs/48718507963"
+    },
+    "failed": {
+      "id": 48718814698,
+      "run_number": 2,
+      "run_attempt": 1,
+      "path": ".github/workflows/delivery-closure.yml",
+      "head_branch": "codex/delivery-closure-20261211",
+      "head_sha": "3abbcb320dd745ab5a56bc00d05291ca3a0354be",
+      "event": "push",
+      "conclusion": "failure",
+      "status": "completed",
+      "created_at": "2026-12-11T05:11:40Z",
+      "updated_at": "2026-12-11T05:11:46Z",
+      "html_url": "https://github.com/kongshan33/baton-authority-rehearsal/actions/runs/48718814698"
+    },
+    "jobId": 149759875328,
+    "jobUrl": "https://github.com/kongshan33/baton-authority-rehearsal/actions/runs/48718814698/job/149759875328",
+    "failedStep": "Check downstream negative carton count",
+    "assertion": "downstream carton count must clamp to zero, got -3"
+  },
+  "forwarding": {
+    "lastHeartbeatUtc": "2026-12-11T05:10:05.853Z",
+    "relayStoppedUtc": "2026-12-11T05:10:14.294Z",
+    "collectorBufferedUtc": "2026-12-11T05:12:57.398Z",
+    "failedSendExitCode": 1,
+    "durablePendingBeforeReplay": 1,
+    "browserStaleSeenUtc": "2026-12-11T05:13:33.803Z",
+    "ageSecondsWhenChromeReadStale": 207.95,
+    "resumedHeartbeatUtc": "2026-12-11T05:13:40.497Z",
+    "browser": "158.0.8127.108",
+    "stale": "交付事件转发心跳超时",
+    "gap": "交付事件缺少第 1 号，源端已到 1",
+    "afterReplay": "心跳正常，序号连续 · 待归因 0",
+    "repairLinksAfterReplay": [
+      "打开修复任务 5ae34ab8-3b74-4493-8516-e1dc6bb66da7"
+    ],
+    "recordedResults": {
+      "firstReplay": 1,
+      "emptyReplay": 0,
+      "sameSequence": 0,
+      "newSequenceSameGitHubRun": 0
+    },
+    "contiguousAfterReplay": 1,
+    "contiguousAfterDuplicates": 2,
+    "finalStreamNotices": [],
+    "outboxRemainder": 0
+  },
+  "attribution": {
+    "beforeReplay": {
+      "merged": 1,
+      "affected": 0,
+      "rate": 0
+    },
+    "afterReplay": {
+      "merged": 1,
+      "affected": 1,
+      "rate": 1
+    },
+    "afterDuplicates": {
+      "merged": 1,
+      "affected": 1,
+      "rate": 1
+    },
+    "signals": [
+      {
+        "entry": "714a7153-222c-4ed8-9946-35d92af9d957",
+        "kind": "ci_failure",
+        "githubRun": "48718814698"
+      }
+    ],
+    "repairId": "5ae34ab8-3b74-4493-8516-e1dc6bb66da7",
+    "repairParent": "9db5628d-8358-4b0f-8995-9cd96e83e21e",
+    "repairStatus": "DRAFT",
+    "repairCount": 1,
+    "projectTaskCount": 2
+  },
+  "productionReadOnlyCheck": {
+    "tablesBefore": {
+      "merge_entries": 0,
+      "delivery_signals": 0
+    },
+    "tablesAfter": {
+      "merge_entries": 0,
+      "delivery_signals": 0
+    },
+    "matchingRehearsalIdsAfter": {
+      "project": 0,
+      "tasks": 0,
+      "entry": 0,
+      "run": 0
+    }
+  }
+}

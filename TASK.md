@@ -4,6 +4,15 @@
 需求与唯一技术设计在同目录的 [requirements.md](docs/internals/specs/coordinator-command-center/requirements.md)、[design.md](docs/internals/specs/coordinator-command-center/design.md)。
 阶段与完整八步开发顺序见 [roadmap](docs/internals/roadmap.md)，已实现事实见 [PROJECT.md](PROJECT.md)。
 
+## 可信交付 · 当前演练（2026-12-11）
+
+- 第 1 项已推送并读回引导标签 `baton-trust-bootstrap-v1`。本地独立 Git 接收端 12 项通过；GitHub 专用仓库 #1 精确 SHA 合并，#2 缺少独立批准被拦，#3 自改检查被旧内核拦。生产发布和另一位真人批准后的正向托管用例仍待实施。
+- 第 2 项已接入本地裁决。风险升档、双审、限时 Waiver 和失败归因从正常任务入口验收。[风险与豁免报告](docs/reports/p6/risk-waiver-20261211.md)
+- 第 3 项已接入本地 Gate 3 与 DONE。生产盲测继续禁用，独立 QA 试点另行安排。[验收证据质量报告](docs/reports/p6/acceptance-quality-20261211.md)
+- 第 4 项已接入本地 Gate 1、独立审查、DONE 与合并队列。[改动归属与供应链验收](docs/reports/p6/change-attribution-20261211.md)
+- 第 5 项本地门禁和历史复评已验收。Claude Code 独立实测 8 例。生产审查者当前认证与历史风险证据仍有阻塞。[审查校准与升级复评](docs/reports/p6/review-calibration-20261211.md)
+- 第 6 项已完成演练仓库验收。正常 Baton 合并后的失败 CI 经 GitHub 原生 webhook 自动归因，GitHub 重投、接收器重启和修复去重均有回执。致因文件经复核后回灌路径风险。生产指标单列，原 CI #7 对账保留。[第 6 项验收](docs/reports/p6/delivery-closure-20261211.md)
+
 ## v0.8 规格重整（2026-12-02 已完成文档定稿）
 
 - [x] 决策记录落盘：[0022](docs/decisions/0022-cli-ops-and-verify-only.md)（CLI 仅运维 + `baton verify`，业务高风险收敛到 Web 指挥台）、[0023](docs/decisions/0023-v08-trusted-gates-and-policy.md)（三道防雷门禁、默认 L2 独立性、base 策略信任根、熔断追加顺延预算、`acceptanceTestPaths`、盲测沙箱硬门槛）、[0024](docs/decisions/0024-v08-scope-focus-and-deferrals.md)（延后讨论会话 R30、方案拆任务组 R27 与 Telegram；优先认证 Codex 与 Antigravity）。
@@ -18,6 +27,8 @@
 - [x] **38.1 内置 Codex 只读审查角色认证**：在 `packages/harness/runtime/worker.py` 补齐 `codex sandbox --`（`codex-native-read-only`）金丝雀探测，Codex `0.172.0`（`gpt-6.2-astra`）在隔离状态与 `.baton` 均完成连续 3/3 首轮有效只读审查认证。
 - [x] **38.2 Antigravity（ACP）接入与开发/审查认证**：在 `worker.py` 补齐 ACP 只读金丝雀（`acp-macos-write-deny`）、`currentModelId` 采集与开发 `accept-edits` 模式切换，Antigravity `1.5.22`（`agy acp`，`gemini-4-neon-high`）在隔离状态与 `.baton` 均完成开发与连续 3/3 首轮有效只读审查认证，启用 `L3` 跨模型族审查池。
 - [x] **31.5 运维 CLI 受控停止真实演练**：在隔离状态以真实 Codex `0.172.0` 活动执行实测通过 `baton stop` 拒停与 `baton stop --cancel-running` 取消停写确认（零残留进程、零 token 泄露），见 [cli-live](docs/reports/p6/cli-live.md)。
+
+- [x] **首批范围瘦身（2026-12-07，决策 [0025](docs/decisions/0025-scope-trim-batch1.md)）**：正式移出讨论会话（R30）预留、Telegram 通知/回调渠道、本机会话文件解析（`draft_session_list/read`）、旧工作台 `/workspace` 残余与内置 DSH 支持（通用 ACP 协议归口到 `acp`）；`npm run check`、`npm test`（含 Chrome E2E 与 Web Vitest 115/115）、`npm run test:harness`（30/30）全部通过。注：因修改 `packages/harness/` 触发指纹变更，本机真实 Agent 待执行 `npm run live:certify` 重认证。
 
 ## 后续确立的开发步骤概览
 
@@ -38,5 +49,7 @@
    - 6D 已实现（29.6、37.4 的 Agent 部分）。舰队卡片展示运行状态、角色与边界认证；本地用户可添加、重试或移除 ACP Agent。验收见 [服务端状态投影](apps/server/tests/unit/fleet.test.ts)、[舰队交互](apps/web/src/AgentFleet.test.tsx) 和 [Chrome 桌面与窄屏用例](apps/server/tests/unit/web-e2e.test.ts)。
    - 6E 已实现（29.9 四步导入向导），通过 `OnboardingWizard.test.tsx` 与 `web-e2e.test.ts` 端到端用例。
    - 6F 已完成实现与验证（2026-12-06：`npm run build`、`npm run check`、`test:server` 445/445、`test:web` 112/112）：完成 29.7/37.2 `SettingsView` 与 6A～6E 真实 RPC 联调及新导入项目 Chrome E2E（零 CSP 违规）、新增 29.11 `apps/server/tests/unit/p6-web.test.ts`（7/7）；真实环境探测中 17.6 握手已实测（`agy acp` 握手 PASS / 角色认证 `未运行`；DSH 默认握手超时、隔离 `DSH_HOME` 后握手 PASS / 角色认证 `blocked`，见 [acp-live](docs/reports/p6/acp-live.md)），22.17 已落地 `packages/harness/lab/picker_probe.py` 并实测 `--tcc-check`（桌面交互式选择框置前与首次 TCC 拒绝 `未运行`，见 [picker-tcc-live](docs/reports/p6/picker-tcc-live.md)）。
-7. **已实现并自动化测试验证（39.1 真实 P0 实测阻塞/受限，盲测默认保持禁用） —— 步骤 7：v0.8 M-C 高危先红测试与宿主盲测**（2026-12-06 完成 tasks 39.2～39.4 实现与自动化验证：`npm run check` 通过、`npm run test:harness` 30/30、`prop-v08-mc.test.ts` 2/2（Property 122、123）、`npm run test:web` 112/112、`test:server` 435/436（唯一失败为既有未提交 Step 6 `web-e2e.test.ts` 的 `settings` 场景超时，与 M-C 无关）；39.1 沙箱实现与 Seatbelt 金丝雀已通过，但 `work/p0/` 串行真实 P0 实测中 `claude`/`agy` 受外部代理/认证阻塞、`codex`/`dsh` 受嵌套 Seatbelt `rc=71` 限制失败关闭，详见 [mc-sandbox-certification](docs/reports/p0/mc-sandbox-certification.md)，盲测默认保持禁用直至真实 P0 通过）。
+7. **已实现并自动化测试验证（39.1 配对实测已收口，盲测保持禁用） —— 步骤 7：v0.8 M-C 高危先红测试与宿主盲测**（2026-12-06 完成 tasks 39.2～39.4 实现与自动化验证：`npm run check` 通过、`npm run test:harness` 30/30、`prop-v08-mc.test.ts` 2/2（Property 122、123）、`npm run test:web` 112/112、`test:server` 435/436（唯一失败为既有未提交 Step 6 `web-e2e.test.ts` 的 `settings` 场景超时，与 M-C 无关）；39.1 沙箱实现与 Seatbelt 金丝雀已通过，但 `work/p0/` 串行真实 P0 实测中 `claude`/`agy` 受外部代理/认证阻塞、`codex`/`dsh` 受嵌套 Seatbelt `rc=71` 限制失败关闭，详见 [mc-sandbox-certification](docs/reports/p0/mc-sandbox-certification.md)，盲测默认保持禁用直至真实 P0 通过）。
+   - 2026-12-10 复测：agy QA 独立 HOME 登录已恢复，验收写入、读写边界、MCP 和活动编辑取消均通过。39.1 已收口。agy 1.5.28 的 QA 原生终端需要 PTY，活动 shell 取消在当前配置下为 `unsupported`，宿主管道对照不计入验收。盲测保持禁用。见[报告](docs/reports/p0/mc-sandbox-certification.md)。
+   - 2026-12-11 验收：agy 1.5.28 在 QA、开发、修复的正常派单路径通过专属 PTY、文件隔离和取消停写实测，旧指纹失效。详见[验收报告](docs/reports/p0/mc-sandbox-certification.md)。生产能力未登记，盲测保持禁用。
 8. **已实现并自动化评测验证（真实 Agent 对抗生成未运行；延后项维持 deferred） —— 步骤 8：v0.8 M-D 可选插件、评测集与延后池**（2026-12-06 完成 tasks 40.1 实现与测试：`gate/plugins.ts` 默认关闭的 `snapshot_replay` 与 `sql_explain` 插件、`gate-plugins.test.ts` 8/8 通过；完成 40.2 脚本化 9 类植入缺陷集 45/45（CP 95% CI `[92.13%, 100.00%]`）与良性 diff 集 0/36 误报（CP 95% CI `[0.00%, 9.74%]`）评测，详见 [M-D 评测报告](docs/reports/v08-md/report.md)，真实 Agent 对抗生成轨未运行；延后池评估见 [deferrals-assessment](docs/reports/v08-md/deferrals-assessment.md)，讨论会话 32、方案拆任务组 24/29.10、Telegram 28.4 三项在 Step 6/7 实测与指纹重认证收口前均维持 `deferred`）。
