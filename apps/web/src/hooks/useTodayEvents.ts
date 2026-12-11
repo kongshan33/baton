@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useI18n } from '../i18n';
 export interface Connection {
   text: string;
   connected: boolean;
 }
+type ConnectionKind = 'waiting' | 'connected' | 'reconnecting' | 'offline';
 /**
  * The thin banner under the top bar (design-system 5, 「连接横幅」). `null` while the stream is
  * healthy. `resyncing` means the page is reloading the full snapshot and must not present the old
@@ -36,9 +38,22 @@ export function useTodayEvents(
   onChange: () => void,
   onResync: () => Promise<unknown> = async () => onChange(),
 ): LiveState {
-  const [connection, setConnection] = useState<Connection>({ text: '等待连接', connected: false });
+  const { tr } = useI18n();
+  const [connectionKind, setConnectionKind] = useState<ConnectionKind>('waiting');
   const [banner, setBanner] = useState<Banner | null>(null);
   const [stale, setStale] = useState(false);
+  const connection = useMemo<Connection>(() => {
+    switch (connectionKind) {
+      case 'connected':
+        return { text: tr('后台运行中', 'Running in background'), connected: true };
+      case 'reconnecting':
+        return { text: tr('连接恢复中…', 'Reconnecting…'), connected: false };
+      case 'offline':
+        return { text: tr('连接已中断', 'Disconnected'), connected: false };
+      default:
+        return { text: tr('等待连接', 'Connecting'), connected: false };
+    }
+  }, [connectionKind, tr]);
   const change = useRef(onChange);
   change.current = onChange;
   const resync = useRef(onResync);
@@ -65,7 +80,7 @@ export function useTodayEvents(
       if (gone) return;
       stream = new EventSource(query());
       stream.onopen = () => {
-        setConnection({ text: '后台运行中', connected: true });
+        setConnectionKind('connected');
         if (dropped && !resyncing) {
           setBanner('caught-up');
           later(() => setBanner((b) => (b === 'caught-up' ? null : b)), CAUGHT_UP_MS);
@@ -76,7 +91,7 @@ export function useTodayEvents(
       };
       stream.onerror = () => {
         dropped = true;
-        setConnection({ text: '连接恢复中…', connected: false });
+        setConnectionKind('reconnecting');
         if (!resyncing) setBanner('reconnecting');
         // CONNECTING means the browser retries with Last-Event-ID; CLOSED means it gave up.
         if (stream && stream.readyState === 2) void diagnose();
@@ -136,7 +151,7 @@ export function useTodayEvents(
       clearTimeout(timer);
       stream?.close();
       dropped = true;
-      setConnection({ text: '连接已中断', connected: false });
+      setConnectionKind('offline');
       setBanner('reconnecting');
     };
     window.addEventListener('offline', offline);

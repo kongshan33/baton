@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
+import { tr as trLocale, useI18n, type Locale } from '../i18n';
 import b from '../styles/button.module.css';
 import type { AgentView } from '../types';
 import { ActionButton } from './ActionButton';
@@ -145,7 +146,7 @@ interface WizardDetectResult {
 }
 
 interface DiscoveredAgentItem {
-  kind: 'claude' | 'codex' | 'dsh';
+  kind: 'claude' | 'codex';
   path: string;
   fingerprint: string;
   reportedVersion: string | null;
@@ -198,40 +199,40 @@ export interface OnboardingWizardProps {
 }
 
 const STEP_NAMES = ['选仓库', '项目设置', 'Agent', '知识'] as const;
+const STEP_NAMES_EN = ['Repository', 'Project Setup', 'Agents', 'Knowledge'] as const;
 
 const HARNESS_LABELS: Record<string, string> = {
   claude: 'Claude Code',
   codex: 'Codex',
-  dsh: 'DSH',
 };
 
-const SOURCE_LABELS: Record<CheckSource, string> = {
-  package_json: 'package.json',
-  pyproject: 'pyproject.toml',
-  stack_default: '技术栈默认',
-  user: '自定义',
+const SOURCE_LABELS: Record<CheckSource, [string, string]> = {
+  package_json: ['package.json', 'package.json'],
+  pyproject: ['pyproject.toml', 'pyproject.toml'],
+  stack_default: ['技术栈默认', 'Stack default'],
+  user: ['自定义', 'Custom'],
 };
 
-const USE_LABELS: Record<CheckUse, string> = {
-  build: '构建',
-  typecheck: '类型检查',
-  lint: '代码规范',
-  test: '测试',
+const USE_LABELS: Record<CheckUse, [string, string]> = {
+  build: ['构建', 'Build'],
+  typecheck: ['类型检查', 'Typecheck'],
+  lint: ['代码规范', 'Lint'],
+  test: ['测试', 'Test'],
 };
 
-const JOB_KIND_LABELS: Record<ProjectJobItem['kind'], string> = {
-  detect: '识别必需检查与提交规则',
-  deps_build: '构建依赖缓存',
-  trial: '试跑必需检查',
-  certify: 'Agent 能力认证',
+const JOB_KIND_LABELS: Record<ProjectJobItem['kind'], [string, string]> = {
+  detect: ['识别必需检查与提交规则', 'Detect required checks & commit rules'],
+  deps_build: ['构建依赖缓存', 'Build dependency cache'],
+  trial: ['试跑必需检查', 'Trial required checks'],
+  certify: ['Agent 能力认证', 'Certify Agent capabilities'],
 };
 
-const JOB_STATE_LABELS: Record<ProjectJobItem['state'], string> = {
-  queued: '排队中',
-  running: '运行中',
-  passed: '已通过',
-  failed: '失败',
-  interrupted: '已中断',
+const JOB_STATE_LABELS: Record<ProjectJobItem['state'], [string, string]> = {
+  queued: ['排队中', 'Queued'],
+  running: ['运行中', 'Running'],
+  passed: ['已通过', 'Passed'],
+  failed: ['失败', 'Failed'],
+  interrupted: ['已中断', 'Interrupted'],
 };
 
 function stepToIndex(step: 'repo' | WizardPersistedStep): number {
@@ -248,20 +249,34 @@ function repoBaseName(root: string): string {
   return idx >= 0 ? clean.slice(idx + 1) || clean : clean || 'project';
 }
 
-function formatHead(head: HeadRef): string {
+function formatHead(head: HeadRef, locale?: Locale): string {
   if ('branch' in head) return head.branch;
   if ('detached' in head) return `detached@${head.detached.slice(0, 7)}`;
-  return '未知分支';
+  return trLocale('未知分支', 'Unknown branch', locale);
 }
 
-export function formatRelativeTime(activityMs: number, nowMs = Date.now()): string {
+export function formatRelativeTime(
+  activityMs: number,
+  nowMs = Date.now(),
+  locale?: Locale,
+): string {
   const diff = Math.max(0, nowMs - activityMs);
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  if (diff < 2 * 86_400_000) return '昨天';
-  if (diff < 7 * 86_400_000) return `${Math.floor(diff / 86_400_000)} 天前`;
-  return `${Math.floor(diff / (7 * 86_400_000))} 周前`;
+  if (diff < 60_000) return trLocale('刚刚', 'Just now', locale);
+  if (diff < 3_600_000) {
+    const mins = Math.floor(diff / 60_000);
+    return trLocale(`${mins} 分钟前`, `${mins}m ago`, locale);
+  }
+  if (diff < 86_400_000) {
+    const hours = Math.floor(diff / 3_600_000);
+    return trLocale(`${hours} 小时前`, `${hours}h ago`, locale);
+  }
+  if (diff < 2 * 86_400_000) return trLocale('昨天', 'Yesterday', locale);
+  if (diff < 7 * 86_400_000) {
+    const days = Math.floor(diff / 86_400_000);
+    return trLocale(`${days} 天前`, `${days}d ago`, locale);
+  }
+  const weeks = Math.floor(diff / (7 * 86_400_000));
+  return trLocale(`${weeks} 周前`, `${weeks}w ago`, locale);
 }
 
 function makeUuid(): string {
@@ -270,31 +285,72 @@ function makeUuid(): string {
     : `wiz-${Date.now()}-${Math.random().toString(16).slice(2)}`;
 }
 
-function describeAddError(err: unknown): { message: string; existingProjectId: string | null } {
+function describeAddError(
+  err: unknown,
+  locale?: Locale,
+): { message: string; existingProjectId: string | null } {
   if (err instanceof ApiError) {
     if (err.message === 'path_not_found') {
-      return { message: '路径不存在，请检查路径后重试。', existingProjectId: null };
+      return {
+        message: trLocale(
+          '路径不存在，请检查路径后重试。',
+          'Path not found. Check the path and try again.',
+          locale,
+        ),
+        existingProjectId: null,
+      };
     }
     if (err.message === 'not_git_repo') {
-      return { message: '该文件夹不是 Git 仓库。', existingProjectId: null };
+      return {
+        message: trLocale(
+          '该文件夹不是 Git 仓库。',
+          'This folder is not a Git repository.',
+          locale,
+        ),
+        existingProjectId: null,
+      };
     }
     if (err.message === 'bare_repo') {
       return {
-        message: '该路径是 bare 仓库，请选择带工作目录的 Git 仓库。',
+        message: trLocale(
+          '该路径是 bare 仓库，请选择带工作目录的 Git 仓库。',
+          'This is a bare repository. Please choose a Git repository with a working tree.',
+          locale,
+        ),
         existingProjectId: null,
       };
     }
     if (err.message === 'no_commits') {
-      return { message: '该仓库还没有任何提交，请先创建至少一个提交。', existingProjectId: null };
+      return {
+        message: trLocale(
+          '该仓库还没有任何提交，请先创建至少一个提交。',
+          'This repository has no commits yet. Create at least one commit first.',
+          locale,
+        ),
+        existingProjectId: null,
+      };
     }
     if (err.message === 'already_added') {
       const pid = typeof err.details.projectId === 'string' ? err.details.projectId : null;
-      return { message: '该仓库已作为项目添加。', existingProjectId: pid };
+      return {
+        message: trLocale(
+          '该仓库已作为项目添加。',
+          'This repository has already been added as a project.',
+          locale,
+        ),
+        existingProjectId: pid,
+      };
     }
-    return { message: err.message || '校验仓库失败', existingProjectId: null };
+    return {
+      message: err.message || trLocale('校验仓库失败', 'Failed to validate repository', locale),
+      existingProjectId: null,
+    };
   }
   return {
-    message: err instanceof Error ? err.message : '校验仓库失败',
+    message:
+      err instanceof Error
+        ? err.message
+        : trLocale('校验仓库失败', 'Failed to validate repository', locale),
     existingProjectId: null,
   };
 }
@@ -322,11 +378,12 @@ export function OnboardingWizard({
   onOpenSettings,
   onProjectsChanged,
 }: OnboardingWizardProps) {
+  const { locale, tr } = useI18n();
   const [persistedStep, setPersistedStep] = useState<'repo' | WizardPersistedStep>(
     initialProjectId ? 'setup' : 'repo',
   );
   const [activeStep, setActiveStep] = useState<number>(initialProjectId ? 1 : 0);
-  const [resumedBanner, setResumedBanner] = useState<string | null>(null);
+  const [resumedStepIdx, setResumedStepIdx] = useState<number | null>(null);
   const [resumeLoading, setResumeLoading] = useState<boolean>(!!initialProjectId);
   const [resumeError, setResumeError] = useState<string | null>(null);
 
@@ -348,7 +405,7 @@ export function OnboardingWizard({
   const [scanResult, setScanResult] = useState<RecentScanResult | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [pathInput, setPathInput] = useState<string>('');
-  const [relocatedNotice, setRelocatedNotice] = useState<string | null>(null);
+  const [relocatedRoot, setRelocatedRoot] = useState<string | null>(null);
   const [pickerBusy, setPickerBusy] = useState<boolean>(false);
   const [step1Error, setStep1Error] = useState<string | null>(null);
   const [existingProjectId, setExistingProjectId] = useState<string | null>(null);
@@ -444,12 +501,16 @@ export function OnboardingWizard({
         const idx = stepToIndex(state.step);
         setActiveStep(idx);
         if (idx >= 1 && idx <= 3) {
-          setResumedBanner(`接着上次的进度：第 ${idx + 1} 步「${STEP_NAMES[idx]}」`);
+          setResumedStepIdx(idx);
         }
         await refreshJobs(state.projectId);
       } catch (e) {
         if (!cancelled) {
-          setResumeError(e instanceof Error ? e.message : '恢复向导状态失败');
+          setResumeError(
+            e instanceof Error
+              ? e.message
+              : trLocale('恢复向导状态失败', 'Failed to restore wizard state'),
+          );
         }
       } finally {
         if (!cancelled) setResumeLoading(false);
@@ -486,7 +547,11 @@ export function OnboardingWizard({
         }
       } catch (e) {
         if (!cancelled) {
-          setScanError(e instanceof Error ? e.message : '扫描最近仓库失败');
+          setScanError(
+            e instanceof Error
+              ? e.message
+              : trLocale('扫描最近仓库失败', 'Failed to scan recent repositories'),
+          );
         }
       } finally {
         if (!cancelled) setScanning(false);
@@ -522,7 +587,11 @@ export function OnboardingWizard({
         setSelectedEcosystems(res.lockfiles.map((l) => l.ecosystem));
         await refreshJobs(pid);
       } catch (e) {
-        setDetectError(e instanceof Error ? e.message : '检测项目配置失败');
+        setDetectError(
+          e instanceof Error
+            ? e.message
+            : trLocale('检测项目配置失败', 'Failed to detect project configuration'),
+        );
       } finally {
         setDetectLoading(false);
       }
@@ -555,7 +624,11 @@ export function OnboardingWizard({
         setRegisteredAgents(reg);
       } catch (e) {
         if (!cancelled) {
-          setAgentsError(e instanceof Error ? e.message : '发现 Agent 失败');
+          setAgentsError(
+            e instanceof Error
+              ? e.message
+              : trLocale('发现 Agent 失败', 'Failed to discover Agents'),
+          );
         }
       } finally {
         if (!cancelled) setAgentsLoading(false);
@@ -582,7 +655,11 @@ export function OnboardingWizard({
         setSelectedDocs(res.documents.filter((d) => /^(?:README(?:\.md)?|AGENTS\.md)$/i.test(d)));
       } catch (e) {
         if (!cancelled) {
-          setKnowledgeError(e instanceof Error ? e.message : '读取项目文档失败');
+          setKnowledgeError(
+            e instanceof Error
+              ? e.message
+              : trLocale('读取项目文档失败', 'Failed to read project documents'),
+          );
         }
       } finally {
         if (!cancelled) setKnowledgeLoading(false);
@@ -630,9 +707,10 @@ export function OnboardingWizard({
   const addRepoAction = useAction(async (targetPath: string) => {
     const trimmed = targetPath.trim();
     if (!trimmed) {
-      setStep1Error('请输入 Git 仓库路径。');
+      const msg = tr('请输入 Git 仓库路径。', 'Please enter a Git repository path.');
+      setStep1Error(msg);
       setExistingProjectId(null);
-      throw new Error('请输入 Git 仓库路径。');
+      throw new Error(msg);
     }
     setStep1Error(null);
     setExistingProjectId(null);
@@ -656,7 +734,7 @@ export function OnboardingWizard({
       onProjectsChanged?.();
       await refreshJobs(res.projectId);
     } catch (e) {
-      const { message, existingProjectId: existing } = describeAddError(e);
+      const { message, existingProjectId: existing } = describeAddError(e, locale);
       setStep1Error(message);
       setExistingProjectId(existing);
       throw new Error(message);
@@ -675,7 +753,7 @@ export function OnboardingWizard({
       });
       setScanResult(result);
     } catch (e) {
-      setScanError(e instanceof Error ? e.message : '重新扫描失败');
+      setScanError(e instanceof Error ? e.message : tr('重新扫描失败', 'Rescan failed'));
     } finally {
       setScanning(false);
     }
@@ -686,23 +764,29 @@ export function OnboardingWizard({
     setPickerBusy(true);
     setStep1Error(null);
     setExistingProjectId(null);
-    setRelocatedNotice(null);
+    setRelocatedRoot(null);
     try {
       const res = await api<PickFolderResult>('repo_pick_folder', {});
       if (res.status === 'picked') {
         if (res.relocated) {
-          setRelocatedNotice(`已定位到仓库根目录 ${res.root}`);
+          setRelocatedRoot(res.root);
         }
         setPathInput(res.root);
         await addRepoAction.run(res.root);
       } else if (res.status === 'not_git_repo') {
-        setStep1Error('该文件夹不是 Git 仓库。');
+        setStep1Error(tr('该文件夹不是 Git 仓库。', 'This folder is not a Git repository.'));
       } else if (res.status === 'failed') {
-        setStep1Error(res.reason || '打开系统文件夹选择框失败。');
+        setStep1Error(
+          res.reason || tr('打开系统文件夹选择框失败。', 'Failed to open folder picker.'),
+        );
       }
       // cancelled / timeout: silently stay on Step 1
     } catch (e) {
-      setStep1Error(e instanceof Error ? e.message : '打开系统文件夹选择框失败。');
+      setStep1Error(
+        e instanceof Error
+          ? e.message
+          : tr('打开系统文件夹选择框失败。', 'Failed to open folder picker.'),
+      );
     } finally {
       setPickerBusy(false);
     }
@@ -710,7 +794,7 @@ export function OnboardingWizard({
 
   // Step 2 actions
   const confirmSetupAction = useAction(async () => {
-    if (!projectId) throw new Error('缺少项目 ID');
+    if (!projectId) throw new Error(tr('缺少项目 ID', 'Missing project ID'));
     const payload = {
       projectId,
       branch: selectedBranch || undefined,
@@ -746,7 +830,7 @@ export function OnboardingWizard({
   });
 
   const skipSetupAction = useAction(async () => {
-    if (!projectId) throw new Error('缺少项目 ID');
+    if (!projectId) throw new Error(tr('缺少项目 ID', 'Missing project ID'));
     const key = stableKey(advanceKeyRef, `setup:skip:${projectId}`);
     await api('wizard_advance', {
       projectId,
@@ -782,7 +866,7 @@ export function OnboardingWizard({
 
   // Step 3 actions
   const confirmAgentsAction = useAction(async () => {
-    if (!projectId) throw new Error('缺少项目 ID');
+    if (!projectId) throw new Error(tr('缺少项目 ID', 'Missing project ID'));
     const key = stableKey(agentsKeyRef, JSON.stringify({ projectId, kinds: selectedAgentKinds }));
     await api('wizard_agents_confirm', {
       projectId,
@@ -797,7 +881,7 @@ export function OnboardingWizard({
   });
 
   const skipAgentsAction = useAction(async () => {
-    if (!projectId) throw new Error('缺少项目 ID');
+    if (!projectId) throw new Error(tr('缺少项目 ID', 'Missing project ID'));
     const key = stableKey(advanceKeyRef, `agents:skip:${projectId}`);
     await api('wizard_advance', {
       projectId,
@@ -812,7 +896,7 @@ export function OnboardingWizard({
 
   // Step 4 actions
   const finishKnowledgeAction = useAction(async (skip: boolean) => {
-    if (!projectId) throw new Error('缺少项目 ID');
+    if (!projectId) throw new Error(tr('缺少项目 ID', 'Missing project ID'));
     const action = skip ? 'skip' : 'advance';
     const paths = skip ? [] : selectedDocs;
     const key = stableKey(advanceKeyRef, `knowledge:${action}:${projectId}:${paths.join(',')}`);
@@ -854,7 +938,7 @@ export function OnboardingWizard({
       }
       await refreshJobs(projectId);
     } catch (e) {
-      setJobRetryError(e instanceof Error ? e.message : '重试失败');
+      setJobRetryError(e instanceof Error ? e.message : tr('重试失败', 'Retry failed'));
     } finally {
       setRetryingJobId(null);
     }
@@ -870,26 +954,91 @@ export function OnboardingWizard({
       (c) => c.use === 'test' || c.covers?.includes('test'),
     ) ?? false;
 
+  const mainWorktreeNotice = tr(
+    MAIN_WORKTREE_NOTICE,
+    'Agents only work in isolated worktrees created by Baton for each task. They never run in your main working directory and never touch uncommitted changes, untracked files, ignored files, or in-progress Git operations. When the target branch is checked out in the main working directory, merging only updates it when there are no blocking conditions.',
+  );
+  const tccScanNotice = tr(
+    TCC_SCAN_NOTICE,
+    'Scanning ~/Documents or ~/Desktop may trigger a macOS permission prompt.',
+  );
+  const scanReadonlyNotice = tr(
+    SCAN_READONLY_NOTICE,
+    'Reads Git metadata only—file contents are never read, saved, or shared with Agents.',
+  );
+  const agentGateNotice = tr(
+    AGENT_GATE_NOTICE,
+    'At least one Agent must pass developer role certification before starting tasks; the start button is unavailable until then.',
+  );
+  const checkPrivilegeNotice = tr(
+    CHECK_PRIVILEGE_NOTICE,
+    'These commands come from repository files and run with your user permissions.',
+  );
+  const noTestCheckWarning = tr(
+    NO_TEST_CHECK_WARNING,
+    'The gate can only verify builds and static checks.',
+  );
+  const prePushNotice = tr(
+    PRE_PUSH_NOTICE,
+    'If the repository has a pre-push hook, it runs outside the offline sandbox with your user permissions, network access, and Git credentials when pushing (MVP boundary).',
+  );
+  const relocatedNotice = relocatedRoot
+    ? tr(`已定位到仓库根目录 ${relocatedRoot}`, `Located repository root ${relocatedRoot}`)
+    : null;
+  const resumedBanner =
+    resumedStepIdx !== null
+      ? tr(
+          `接着上次的进度：第 ${resumedStepIdx + 1} 步「${STEP_NAMES[resumedStepIdx]}」`,
+          `Resuming from Step ${resumedStepIdx + 1}: ${STEP_NAMES_EN[resumedStepIdx]}`,
+        )
+      : null;
+
   const bubbleText = (() => {
-    if (activeStep === 0) return '先告诉我要在哪个 Git 仓库里干活。';
-    if (activeStep === 1) return `${projectName || '项目'}的配置都按仓库读好了，你确认一次就行。`;
-    if (activeStep === 2) return '检查本机可用的 Agent 工具；版本没变会沿用已有认证。';
-    if (activeStep === 3) return '最后一步可选：导入项目文档（先标为待验证）。';
-    return '准备好了，现在可以交代第一个任务。';
+    if (activeStep === 0) {
+      return tr(
+        '先告诉我要在哪个 Git 仓库里干活。',
+        'First, tell me which Git repository to work in.',
+      );
+    }
+    if (activeStep === 1) {
+      return tr(
+        `${projectName || '项目'}的配置都按仓库读好了，你确认一次就行。`,
+        `Configuration for ${projectName || 'this project'} has been read from the repo—just confirm it once.`,
+      );
+    }
+    if (activeStep === 2) {
+      return tr(
+        '检查本机可用的 Agent 工具；版本没变会沿用已有认证。',
+        'Checking local Agent tools; existing certifications are reused if versions have not changed.',
+      );
+    }
+    if (activeStep === 3) {
+      return tr(
+        '最后一步可选：导入项目文档（先标为待验证）。',
+        'Optional final step: import project docs (marked as proposed first).',
+      );
+    }
+    return tr('准备好了，现在可以交代第一个任务。', 'All set! You can assign your first task now.');
   })();
 
   if (resumeLoading) {
     return (
-      <section className={s.wizard} aria-label="导入项目向导">
+      <section className={s.wizard} aria-label={tr('导入项目向导', 'Project import wizard')}>
         <div className={s.card}>
-          <p className={s.lead}>正在恢复导入向导进度…</p>
+          <p className={s.lead}>
+            {tr('正在恢复导入向导进度…', 'Restoring import wizard progress…')}
+          </p>
         </div>
       </section>
     );
   }
 
   return (
-    <section className={s.wizard} aria-label="导入项目向导" data-testid="onboarding-wizard">
+    <section
+      className={s.wizard}
+      aria-label={tr('导入项目向导', 'Project import wizard')}
+      data-testid="onboarding-wizard"
+    >
       <div className={s.topBar}>
         <div className={s.intro}>
           <div className={s.mascot} aria-hidden="true">
@@ -901,7 +1050,7 @@ export function OnboardingWizard({
         </div>
         {onClose && (
           <button type="button" className={b.ghost} onClick={onClose}>
-            返回
+            {tr('返回', 'Back')}
           </button>
         )}
       </div>
@@ -914,11 +1063,12 @@ export function OnboardingWizard({
       {resumedBanner && <p className={s.note}>{resumedBanner}</p>}
 
       {activeStep <= 3 && (
-        <nav className={s.stepper} aria-label="导入步骤">
+        <nav className={s.stepper} aria-label={tr('导入步骤', 'Import steps')}>
           {STEP_NAMES.flatMap((label, idx) => {
             const done = idx < currentPersistedIndex;
             const current = idx === activeStep;
             const clickable = done || (idx === currentPersistedIndex && activeStep !== idx);
+            const displayLabel = tr(label, STEP_NAMES_EN[idx]);
             const items = [];
             if (idx > 0) {
               items.push(
@@ -939,7 +1089,7 @@ export function OnboardingWizard({
                   onClick={() => setActiveStep(idx)}
                 >
                   <span className={s.stepDot}>{done ? '✓' : idx + 1}</span>
-                  <span>{label}</span>
+                  <span>{displayLabel}</span>
                 </button>,
               );
             } else {
@@ -950,7 +1100,7 @@ export function OnboardingWizard({
                   aria-current={current ? 'step' : undefined}
                 >
                   <span className={s.stepDot}>{done ? '✓' : idx + 1}</span>
-                  <span>{label}</span>
+                  <span>{displayLabel}</span>
                 </span>,
               );
             }
@@ -961,27 +1111,32 @@ export function OnboardingWizard({
 
       {/* STEP 1: 选仓库 */}
       {activeStep === 0 && (
-        <section className={s.card} aria-label="第 1 步：选仓库">
-          <h2>选一个 Git 仓库</h2>
-          <p className={s.lead}>Baton 不会改你的主工作目录，每个任务都在独立的工作区里做。</p>
+        <section className={s.card} aria-label={tr('第 1 步：选仓库', 'Step 1: Select Repository')}>
+          <h2>{tr('选一个 Git 仓库', 'Select a Git repository')}</h2>
+          <p className={s.lead}>
+            {tr(
+              'Baton 不会改你的主工作目录，每个任务都在独立的工作区里做。',
+              'Baton never modifies your main working directory; each task runs in an isolated workspace.',
+            )}
+          </p>
 
           {isLookBack ? (
             <>
               <dl className={s.kv}>
-                <dt>已选仓库</dt>
+                <dt>{tr('已选仓库', 'Selected repository')}</dt>
                 <dd>
                   <strong>{projectName}</strong>
                   <code>{projectRoot}</code>
                 </dd>
               </dl>
-              <p className={s.note}>{MAIN_WORKTREE_NOTICE}</p>
+              <p className={s.note}>{mainWorktreeNotice}</p>
               <div className={s.acts}>
                 <button
                   type="button"
                   className={b.primary}
                   onClick={() => setActiveStep(currentPersistedIndex)}
                 >
-                  返回当前步骤
+                  {tr('返回当前步骤', 'Back to current step')}
                 </button>
               </div>
             </>
@@ -990,13 +1145,15 @@ export function OnboardingWizard({
               {!pickerAvailable && (
                 <div>
                   <div className={s.sectionHeader}>
-                    <span className={s.sectionTitle}>粘贴仓库路径</span>
+                    <span className={s.sectionTitle}>
+                      {tr('粘贴仓库路径', 'Paste repository path')}
+                    </span>
                   </div>
                   <div className={s.inputRow}>
                     <input
                       ref={pathInputRef}
                       className={s.pathInput}
-                      aria-label="仓库路径"
+                      aria-label={tr('仓库路径', 'Repository path')}
                       placeholder="/path/to/your-repo"
                       value={pathInput}
                       onChange={(e) => setPathInput(e.target.value)}
@@ -1007,10 +1164,10 @@ export function OnboardingWizard({
                     <ActionButton
                       type="button"
                       state={addRepoAction.state}
-                      pendingLabel="检查中"
+                      pendingLabel={tr('检查中', 'Checking')}
                       onClick={() => void addRepoAction.run(pathInput)}
                     >
-                      检查
+                      {tr('检查', 'Check')}
                     </ActionButton>
                   </div>
                 </div>
@@ -1018,22 +1175,29 @@ export function OnboardingWizard({
 
               <div>
                 <div className={s.sectionHeader}>
-                  <span className={s.sectionTitle}>本机的 Git 仓库</span>
+                  <span className={s.sectionTitle}>
+                    {tr('本机的 Git 仓库', 'Local Git repositories')}
+                  </span>
                   <span className={s.hint}>
                     {scanning ? (
                       <>
                         <span className={s.spin} aria-hidden="true" />
-                        正在找…
+                        {tr('正在找…', 'Scanning…')}
                       </>
                     ) : scanResult ? (
                       <>
-                        <span>按最近活动排序 · 找到 {Math.min(scanResult.items.length, 8)} 个</span>
+                        <span>
+                          {tr(
+                            `按最近活动排序 · 找到 ${Math.min(scanResult.items.length, 8)} 个`,
+                            `Sorted by recent activity · ${Math.min(scanResult.items.length, 8)} found`,
+                          )}
+                        </span>
                         <button
                           type="button"
                           className={s.compactBtn}
                           onClick={() => void handleRescan()}
                         >
-                          重新扫描
+                          {tr('重新扫描', 'Rescan')}
                         </button>
                       </>
                     ) : null}
@@ -1055,7 +1219,7 @@ export function OnboardingWizard({
                           className={s.repoBtn}
                           disabled={item.imported || addRepoAction.state === 'pending'}
                           onClick={() => {
-                            setRelocatedNotice(null);
+                            setRelocatedRoot(null);
                             setPathInput(item.root);
                             void addRepoAction.run(item.root);
                           }}
@@ -1066,11 +1230,13 @@ export function OnboardingWizard({
                           <span className={s.repoInfo}>
                             <span className={s.repoName}>{item.name}</span>
                             <span className={s.repoMeta}>
-                              {item.root} · {formatHead(item.head)}
+                              {item.root} · {formatHead(item.head, locale)}
                             </span>
                           </span>
                           <span className={cx(s.repoTime, item.imported && s.repoImported)}>
-                            {item.imported ? '已导入' : formatRelativeTime(item.activity)}
+                            {item.imported
+                              ? tr('已导入', 'Imported')
+                              : formatRelativeTime(item.activity, undefined, locale)}
                           </span>
                         </button>
                       </li>
@@ -1079,25 +1245,36 @@ export function OnboardingWizard({
                 )}
 
                 {scanResult && scanResult.items.length === 0 && !scanning && (
-                  <p className={s.finePrint}>未在常见目录中找到 Git 仓库。</p>
+                  <p className={s.finePrint}>
+                    {tr(
+                      '未在常见目录中找到 Git 仓库。',
+                      'No Git repositories found in common directories.',
+                    )}
+                  </p>
                 )}
 
                 {scanResult?.limitHit && (
                   <p className={cx(s.note, s.noteWarn)}>
-                    扫描达到上限，结果不完整（已访问 {scanResult.listed} 个目录）。
+                    {tr(
+                      `扫描达到上限，结果不完整（已访问 ${scanResult.listed} 个目录）。`,
+                      `Scan limit reached; results may be incomplete (${scanResult.listed} directories visited).`,
+                    )}
                   </p>
                 )}
 
                 {scanResult && scanResult.skippedRoots.length > 0 && (
                   <p className={cx(s.note, s.noteWarn)}>
-                    以下目录已跳过（未获得 macOS 访问权限）：
-                    {scanResult.skippedRoots.map((r) => r.root).join('、')}
+                    {tr(
+                      '以下目录已跳过（未获得 macOS 访问权限）：',
+                      'Skipped directories (no macOS access permission): ',
+                    )}
+                    {scanResult.skippedRoots.map((r) => r.root).join(tr('、', ', '))}
                   </p>
                 )}
 
                 <p className={s.finePrint}>
-                  {SCAN_READONLY_NOTICE}
-                  {isMacOS ? ` ${TCC_SCAN_NOTICE}` : ''}
+                  {scanReadonlyNotice}
+                  {isMacOS ? ` ${tccScanNotice}` : ''}
                 </p>
               </div>
 
@@ -1110,19 +1287,23 @@ export function OnboardingWizard({
                       disabled={pickerBusy || addRepoAction.state === 'pending'}
                       onClick={() => void handlePickFolder()}
                     >
-                      {pickerBusy ? '等待选择文件夹…' : '选择文件夹…'}
+                      {pickerBusy
+                        ? tr('等待选择文件夹…', 'Waiting for folder…')
+                        : tr('选择文件夹…', 'Choose folder…')}
                     </button>
                   </div>
 
                   <div>
                     <div className={s.sectionHeader}>
-                      <span className={s.sectionTitle}>或者粘贴仓库路径</span>
+                      <span className={s.sectionTitle}>
+                        {tr('或者粘贴仓库路径', 'Or paste repository path')}
+                      </span>
                     </div>
                     <div className={s.inputRow}>
                       <input
                         ref={pathInputRef}
                         className={s.pathInput}
-                        aria-label="仓库路径"
+                        aria-label={tr('仓库路径', 'Repository path')}
                         placeholder="/path/to/your-repo"
                         value={pathInput}
                         onChange={(e) => setPathInput(e.target.value)}
@@ -1133,10 +1314,10 @@ export function OnboardingWizard({
                       <ActionButton
                         type="button"
                         state={addRepoAction.state}
-                        pendingLabel="检查中"
+                        pendingLabel={tr('检查中', 'Checking')}
                         onClick={() => void addRepoAction.run(pathInput)}
                       >
-                        检查
+                        {tr('检查', 'Check')}
                       </ActionButton>
                     </div>
                   </div>
@@ -1154,13 +1335,13 @@ export function OnboardingWizard({
                       className={s.compactBtn}
                       onClick={() => onSelectProject(existingProjectId)}
                     >
-                      切换到已有项目
+                      {tr('切换到已有项目', 'Switch to existing project')}
                     </button>
                   )}
                 </div>
               )}
 
-              <p className={s.note}>{MAIN_WORKTREE_NOTICE}</p>
+              <p className={s.note}>{mainWorktreeNotice}</p>
             </>
           )}
         </section>
@@ -1168,16 +1349,27 @@ export function OnboardingWizard({
 
       {/* STEP 2: 项目设置 */}
       {activeStep === 1 && (
-        <section className={s.card} aria-label="第 2 步：项目设置">
-          <h2>项目设置</h2>
-          <p className={s.lead}>都按仓库的现有配置填好了。没问题就确认一次，剩下的在后台准备。</p>
+        <section className={s.card} aria-label={tr('第 2 步：项目设置', 'Step 2: Project Setup')}>
+          <h2>{tr('项目设置', 'Project setup')}</h2>
+          <p className={s.lead}>
+            {tr(
+              '都按仓库的现有配置填好了。没问题就确认一次，剩下的在后台准备。',
+              'Pre-filled from your repository settings. Confirm once and the rest will prepare in the background.',
+            )}
+          </p>
 
           {isLookBack ? (
             <>
               <p className={s.note}>
                 {skippedSetup
-                  ? '已跳过项目设置，可稍后在项目设置页中完成检查与依赖缓存配置。'
-                  : `已确认项目设置（目标分支：${decision?.branch ?? selectedBranch}，已选检查：${decision?.keys.length ?? selectedChecks.length} 项）。已提交的确认不可在此撤销。`}
+                  ? tr(
+                      '已跳过项目设置，可稍后在项目设置页中完成检查与依赖缓存配置。',
+                      'Project setup skipped. You can configure checks and dependency cache later in Project Settings.',
+                    )
+                  : tr(
+                      `已确认项目设置（目标分支：${decision?.branch ?? selectedBranch}，已选检查：${decision?.keys.length ?? selectedChecks.length} 项）。已提交的确认不可在此撤销。`,
+                      `Project setup confirmed (target branch: ${decision?.branch ?? selectedBranch}, selected checks: ${decision?.keys.length ?? selectedChecks.length}). Confirmed settings cannot be undone here.`,
+                    )}
               </p>
               <div className={s.acts}>
                 <button
@@ -1185,22 +1377,22 @@ export function OnboardingWizard({
                   className={b.primary}
                   onClick={() => setActiveStep(currentPersistedIndex)}
                 >
-                  返回当前步骤
+                  {tr('返回当前步骤', 'Back to current step')}
                 </button>
               </div>
             </>
           ) : (
             <>
               {relocatedNotice && <p className={s.note}>{relocatedNotice}</p>}
-              <p className={s.note}>{MAIN_WORKTREE_NOTICE}</p>
+              <p className={s.note}>{mainWorktreeNotice}</p>
 
               <dl className={s.kv}>
-                <dt>合并目标分支</dt>
+                <dt>{tr('合并目标分支', 'Merge target branch')}</dt>
                 <dd>
                   {setupInfo && (setupInfo.ambiguous || setupInfo.branches.length > 1) ? (
                     <>
                       <select
-                        aria-label="合并目标分支"
+                        aria-label={tr('合并目标分支', 'Merge target branch')}
                         className={s.select}
                         value={selectedBranch}
                         onChange={(e) => {
@@ -1209,7 +1401,11 @@ export function OnboardingWizard({
                           setDetectResult(null);
                         }}
                       >
-                        {!selectedBranch && <option value="">请选择合并目标分支…</option>}
+                        {!selectedBranch && (
+                          <option value="">
+                            {tr('请选择合并目标分支…', 'Select merge target branch…')}
+                          </option>
+                        )}
                         {setupInfo.branches.map((br) => (
                           <option key={br} value={br}>
                             {br}
@@ -1218,16 +1414,19 @@ export function OnboardingWizard({
                       </select>
                       {setupInfo.ambiguous && !selectedBranch && (
                         <span className={cx(s.note, s.noteWarn)}>
-                          无法自动确定默认分支，请先选择合并目标分支。
+                          {tr(
+                            '无法自动确定默认分支，请先选择合并目标分支。',
+                            'Could not determine the default branch automatically. Please select a merge target branch.',
+                          )}
                         </span>
                       )}
                     </>
                   ) : (
-                    <code>{selectedBranch || '未知'}</code>
+                    <code>{selectedBranch || tr('未知', 'Unknown')}</code>
                   )}
                 </dd>
 
-                <dt>推送远程</dt>
+                <dt>{tr('推送远程', 'Push remote')}</dt>
                 <dd>
                   {setupInfo?.remote ? (
                     <>
@@ -1241,15 +1440,25 @@ export function OnboardingWizard({
                           checked={pushAfterMerge}
                           onChange={(e) => setPushAfterMerge(e.target.checked)}
                         />
-                        <span>合并后自动推送（仅快进、不强制推送）</span>
+                        <span>
+                          {tr(
+                            '合并后自动推送（仅快进、不强制推送）',
+                            'Auto-push after merge (fast-forward only, never force-push)',
+                          )}
+                        </span>
                       </label>
                     </>
                   ) : (
-                    <span>无远程，合并后不推送</span>
+                    <span>
+                      {tr(
+                        '无远程，合并后不推送',
+                        'No remote configured; will not push after merge',
+                      )}
+                    </span>
                   )}
                 </dd>
 
-                <dt>Git 身份与签名</dt>
+                <dt>{tr('Git 身份与签名', 'Git identity & signing')}</dt>
                 <dd>
                   {setupInfo?.identity.name && setupInfo?.identity.email ? (
                     <span>
@@ -1257,13 +1466,13 @@ export function OnboardingWizard({
                     </span>
                   ) : (
                     <span className={cx(s.note, s.noteWarn)}>
-                      缺少 Git 提交身份配置：
+                      {tr('缺少 Git 提交身份配置：', 'Missing Git commit identity: ')}
                       {[
                         !setupInfo?.identity.name && 'user.name',
                         !setupInfo?.identity.email && 'user.email',
                       ]
                         .filter(Boolean)
-                        .join('、')}
+                        .join(tr('、', ', '))}
                     </span>
                   )}
                   <label className={s.checkRow}>
@@ -1272,20 +1481,30 @@ export function OnboardingWizard({
                       checked={requireSigning}
                       onChange={(e) => setRequireSigning(e.target.checked)}
                     />
-                    <span>要求签名提交（格式：{setupInfo?.signing.format ?? 'openpgp'}）</span>
+                    <span>
+                      {tr(
+                        `要求签名提交（格式：${setupInfo?.signing.format ?? 'openpgp'}）`,
+                        `Require signed commits (format: ${setupInfo?.signing.format ?? 'openpgp'})`,
+                      )}
+                    </span>
                   </label>
                   {requireSigning && !setupInfo?.signing.hasSigningKey && (
-                    <span className={cx(s.note, s.noteWarn)}>未配置签名密钥</span>
+                    <span className={cx(s.note, s.noteWarn)}>
+                      {tr('未配置签名密钥', 'No signing key configured')}
+                    </span>
                   )}
                 </dd>
               </dl>
 
-              {setupInfo?.prePush && <p className={cx(s.note, s.noteWarn)}>{PRE_PUSH_NOTICE}</p>}
+              {setupInfo?.prePush && <p className={cx(s.note, s.noteWarn)}>{prePushNotice}</p>}
 
               {detectLoading && (
                 <p className={s.hint}>
                   <span className={s.spin} aria-hidden="true" />
-                  正在识别依赖缓存与候选必需检查…
+                  {tr(
+                    '正在识别依赖缓存与候选必需检查…',
+                    'Detecting dependency cache and candidate required checks…',
+                  )}
                 </p>
               )}
 
@@ -1299,7 +1518,9 @@ export function OnboardingWizard({
                 <>
                   <div>
                     <div className={s.sectionHeader}>
-                      <span className={s.sectionTitle}>依赖缓存计划</span>
+                      <span className={s.sectionTitle}>
+                        {tr('依赖缓存计划', 'Dependency cache plan')}
+                      </span>
                     </div>
                     {detectResult.lockfiles.length > 0 ? (
                       detectResult.lockfiles.map((lf) => (
@@ -1327,17 +1548,21 @@ export function OnboardingWizard({
                         </label>
                       ))
                     ) : (
-                      <p className={s.finePrint}>未检测到需要构建的 lockfile。</p>
+                      <p className={s.finePrint}>
+                        {tr('未检测到需要构建的 lockfile。', 'No lockfiles detected for caching.')}
+                      </p>
                     )}
                   </div>
 
                   <div>
                     <div className={s.sectionHeader}>
-                      <span className={s.sectionTitle}>候选必需检查</span>
+                      <span className={s.sectionTitle}>
+                        {tr('候选必需检查', 'Candidate required checks')}
+                      </span>
                     </div>
-                    <p className={cx(s.note, s.noteWarn)}>{CHECK_PRIVILEGE_NOTICE}</p>
+                    <p className={cx(s.note, s.noteWarn)}>{checkPrivilegeNotice}</p>
                     {!hasTestCheck && (
-                      <p className={cx(s.note, s.noteWarn)}>{NO_TEST_CHECK_WARNING}</p>
+                      <p className={cx(s.note, s.noteWarn)}>{noTestCheckWarning}</p>
                     )}
                     {detectResult.proposal.detection.candidates.length > 0 ? (
                       detectResult.proposal.detection.candidates.map((cand) => (
@@ -1355,8 +1580,8 @@ export function OnboardingWizard({
                           />
                           <span className={s.checkMeta}>
                             <span className={s.checkTop}>
-                              <span className={s.tag}>{SOURCE_LABELS[cand.source]}</span>
-                              <span className={s.tag}>{USE_LABELS[cand.use]}</span>
+                              <span className={s.tag}>{tr(...SOURCE_LABELS[cand.source])}</span>
+                              <span className={s.tag}>{tr(...USE_LABELS[cand.use])}</span>
                               <strong>{cand.key}</strong>
                             </span>
                             <code className={s.codeInline}>{cand.command}</code>
@@ -1364,7 +1589,9 @@ export function OnboardingWizard({
                         </label>
                       ))
                     ) : (
-                      <p className={s.finePrint}>未识别到候选必需检查。</p>
+                      <p className={s.finePrint}>
+                        {tr('未识别到候选必需检查。', 'No candidate required checks detected.')}
+                      </p>
                     )}
                   </div>
                 </>
@@ -1376,17 +1603,17 @@ export function OnboardingWizard({
                   state={confirmSetupAction.state}
                   error={confirmSetupAction.error}
                   timedOut={confirmSetupAction.timedOut}
-                  pendingLabel="确认中"
+                  pendingLabel={tr('确认中', 'Confirming')}
                   unavailable={
                     !selectedBranch
-                      ? '请先选择合并目标分支'
+                      ? tr('请先选择合并目标分支', 'Select a merge target branch first')
                       : detectLoading
-                        ? '正在识别候选检查'
+                        ? tr('正在识别候选检查', 'Detecting candidate checks')
                         : null
                   }
                   onClick={() => void confirmSetupAction.run()}
                 >
-                  确认，开始准备
+                  {tr('确认，开始准备', 'Confirm & prepare')}
                 </ActionButton>
                 <ActionButton
                   type="button"
@@ -1394,20 +1621,20 @@ export function OnboardingWizard({
                   state={skipSetupAction.state}
                   error={skipSetupAction.error}
                   timedOut={skipSetupAction.timedOut}
-                  pendingLabel="跳过中"
+                  pendingLabel={tr('跳过中', 'Skipping')}
                   onClick={() => void skipSetupAction.run()}
                 >
-                  跳过，稍后在设置里做
+                  {tr('跳过，稍后在设置里做', 'Skip for now')}
                 </ActionButton>
                 <ActionButton
                   type="button"
                   variant="ghost"
                   state={cancelWizardAction.state}
                   error={cancelWizardAction.error}
-                  pendingLabel="取消中"
+                  pendingLabel={tr('取消中', 'Cancelling')}
                   onClick={() => void cancelWizardAction.run()}
                 >
-                  取消导入
+                  {tr('取消导入', 'Cancel import')}
                 </ActionButton>
               </div>
             </>
@@ -1417,16 +1644,27 @@ export function OnboardingWizard({
 
       {/* STEP 3: Agent */}
       {activeStep === 2 && (
-        <section className={s.card} aria-label="第 3 步：Agent">
-          <h2>Agent</h2>
-          <p className={s.lead}>检查本机已安装的编码 Agent。登录由工具自己管理，Baton 不碰凭据。</p>
+        <section className={s.card} aria-label={tr('第 3 步：Agent', 'Step 3: Agents')}>
+          <h2>{tr('Agent', 'Agents')}</h2>
+          <p className={s.lead}>
+            {tr(
+              '检查本机已安装的编码 Agent。登录由工具自己管理，Baton 不碰凭据。',
+              'Checking locally installed coding Agents. Each tool manages its own login—Baton never touches credentials.',
+            )}
+          </p>
 
           {isLookBack ? (
             <>
               <p className={s.note}>
                 {completedSteps.includes('agents:skip')
-                  ? '已跳过 Agent 配置，稍后可在 Agent 页管理。'
-                  : `已确认使用 Agent：${(confirmedKinds ?? []).join('、') || '无'}。已提交的确认不可在此撤销。`}
+                  ? tr(
+                      '已跳过 Agent 配置，稍后可在 Agent 页管理。',
+                      'Agent setup skipped. You can manage Agents later on the Agents page.',
+                    )
+                  : tr(
+                      `已确认使用 Agent：${(confirmedKinds ?? []).join('、') || '无'}。已提交的确认不可在此撤销。`,
+                      `Confirmed Agents: ${(confirmedKinds ?? []).join(', ') || 'None'}. Confirmed selections cannot be undone here.`,
+                    )}
               </p>
               <div className={s.acts}>
                 <button
@@ -1434,7 +1672,7 @@ export function OnboardingWizard({
                   className={b.primary}
                   onClick={() => setActiveStep(currentPersistedIndex)}
                 >
-                  返回当前步骤
+                  {tr('返回当前步骤', 'Back to current step')}
                 </button>
               </div>
             </>
@@ -1443,7 +1681,7 @@ export function OnboardingWizard({
               {agentsLoading && (
                 <p className={s.hint}>
                   <span className={s.spin} aria-hidden="true" />
-                  正在发现本机 Agent…
+                  {tr('正在发现本机 Agent…', 'Discovering local Agents…')}
                 </p>
               )}
 
@@ -1455,7 +1693,10 @@ export function OnboardingWizard({
 
               {!agentsLoading && discoveredAgents.length === 0 && !agentsError && (
                 <p className={s.note}>
-                  本机未发现预置 Agent 工具，你可以先跳过，稍后在 Agent 页添加或配置。
+                  {tr(
+                    '本机未发现预置 Agent 工具，你可以先跳过，稍后在 Agent 页添加或配置。',
+                    'No supported Agent tools found locally. You can skip for now and add or configure them later on the Agents page.',
+                  )}
                 </p>
               )}
 
@@ -1478,17 +1719,21 @@ export function OnboardingWizard({
                         <span className={s.agentTitle}>
                           <strong>{HARNESS_LABELS[agent.kind] ?? agent.kind}</strong>
                           <code className={s.codeInline}>
-                            {agent.reportedVersion ?? '未知版本'}
+                            {agent.reportedVersion ?? tr('未知版本', 'Unknown version')}
                           </code>
                         </span>
                         <span className={s.agentSub}>{agent.path}</span>
                       </span>
                       <span className={s.badges}>
                         <span className={cx(s.tag, agent.developer ? s.tagOk : s.tagWarn)}>
-                          {agent.developer ? '✓ 开发 · 已验证（沿用）' : '开发 · 待认证'}
+                          {agent.developer
+                            ? tr('✓ 开发 · 已验证（沿用）', '✓ Dev · Verified (reused)')
+                            : tr('开发 · 待认证', 'Dev · Uncertified')}
                         </span>
                         <span className={cx(s.tag, agent.reviewer ? s.tagOk : undefined)}>
-                          {agent.reviewer ? '✓ 审查 · 已验证（沿用）' : '审查 · 待认证'}
+                          {agent.reviewer
+                            ? tr('✓ 审查 · 已验证（沿用）', '✓ Review · Verified (reused)')
+                            : tr('审查 · 待认证', 'Review · Uncertified')}
                         </span>
                       </span>
                     </label>
@@ -1498,19 +1743,26 @@ export function OnboardingWizard({
 
               <p className={cx(s.note, hasVerifiedDev ? undefined : s.noteWarn)}>
                 {hasVerifiedDev
-                  ? '至少一个 Agent 的开发角色通过认证，才能启动任务。✓ 已满足。'
-                  : AGENT_GATE_NOTICE}
+                  ? tr(
+                      '至少一个 Agent 的开发角色通过认证，才能启动任务。✓ 已满足。',
+                      'At least one Agent must pass developer certification before starting tasks. ✓ Met.',
+                    )
+                  : agentGateNotice}
                 {!hasVerifiedDev && onOpenAgents && (
                   <>
                     {' '}
                     <button type="button" className={s.compactBtn} onClick={onOpenAgents}>
-                      前往 Agent 页
+                      {tr('前往 Agent 页', 'Open Agents page')}
                     </button>
                   </>
                 )}
               </p>
 
-              <p className={cx(s.note, s.noteWarn)}>{quotaNotice}</p>
+              <p className={cx(s.note, s.noteWarn)}>
+                {quotaNotice === CERTIFY_QUOTA_NOTICE
+                  ? tr(CERTIFY_QUOTA_NOTICE, 'Certification calls a real model and consumes quota')
+                  : quotaNotice}
+              </p>
 
               <div className={s.acts}>
                 <ActionButton
@@ -1518,11 +1770,11 @@ export function OnboardingWizard({
                   state={confirmAgentsAction.state}
                   error={confirmAgentsAction.error}
                   timedOut={confirmAgentsAction.timedOut}
-                  pendingLabel="提交中"
-                  unavailable={agentsLoading ? '正在发现 Agent' : null}
+                  pendingLabel={tr('提交中', 'Submitting')}
+                  unavailable={agentsLoading ? tr('正在发现 Agent', 'Discovering Agents') : null}
                   onClick={() => void confirmAgentsAction.run()}
                 >
-                  确认并继续
+                  {tr('确认并继续', 'Confirm & continue')}
                 </ActionButton>
                 <ActionButton
                   type="button"
@@ -1530,10 +1782,10 @@ export function OnboardingWizard({
                   state={skipAgentsAction.state}
                   error={skipAgentsAction.error}
                   timedOut={skipAgentsAction.timedOut}
-                  pendingLabel="跳过中"
+                  pendingLabel={tr('跳过中', 'Skipping')}
                   onClick={() => void skipAgentsAction.run()}
                 >
-                  跳过
+                  {tr('跳过', 'Skip')}
                 </ActionButton>
               </div>
             </>
@@ -1543,22 +1795,27 @@ export function OnboardingWizard({
 
       {/* STEP 4: 知识 */}
       {activeStep === 3 && (
-        <section className={s.card} aria-label="第 4 步：知识">
-          <h2>项目知识（可选）</h2>
+        <section className={s.card} aria-label={tr('第 4 步：知识', 'Step 4: Knowledge')}>
+          <h2>{tr('项目知识（可选）', 'Project knowledge (optional)')}</h2>
           <p className={s.lead}>
-            导入的文档导入后先标为待验证 / proposed，在你验证之前不会进入 Agent 的上下文。
+            {tr(
+              '导入的文档导入后先标为待验证 / proposed，在你验证之前不会进入 Agent 的上下文。',
+              'Imported documents are marked as proposed first and will not enter Agent context until you verify them.',
+            )}
           </p>
 
           {isLookBack ? (
             <>
-              <p className={s.note}>知识导入步骤已完成。</p>
+              <p className={s.note}>
+                {tr('知识导入步骤已完成。', 'Knowledge import step completed.')}
+              </p>
               <div className={s.acts}>
                 <button
                   type="button"
                   className={b.primary}
                   onClick={() => setActiveStep(currentPersistedIndex)}
                 >
-                  返回当前步骤
+                  {tr('返回当前步骤', 'Back to current step')}
                 </button>
               </div>
             </>
@@ -1567,7 +1824,10 @@ export function OnboardingWizard({
               {knowledgeLoading && (
                 <p className={s.hint}>
                   <span className={s.spin} aria-hidden="true" />
-                  正在读取候选文档与提交规则…
+                  {tr(
+                    '正在读取候选文档与提交规则…',
+                    'Reading candidate documents and commit rules…',
+                  )}
                 </p>
               )}
 
@@ -1597,25 +1857,39 @@ export function OnboardingWizard({
                           <span className={s.checkMeta}>
                             <span className={s.checkTop}>
                               <code className={s.codeInline}>{docPath}</code>
-                              <span className={s.tag}>导入后先标为待验证 / proposed</span>
+                              <span className={s.tag}>
+                                {tr(
+                                  '导入后先标为待验证 / proposed',
+                                  'Marked as proposed on import',
+                                )}
+                              </span>
                             </span>
                           </span>
                         </label>
                       ))}
                     </div>
                   ) : (
-                    <p className={s.finePrint}>未检测到可导入的候选文档。</p>
+                    <p className={s.finePrint}>
+                      {tr(
+                        '未检测到可导入的候选文档。',
+                        'No candidate documents detected for import.',
+                      )}
+                    </p>
                   )}
 
                   {knowledgeData.rules.length > 0 ? (
                     <p className={s.note}>
-                      已识别提交规则来源：
-                      {knowledgeData.rules.map((r) => `${r.path} (${r.kind})`).join('、')}
-                      。项目规则与知识分开记录，提交说明将按规则生成。
+                      {tr(
+                        `已识别提交规则来源：${knowledgeData.rules.map((r) => `${r.path} (${r.kind})`).join('、')}。项目规则与知识分开记录，提交说明将按规则生成。`,
+                        `Detected commit rule sources: ${knowledgeData.rules.map((r) => `${r.path} (${r.kind})`).join(', ')}. Project rules are stored separately from knowledge and used to generate commit messages.`,
+                      )}
                     </p>
                   ) : (
                     <p className={s.note}>
-                      未检测到提交规则文件，提交说明将默认使用英文 Conventional Commits。
+                      {tr(
+                        '未检测到提交规则文件，提交说明将默认使用英文 Conventional Commits。',
+                        'No commit rule files detected. Commit messages will default to English Conventional Commits.',
+                      )}
                     </p>
                   )}
                 </>
@@ -1627,19 +1901,19 @@ export function OnboardingWizard({
                   state={finishKnowledgeAction.state}
                   error={finishKnowledgeAction.error}
                   timedOut={finishKnowledgeAction.timedOut}
-                  pendingLabel="完成中"
+                  pendingLabel={tr('完成中', 'Finishing')}
                   onClick={() => void finishKnowledgeAction.run(false)}
                 >
-                  完成
+                  {tr('完成', 'Finish')}
                 </ActionButton>
                 <ActionButton
                   type="button"
                   variant="ghost"
                   state={finishKnowledgeAction.state}
-                  pendingLabel="跳过中"
+                  pendingLabel={tr('跳过中', 'Skipping')}
                   onClick={() => void finishKnowledgeAction.run(true)}
                 >
-                  跳过
+                  {tr('跳过', 'Skip')}
                 </ActionButton>
               </div>
             </>
@@ -1649,17 +1923,23 @@ export function OnboardingWizard({
 
       {/* COMPLETION READY VIEW */}
       {activeStep === 4 && (
-        <section className={cx(s.card, s.ready)} aria-label="导入完成">
+        <section className={cx(s.card, s.ready)} aria-label={tr('导入完成', 'Import complete')}>
           <div className={s.readyMark} aria-hidden="true">
             ✓
           </div>
-          <h2>{projectName || '项目'} 准备好了</h2>
+          <h2>{tr(`${projectName || '项目'} 准备好了`, `${projectName || 'Project'} is ready`)}</h2>
           <p className={s.lead}>
-            接下来只要一句话交代目标。合并、签名、推送都由 Baton 来，需要你决定时再叫你。
+            {tr(
+              '接下来只要一句话交代目标。合并、签名、推送都由 Baton 来，需要你决定时再叫你。',
+              'Just describe your goal in one sentence. Baton handles merging, signing, and pushing, and checks in when a decision is needed.',
+            )}
           </p>
           {skippedSetup ? (
             <p className={cx(s.note, s.noteWarn)}>
-              必需检查还没确认，任务会停在草稿。可随时前往项目设置完成配置。
+              {tr(
+                '必需检查还没确认，任务会停在草稿。可随时前往项目设置完成配置。',
+                'Required checks are not confirmed yet, so tasks will stay in draft. You can finish setup anytime in Project Settings.',
+              )}
               {projectId && onOpenSettings && (
                 <>
                   {' '}
@@ -1668,17 +1948,25 @@ export function OnboardingWizard({
                     className={s.compactBtn}
                     onClick={() => onOpenSettings(projectId)}
                   >
-                    前往设置
+                    {tr('前往设置', 'Open Settings')}
                   </button>
                 </>
               )}
             </p>
           ) : hasActiveJobs ? (
             <p className={s.note}>
-              后台仍在准备中，现在就可以交代任务，准备好之前任务会先停在草稿。
+              {tr(
+                '后台仍在准备中，现在就可以交代任务，准备好之前任务会先停在草稿。',
+                'Background preparation is still running. You can assign a task now—it will stay in draft until preparation finishes.',
+              )}
             </p>
           ) : (
-            <p className={s.note}>基础配置已就绪，可以开始交代第一个任务。</p>
+            <p className={s.note}>
+              {tr(
+                '基础配置已就绪，可以开始交代第一个任务。',
+                'Basic setup is ready. You can assign your first task now.',
+              )}
+            </p>
           )}
           <div className={s.acts}>
             <button
@@ -1688,7 +1976,7 @@ export function OnboardingWizard({
                 if (projectId) onSelectProject(projectId);
               }}
             >
-              交代第一个任务
+              {tr('交代第一个任务', 'Assign first task')}
             </button>
           </div>
         </section>
@@ -1696,12 +1984,19 @@ export function OnboardingWizard({
 
       {/* BACKGROUND JOBS PANEL */}
       {projectId && jobs.length > 0 && (
-        <aside className={s.jobsPanel} aria-label="后台准备中" aria-live="polite">
+        <aside
+          className={s.jobsPanel}
+          aria-label={tr('后台准备中', 'Background preparation')}
+          aria-live="polite"
+        >
           <div className={s.sectionHeader}>
             <span className={s.sectionTitle}>
               {jobs.every((j) => j.state === 'passed')
-                ? '后台准备完成'
-                : `后台准备中 ${jobs.filter((j) => j.state === 'passed').length}/${jobs.length}`}
+                ? tr('后台准备完成', 'Background preparation complete')
+                : tr(
+                    `后台准备中 ${jobs.filter((j) => j.state === 'passed').length}/${jobs.length}`,
+                    `Preparing in background ${jobs.filter((j) => j.state === 'passed').length}/${jobs.length}`,
+                  )}
             </span>
           </div>
           {jobRetryError && (
@@ -1720,7 +2015,7 @@ export function OnboardingWizard({
                       {(job.state === 'running' || job.state === 'queued') && (
                         <span className={s.spin} aria-hidden="true" />
                       )}
-                      <span>{JOB_KIND_LABELS[job.kind]}</span>
+                      <span>{tr(...JOB_KIND_LABELS[job.kind])}</span>
                       <span
                         className={cx(
                           s.tag,
@@ -1729,7 +2024,7 @@ export function OnboardingWizard({
                           job.state === 'failed' && s.tagDanger,
                         )}
                       >
-                        {JOB_STATE_LABELS[job.state]}
+                        {tr(...JOB_STATE_LABELS[job.state])}
                       </span>
                       {progressText && <code className={s.codeInline}>{progressText}</code>}
                     </div>
@@ -1742,7 +2037,7 @@ export function OnboardingWizard({
                       disabled={retryingJobId === job.id}
                       onClick={() => void handleRetryJob(job)}
                     >
-                      {retryingJobId === job.id ? '重试中…' : '重试'}
+                      {retryingJobId === job.id ? tr('重试中…', 'Retrying…') : tr('重试', 'Retry')}
                     </button>
                   )}
                 </li>

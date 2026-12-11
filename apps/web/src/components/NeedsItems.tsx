@@ -1,5 +1,6 @@
 import { cx } from '../cx';
-import { needHref, needKinds } from '../model';
+import { useI18n, type Locale } from '../i18n';
+import { needHref, needKindLabel } from '../model';
 import type { NeedsYouItem } from '../types';
 import s from './NeedsItems.module.css';
 interface Props {
@@ -10,9 +11,9 @@ interface Props {
   /** Show the item time (the local fallback has none). */
   times?: boolean;
 }
-const time = (at: number) =>
+const time = (at: number, locale: Locale) =>
   at
-    ? new Date(at).toLocaleString('zh-CN', {
+    ? new Date(at).toLocaleString(locale === 'en' ? 'en-US' : 'zh-CN', {
         month: 'numeric',
         day: 'numeric',
         hour: '2-digit',
@@ -21,6 +22,7 @@ const time = (at: number) =>
     : '';
 /** One row per "needs you" item, labelled with its project (R23.7). */
 export function NeedsItems({ items, currentProjectId, onOpen, times = true }: Props) {
+  const { locale, tr } = useI18n();
   return (
     <ul className={s.list}>
       {items.map((item) => {
@@ -43,12 +45,12 @@ export function NeedsItems({ items, currentProjectId, onOpen, times = true }: Pr
                 <span className={s.meta}>
                   <span className={cx(s.project, other && s.other)}>
                     {item.projectName}
-                    {other ? ' · 切换项目' : ''}
+                    {other ? tr(' · 切换项目', ' · Switch project') : ''}
                   </span>
-                  {times && item.createdAt ? <span>{time(item.createdAt)}</span> : null}
+                  {times && item.createdAt ? <span>{time(item.createdAt, locale)}</span> : null}
                 </span>
               </span>
-              <span className={s.kind}>{needKinds[item.kind] ?? item.kind}</span>
+              <span className={s.kind}>{needKindLabel(item.kind, locale)}</span>
             </a>
           </li>
         );

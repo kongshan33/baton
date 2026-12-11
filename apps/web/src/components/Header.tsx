@@ -3,6 +3,7 @@ import { openIn, projectHref } from '../navigate';
 import { projectLabel } from '../model';
 import type { Connection } from '../hooks/useTodayEvents';
 import { cx } from '../cx';
+import { useI18n } from '../i18n';
 import type { ProjectView } from '../types';
 import s from './Header.module.css';
 export type PanelKind = 'agents' | 'settings' | 'add-project';
@@ -32,6 +33,7 @@ export function Header({
   children,
   canSelect = false,
 }: Props) {
+  const { locale, tr } = useI18n();
   const todayHref = project ? '/?' + new URLSearchParams({ project: project.id }) : '/';
   return (
     <header className={s.top}>
@@ -47,7 +49,7 @@ export function Header({
         {project && (
           <select
             className={s.project}
-            aria-label="当前项目"
+            aria-label={tr('当前项目', 'Current project')}
             value={project.id}
             onChange={(e) => {
               if (e.currentTarget.value === '') onPanel('add-project');
@@ -59,43 +61,49 @@ export function Header({
           >
             {projects.map((p) => (
               <option key={p.id} value={p.id} disabled={!!p.lifecycle && p.lifecycle !== 'active'}>
-                {projectLabel(p)}
+                {projectLabel(p, locale)}
               </option>
             ))}
-            {canSelect && <option value="">添加项目…</option>}
+            {canSelect && <option value="">{tr('添加项目…', 'Add project…')}</option>}
           </select>
         )}
       </div>
       {nav && (
-        <nav className={s.nav} aria-label="页面">
+        <nav className={s.nav} aria-label={tr('页面', 'Pages')}>
           <a href={todayHref} aria-current={agentsActive ? undefined : 'page'}>
-            今天
+            {tr('今天', 'Today')}
           </a>
           <button
             type="button"
             aria-current={agentsActive ? 'page' : undefined}
             onClick={() => onPanel('agents')}
           >
-            Agent
+            {tr('Agent', 'Agents')}
           </button>
           <button type="button" onClick={() => onPanel('settings')}>
-            设置
+            {tr('设置', 'Settings')}
           </button>
         </nav>
       )}
       <div className={s.spacer} />
       <span
         className={cx(s.svc, connection.connected && s.connected)}
-        title="服务在本机后台运行，关闭页面后任务继续执行"
+        title={tr(
+          '服务在本机后台运行，关闭页面后任务继续执行',
+          'Service runs in the background locally; tasks keep running if you close this page',
+        )}
       >
         {connection.text}
       </span>
-      <span className={s.tag}>本地模式</span>
+      <span className={s.tag}>{tr('本地模式', 'Local Mode')}</span>
       {needs !== null && (
         <button
           className={s.bell}
           type="button"
-          aria-label={'需要你处理的事项，' + needs + ' 项'}
+          aria-label={tr(
+            '需要你处理的事项，' + needs + ' 项',
+            `Items needing your attention, ${needs}`,
+          )}
           aria-expanded={!!children}
           aria-haspopup="dialog"
           onClick={(e) => onBell(e.currentTarget)}

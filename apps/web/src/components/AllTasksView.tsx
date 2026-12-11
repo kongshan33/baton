@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { cx } from '../cx';
+import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import type { Status } from '../types';
 import { ErrorLine } from './Message';
 import s from './AllTasksView.module.css';
@@ -53,37 +54,61 @@ export const STATUS_FILTERS: { id: TaskStatusFilter; label: string }[] = [
   { id: 'cancelled', label: '已取消' },
 ];
 
+const STATUS_FILTER_EN: Record<TaskStatusFilter, string> = {
+  all: 'All',
+  in_progress: 'In Progress',
+  needs_you: 'Needs You',
+  done_unmerged: 'Done (Unmerged)',
+  merged: 'Merged',
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+};
+
 const TERMINAL_STATUSES: ReadonlySet<Status> = new Set(['DONE', 'FAILED', 'CANCELLED']);
 
-function formatDuration(seconds: number | null): string {
-  if (seconds === null || !Number.isFinite(seconds)) return '未开始';
+function formatDuration(seconds: number | null, locale: Locale): string {
+  if (seconds === null || !Number.isFinite(seconds))
+    return trStatic('未开始', 'Not started', locale);
   const clamped = Math.max(0, Math.round(seconds));
-  if (clamped < 60) return `${clamped} 秒`;
+  if (clamped < 60) return trStatic(`${clamped} 秒`, `${clamped}s`, locale);
   const minutes = Math.floor(clamped / 60);
-  if (minutes < 60) return `${minutes} 分钟`;
+  if (minutes < 60) return trStatic(`${minutes} 分钟`, `${minutes}m`, locale);
   const hours = Math.floor(minutes / 60);
   const rem = minutes % 60;
-  return rem > 0 ? `${hours} 小时 ${rem} 分` : `${hours} 小时`;
+  return rem > 0
+    ? trStatic(`${hours} 小时 ${rem} 分`, `${hours}h ${rem}m`, locale)
+    : trStatic(`${hours} 小时`, `${hours}h`, locale);
 }
 
 function statusBadge(
   row: TaskListRow,
   activeFilter: TaskStatusFilter,
+  locale: Locale,
 ): { label: string; tone: string } {
-  if (row.reverted) return { label: '已合并 · 已撤销', tone: s.statusMerged };
+  if (row.reverted)
+    return {
+      label: trStatic('已合并 · 已撤销', 'Merged · Reverted', locale),
+      tone: s.statusMerged,
+    };
   if (row.status === 'DONE') {
     if (row.merged || activeFilter === 'merged') {
-      return { label: '已合并', tone: s.statusMerged };
+      return { label: trStatic('已合并', 'Merged', locale), tone: s.statusMerged };
     }
-    return { label: '已完成待合并', tone: s.statusDone };
+    return { label: trStatic('已完成待合并', 'Done (Unmerged)', locale), tone: s.statusDone };
   }
-  if (row.status === 'FAILED') return { label: '失败', tone: s.statusFailed };
-  if (row.status === 'CANCELLED') return { label: '已取消', tone: '' };
-  if (row.status === 'DRAFT') return { label: '草稿', tone: s.statusNeed };
-  if (row.status === 'WAITING_INPUT') return { label: '需要你', tone: s.statusNeed };
-  if (row.status === 'PAUSED') return { label: '已暂停', tone: s.statusNeed };
-  if (row.status === 'QUEUED') return { label: '排队中', tone: s.statusRun };
-  return { label: '进行中', tone: s.statusRun };
+  if (row.status === 'FAILED')
+    return { label: trStatic('失败', 'Failed', locale), tone: s.statusFailed };
+  if (row.status === 'CANCELLED')
+    return { label: trStatic('已取消', 'Cancelled', locale), tone: '' };
+  if (row.status === 'DRAFT')
+    return { label: trStatic('草稿', 'Draft', locale), tone: s.statusNeed };
+  if (row.status === 'WAITING_INPUT')
+    return { label: trStatic('需要你', 'Needs You', locale), tone: s.statusNeed };
+  if (row.status === 'PAUSED')
+    return { label: trStatic('已暂停', 'Paused', locale), tone: s.statusNeed };
+  if (row.status === 'QUEUED')
+    return { label: trStatic('排队中', 'Queued', locale), tone: s.statusRun };
+  return { label: trStatic('进行中', 'In Progress', locale), tone: s.statusRun };
 }
 
 function localDateKey(offsetDays = 0): string {
@@ -94,9 +119,10 @@ function localDateKey(offsetDays = 0): string {
   return `${y}-${m}-${day}`;
 }
 
-function formatDateGroup(localDate: string): string {
-  if (localDate === localDateKey(0)) return `今天 · ${localDate}`;
-  if (localDate === localDateKey(1)) return `昨天 · ${localDate}`;
+function formatDateGroup(localDate: string, locale: Locale): string {
+  if (localDate === localDateKey(0)) return `${trStatic('今天', 'Today', locale)} · ${localDate}`;
+  if (localDate === localDateKey(1))
+    return `${trStatic('昨天', 'Yesterday', locale)} · ${localDate}`;
   return localDate;
 }
 
@@ -113,6 +139,7 @@ export function AllTasksView({
   onOpenRunning,
   onOpenReport,
 }: AllTasksViewProps) {
+  const { locale, isEn, tr } = useI18n();
   const [filter, setFilter] = useState<TaskStatusFilter>(initialFilter);
   const [inputQuery, setInputQuery] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
@@ -154,7 +181,9 @@ export function AllTasksView({
         setNextCursor(res?.nextCursor ?? null);
       } catch (e) {
         if (seq !== reqSeq.current) return;
-        setError(e instanceof Error ? e.message : '加载任务列表失败');
+        setError(
+          e instanceof Error ? e.message : tr('加载任务列表失败', 'Failed to load task list'),
+        );
       } finally {
         if (seq === reqSeq.current) {
           setLoading(false);
@@ -162,7 +191,7 @@ export function AllTasksView({
         }
       }
     },
-    [projectId, filter, appliedQuery],
+    [projectId, filter, appliedQuery, tr],
   );
 
   useEffect(() => {
@@ -195,18 +224,24 @@ export function AllTasksView({
   };
 
   return (
-    <section className={s.root} aria-label="全部任务">
+    <section className={s.root} aria-label={tr('全部任务', 'All Tasks')}>
       {onBack && (
         <button type="button" className={s.back} onClick={onBack}>
-          ← 今天
+          {tr('← 今天', '← Today')}
         </button>
       )}
       <div className={s.head}>
-        <h1>全部任务</h1>
+        <h1>{tr('全部任务', 'All Tasks')}</h1>
         <p className={s.sub}>
           {projectName
-            ? `项目 ${projectName} 的所有任务，包括已经结束的。这里只看不改。`
-            : '当前项目的所有任务，包括已经结束的。这里只看不改。'}
+            ? tr(
+                `项目 ${projectName} 的所有任务，包括已经结束的。这里只看不改。`,
+                `All tasks in ${projectName}, including finished ones. Read-only view.`,
+              )
+            : tr(
+                '当前项目的所有任务，包括已经结束的。这里只看不改。',
+                'All tasks in the current project, including finished ones. Read-only view.',
+              )}
         </p>
       </div>
 
@@ -229,12 +264,15 @@ export function AllTasksView({
           autoComplete="off"
           value={inputQuery}
           onChange={(e) => setInputQuery(e.target.value)}
-          placeholder="搜标题或契约内容，例如 登录、导出、src/auth"
-          aria-label="搜索任务"
+          placeholder={tr(
+            '搜标题或契约内容，例如 登录、导出、src/auth',
+            'Search title or contract content, e.g. login, export, src/auth',
+          )}
+          aria-label={tr('搜索任务', 'Search tasks')}
         />
       </label>
 
-      <div className={s.chips} role="group" aria-label="按状态筛选">
+      <div className={s.chips} role="group" aria-label={tr('按状态筛选', 'Filter by status')}>
         {STATUS_FILTERS.map((f) => (
           <button
             key={f.id}
@@ -243,7 +281,7 @@ export function AllTasksView({
             aria-pressed={filter === f.id}
             onClick={() => setFilter(f.id)}
           >
-            {f.label}
+            {isEn ? STATUS_FILTER_EN[f.id] : f.label}
           </button>
         ))}
       </div>
@@ -252,16 +290,16 @@ export function AllTasksView({
 
       <div aria-live="polite">
         {loading && !rows.length ? (
-          <div className={s.empty}>正在加载任务…</div>
+          <div className={s.empty}>{tr('正在加载任务…', 'Loading tasks…')}</div>
         ) : !rows.length ? (
-          <div className={s.empty}>没有符合条件的任务。</div>
+          <div className={s.empty}>{tr('没有符合条件的任务。', 'No matching tasks.')}</div>
         ) : (
           groups.map((group) => (
             <div key={group.date} data-date-group={group.date}>
-              <h2 className={s.groupTitle}>{formatDateGroup(group.date)}</h2>
+              <h2 className={s.groupTitle}>{formatDateGroup(group.date, locale)}</h2>
               <ul className={s.list}>
                 {group.items.map((row) => {
-                  const badge = statusBadge(row, filter);
+                  const badge = statusBadge(row, filter, locale);
                   return (
                     <li key={row.taskId} className={s.item}>
                       <button type="button" className={s.row} onClick={() => handleOpenRow(row)}>
@@ -269,13 +307,18 @@ export function AllTasksView({
                         <div className={s.main}>
                           <div className={s.titleRow}>
                             <b className={s.title}>{row.title}</b>
-                            {row.deviation && <span className={s.tagWarn}>有偏差</span>}
+                            {row.deviation && (
+                              <span className={s.tagWarn}>{tr('有偏差', 'Deviation')}</span>
+                            )}
                             {row.evidencePurged && (
-                              <span className={s.tagMuted}>证据已过期清除</span>
+                              <span className={s.tagMuted}>
+                                {tr('证据已过期清除', 'Evidence purged')}
+                              </span>
                             )}
                           </div>
                           <div className={s.meta}>
-                            {row.executor ?? '未分配'} · {formatDuration(row.durationSeconds)}
+                            {row.executor ?? tr('未分配', 'Unassigned')} ·{' '}
+                            {formatDuration(row.durationSeconds, locale)}
                           </div>
                         </div>
                         <span className={s.arrow} aria-hidden="true">
@@ -298,7 +341,7 @@ export function AllTasksView({
           disabled={loadingMore}
           onClick={() => void fetchPage(nextCursor, true)}
         >
-          {loadingMore ? '正在加载…' : '加载更早的任务'}
+          {loadingMore ? tr('正在加载…', 'Loading…') : tr('加载更早的任务', 'Load older tasks')}
         </button>
       )}
     </section>

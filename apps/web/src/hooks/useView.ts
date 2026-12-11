@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { tr, type Locale } from '../i18n';
 import { buildConsolePageUrl } from '../navigate';
 /** The five regions of the page (R13.8). */
 export type View = 'tasks' | 'needs' | 'merge' | 'report' | 'agents';
@@ -9,6 +10,20 @@ export const views: { id: View; label: string }[] = [
   { id: 'report', label: '汇报' },
   { id: 'agents', label: 'Agent 舰队' },
 ];
+export function viewLabel(id: View, locale?: Locale): string {
+  switch (id) {
+    case 'tasks':
+      return tr('任务', 'Tasks', locale);
+    case 'needs':
+      return tr('需要你', 'Needs You', locale);
+    case 'merge':
+      return tr('合并队列', 'Merge Queue', locale);
+    case 'report':
+      return tr('汇报', 'Reports', locale);
+    case 'agents':
+      return tr('Agent 舰队', 'Agent Fleet', locale);
+  }
+}
 const read = (): View => {
   const v = new URLSearchParams(location.search).get('view');
   return views.some((x) => x.id === v) ? (v as View) : 'tasks';

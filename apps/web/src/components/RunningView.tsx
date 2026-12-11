@@ -1,8 +1,10 @@
+import { DeliveryQuality } from './DeliveryQuality';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState } from 'react';
 import { api, ApiError } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
+import { type Locale, tr as trLocale, useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import type { IntegrationModelsView, Phase, ProjectView, Status, Task } from '../types';
 import { ActionButton } from './ActionButton';
@@ -103,6 +105,7 @@ export interface RevisionPreviewData {
 }
 
 export interface RunningTaskDetail {
+  candidateRisk?: { tier: 'docs' | 'standard' | 'high'; sensitivePaths: string[] };
   task: Task;
   branch?: string | null;
   baseCommit?: string | null;
@@ -162,46 +165,52 @@ export interface RunningViewProps {
 
 const STATUS_LABEL: Record<
   Status,
-  { text: string; tone: 'info' | 'ok' | 'warn' | 'danger' | 'gray' }
+  { text: string; en: string; tone: 'info' | 'ok' | 'warn' | 'danger' | 'gray' }
 > = {
-  DRAFT: { text: '草稿', tone: 'gray' },
-  QUEUED: { text: '排队中', tone: 'gray' },
-  RUNNING: { text: '进行中', tone: 'info' },
-  WAITING_INPUT: { text: '等你确认', tone: 'warn' },
-  PAUSED: { text: '已暂停', tone: 'gray' },
-  RECOVERING: { text: '恢复中', tone: 'warn' },
-  DONE: { text: '已通过门禁', tone: 'ok' },
-  FAILED: { text: '已失败', tone: 'danger' },
-  CANCELLED: { text: '已取消', tone: 'gray' },
+  DRAFT: { text: '草稿', en: 'Draft', tone: 'gray' },
+  QUEUED: { text: '排队中', en: 'Queued', tone: 'gray' },
+  RUNNING: { text: '进行中', en: 'Running', tone: 'info' },
+  WAITING_INPUT: { text: '等你确认', en: 'Needs you', tone: 'warn' },
+  PAUSED: { text: '已暂停', en: 'Paused', tone: 'gray' },
+  RECOVERING: { text: '恢复中', en: 'Recovering', tone: 'warn' },
+  DONE: { text: '已通过门禁', en: 'Gate passed', tone: 'ok' },
+  FAILED: { text: '已失败', en: 'Failed', tone: 'danger' },
+  CANCELLED: { text: '已取消', en: 'Cancelled', tone: 'gray' },
 };
 
-const PHASE_LABEL: Record<string, string> = {
-  PLAN: '整理',
-  AUTHOR_TESTS: '先红测试',
-  IMPLEMENT: '开发',
-  VERIFY: '检查',
-  REVIEW: '审查',
-  REPAIR: '修复',
-  FINALIZE: '门禁',
+const PHASE_LABEL: Record<string, { zh: string; en: string }> = {
+  PLAN: { zh: '整理', en: 'Plan' },
+  AUTHOR_TESTS: { zh: '先红测试', en: 'Red Tests' },
+  IMPLEMENT: { zh: '开发', en: 'Implement' },
+  VERIFY: { zh: '检查', en: 'Verify' },
+  REVIEW: { zh: '审查', en: 'Review' },
+  REPAIR: { zh: '修复', en: 'Repair' },
+  FINALIZE: { zh: '门禁', en: 'Finalize' },
 };
 
-const GATE_LABEL: Record<RunningGateCheck['gateLevel'], string> = {
-  GATE_1_BOUNDARY: 'Gate 1 · 边界检查',
-  GATE_2_SEMANTIC: 'Gate 2 · 语义防雷',
-  GATE_3_SANDBOX_TEST: 'Gate 3 · 沙箱测试',
+const GATE_LABEL: Record<RunningGateCheck['gateLevel'], { zh: string; en: string }> = {
+  GATE_1_BOUNDARY: { zh: 'Gate 1 · 边界检查', en: 'Gate 1 · Boundary' },
+  GATE_2_SEMANTIC: { zh: 'Gate 2 · 语义防雷', en: 'Gate 2 · Semantic' },
+  GATE_3_SANDBOX_TEST: { zh: 'Gate 3 · 沙箱测试', en: 'Gate 3 · Sandbox Test' },
 };
 
-const ERROR_KIND_LABEL: Record<string, string> = {
-  env: '环境异常',
-  cache_missing: '依赖缓存缺失',
-  timeout: '执行超时',
-  sandbox: '沙箱异常',
+const ERROR_KIND_LABEL: Record<string, { zh: string; en: string }> = {
+  env: { zh: '环境异常', en: 'Environment error' },
+  cache_missing: { zh: '依赖缓存缺失', en: 'Dependency cache missing' },
+  timeout: { zh: '执行超时', en: 'Execution timed out' },
+  sandbox: { zh: '沙箱异常', en: 'Sandbox error' },
 };
 
-const DEVIATION_REASON_LABEL: Record<string, string> = {
-  quota_limited: '原指定工具额度受限',
-  role_unverified: '原指定工具开发角色未认证',
-  failed_this_attempt: '原指定工具本轮执行失败',
+const DEVIATION_REASON_LABEL: Record<string, { zh: string; en: string }> = {
+  quota_limited: { zh: '原指定工具额度受限', en: 'Requested tool is quota-limited' },
+  role_unverified: {
+    zh: '原指定工具开发角色未认证',
+    en: 'Requested tool is not certified for developer role',
+  },
+  failed_this_attempt: {
+    zh: '原指定工具本轮执行失败',
+    en: 'Requested tool failed this attempt',
+  },
 };
 
 function statusToneClass(tone: 'info' | 'ok' | 'warn' | 'danger' | 'gray'): string {
@@ -212,7 +221,7 @@ function statusToneClass(tone: 'info' | 'ok' | 'warn' | 'danger' | 'gray'): stri
   return '';
 }
 
-function gateStatusBadge(status: RunningGateCheck['status'] | 'PENDING') {
+function gateStatusBadge(status: RunningGateCheck['status'] | 'PENDING', locale: Locale) {
   switch (status) {
     case 'PASS':
       return { text: 'PASS', cls: s.tagOk };
@@ -221,15 +230,21 @@ function gateStatusBadge(status: RunningGateCheck['status'] | 'PENDING') {
     case 'WARN':
       return { text: 'WARN', cls: s.tagWarn };
     case 'ERROR':
-      return { text: 'ERROR · 环境错误', cls: s.tagWarn };
+      return { text: trLocale('ERROR · 环境错误', 'ERROR · Env Error', locale), cls: s.tagWarn };
     case 'ESCALATE':
-      return { text: 'ESCALATE · 需裁决', cls: s.tagDanger };
+      return {
+        text: trLocale('ESCALATE · 需裁决', 'ESCALATE · Decision Needed', locale),
+        cls: s.tagDanger,
+      };
     case 'FAIL':
-      return { text: 'FAIL · 候选失败', cls: s.tagDanger };
+      return {
+        text: trLocale('FAIL · 候选失败', 'FAIL · Candidate Failed', locale),
+        cls: s.tagDanger,
+      };
     case 'SKIPPED':
       return { text: 'SKIPPED', cls: s.tagGray };
     default:
-      return { text: '待运行', cls: s.tagGray };
+      return { text: trLocale('待运行', 'Pending', locale), cls: s.tagGray };
   }
 }
 
@@ -284,6 +299,7 @@ export function RunningView({
   onOpenReport,
   onOpenAgents,
 }: RunningViewProps) {
+  const { locale, tr } = useI18n();
   const client = useQueryClient();
 
   const detailQuery = useQuery({
@@ -362,39 +378,58 @@ export function RunningView({
   const cancelTaskAction = useAction(async () => {
     await api('tasks_cancel', { taskId });
     setConfirmCancel(false);
-    setStatusMessage('已请求取消任务，等待执行者停写确认。');
+    setStatusMessage(
+      tr(
+        '已请求取消任务，等待执行者停写确认。',
+        'Cancellation requested. Waiting for the executor to confirm stop.',
+      ),
+    );
     await refreshAll();
   });
 
   const resumeTaskAction = useAction(async () => {
     await api('tasks_resume', { taskId });
-    setStatusMessage('已请求继续任务。');
+    setStatusMessage(tr('已请求继续任务。', 'Task resume requested.'));
     await refreshAll();
   });
 
   const rejectScopeAction = useAction(async () => {
     await api('scope_violation_reject', { taskId });
-    setStatusMessage('已拒绝扩大范围，契约版本保持不变，已通知执行者撤回越界改动。');
+    setStatusMessage(
+      tr(
+        '已拒绝扩大范围，契约版本保持不变，已通知执行者撤回越界改动。',
+        'Scope expansion rejected. Contract version unchanged; executor notified to revert out-of-scope changes.',
+      ),
+    );
     await refreshAll();
   });
 
   const recoverDefaultModelAction = useAction(async () => {
     await api('developer_model_recover', { taskId, action: 'use_default' });
-    setStatusMessage('已改回工具默认模型并重新排队重试。');
+    setStatusMessage(
+      tr(
+        '已改回工具默认模型并重新排队重试。',
+        'Reset to tool default model and re-queued for retry.',
+      ),
+    );
     await refreshAll();
   });
 
   const recoverChangeModelAction = useAction(async () => {
     const targetIntegration = selectedIntegration || task?.developerPreference?.integrationId || '';
+    const trimmedModel = selectedModel.trim();
     await api('developer_model_recover', {
       taskId,
       action: 'change_model',
       integrationId: targetIntegration,
-      model: selectedModel.trim() || null,
+      model: trimmedModel || null,
     });
     setChangeModelOpen(false);
     setStatusMessage(
-      `已更换开发模型（${targetIntegration}${selectedModel.trim() ? ` / ${selectedModel.trim()}` : ' / 默认'}）并重试。`,
+      tr(
+        `已更换开发模型（${targetIntegration}${trimmedModel ? ` / ${trimmedModel}` : ' / 默认'}）并重试。`,
+        `Switched developer model (${targetIntegration}${trimmedModel ? ` / ${trimmedModel}` : ' / default'}) and retried.`,
+      ),
     );
     await refreshAll();
   });
@@ -441,7 +476,7 @@ export function RunningView({
       previewDigest: active.previewDigest,
       idempotencyKey: `rev_confirm:${active.revision.id}:${Date.now()}`,
     });
-    setStatusMessage('已确认契约修改。');
+    setStatusMessage(tr('已确认契约修改。', 'Contract revision confirmed.'));
     await refreshAll();
   });
 
@@ -454,7 +489,7 @@ export function RunningView({
     });
     setRevData(null);
     setRevOpen(false);
-    setStatusMessage('已取消本次契约修改草稿。');
+    setStatusMessage(tr('已取消本次契约修改草稿。', 'Contract revision draft cancelled.'));
     await refreshAll();
   });
 
@@ -465,7 +500,9 @@ export function RunningView({
       targetN: rollbackTarget,
       idempotencyKey: `cp_rollback:${taskId}:${rollbackTarget}:${Date.now()}`,
     });
-    setStatusMessage(`已回滚到检查点 #${rollbackTarget}。`);
+    setStatusMessage(
+      tr(`已回滚到检查点 #${rollbackTarget}。`, `Rolled back to checkpoint #${rollbackTarget}.`),
+    );
     setRollbackTarget(null);
     await refreshAll();
   });
@@ -492,10 +529,10 @@ export function RunningView({
         fromCommit,
         toCommit,
       });
-      setDiffText(res.diff || '（无代码差异）');
+      setDiffText(res.diff || tr('（无代码差异）', '(No code diff)'));
     } catch (e) {
       setDiffText(null);
-      setDiffError(e instanceof Error ? e.message : '加载差异失败');
+      setDiffError(e instanceof Error ? e.message : tr('加载差异失败', 'Failed to load diff'));
     }
   }
 
@@ -511,9 +548,9 @@ export function RunningView({
     return (
       <div className={s.wrap}>
         <button type="button" className={s.back} onClick={onBack}>
-          ← 今天
+          {tr('← 今天', '← Today')}
         </button>
-        <p>正在加载任务详情…</p>
+        <p>{tr('正在加载任务详情…', 'Loading task details…')}</p>
       </div>
     );
   }
@@ -522,16 +559,22 @@ export function RunningView({
     return (
       <div className={s.wrap}>
         <button type="button" className={s.back} onClick={onBack}>
-          ← 今天
+          {tr('← 今天', '← Today')}
         </button>
-        <ErrorLine text={detailQuery.error?.message ?? '未能读取任务信息'} />
+        <ErrorLine
+          text={detailQuery.error?.message ?? tr('未能读取任务信息', 'Failed to load task details')}
+        />
       </div>
     );
   }
 
   const isTerminal =
     task.status === 'DONE' || task.status === 'FAILED' || task.status === 'CANCELLED';
-  const statusInfo = STATUS_LABEL[task.status] ?? { text: task.status, tone: 'gray' as const };
+  const statusInfo = STATUS_LABEL[task.status] ?? {
+    text: task.status,
+    en: task.status,
+    tone: 'gray' as const,
+  };
   const isRevisionStopWindow =
     task.stopRequested === 'contract_revision' ||
     task.stopRequested === 'revision' ||
@@ -579,6 +622,9 @@ export function RunningView({
         }
       : null);
 
+  const gate3Blocker = detail.requests.find(
+    (r) => r.status === 'open' && r.meta?.gateLevel === 'GATE_3_SANDBOX_TEST',
+  );
   const gateChecks = detail.gateChecks ?? [];
   const escalations: EscalationItem[] = gateChecks
     .filter((g) => g.status === 'ESCALATE')
@@ -593,31 +639,37 @@ export function RunningView({
   // Phase bar (v0.8 optional AUTHOR_TESTS)
   const showAuthorTests = Boolean(task.riskLevel === 'high' || detail.authorTests?.enabled);
   const steps: Array<{ key: string; label: string; sub: string }> = [
-    { key: 'PLAN', label: '整理', sub: '协调者' },
+    { key: 'PLAN', label: tr('整理', 'Plan'), sub: tr('协调者', 'Coordinator') },
     ...(showAuthorTests
       ? [
           {
             key: 'AUTHOR_TESTS',
-            label: '先红测试',
+            label: tr('先红测试', 'Red Tests'),
             sub:
               detail.authorTests?.status === 'red_verified'
-                ? '初始必红已校验'
+                ? tr('初始必红已校验', 'Initial red verified')
                 : detail.authorTests?.status === 'locked'
-                  ? '验收测试已锁定'
+                  ? tr('验收测试已锁定', 'Acceptance tests locked')
                   : detail.authorTests?.status === 'running'
-                    ? 'QA 编写中'
+                    ? tr('QA 编写中', 'QA authoring')
                     : 'AUTHOR_TESTS',
           },
         ]
       : []),
     {
       key: 'IMPLEMENT',
-      label: '开发',
-      sub: task.repairRounds > 0 ? `修复 ${task.repairRounds}/${task.maxRepairs}` : '开发执行',
+      label: tr('开发', 'Implement'),
+      sub:
+        task.repairRounds > 0
+          ? tr(
+              `修复 ${task.repairRounds}/${task.maxRepairs}`,
+              `Repair ${task.repairRounds}/${task.maxRepairs}`,
+            )
+          : tr('开发执行', 'Development'),
     },
-    { key: 'VERIFY', label: '检查', sub: 'Gate 1/2/3' },
-    { key: 'REVIEW', label: '审查', sub: '独立审查' },
-    { key: 'FINALIZE', label: '门禁', sub: '最终核对' },
+    { key: 'VERIFY', label: tr('检查', 'Verify'), sub: 'Gate 1/2/3' },
+    { key: 'REVIEW', label: tr('审查', 'Review'), sub: tr('独立审查', 'Independent review') },
+    { key: 'FINALIZE', label: tr('门禁', 'Finalize'), sub: tr('最终核对', 'Final check') },
   ];
   const activeStepKey = task.phase === 'REPAIR' ? 'IMPLEMENT' : task.phase;
   const activeStepIndex =
@@ -656,26 +708,45 @@ export function RunningView({
   return (
     <div className={s.wrap}>
       <button type="button" className={s.back} onClick={onBack}>
-        ← 今天
+        {tr('← 今天', '← Today')}
       </button>
 
       <div className={s.head}>
         <div className={s.headMain}>
           <h1 className={s.title}>{task.title || task.goal}</h1>
           <div className={s.tags}>
-            <span className={cx(s.tag, statusToneClass(statusInfo.tone))}>{statusInfo.text}</span>
-            <span className={cx(s.tag, s.tagGray)}>契约 v{task.specVersion}</span>
-            {task.riskLevel === 'high' && <span className={cx(s.tag, s.tagWarn)}>高危任务</span>}
+            <span className={cx(s.tag, statusToneClass(statusInfo.tone))}>
+              {tr(statusInfo.text, statusInfo.en)}
+            </span>
+            <span className={cx(s.tag, s.tagGray)}>
+              {tr(`契约 v${task.specVersion}`, `Contract v${task.specVersion}`)}
+            </span>
+            {(task.riskLevel === 'high' || detail.candidateRisk?.tier === 'high') && (
+              <span className={cx(s.tag, s.tagWarn)}>{tr('高危任务', 'High Risk')}</span>
+            )}
             {task.repairRounds > 0 && (
               <span className={cx(s.tag, s.tagWarn)}>
-                修复轮 {task.repairRounds}/{task.maxRepairs}
+                {tr(
+                  `修复轮 ${task.repairRounds}/${task.maxRepairs}`,
+                  `Repair ${task.repairRounds}/${task.maxRepairs}`,
+                )}
               </span>
             )}
             {(task.repairSwitches ?? 0) > 0 && (
-              <span className={cx(s.tag, s.tagWarn)}>修复换人 {task.repairSwitches} 次</span>
+              <span className={cx(s.tag, s.tagWarn)}>
+                {tr(
+                  `修复换人 ${task.repairSwitches} 次`,
+                  `Repair handoffs: ${task.repairSwitches}`,
+                )}
+              </span>
             )}
             {(task.reassignments ?? 0) > 0 && (
-              <span className={cx(s.tag, s.tagWarn)}>故障改派 {task.reassignments} 次</span>
+              <span className={cx(s.tag, s.tagWarn)}>
+                {tr(
+                  `故障改派 ${task.reassignments} 次`,
+                  `Fault reassignments: ${task.reassignments}`,
+                )}
+              </span>
             )}
           </div>
         </div>
@@ -687,10 +758,10 @@ export function RunningView({
               className={s.ghostSm}
               state={resumeTaskAction.state}
               error={resumeTaskAction.error}
-              pendingLabel="继续中…"
+              pendingLabel={tr('继续中…', 'Resuming…')}
               onClick={() => void resumeTaskAction.run()}
             >
-              继续
+              {tr('继续', 'Resume')}
             </ActionButton>
           )}
           <button
@@ -699,7 +770,7 @@ export function RunningView({
             disabled={isTerminal}
             onClick={() => openRevisionPanel()}
           >
-            修改契约
+            {tr('修改契约', 'Revise contract')}
           </button>
           <button
             type="button"
@@ -707,7 +778,7 @@ export function RunningView({
             disabled={isTerminal || task.stopRequested === 'cancel'}
             onClick={() => setConfirmCancel(true)}
           >
-            取消任务
+            {tr('取消任务', 'Cancel task')}
           </button>
         </div>
       </div>
@@ -719,19 +790,32 @@ export function RunningView({
           data-testid="revision-stop-banner"
         >
           <span>
-            <strong>正在停止以应用契约修改</strong> · 等待当前执行者停写确认后再应用新契约版本。
+            <strong>{tr('正在停止以应用契约修改', 'Stopping to apply contract revision')}</strong>
+            {tr(
+              ' · 等待当前执行者停写确认后再应用新契约版本。',
+              ' · Waiting for the current executor to confirm stop before applying the new contract version.',
+            )}
           </span>
           <button type="button" className={s.ghostSm} onClick={() => setRevOpen(true)}>
-            查看修改详情
+            {tr('查看修改详情', 'View revision details')}
           </button>
         </div>
       )}
 
       {confirmCancel && (
-        <div className={s.confirmBox} role="alertdialog" aria-label="确认取消任务">
-          <span>取消后，正在运行的 Agent 会先停下，改动不会合并。</span>
+        <div
+          className={s.confirmBox}
+          role="alertdialog"
+          aria-label={tr('确认取消任务', 'Confirm task cancellation')}
+        >
+          <span>
+            {tr(
+              '取消后，正在运行的 Agent 会先停下，改动不会合并。',
+              'Running agents will stop first and changes will not be merged.',
+            )}
+          </span>
           <button type="button" className={s.ghostSm} onClick={() => setConfirmCancel(false)}>
-            不取消
+            {tr('不取消', 'Keep running')}
           </button>
           <button
             type="button"
@@ -739,7 +823,9 @@ export function RunningView({
             disabled={cancelTaskAction.state === 'pending'}
             onClick={() => void cancelTaskAction.run()}
           >
-            {cancelTaskAction.state === 'pending' ? '正在取消…' : '确定取消'}
+            {cancelTaskAction.state === 'pending'
+              ? tr('正在取消…', 'Cancelling…')
+              : tr('确定取消', 'Confirm cancel')}
           </button>
         </div>
       )}
@@ -755,16 +841,26 @@ export function RunningView({
         <section
           className={s.needCard}
           data-testid="invalid-model-card"
-          aria-label="开发模型不可用"
+          aria-label={tr('开发模型不可用', 'Developer model unavailable')}
         >
           <div className={s.needHead}>
-            <span className={cx(s.tag, s.tagDanger)}>invalid_model 阻塞</span>
-            <strong>所选开发模型不可用或无权限</strong>
+            <span className={cx(s.tag, s.tagDanger)}>
+              {tr('invalid_model 阻塞', 'Blocked: invalid_model')}
+            </span>
+            <strong>
+              {tr(
+                '所选开发模型不可用或无权限',
+                'Selected developer model is unavailable or unauthorized',
+              )}
+            </strong>
           </div>
           <p>
-            原指定工具：<code>{task.developerPreference?.integrationId ?? '未知工具'}</code>，模型：
-            <code>{task.developerPreference?.model ?? '默认'}</code>。
-            {task.error ? ` 错误摘要：${task.error}` : ''}
+            {tr('原指定工具：', 'Requested tool: ')}
+            <code>{task.developerPreference?.integrationId ?? tr('未知工具', 'Unknown tool')}</code>
+            {tr('，模型：', ', model: ')}
+            <code>{task.developerPreference?.model ?? tr('默认', 'Default')}</code>
+            {tr('。', '.')}
+            {task.error ? tr(` 错误摘要：${task.error}`, ` Error summary: ${task.error}`) : ''}
           </p>
           <div className={s.needBtns}>
             <ActionButton
@@ -772,10 +868,10 @@ export function RunningView({
               state={recoverDefaultModelAction.state}
               error={recoverDefaultModelAction.error}
               timedOut={recoverDefaultModelAction.timedOut}
-              pendingLabel="重试中…"
+              pendingLabel={tr('重试中…', 'Retrying…')}
               onClick={() => void recoverDefaultModelAction.run()}
             >
-              改回工具默认模型并重试
+              {tr('改回工具默认模型并重试', 'Use tool default model & retry')}
             </ActionButton>
             <button
               type="button"
@@ -788,11 +884,11 @@ export function RunningView({
                 setChangeModelOpen((v) => !v);
               }}
             >
-              更换开发模型
+              {tr('更换开发模型', 'Change developer model')}
             </button>
             {onOpenAgents && (
               <button type="button" className={s.ghostSm} onClick={onOpenAgents}>
-                查看 Agent 页
+                {tr('查看 Agent 页', 'Open Agents')}
               </button>
             )}
           </div>
@@ -801,10 +897,10 @@ export function RunningView({
             <div className={s.modelPicker} data-testid="change-model-panel">
               <div className={s.rowFlex}>
                 <label className={s.field}>
-                  开发工具
+                  {tr('开发工具', 'Developer tool')}
                   <select
                     className={s.input}
-                    aria-label="选择开发工具"
+                    aria-label={tr('选择开发工具', 'Select developer tool')}
                     value={selectedIntegration}
                     onChange={(e) => setSelectedIntegration(e.target.value)}
                   >
@@ -816,23 +912,26 @@ export function RunningView({
                           disabled={!it.certifiedDeveloper}
                         >
                           {it.integrationId}
-                          {!it.certifiedDeveloper ? '（未认证）' : ''}
+                          {!it.certifiedDeveloper ? tr('（未认证）', ' (uncertified)') : ''}
                         </option>
                       ))
                     ) : (
                       <option value={task.developerPreference?.integrationId ?? ''}>
-                        {task.developerPreference?.integrationId ?? '当前工具'}
+                        {task.developerPreference?.integrationId ?? tr('当前工具', 'Current tool')}
                       </option>
                     )}
                   </select>
                 </label>
                 <label className={s.field}>
-                  新模型 ID（留空表示使用工具默认）
+                  {tr(
+                    '新模型 ID（留空表示使用工具默认）',
+                    'New model ID (leave blank for tool default)',
+                  )}
                   <input
                     type="text"
                     className={s.input}
-                    aria-label="新模型 ID"
-                    placeholder="例如 gpt-5.3-codex"
+                    aria-label={tr('新模型 ID', 'New model ID')}
+                    placeholder={tr('例如 gpt-5.3-codex', 'e.g. gpt-5.3-codex')}
                     value={selectedModel}
                     onChange={(e) => setSelectedModel(e.target.value)}
                   />
@@ -844,17 +943,17 @@ export function RunningView({
                   state={recoverChangeModelAction.state}
                   error={recoverChangeModelAction.error}
                   timedOut={recoverChangeModelAction.timedOut}
-                  pendingLabel="提交中…"
+                  pendingLabel={tr('提交中…', 'Submitting…')}
                   onClick={() => void recoverChangeModelAction.run()}
                 >
-                  确认更换并重试
+                  {tr('确认更换并重试', 'Confirm & retry')}
                 </ActionButton>
                 <button
                   type="button"
                   className={s.ghostSm}
                   onClick={() => setChangeModelOpen(false)}
                 >
-                  取消
+                  {tr('取消', 'Cancel')}
                 </button>
               </div>
             </div>
@@ -867,15 +966,23 @@ export function RunningView({
         <section
           className={s.needCard}
           data-testid="scope-violation-card"
-          aria-label="越界改动确认"
+          aria-label={tr('越界改动确认', 'Out-of-scope change confirmation')}
         >
           <div className={s.needHead}>
-            <span className={cx(s.tag, s.tagWarn)}>需要你 · 范围越界</span>
-            <strong>改动超出了声明范围</strong>
+            <span className={cx(s.tag, s.tagWarn)}>
+              {tr('需要你 · 范围越界', 'Needs you · Out of scope')}
+            </span>
+            <strong>{tr('改动超出了声明范围', 'Changes exceed declared scope')}</strong>
           </div>
-          <p>{scopeReq?.question || '冻结候选时发现改动超出声明范围，确认前不会进入审查。'}</p>
+          <p>
+            {scopeReq?.question ||
+              tr(
+                '冻结候选时发现改动超出声明范围，确认前不会进入审查。',
+                'Out-of-scope changes were detected when freezing the candidate. Review will not start until you confirm.',
+              )}
+          </p>
           {scopeViolationFiles.length > 0 && (
-            <ul className={s.fileList} aria-label="越界文件列表">
+            <ul className={s.fileList} aria-label={tr('越界文件列表', 'Out-of-scope files')}>
               {scopeViolationFiles.map((f) => (
                 <li key={f} className={s.fileChip}>
                   {f}
@@ -889,7 +996,7 @@ export function RunningView({
               className={b.primary}
               onClick={() => openRevisionPanel(scopeViolationFiles, 'scope_violation')}
             >
-              扩大范围
+              {tr('扩大范围', 'Expand scope')}
             </button>
             <ActionButton
               type="button"
@@ -897,10 +1004,10 @@ export function RunningView({
               state={rejectScopeAction.state}
               error={rejectScopeAction.error}
               timedOut={rejectScopeAction.timedOut}
-              pendingLabel="处理中…"
+              pendingLabel={tr('处理中…', 'Processing…')}
               onClick={() => void rejectScopeAction.run()}
             >
-              拒绝扩大
+              {tr('拒绝扩大', 'Reject expansion')}
             </ActionButton>
           </div>
         </section>
@@ -935,60 +1042,77 @@ export function RunningView({
         <section
           className={s.revPanel}
           role="dialog"
-          aria-label="修改契约"
+          aria-label={tr('修改契约', 'Revise contract')}
           data-testid="revision-panel"
         >
           <div className={s.needHead}>
-            <strong>修改契约</strong>
+            <strong>{tr('修改契约', 'Revise contract')}</strong>
             <span className={cx(s.tag, s.tagGray)}>
-              当前版本 v{task.specVersion} → v{task.specVersion + 1}
+              {tr(
+                `当前版本 v${task.specVersion} → v${task.specVersion + 1}`,
+                `Current v${task.specVersion} → v${task.specVersion + 1}`,
+              )}
             </span>
             {isRevisionStopWindow && (
-              <span className={cx(s.tag, s.tagWarn)}>正在停止以应用契约修改</span>
+              <span className={cx(s.tag, s.tagWarn)}>
+                {tr('正在停止以应用契约修改', 'Stopping to apply contract revision')}
+              </span>
             )}
           </div>
 
           <div className={s.voidNotice} data-testid="revision-void-notice">
-            {activeRevision?.preview.voidNotice ?? REVISION_VOID_NOTICE}
+            {activeRevision?.preview.voidNotice &&
+            activeRevision.preview.voidNotice !== REVISION_VOID_NOTICE
+              ? activeRevision.preview.voidNotice
+              : tr(
+                  REVISION_VOID_NOTICE,
+                  'If the task completes before you confirm, this revision will be voided',
+                )}
           </div>
 
           {!activeRevision && (
             <>
               <label className={s.field}>
-                任务目标（goal）
+                {tr('任务目标（goal）', 'Task goal')}
                 <input
                   type="text"
                   className={s.input}
-                  aria-label="修改任务目标"
+                  aria-label={tr('修改任务目标', 'Edit task goal')}
                   value={revGoal}
                   onChange={(e) => setRevGoal(e.target.value)}
                 />
               </label>
               <label className={s.field}>
-                新增范围路径（每行或逗号分隔）
+                {tr(
+                  '新增范围路径（每行或逗号分隔）',
+                  'Add scope paths (one per line or comma-separated)',
+                )}
                 <textarea
                   className={s.textarea}
-                  aria-label="新增范围路径"
-                  placeholder="例如 src/auth/legacy.ts"
+                  aria-label={tr('新增范围路径', 'Add scope paths')}
+                  placeholder={tr('例如 src/auth/legacy.ts', 'e.g. src/auth/legacy.ts')}
                   value={revAddScopes}
                   onChange={(e) => setRevAddScopes(e.target.value)}
                 />
               </label>
               <label className={s.field}>
-                移除范围路径（可选）
+                {tr('移除范围路径（可选）', 'Remove scope paths (optional)')}
                 <input
                   type="text"
                   className={s.input}
-                  aria-label="移除范围路径"
+                  aria-label={tr('移除范围路径', 'Remove scope paths')}
                   value={revRemoveScopes}
                   onChange={(e) => setRevRemoveScopes(e.target.value)}
                 />
               </label>
               <label className={s.field}>
-                新增验收条件（每行一条，可选）
+                {tr(
+                  '新增验收条件（每行一条，可选）',
+                  'Add acceptance criteria (one per line, optional)',
+                )}
                 <textarea
                   className={s.textarea}
-                  aria-label="新增验收条件"
+                  aria-label={tr('新增验收条件', 'Add acceptance criteria')}
                   value={revAddAc}
                   onChange={(e) => setRevAddAc(e.target.value)}
                 />
@@ -1000,13 +1124,13 @@ export function RunningView({
                   state={createRevisionAction.state}
                   error={createRevisionAction.error}
                   timedOut={createRevisionAction.timedOut}
-                  pendingLabel="生成预览…"
+                  pendingLabel={tr('生成预览…', 'Generating preview…')}
                   onClick={() => void createRevisionAction.run()}
                 >
-                  预览修改影响
+                  {tr('预览修改影响', 'Preview impact')}
                 </ActionButton>
                 <button type="button" className={b.ghost} onClick={() => setRevOpen(false)}>
-                  关闭
+                  {tr('关闭', 'Close')}
                 </button>
               </div>
             </>
@@ -1015,7 +1139,7 @@ export function RunningView({
           {activeRevision && (
             <div className={s.previewBox} data-testid="revision-preview">
               <div>
-                <strong>契约版本升版：</strong>
+                <strong>{tr('契约版本升版：', 'Contract version bump: ')}</strong>
                 <code>
                   v{activeRevision.preview.specVersion.from} → v
                   {activeRevision.preview.specVersion.to}
@@ -1024,7 +1148,7 @@ export function RunningView({
 
               {activeRevision.preview.fieldDiff.goal && (
                 <div>
-                  <strong>目标变更：</strong>
+                  <strong>{tr('目标变更：', 'Goal change: ')}</strong>
                   <span>
                     {activeRevision.preview.fieldDiff.goal.from} →{' '}
                     {activeRevision.preview.fieldDiff.goal.to}
@@ -1034,7 +1158,7 @@ export function RunningView({
 
               {activeRevision.preview.fieldDiff.scopePaths && (
                 <div>
-                  <strong>范围变更：</strong>
+                  <strong>{tr('范围变更：', 'Scope change: ')}</strong>
                   {activeRevision.preview.fieldDiff.scopePaths.added.length > 0 && (
                     <span> + {activeRevision.preview.fieldDiff.scopePaths.added.join(', ')}</span>
                   )}
@@ -1045,27 +1169,37 @@ export function RunningView({
               )}
 
               <div>
-                <strong>以下旧证据将失去门禁资格（需按新契约重新产生）：</strong>
-                <ul className={s.fileList} aria-label="失去资格的证据列表">
+                <strong>
+                  {tr(
+                    '以下旧证据将失去门禁资格（需按新契约重新产生）：',
+                    'The following evidence will become ineligible for gating (must be regenerated under the new contract):',
+                  )}
+                </strong>
+                <ul
+                  className={s.fileList}
+                  aria-label={tr('失去资格的证据列表', 'Ineligible evidence list')}
+                >
                   {activeRevision.preview.ineligibleEvidence.checkRunIds.map((id) => (
                     <li key={`chk-${id}`} className={s.fileChip}>
-                      检查 {id}
+                      {tr(`检查 ${id}`, `Check ${id}`)}
                     </li>
                   ))}
                   {activeRevision.preview.ineligibleEvidence.reviewIds.map((id) => (
                     <li key={`rev-${id}`} className={s.fileChip}>
-                      审查 {id}
+                      {tr(`审查 ${id}`, `Review ${id}`)}
                     </li>
                   ))}
                   {activeRevision.preview.ineligibleEvidence.approvalIds.map((id) => (
                     <li key={`app-${id}`} className={s.fileChip}>
-                      批准 {id}
+                      {tr(`批准 ${id}`, `Approval ${id}`)}
                     </li>
                   ))}
                   {activeRevision.preview.ineligibleEvidence.checkRunIds.length === 0 &&
                     activeRevision.preview.ineligibleEvidence.reviewIds.length === 0 &&
                     activeRevision.preview.ineligibleEvidence.approvalIds.length === 0 && (
-                      <li className={s.fileChip}>暂无已失效证据</li>
+                      <li className={s.fileChip}>
+                        {tr('暂无已失效证据', 'No invalidated evidence')}
+                      </li>
                     )}
                 </ul>
               </div>
@@ -1077,10 +1211,10 @@ export function RunningView({
                     state={confirmRevisionAction.state}
                     error={confirmRevisionAction.error}
                     timedOut={confirmRevisionAction.timedOut}
-                    pendingLabel="确认中…"
+                    pendingLabel={tr('确认中…', 'Confirming…')}
                     onClick={() => void confirmRevisionAction.run()}
                   >
-                    确认修改契约
+                    {tr('确认修改契约', 'Confirm revision')}
                   </ActionButton>
                 )}
                 <ActionButton
@@ -1089,11 +1223,18 @@ export function RunningView({
                   state={cancelRevisionAction.state}
                   error={cancelRevisionAction.error}
                   timedOut={cancelRevisionAction.timedOut}
-                  pendingLabel="取消中…"
-                  unavailable={isRevisionStopWindow ? REVISION_STOP_IN_PROGRESS_MESSAGE : null}
+                  pendingLabel={tr('取消中…', 'Cancelling…')}
+                  unavailable={
+                    isRevisionStopWindow
+                      ? tr(
+                          REVISION_STOP_IN_PROGRESS_MESSAGE,
+                          'Stop request already sent and cannot be undone; once applied, you can start a new contract revision to revert.',
+                        )
+                      : null
+                  }
                   onClick={() => void cancelRevisionAction.run()}
                 >
-                  取消修改
+                  {tr('取消修改', 'Cancel revision')}
                 </ActionButton>
               </div>
             </div>
@@ -1102,8 +1243,8 @@ export function RunningView({
       )}
 
       {/* Progress Pipeline & Gate 1/2/3 Live Status (Task 29.3 + 37.4) */}
-      <section className={s.card} aria-label="任务进度">
-        <div className={s.pipe} role="list" aria-label="阶段进度条">
+      <section className={s.card} aria-label={tr('任务进度', 'Task progress')}>
+        <div className={s.pipe} role="list" aria-label={tr('阶段进度条', 'Phase progress')}>
           {steps.map((st, idx) => {
             const isDone = idx < activeStepIndex;
             const isCur = idx === activeStepIndex && !isTerminal;
@@ -1139,11 +1280,25 @@ export function RunningView({
 
         {/* Gate 1 / 2 / 3 Live Status Badges (Task 37.4) */}
         <div className={s.gateStrip} data-testid="gate-status-strip">
-          <div className={s.sectionLabel}>Gate 1 / 2 / 3 实时门禁状态</div>
+          <div className={s.sectionLabel}>
+            {tr('Gate 1 / 2 / 3 实时门禁状态', 'Gate 1 / 2 / 3 Live Gate Status')}
+          </div>
           <div className={s.gateGrid}>
             {gateLevels.map((lvl) => {
               const summary = summarizeGateLevel(gateChecks, lvl);
-              const badge = gateStatusBadge(summary.status);
+              const blocker =
+                lvl === 'GATE_3_SANDBOX_TEST'
+                  ? gate3Blocker
+                  : detail.requests.find((r) => r.status === 'open' && r.meta?.gateLevel === lvl);
+              const badge = blocker
+                ? {
+                    text:
+                      lvl === 'GATE_1_BOUNDARY'
+                        ? tr('已阻断', 'Blocked')
+                        : tr('缺少证据', 'Missing evidence'),
+                    cls: s.tagWarn,
+                  }
+                : gateStatusBadge(summary.status, locale);
               const envErr = summary.items.find((i) => i.status === 'ERROR');
               const failItem = summary.items.find((i) => i.status === 'FAIL');
               return (
@@ -1157,25 +1312,39 @@ export function RunningView({
                   )}
                 >
                   <div className={s.gateTop}>
-                    <span>{GATE_LABEL[lvl]}</span>
+                    <span>{tr(GATE_LABEL[lvl].zh, GATE_LABEL[lvl].en)}</span>
                     <span className={cx(s.tag, badge.cls)}>{badge.text}</span>
                   </div>
                   <div className={s.gateMeta}>
-                    {envErr ? (
+                    {blocker ? (
+                      blocker.question
+                    ) : envErr ? (
                       <>
-                        环境错误（非候选代码失败）
+                        {tr(
+                          '环境错误（非候选代码失败）',
+                          'Environment error (not a candidate code failure)',
+                        )}
                         {envErr.errorKind
-                          ? `：${ERROR_KIND_LABEL[envErr.errorKind] ?? envErr.errorKind}`
+                          ? tr(
+                              `：${ERROR_KIND_LABEL[envErr.errorKind]?.zh ?? envErr.errorKind}`,
+                              `: ${ERROR_KIND_LABEL[envErr.errorKind]?.en ?? envErr.errorKind}`,
+                            )
                           : ''}
                         {' · '}
                         {envErr.summary}
                       </>
                     ) : failItem ? (
-                      <>候选代码未通过：{failItem.summary}</>
+                      <>
+                        {tr('候选代码未通过：', 'Candidate code failed: ')}
+                        {failItem.summary}
+                      </>
                     ) : summary.items.length > 0 ? (
-                      `${summary.items.length} 项检查已记录`
+                      tr(
+                        `${summary.items.length} 项检查已记录`,
+                        `${summary.items.length} checks recorded`,
+                      )
                     ) : (
-                      '尚未执行'
+                      tr('尚未执行', 'Not run yet')
                     )}
                   </div>
                 </div>
@@ -1185,22 +1354,40 @@ export function RunningView({
           {(envErrorChecks.length > 0 || codeFailChecks.length > 0) && (
             <div className={s.subNote} data-testid="error-fail-distinction">
               {envErrorChecks.length > 0 && (
-                <span>环境 ERROR（{envErrorChecks.length} 项，不归咎于候选代码）</span>
+                <span>
+                  {tr(
+                    `环境 ERROR（${envErrorChecks.length} 项，不归咎于候选代码）`,
+                    `Env ERROR (${envErrorChecks.length}, not blamed on candidate code)`,
+                  )}
+                </span>
               )}
               {envErrorChecks.length > 0 && codeFailChecks.length > 0 && ' · '}
               {codeFailChecks.length > 0 && (
-                <span>候选 FAIL（{codeFailChecks.length} 项，需修复代码）</span>
+                <span>
+                  {tr(
+                    `候选 FAIL（${codeFailChecks.length} 项，需修复代码）`,
+                    `Candidate FAIL (${codeFailChecks.length}, requires code fix)`,
+                  )}
+                </span>
               )}
             </div>
           )}
         </div>
 
+        {gateChecks.some((g) => g.status === 'FAIL' || g.status === 'ESCALATE') && (
+          <DeliveryQuality taskId={taskId} summary={false} />
+        )}
         {task.status === 'DONE' && (
           <div className={s.doneCard}>
-            <span>任务已通过最终门禁，下一步由你决定是否合并。</span>
+            <span>
+              {tr(
+                '任务已通过最终门禁，下一步由你决定是否合并。',
+                'Task passed the final gate. Next, decide whether to merge.',
+              )}
+            </span>
             {onOpenReport && (
               <button type="button" className={b.primary} onClick={() => onOpenReport(task.id)}>
-                查看完成汇报
+                {tr('查看完成汇报', 'View completion report')}
               </button>
             )}
           </div>
@@ -1210,36 +1397,43 @@ export function RunningView({
       {/* Workspace, Branch & Candidate Identity (Task 29.3) */}
       <details className={s.more} open data-testid="workspace-section">
         <summary className={s.moreSummary}>
-          工作区与候选{' '}
+          {tr('工作区与候选', 'Workspace & Candidate')}{' '}
           <span>
             {branchName}
-            {latestCandidate ? ` · 候选 ${latestCandidate.id}` : ''}
+            {latestCandidate
+              ? tr(` · 候选 ${latestCandidate.id}`, ` · Candidate ${latestCandidate.id}`)
+              : ''}
           </span>
         </summary>
         <dl className={s.dl}>
           <div className={s.dlRow}>
-            <dt>分支</dt>
+            <dt>{tr('分支', 'Branch')}</dt>
             <dd>
               <code>{branchName}</code>
-              <span className={s.subNote}>由 Baton 创建和管理，无需手动切换</span>
+              <span className={s.subNote}>
+                {tr(
+                  '由 Baton 创建和管理，无需手动切换',
+                  'Created and managed by Baton; no manual checkout needed',
+                )}
+              </span>
             </dd>
           </div>
           <div className={s.dlRow}>
             <dt>Worktree</dt>
             <dd>
-              <code>{task.workspace || '尚未创建'}</code>
+              <code>{task.workspace || tr('尚未创建', 'Not created yet')}</code>
             </dd>
           </div>
           {detail.baseCommit && (
             <div className={s.dlRow}>
-              <dt>起点提交</dt>
+              <dt>{tr('起点提交', 'Base commit')}</dt>
               <dd>
                 <code>{detail.baseCommit}</code>
               </dd>
             </div>
           )}
           <div className={s.dlRow}>
-            <dt>当前候选</dt>
+            <dt>{tr('当前候选', 'Current candidate')}</dt>
             <dd>
               {latestCandidate ? (
                 <>
@@ -1251,12 +1445,14 @@ export function RunningView({
                     </>
                   )}
                   <span className={s.subNote}>
-                    绑定契约 v{latestCandidate.specVersion ?? task.specVersion}
-                    ；检查与审查均绑定在该候选上
+                    {tr(
+                      `绑定契约 v${latestCandidate.specVersion ?? task.specVersion}；检查与审查均绑定在该候选上`,
+                      `Bound to contract v${latestCandidate.specVersion ?? task.specVersion}; checks and reviews are bound to this candidate`,
+                    )}
                   </span>
                 </>
               ) : (
-                <span className={s.subNote}>尚未冻结候选</span>
+                <span className={s.subNote}>{tr('尚未冻结候选', 'No candidate frozen yet')}</span>
               )}
             </dd>
           </div>
@@ -1266,12 +1462,13 @@ export function RunningView({
       {/* RoutingDecision per phase + Repair Handoff vs Fault Reassignment (Tasks 29.3 & 37.4) */}
       <details className={s.more} open data-testid="routing-section">
         <summary className={s.moreSummary}>
-          路由决策与换人记录 <span>按阶段展示最新 RoutingDecision</span>
+          {tr('路由决策与换人记录', 'Routing & Handoffs')}{' '}
+          <span>{tr('按阶段展示最新 RoutingDecision', 'Latest RoutingDecision per phase')}</span>
         </summary>
 
         {routingMap.size === 0 ? (
           <p className={s.subNote} data-testid="no-routing-record">
-            无路由记录
+            {tr('无路由记录', 'No routing records')}
           </p>
         ) : (
           <div className={s.routeList}>
@@ -1284,27 +1481,39 @@ export function RunningView({
                   className={cx(s.routeCard, rec?.deviatedFromUserChoice && s.routeCardDeviated)}
                 >
                   <div className={s.routeHead}>
-                    <strong>{PHASE_LABEL[phase] ?? phase}</strong>
+                    <strong>
+                      {PHASE_LABEL[phase]
+                        ? tr(PHASE_LABEL[phase].zh, PHASE_LABEL[phase].en)
+                        : phase}
+                    </strong>
                     {rec ? (
                       <>
-                        <code>{rec.chosen ?? '无可用 Agent'}</code>
+                        <code>{rec.chosen ?? tr('无可用 Agent', 'No available agent')}</code>
                         {rec.effectiveModel && <code>{rec.effectiveModel}</code>}
                         {rec.deviatedFromUserChoice && (
-                          <span className={cx(s.tag, s.tagWarn)}>已偏离用户指定</span>
+                          <span className={cx(s.tag, s.tagWarn)}>
+                            {tr('已偏离用户指定', 'Deviated from user choice')}
+                          </span>
                         )}
                       </>
                     ) : (
-                      <span className={s.subNote}>无路由记录</span>
+                      <span className={s.subNote}>{tr('无路由记录', 'No routing record')}</span>
                     )}
                   </div>
                   {rec?.deviatedFromUserChoice && (
                     <div className={s.subNote}>
-                      原指定：{rec.requestedPreference?.integrationId ?? '未知'}
+                      {tr('原指定：', 'Requested: ')}
+                      {rec.requestedPreference?.integrationId ?? tr('未知', 'Unknown')}
                       {rec.requestedPreference?.model ? ` / ${rec.requestedPreference.model}` : ''}
-                      {' · '}偏离原因：
-                      {DEVIATION_REASON_LABEL[rec.deviationReason ?? ''] ??
-                        rec.deviationReason ??
-                        '按规则自动改派'}
+                      {' · '}
+                      {tr('偏离原因：', 'Reason: ')}
+                      {DEVIATION_REASON_LABEL[rec.deviationReason ?? '']
+                        ? tr(
+                            DEVIATION_REASON_LABEL[rec.deviationReason ?? ''].zh,
+                            DEVIATION_REASON_LABEL[rec.deviationReason ?? ''].en,
+                          )
+                        : (rec.deviationReason ??
+                          tr('按规则自动改派', 'Auto-reassigned by policy'))}
                     </div>
                   )}
                 </div>
@@ -1317,32 +1526,49 @@ export function RunningView({
         <div className={s.distinctionGrid} data-testid="handoff-vs-reassign">
           <div className={s.distinctionBox}>
             <div className={s.distinctionTitle}>
-              修复换人（质量/审查触发）· {task.repairSwitches ?? 0} 次
+              {tr(
+                `修复换人（质量/审查触发）· ${task.repairSwitches ?? 0} 次`,
+                `Repair handoffs (quality/review) · ${task.repairSwitches ?? 0}`,
+              )}
             </div>
             {detail.repairRouting && detail.repairRouting.length > 0 ? (
               detail.repairRouting.map((rr, i) => (
                 <div key={i} className={s.subNote}>
-                  第 {rr.round} 轮：{rr.action}
-                  {rr.targetHarness ? ` → ${rr.targetHarness}` : ''}（{rr.reason}）
+                  {tr(`第 ${rr.round} 轮：`, `Round ${rr.round}: `)}
+                  {rr.action}
+                  {rr.targetHarness ? ` → ${rr.targetHarness}` : ''}
+                  {tr(`（${rr.reason}）`, ` (${rr.reason})`)}
                 </div>
               ))
             ) : (
-              <div className={s.subNote}>未触发异构修复换人（与故障改派分开计数）。</div>
+              <div className={s.subNote}>
+                {tr(
+                  '未触发异构修复换人（与故障改派分开计数）。',
+                  'No heterogeneous repair handoff triggered (counted separately from fault reassignments).',
+                )}
+              </div>
             )}
           </div>
           <div className={s.distinctionBox}>
             <div className={s.distinctionTitle}>
-              故障改派（R4 额度/认证故障）· {task.reassignments ?? 0}/{task.maxReassignments ?? 2}{' '}
-              次
+              {tr(
+                `故障改派（R4 额度/认证故障）· ${task.reassignments ?? 0}/${task.maxReassignments ?? 2} 次`,
+                `Fault reassignments (R4 quota/auth) · ${task.reassignments ?? 0}/${task.maxReassignments ?? 2}`,
+              )}
             </div>
             {detail.developerHistory && detail.developerHistory.length > 0 ? (
               detail.developerHistory.map((h, i) => (
                 <div key={i} className={s.subNote}>
-                  {h.integrationId}（{h.failureKind}）→ {h.replacedBy}
+                  {tr(
+                    `${h.integrationId}（${h.failureKind}）→ ${h.replacedBy}`,
+                    `${h.integrationId} (${h.failureKind}) → ${h.replacedBy}`,
+                  )}
                 </div>
               ))
             ) : (
-              <div className={s.subNote}>未发生额度或认证故障改派。</div>
+              <div className={s.subNote}>
+                {tr('未发生额度或认证故障改派。', 'No quota or auth fault reassignments.')}
+              </div>
             )}
           </div>
         </div>
@@ -1351,10 +1577,11 @@ export function RunningView({
       {/* Turn Checkpoints (Task 29.3, R28) */}
       <details className={s.more} open data-testid="checkpoints-section">
         <summary className={s.moreSummary}>
-          逐回合检查点 <span>{checkpoints.length} 条记录</span>
+          {tr('逐回合检查点', 'Turn Checkpoints')}{' '}
+          <span>{tr(`${checkpoints.length} 条记录`, `${checkpoints.length} records`)}</span>
         </summary>
         {checkpoints.length === 0 ? (
-          <p className={s.subNote}>还没有检查点记录。</p>
+          <p className={s.subNote}>{tr('还没有检查点记录。', 'No checkpoints recorded yet.')}</p>
         ) : (
           <>
             <ul className={s.cpList}>
@@ -1369,7 +1596,7 @@ export function RunningView({
                   >
                     <input
                       type="checkbox"
-                      aria-label={`选择检查点 #${cp.n}`}
+                      aria-label={tr(`选择检查点 #${cp.n}`, `Select checkpoint #${cp.n}`)}
                       disabled={isMissing || !cp.commit}
                       checked={checked}
                       onChange={() => toggleCheckpointSelection(cp.n)}
@@ -1387,7 +1614,12 @@ export function RunningView({
                         void loadDiff(
                           fromRef,
                           cp.commit,
-                          prevValid ? `检查点 #${prevValid.n} → #${cp.n}` : `检查点 #${cp.n}`,
+                          prevValid
+                            ? tr(
+                                `检查点 #${prevValid.n} → #${cp.n}`,
+                                `Checkpoint #${prevValid.n} → #${cp.n}`,
+                              )
+                            : tr(`检查点 #${cp.n}`, `Checkpoint #${cp.n}`),
                         );
                       }}
                     >
@@ -1397,14 +1629,16 @@ export function RunningView({
                       <span>{formatTime(cp.createdAt)}</span>
                     </button>
                     {isMissing ? (
-                      <span className={cx(s.tag, s.tagWarn)}>检查点缺失</span>
+                      <span className={cx(s.tag, s.tagWarn)}>
+                        {tr('检查点缺失', 'Checkpoint missing')}
+                      </span>
                     ) : (
                       <button
                         type="button"
                         className={s.ghostSm}
                         onClick={() => setRollbackTarget(cp.n)}
                       >
-                        回滚到检查点
+                        {tr('回滚到检查点', 'Roll back')}
                       </button>
                     )}
                   </li>
@@ -1422,36 +1656,52 @@ export function RunningView({
                     const cpA = cpMap.get(a);
                     const cpB = cpMap.get(bN);
                     if (cpA?.commit && cpB?.commit) {
-                      void loadDiff(cpA.commit, cpB.commit, `比较检查点 #${a} → #${bN}`);
+                      void loadDiff(
+                        cpA.commit,
+                        cpB.commit,
+                        tr(`比较检查点 #${a} → #${bN}`, `Compare checkpoints #${a} → #${bN}`),
+                      );
                     }
                   }}
                 >
-                  比较检查点 #{Math.min(...selectedCps)} → #{Math.max(...selectedCps)}
+                  {tr(
+                    `比较检查点 #${Math.min(...selectedCps)} → #${Math.max(...selectedCps)}`,
+                    `Compare checkpoints #${Math.min(...selectedCps)} → #${Math.max(...selectedCps)}`,
+                  )}
                 </button>
               )}
               <span className={s.subNote}>
-                点击一行查看该回合差异；勾选任意两个检查点可比较差异。
+                {tr(
+                  '点击一行查看该回合差异；勾选任意两个检查点可比较差异。',
+                  'Click a row to inspect that turn diff; check any two checkpoints to compare.',
+                )}
               </span>
             </div>
 
             {rollbackTarget != null && (
-              <div className={s.confirmBox} role="alertdialog" aria-label="确认回滚到检查点">
+              <div
+                className={s.confirmBox}
+                role="alertdialog"
+                aria-label={tr('确认回滚到检查点', 'Confirm rollback to checkpoint')}
+              >
                 <span>
-                  确认回滚工作区到检查点 #{rollbackTarget}？系统会先保存回滚前快照，且记录 1
-                  次人工介入。
+                  {tr(
+                    `确认回滚工作区到检查点 #${rollbackTarget}？系统会先保存回滚前快照，且记录 1 次人工介入。`,
+                    `Roll back workspace to checkpoint #${rollbackTarget}? A pre-rollback snapshot will be saved and 1 manual intervention will be recorded.`,
+                  )}
                 </span>
                 <button type="button" className={s.ghostSm} onClick={() => setRollbackTarget(null)}>
-                  取消
+                  {tr('取消', 'Cancel')}
                 </button>
                 <ActionButton
                   type="button"
                   state={rollbackAction.state}
                   error={rollbackAction.error}
                   timedOut={rollbackAction.timedOut}
-                  pendingLabel="回滚中…"
+                  pendingLabel={tr('回滚中…', 'Rolling back…')}
                   onClick={() => void rollbackAction.run()}
                 >
-                  确认回滚
+                  {tr('确认回滚', 'Confirm rollback')}
                 </ActionButton>
               </div>
             )}
@@ -1470,9 +1720,12 @@ export function RunningView({
       {/* Contract Summary */}
       <details className={s.more}>
         <summary className={s.moreSummary}>
-          契约{' '}
+          {tr('契约', 'Contract')}{' '}
           <span>
-            v{task.specVersion} · {task.acceptance.length} 条验收条件
+            {tr(
+              `v${task.specVersion} · ${task.acceptance.length} 条验收条件`,
+              `v${task.specVersion} · ${task.acceptance.length} acceptance criteria`,
+            )}
           </span>
         </summary>
         <ul className={s.acList}>
@@ -1487,10 +1740,12 @@ export function RunningView({
 
       <div className={s.stats}>
         <span>
-          用时 <b>{spentMin} 分钟</b> / 预算 {budgetMin} 分钟
+          {tr('用时 ', 'Elapsed ')}
+          <b>{tr(`${spentMin} 分钟`, `${spentMin} min`)}</b>
+          {tr(` / 预算 ${budgetMin} 分钟`, ` / budget ${budgetMin} min`)}
         </span>
         <span>
-          修复轮{' '}
+          {tr('修复轮 ', 'Repairs ')}
           <b>
             {task.repairRounds}/{task.maxRepairs}
           </b>

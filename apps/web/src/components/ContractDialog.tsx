@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { api } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
+import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
 import type { SubmitParams } from '../types';
@@ -19,6 +20,7 @@ interface Props {
 type Payload = Omit<SubmitParams, 'inputId'>;
 /** Confirms scope and acceptance, then submits. A retry of the same content reuses its input id. */
 export function ContractDialog({ open, projectId, goal, onBack, onClose, onSubmitted }: Props) {
+  const { tr } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const scope = useRef<HTMLInputElement>(null);
   const retry = useRef<{ signature: string; id: string } | null>(null);
@@ -78,12 +80,12 @@ export function ContractDialog({ open, projectId, goal, onBack, onClose, onSubmi
       onClose={onClose}
     >
       <h2 id="contract-title" className={d.heading}>
-        确认任务
+        {tr('确认任务', 'Confirm Task')}
       </h2>
       <form onSubmit={onSubmit}>
         <fieldset className={d.fieldset} disabled={busy}>
           <label className={f.field}>
-            目标
+            {tr('目标', 'Goal')}
             <input
               name="goal"
               required
@@ -92,7 +94,7 @@ export function ContractDialog({ open, projectId, goal, onBack, onClose, onSubmi
             />
           </label>
           <label className={f.field}>
-            修改范围
+            {tr('修改范围', 'Scope')}
             <input
               name="scope"
               required
@@ -102,7 +104,7 @@ export function ContractDialog({ open, projectId, goal, onBack, onClose, onSubmi
             />
           </label>
           <label className={f.field}>
-            验收条件（每行一条）
+            {tr('验收条件（每行一条）', 'Acceptance criteria (one per line)')}
             <textarea
               name="acceptance"
               required
@@ -113,10 +115,10 @@ export function ContractDialog({ open, projectId, goal, onBack, onClose, onSubmi
           </label>
           <div className={f.acts}>
             <ActionButton state={submit.state} error={submit.error} timedOut={submit.timedOut}>
-              确认并启动
+              {tr('确认并启动', 'Confirm & Start')}
             </ActionButton>
             <button type="button" className={b.ghost} onClick={() => onBack(fields.goal)}>
-              返回
+              {tr('返回', 'Back')}
             </button>
           </div>
         </fieldset>

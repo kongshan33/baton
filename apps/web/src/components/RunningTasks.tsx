@@ -1,4 +1,5 @@
 import { cx } from '../cx';
+import { useI18n } from '../i18n';
 import { allTasksUrl, taskUrl, type Row } from '../model';
 import { Empty } from './Empty';
 import sec from './Section.module.css';
@@ -10,13 +11,16 @@ interface Props {
   onOpenTask?: (taskId: string) => void;
 }
 export function RunningTasks({ rows, projectId, onOpenAllTasks, onOpenTask }: Props) {
+  const { tr } = useI18n();
   return (
     <section className={sec.block} aria-labelledby="h-run">
       <div className={sec.head}>
         <h2 id="h-run" className={sec.title}>
-          进行中
+          {tr('进行中', 'In Progress')}
         </h2>
-        <span className={sec.sub}>{rows ? rows.length + ' 个任务' : ''}</span>
+        <span className={sec.sub}>
+          {rows ? tr(`${rows.length} 个任务`, `${rows.length} tasks`) : ''}
+        </span>
         <a
           className={sec.all}
           href={allTasksUrl(projectId)}
@@ -29,11 +33,13 @@ export function RunningTasks({ rows, projectId, onOpenAllTasks, onOpenTask }: Pr
               : undefined
           }
         >
-          全部任务 →
+          {tr('全部任务 →', 'All tasks →')}
         </a>
       </div>
       <ul className={t.tasks}>
-        {rows && !rows.length && <Empty as="li">没有进行中的任务。</Empty>}
+        {rows && !rows.length && (
+          <Empty as="li">{tr('没有进行中的任务。', 'No tasks in progress.')}</Empty>
+        )}
         {rows?.map((r) => (
           <li key={r.task.id} className={t.task}>
             <a
@@ -49,7 +55,9 @@ export function RunningTasks({ rows, projectId, onOpenAllTasks, onOpenTask }: Pr
               }
             >
               <span className={t.title}>{r.task.goal}</span>
-              <span className={t.time}>累计执行 {r.minutes} 分钟</span>
+              <span className={t.time}>
+                {tr(`累计执行 ${r.minutes} 分钟`, `${r.minutes} min elapsed`)}
+              </span>
               <span className={cx(t.meta, r.warn && t.warn)}>{r.description}</span>
               <span className={t.track} aria-hidden="true">
                 {r.dots.map((dot, i) => (

@@ -1,4 +1,5 @@
 import { cx } from '../cx';
+import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import type {
   CoordinatorProgressView,
   CoordinatorToolCallView,
@@ -20,10 +21,13 @@ interface Props {
   onManualEdit: () => void;
 }
 
-function formatToolCall(call: CoordinatorToolCallView): string {
-  if (call.tool === 'Read' && call.target) return `读了 ${call.target}`;
-  if (call.tool === 'Grep' && call.target) return `搜索 ${call.target}`;
-  if (call.tool === 'Glob' && call.target) return `查找 ${call.target}`;
+function formatToolCall(call: CoordinatorToolCallView, locale: Locale): string {
+  if (call.tool === 'Read' && call.target)
+    return trStatic(`读了 ${call.target}`, `Read ${call.target}`, locale);
+  if (call.tool === 'Grep' && call.target)
+    return trStatic(`搜索 ${call.target}`, `Searched ${call.target}`, locale);
+  if (call.tool === 'Glob' && call.target)
+    return trStatic(`查找 ${call.target}`, `Found ${call.target}`, locale);
   return [call.tool, call.target].filter(Boolean).join(' ');
 }
 
@@ -44,6 +48,7 @@ export function DraftQuestionCard({
   onAnswer,
   onManualEdit,
 }: Props) {
+  const { locale, tr } = useI18n();
   const inferredLabel =
     inferredAnswer && question && inferredAnswer.questionId === question.id
       ? (inferredAnswer.optionText ?? question.options[inferredAnswer.optionIndex]?.text ?? '')
@@ -53,14 +58,17 @@ export function DraftQuestionCard({
     <section aria-live="polite">
       {progress?.status === 'unavailable' && (
         <div className={s.unavailCard} role="status">
-          <p className={s.unavailTitle}>协调者暂时不可用</p>
+          <p className={s.unavailTitle}>{tr('协调者暂时不可用', 'Coordinator unavailable')}</p>
           <p className={s.unavailReason}>
             {progress.unavailableReason ||
-              '当前没有可用的已认证协调者，你可以直接手工填写契约字段。'}
+              tr(
+                '当前没有可用的已认证协调者，你可以直接手工填写契约字段。',
+                'No certified coordinator is currently available. You can fill in the contract fields manually.',
+              )}
           </p>
           <div>
             <button type="button" className={cx(s.mini, s.miniOk)} onClick={onManualEdit}>
-              手工填写契约
+              {tr('手工填写契约', 'Fill contract manually')}
             </button>
           </div>
         </div>
@@ -68,13 +76,18 @@ export function DraftQuestionCard({
 
       {(progress?.status === 'budget_exceeded' || progress?.budgetExceeded) && (
         <div className={s.unavailCard} role="status">
-          <p className={s.unavailTitle}>协调者未在预算内完成整理</p>
+          <p className={s.unavailTitle}>
+            {tr('协调者未在预算内完成整理', 'Coordinator reached budget limit')}
+          </p>
           <p className={s.unavailReason}>
-            已保留最近一次有效输出或原始目标，你可以继续讨论或手工补全契约字段。
+            {tr(
+              '已保留最近一次有效输出或原始目标，你可以继续讨论或手工补全契约字段。',
+              'The latest valid output or original goal has been kept. You can continue discussing or complete the contract manually.',
+            )}
           </p>
           <div>
             <button type="button" className={cx(s.mini, s.miniOk)} onClick={onManualEdit}>
-              手工编辑契约
+              {tr('手工编辑契约', 'Edit contract manually')}
             </button>
           </div>
         </div>
@@ -87,15 +100,22 @@ export function DraftQuestionCard({
           <div className={s.invCard} data-testid="coordinator-progress">
             <div className={s.qhead}>
               <span className={cx(s.kind, s.kindNeutral)}>
-                {progress.status === 'running' ? '协调者调查中' : '协调者调查'}
+                {progress.status === 'running'
+                  ? tr('协调者调查中', 'Coordinator inspecting')
+                  : tr('协调者调查', 'Coordinator inspection')}
               </span>
-              <span className={s.qwhy}>只读调查仓库内容，不修改文件</span>
+              <span className={s.qwhy}>
+                {tr(
+                  '只读调查仓库内容，不修改文件',
+                  'Read-only repository inspection; no files modified',
+                )}
+              </span>
             </div>
             {progress.toolCalls.length > 0 && (
               <ul className={s.tools}>
                 {progress.toolCalls.map((call, idx) => (
                   <li key={idx}>
-                    <code>{formatToolCall(call)}</code>
+                    <code>{formatToolCall(call, locale)}</code>
                   </li>
                 ))}
               </ul>
@@ -103,11 +123,15 @@ export function DraftQuestionCard({
             {progress.thinkingSummary && (
               <details className={s.summaryDetails}>
                 <summary>
-                  思考摘要 <span className={s.tag}>摘要</span>
+                  {tr('思考摘要', 'Thinking summary')}{' '}
+                  <span className={s.tag}>{tr('摘要', 'Summary')}</span>
                 </summary>
                 <p className={s.summaryText}>{progress.thinkingSummary}</p>
                 <p className={s.fine}>
-                  由协调者提供的摘要，不是原始思考过程；只用于显示，不作为契约依据。
+                  {tr(
+                    '由协调者提供的摘要，不是原始思考过程；只用于显示，不作为契约依据。',
+                    'Summary provided by the coordinator, not raw chain-of-thought; for display only and not part of the contract.',
+                  )}
                 </p>
               </details>
             )}
@@ -117,12 +141,22 @@ export function DraftQuestionCard({
       {question && (
         <article className={s.qcard} data-testid="blocking-question">
           <div className={s.qhead}>
-            <span className={s.kind}>待确认问题</span>
-            <span className={s.qwhy}>影响范围、验收或授权，一次只确认一个</span>
+            <span className={s.kind}>{tr('待确认问题', 'Blocking Question')}</span>
+            <span className={s.qwhy}>
+              {tr(
+                '影响范围、验收或授权，一次只确认一个',
+                'Affects scope, acceptance, or authorization; one at a time',
+              )}
+            </span>
           </div>
           <p className={s.qtext}>{question.text}</p>
           {question.fromDiscussion && (
-            <p className={s.hintq}>该问题来自导入的讨论，点一下确认才算数。</p>
+            <p className={s.hintq}>
+              {tr(
+                '该问题来自导入的讨论，点一下确认才算数。',
+                'This question came from an imported discussion; click to confirm.',
+              )}
+            </p>
           )}
           <div className={s.opts}>
             {question.options.slice(0, 4).map((opt, idx) => (
@@ -134,9 +168,9 @@ export function DraftQuestionCard({
                 onClick={() => onAnswer(question.id, { optionId: opt.id, optionIndex: idx })}
               >
                 <span>{opt.text}</span>
-                {opt.recommended && <i className={s.recTag}>推荐</i>}
+                {opt.recommended && <i className={s.recTag}>{tr('推荐', 'Recommended')}</i>}
                 {question.fromDiscussion && opt.recommended && (
-                  <span className={s.tag}>讨论中选的</span>
+                  <span className={s.tag}>{tr('讨论中选的', 'From discussion')}</span>
                 )}
               </button>
             ))}
@@ -147,12 +181,17 @@ export function DraftQuestionCard({
             disabled={answering}
             onClick={() => onAnswer(question.id, { coordinatorDecides: true })}
           >
-            由协调者决定并记录
+            {tr('由协调者决定并记录', 'Let coordinator decide & record')}
           </button>
 
           {inferredAnswer && inferredAnswer.questionId === question.id && inferredLabel && (
             <div className={s.inferredBox} role="status" data-testid="inferred-answer">
-              <span>我理解你选的是 {inferredLabel}，对吗？</span>
+              <span>
+                {tr(
+                  `我理解你选的是 ${inferredLabel}，对吗？`,
+                  `I understand you chose "${inferredLabel}", is that right?`,
+                )}
+              </span>
               <button
                 type="button"
                 className={cx(s.mini, s.miniOk)}
@@ -165,10 +204,15 @@ export function DraftQuestionCard({
                   })
                 }
               >
-                确认选择
+                {tr('确认选择', 'Confirm choice')}
               </button>
               {inferredAnswer.quote && (
-                <span className={s.inferredQuote}>来自你的讨论：“{inferredAnswer.quote}”</span>
+                <span className={s.inferredQuote}>
+                  {tr(
+                    `来自你的讨论：“${inferredAnswer.quote}”`,
+                    `From your discussion: "${inferredAnswer.quote}"`,
+                  )}
+                </span>
               )}
             </div>
           )}

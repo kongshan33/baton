@@ -239,6 +239,48 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     });
   });
 
+  it('flags stale trials and disables confirmation until re-run', async () => {
+    const data = makeChecksResponse({
+      trials: [
+        {
+          id: 'trial-1',
+          item_key: 'npm:build',
+          result: 'pass',
+          cleanup_quiescent: 1,
+          extraction: null,
+          failure_ids_json: null,
+          actions: ['enable', 'not_required'],
+          stale: true,
+        },
+        {
+          id: 'trial-2',
+          item_key: 'npm:lint',
+          result: 'pass',
+          cleanup_quiescent: 1,
+          extraction: null,
+          failure_ids_json: null,
+          actions: ['enable', 'not_required'],
+          stale: false,
+        },
+      ],
+    });
+    installService({ checks_get: () => data });
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="checks"
+        onBack={vi.fn()}
+      />,
+    );
+
+    await screen.findByText('试跑已过期');
+    expect(screen.getByText('npm run build 的试跑结果已过期，请先重新试跑。')).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: '确认检查集合' }) as HTMLButtonElement).disabled,
+    ).toBe(true);
+  });
+
   it('supports deps cache build and install-scripts high-risk toggle with audit confirmation', async () => {
     let scriptsAllowed = false;
     const service = installService({
@@ -411,10 +453,10 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
 
   it('renders notification matrix with needs_you.in_app locked on, retentionNotice, and logout', async () => {
     let rules: NotificationRuleMatrix = {
-      needs_you: { in_app: true, desktop: true, telegram: true },
-      completed: { in_app: true, desktop: false, telegram: false },
-      failed: { in_app: true, desktop: true, telegram: true },
-      info: { in_app: true, desktop: false, telegram: false },
+      needs_you: { in_app: true, desktop: true },
+      completed: { in_app: true, desktop: false },
+      failed: { in_app: true, desktop: true },
+      info: { in_app: true, desktop: false },
     };
     const service = installService({
       notification_rules_get: () => rules,
@@ -573,10 +615,10 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     const onChanged = vi.fn();
     const service = installService({
       notification_rules_get: () => ({
-        needs_you: { in_app: true, desktop: true, telegram: true },
-        completed: { in_app: true, desktop: false, telegram: false },
-        failed: { in_app: true, desktop: true, telegram: true },
-        info: { in_app: true, desktop: false, telegram: false },
+        needs_you: { in_app: true, desktop: true },
+        completed: { in_app: true, desktop: false },
+        failed: { in_app: true, desktop: true },
+        info: { in_app: true, desktop: false },
       }),
       credential_reset: () => ({ id: 'owner', generation: 2, storage: 'file' }),
     });

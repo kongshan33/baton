@@ -1,11 +1,13 @@
 import { useState, type FormEvent } from 'react';
 import { cx } from '../cx';
 import {
-  fieldSourceLabels,
-  riskLevelLabels,
+  fieldSourceLabel,
+  riskLevelLabel,
+  verificationMethodLabel,
   verificationMethodLabels,
   type VerificationKind,
 } from '../draft-model';
+import { useI18n } from '../i18n';
 import type {
   AcceptanceItem,
   AcceptanceVerify,
@@ -16,7 +18,10 @@ import type {
 } from '../types';
 import s from './DraftView.module.css';
 
+import { DraftChangePlan, type ChangePlanInput } from './DraftChangePlan';
+
 export interface ManualEditPayload {
+  changePlan?: ChangePlanInput;
   goal?: string;
   scope?: string;
   acceptance?: string[];
@@ -41,8 +46,9 @@ interface Props {
 }
 
 function SourceTag({ source }: { source?: FieldSource | 'default' }) {
+  const { locale } = useI18n();
   const key = source ?? 'coordinator';
-  const label = fieldSourceLabels[key] ?? '协调者整理';
+  const label = fieldSourceLabel(key, locale);
   return <span className={cx(s.src, key === 'user' && s.srcUser)}>{label}</span>;
 }
 
@@ -82,6 +88,7 @@ export function DraftContractCard({
   onUpdateAcceptanceVerify,
   children,
 }: Props) {
+  const { locale, tr } = useI18n();
   const { task } = draft;
   const [goalInput, setGoalInput] = useState(task.goal);
   const [scopeInput, setScopeInput] = useState(task.scope);
@@ -114,7 +121,8 @@ export function DraftContractCard({
       .map((sg) => (
         <div key={sg.id} className={s.sugg} data-testid={`suggestion-${sg.id}`}>
           <span className={s.suggText}>
-            建议改为：<b>{formatSuggestionValue(sg.value)}</b>
+            {tr('建议改为：', 'Suggested: ')}
+            <b>{formatSuggestionValue(sg.value)}</b>
           </span>
           <button
             type="button"
@@ -122,7 +130,7 @@ export function DraftContractCard({
             disabled={busy || !isDraft}
             onClick={() => void onAcceptSuggestion(sg.id)}
           >
-            接受
+            {tr('接受', 'Accept')}
           </button>
           <button
             type="button"
@@ -130,7 +138,7 @@ export function DraftContractCard({
             disabled={busy}
             onClick={() => setDismissedSuggestions((prev) => [...prev, sg.id])}
           >
-            忽略
+            {tr('忽略', 'Ignore')}
           </button>
         </div>
       ));
@@ -180,9 +188,11 @@ export function DraftContractCard({
   return (
     <article className={s.contract} data-testid="draft-contract-card">
       <div className={s.ch}>
-        <h1 className={s.title}>{task.title || task.goal || '未命名草稿'}</h1>
+        <h1 className={s.title}>{task.title || task.goal || tr('未命名草稿', 'Untitled draft')}</h1>
         <span className={cx(s.state, canLaunch && s.stateOk)}>
-          {canLaunch ? '草稿 · 可启动' : '草稿 · 待你确认'}
+          {canLaunch
+            ? tr('草稿 · 可启动', 'Draft · Ready')
+            : tr('草稿 · 待你确认', 'Draft · Needs confirmation')}
         </span>
         {isDraft && (
           <button
@@ -195,7 +205,7 @@ export function DraftContractCard({
               onToggleManualEdit();
             }}
           >
-            {manualEditOpen ? '完成编辑' : '手工编辑'}
+            {manualEditOpen ? tr('完成编辑', 'Done editing') : tr('手工编辑', 'Edit manually')}
           </button>
         )}
       </div>
@@ -203,16 +213,17 @@ export function DraftContractCard({
       {draft.importedDiscussion && (
         <div className={s.prov} data-testid="imported-discussion">
           <span className={s.provBadge} aria-hidden="true">
-            导
+            {tr('导', 'IN')}
           </span>
           <span>
-            <b>{draft.importedDiscussion.submitter || '导入的讨论'}</b>
+            <b>{draft.importedDiscussion.submitter || tr('导入的讨论', 'Imported discussion')}</b>
             {draft.importedDiscussion.title ? ` · ${draft.importedDiscussion.title}` : ''}
             {draft.importedDiscussion.mergedNote ? ` · ${draft.importedDiscussion.mergedNote}` : ''}
           </span>
           {allIgnored.length > 0 && (
             <div className={s.ignoredList} data-testid="ignored-instructions">
-              已忽略的指令：{allIgnored.join('；')}
+              {tr('已忽略的指令：', 'Ignored instructions: ')}
+              {allIgnored.join(tr('；', '; '))}
             </div>
           )}
         </div>
@@ -220,16 +231,22 @@ export function DraftContractCard({
 
       {!draft.importedDiscussion && allIgnored.length > 0 && (
         <div className={s.prov} data-testid="ignored-instructions">
-          已忽略的指令：{allIgnored.join('；')}
+          {tr('已忽略的指令：', 'Ignored instructions: ')}
+          {allIgnored.join(tr('；', '; '))}
         </div>
       )}
 
-      <p className={s.note}>草稿不会执行，也不会创建工作区或启动 Agent。</p>
+      <p className={s.note}>
+        {tr(
+          '草稿不会执行，也不会创建工作区或启动 Agent。',
+          'Drafts do not execute, create workspaces, or launch agents.',
+        )}
+      </p>
 
       {manualEditOpen && isDraft && (
         <form className={s.manualForm} onSubmit={submitManualEdit} data-testid="manual-edit-form">
           <label>
-            目标
+            {tr('目标', 'Goal')}
             <input
               value={goalInput}
               required
@@ -237,7 +254,7 @@ export function DraftContractCard({
             />
           </label>
           <label>
-            修改范围
+            {tr('修改范围', 'Scope')}
             <input
               value={scopeInput}
               required
@@ -245,7 +262,7 @@ export function DraftContractCard({
             />
           </label>
           <label>
-            验收条件（每行一条）
+            {tr('验收条件（每行一条）', 'Acceptance criteria (one per line)')}
             <textarea
               rows={3}
               value={acceptanceInput}
@@ -255,7 +272,7 @@ export function DraftContractCard({
           </label>
           <div>
             <button type="submit" className={cx(s.mini, s.miniOk)} disabled={busy}>
-              保存手工修改
+              {tr('保存手工修改', 'Save manual edits')}
             </button>
           </div>
         </form>
@@ -263,12 +280,12 @@ export function DraftContractCard({
 
       <dl className={s.fields}>
         <div className={s.fieldRow}>
-          <dt>目标</dt>
+          <dt>{tr('目标', 'Goal')}</dt>
           <dd>
             <div className={cx(s.item, modified.has('goal') && s.itemChanged)}>
               <div className={s.itemBody}>
                 <span className={cx(s.itemVal, !task.goal && s.itemValEmpty)}>
-                  {task.goal || '未填写'}
+                  {task.goal || tr('未填写', 'Not set')}
                 </span>
                 {task.fieldWarnings?.goal?.map((w, i) => (
                   <span key={i} className={cx(s.src, s.srcWarn)}>
@@ -278,18 +295,18 @@ export function DraftContractCard({
                 {renderSuggestionsFor('goal')}
               </div>
               <SourceTag source={draft.fieldSources.goal} />
-              {modified.has('goal') && <span className={s.tag}>本轮修改</span>}
+              {modified.has('goal') && <span className={s.tag}>{tr('本轮修改', 'Updated')}</span>}
             </div>
           </dd>
         </div>
 
         <div className={s.fieldRow}>
-          <dt>修改范围</dt>
+          <dt>{tr('修改范围', 'Scope')}</dt>
           <dd>
             <div className={cx(s.item, modified.has('scope') && s.itemChanged)}>
               <div className={s.itemBody}>
                 <span className={cx(s.itemVal, !task.scope && s.itemValEmpty)}>
-                  {task.scope || '未填写'}
+                  {task.scope || tr('未填写', 'Not set')}
                 </span>
                 {task.fieldWarnings?.scope?.map((w, i) => (
                   <span key={i} className={cx(s.src, s.srcWarn)}>
@@ -299,17 +316,19 @@ export function DraftContractCard({
                 {renderSuggestionsFor('scope')}
               </div>
               <SourceTag source={draft.fieldSources.scope} />
-              {modified.has('scope') && <span className={s.tag}>本轮修改</span>}
+              {modified.has('scope') && <span className={s.tag}>{tr('本轮修改', 'Updated')}</span>}
             </div>
           </dd>
         </div>
 
         <div className={s.fieldRow}>
-          <dt>验收条件</dt>
+          <dt>{tr('验收条件', 'Acceptance Criteria')}</dt>
           <dd>
             {acceptanceItems.length === 0 ? (
               <div className={s.item}>
-                <span className={s.itemValEmpty}>尚未填写验收条件</span>
+                <span className={s.itemValEmpty}>
+                  {tr('尚未填写验收条件', 'No acceptance criteria yet')}
+                </span>
                 <SourceTag source={draft.fieldSources.acceptance} />
               </div>
             ) : (
@@ -325,10 +344,10 @@ export function DraftContractCard({
                       <span className={s.itemVal}>{ac.text}</span>
                       <div className={s.acMeta}>
                         <label>
-                          <span className={s.fine}>验证方式：</span>
+                          <span className={s.fine}>{tr('验证方式：', 'Verification: ')}</span>
                           <select
                             className={s.selectCompact}
-                            aria-label={`${ac.id} 验证方式`}
+                            aria-label={tr(`${ac.id} 验证方式`, `${ac.id} verification method`)}
                             value={ac.verify.kind}
                             disabled={busy || !isDraft}
                             onChange={(e) =>
@@ -341,13 +360,114 @@ export function DraftContractCard({
                             {(Object.keys(verificationMethodLabels) as VerificationKind[]).map(
                               (m) => (
                                 <option key={m} value={m}>
-                                  {verificationMethodLabels[m]}
+                                  {verificationMethodLabel(m, locale)}
                                 </option>
                               ),
                             )}
                           </select>
                         </label>
-                        {ref && <code className={s.tag}>{ref}</code>}
+                        {ac.verify.kind === 'acceptance_test' &&
+                          (() => {
+                            const verify = ac.verify;
+                            return (
+                              <>
+                                <label>
+                                  {tr('预期行为', 'Expected behavior')}
+                                  <select
+                                    value={verify.expectation ?? 'change'}
+                                    disabled={busy || !isDraft}
+                                    onChange={(e) =>
+                                      void onUpdateAcceptanceVerify(ac.id, {
+                                        ...verify,
+                                        expectation: e.currentTarget.value as 'change' | 'preserve',
+                                      })
+                                    }
+                                  >
+                                    <option value="change">
+                                      {tr('行为变更（基线红、候选绿）', 'Change (red to green)')}
+                                    </option>
+                                    <option value="preserve">
+                                      {tr('保持兼容（基线同绿）', 'Preserve (both green)')}
+                                    </option>
+                                  </select>
+                                </label>
+                                {(
+                                  [
+                                    ['boundary', tr('边界情况', 'Boundary')],
+                                    ['errorPath', tr('错误路径', 'Error path')],
+                                    ['counterexample', tr('反例', 'Counterexample')],
+                                  ] as const
+                                ).map(([key, label]) => (
+                                  <label key={key}>
+                                    {label}
+                                    <input
+                                      key={verify.cases?.[key]}
+                                      defaultValue={verify.cases?.[key] ?? ''}
+                                      disabled={busy || !isDraft}
+                                      onBlur={(e) => {
+                                        const value = e.currentTarget.value.trim();
+                                        if (value !== (verify.cases?.[key] ?? ''))
+                                          void onUpdateAcceptanceVerify(ac.id, {
+                                            ...verify,
+                                            cases: {
+                                              boundary: '',
+                                              errorPath: '',
+                                              counterexample: '',
+                                              ...verify.cases,
+                                              [key]: value,
+                                            },
+                                          });
+                                      }}
+                                    />
+                                  </label>
+                                ))}
+                                <label>
+                                  {tr('测试标签', 'Test tag')}
+                                  <input
+                                    key={verify.testTag}
+                                    defaultValue={verify.testTag}
+                                    disabled={busy || !isDraft}
+                                    onBlur={(e) => {
+                                      const value = e.currentTarget.value.trim();
+                                      if (value && value !== verify.testTag)
+                                        void onUpdateAcceptanceVerify(ac.id, {
+                                          ...verify,
+                                          testTag: value,
+                                        });
+                                    }}
+                                  />
+                                </label>
+                                <label>
+                                  {tr(
+                                    '验收测试文件（每行一个仓库相对路径）',
+                                    'Acceptance test files (one repository-relative path per line)',
+                                  )}
+                                  <textarea
+                                    key={verify.oracleFiles?.join('\n')}
+                                    defaultValue={verify.oracleFiles?.join('\n') ?? ''}
+                                    disabled={busy || !isDraft}
+                                    onBlur={(e) => {
+                                      const files = e.currentTarget.value
+                                        .split(/\r?\n/)
+                                        .map((s) => s.trim())
+                                        .filter(Boolean);
+                                      if (
+                                        JSON.stringify(files) !==
+                                        JSON.stringify(verify.oracleFiles ?? [])
+                                      )
+                                        void onUpdateAcceptanceVerify(ac.id, {
+                                          ...verify,
+                                          oracleFiles: files,
+                                        });
+                                    }}
+                                  />
+                                </label>
+                              </>
+                            );
+                          })()}
+                        {ref && ac.verify.kind !== 'acceptance_test' && (
+                          <code className={s.tag}>{ref}</code>
+                        )}
                       </div>
                     </div>
                     <SourceTag source={draft.fieldSources.acceptance} />
@@ -361,11 +481,15 @@ export function DraftContractCard({
 
         {/* v0.8 Risk Level (Task 37.4) */}
         <div className={s.fieldRow}>
-          <dt>风险等级</dt>
+          <dt>{tr('风险等级', 'Risk Level')}</dt>
           <dd>
             <div className={s.item}>
               <div className={s.itemBody}>
-                <div className={s.riskGroup} role="radiogroup" aria-label="任务风险等级">
+                <div
+                  className={s.riskGroup}
+                  role="radiogroup"
+                  aria-label={tr('任务风险等级', 'Task risk level')}
+                >
                   {(['standard', 'high'] as RiskLevel[]).map((level) => {
                     const active = riskLevel === level;
                     return (
@@ -381,7 +505,7 @@ export function DraftContractCard({
                         )}
                         onClick={() => void onUpdateRiskLevel(level)}
                       >
-                        {riskLevelLabels[level]}
+                        {riskLevelLabel(level, locale)}
                       </button>
                     );
                   })}
@@ -394,10 +518,15 @@ export function DraftContractCard({
 
         {/* v0.8 Business Invariants with source & user confirmation (Task 37.4, R32.10) */}
         <div className={s.fieldRow}>
-          <dt>业务不变量</dt>
+          <dt>{tr('业务不变量', 'Business Invariants')}</dt>
           <dd>
             {invariants.length === 0 ? (
-              <span className={s.fine}>暂无业务不变量（可由用户添加或协调者提议）</span>
+              <span className={s.fine}>
+                {tr(
+                  '暂无业务不变量（可由用户添加或协调者提议）',
+                  'No business invariants yet (can be added by you or proposed by coordinator)',
+                )}
+              </span>
             ) : (
               invariants.map((inv) => {
                 const confirmed = inv.source === 'user' || Boolean(inv.confirmedBy);
@@ -408,10 +537,14 @@ export function DraftContractCard({
                       <span className={s.itemVal}>{inv.text}</span>
                     </div>
                     <span className={cx(s.src, inv.source === 'user' && s.srcUser)}>
-                      {inv.source === 'user' ? '用户声明' : '协调者提议'}
+                      {inv.source === 'user'
+                        ? tr('用户声明', 'User declared')
+                        : tr('协调者提议', 'Coordinator proposed')}
                     </span>
                     <span className={cx(s.src, confirmed ? s.srcUser : s.srcWarn)}>
-                      {confirmed ? '已确认 · 硬门禁' : '待确认 · 暂不进硬门禁'}
+                      {confirmed
+                        ? tr('已确认 · 硬门禁', 'Confirmed · Hard gate')
+                        : tr('待确认 · 暂不进硬门禁', 'Pending · Not in hard gate yet')}
                     </span>
                     {isDraft && inv.source === 'coordinator' && (
                       <button
@@ -420,7 +553,9 @@ export function DraftContractCard({
                         disabled={busy}
                         onClick={() => void onConfirmInvariant(inv.id, !confirmed)}
                       >
-                        {confirmed ? '取消确认' : '确认纳入硬门禁'}
+                        {confirmed
+                          ? tr('取消确认', 'Unconfirm')
+                          : tr('确认纳入硬门禁', 'Confirm for hard gate')}
                       </button>
                     )}
                   </div>
@@ -432,8 +567,11 @@ export function DraftContractCard({
                 <input
                   type="text"
                   className={s.selectCompact}
-                  placeholder="新增业务不变量（如：余额不可为负）"
-                  aria-label="新增业务不变量"
+                  placeholder={tr(
+                    '新增业务不变量（如：余额不可为负）',
+                    'Add business invariant (e.g. balance must never be negative)',
+                  )}
+                  aria-label={tr('新增业务不变量', 'Add business invariant')}
                   value={newInvariant}
                   onChange={(e) => setNewInvariant(e.currentTarget.value)}
                 />
@@ -443,7 +581,7 @@ export function DraftContractCard({
                   disabled={busy || !newInvariant.trim()}
                   onClick={addInvariant}
                 >
-                  添加不变量
+                  {tr('添加不变量', 'Add invariant')}
                 </button>
               </div>
             )}
@@ -453,11 +591,14 @@ export function DraftContractCard({
         {/* v0.8 High-risk Interface Signatures (Task 37.4) */}
         {(riskLevel === 'high' || interfaceSignatures.length > 0) && (
           <div className={s.fieldRow} data-testid="interface-signatures-section">
-            <dt>接口签名</dt>
+            <dt>{tr('接口签名', 'Interface Signatures')}</dt>
             <dd>
               {interfaceSignatures.length === 0 ? (
                 <span className={s.fine}>
-                  高风险任务建议声明关键接口签名，以便门禁与独立审查核对兼容性。
+                  {tr(
+                    '高风险任务建议声明关键接口签名，以便门禁与独立审查核对兼容性。',
+                    'For high-risk tasks, declare key interface signatures so gates and reviewers can check compatibility.',
+                  )}
                 </span>
               ) : (
                 interfaceSignatures.map((sig, i) => (
@@ -471,8 +612,11 @@ export function DraftContractCard({
                   <input
                     type="text"
                     className={s.selectCompact}
-                    placeholder="声明接口签名（如 src/auth.ts: parseToken(raw: string) => Token）"
-                    aria-label="接口签名"
+                    placeholder={tr(
+                      '声明接口签名（如 src/auth.ts: parseToken(raw: string) => Token）',
+                      'Declare signature (e.g. src/auth.ts: parseToken(raw: string) => Token)',
+                    )}
+                    aria-label={tr('接口签名', 'Interface signature')}
                     value={newSignature}
                     onChange={(e) => setNewSignature(e.currentTarget.value)}
                   />
@@ -482,7 +626,7 @@ export function DraftContractCard({
                     disabled={busy || !newSignature.trim()}
                     onClick={addSignature}
                   >
-                    添加签名
+                    {tr('添加签名', 'Add signature')}
                   </button>
                 </div>
               )}
@@ -492,7 +636,7 @@ export function DraftContractCard({
 
         {draft.assumptions.length > 0 && (
           <div className={s.fieldRow}>
-            <dt>默认假设</dt>
+            <dt>{tr('默认假设', 'Default Assumptions')}</dt>
             <dd>
               {draft.assumptions.map((a) => (
                 <div key={a.id} className={s.item}>
@@ -506,7 +650,7 @@ export function DraftContractCard({
 
         {draft.notes.length > 0 && (
           <div className={s.fieldRow}>
-            <dt>背景要点</dt>
+            <dt>{tr('背景要点', 'Background Notes')}</dt>
             <dd>
               {draft.notes.map((n, i) => (
                 <div key={n.id} className={s.item}>
@@ -520,11 +664,24 @@ export function DraftContractCard({
         )}
       </dl>
 
+      {isDraft && (
+        <DraftChangePlan
+          key={JSON.stringify([task.id, task.changePlan])}
+          plan={task.changePlan}
+          busy={busy}
+          onSave={(changePlan) => onSaveManualEdit({ changePlan })}
+        />
+      )}
       {children}
 
       {draft.rejectedAlternatives.length > 0 && (
         <details className={s.logDetails}>
-          <summary>已否决的方案 · {draft.rejectedAlternatives.length} 条</summary>
+          <summary>
+            {tr(
+              `已否决的方案 · ${draft.rejectedAlternatives.length} 条`,
+              `Rejected alternatives · ${draft.rejectedAlternatives.length}`,
+            )}
+          </summary>
           <ul className={s.logList}>
             {draft.rejectedAlternatives.map((r) => (
               <li key={r.id}>
@@ -538,12 +695,17 @@ export function DraftContractCard({
 
       {draft.decisions.length > 0 && (
         <details className={s.logDetails}>
-          <summary>决定记录 · {draft.decisions.length} 条</summary>
+          <summary>
+            {tr(
+              `决定记录 · ${draft.decisions.length} 条`,
+              `Decision log · ${draft.decisions.length}`,
+            )}
+          </summary>
           <ol className={s.logList}>
             {draft.decisions.map((d) => (
               <li key={d.id}>
                 <b>{d.text || d.kind}</b>
-                {d.decidedBy ? `（${d.decidedBy} · ${d.via}）` : ''}
+                {d.decidedBy ? ` (${d.decidedBy} · ${d.via})` : ''}
               </li>
             ))}
           </ol>

@@ -144,7 +144,7 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
           {
             id: 'rd-1',
             phase: 'IMPLEMENT',
-            chosen: 'dsh',
+            chosen: 'acp',
             effectiveModel: 'default',
             requestedPreference: { integrationId: 'codex', model: 'gpt-5.3-codex' },
             deviatedFromUserChoice: true,
@@ -172,7 +172,7 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
             integrationId: 'codex',
             runId: 'run-0',
             failureKind: 'quota',
-            replacedBy: 'dsh',
+            replacedBy: 'acp',
             at: 1000,
           },
         ],
@@ -193,7 +193,7 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
     expect(dist).toHaveTextContent('修复换人（质量/审查触发）· 1 次');
     expect(dist).toHaveTextContent('SWITCH_HETEROGENEOUS_DEVELOPER');
     expect(dist).toHaveTextContent('故障改派（R4 额度/认证故障）· 1/2 次');
-    expect(dist).toHaveTextContent('codex（quota）→ dsh');
+    expect(dist).toHaveTextContent('codex（quota）→ acp');
   });
 
   it('renders invalid_model recovery card and dispatches use_default and change_model actions', async () => {
@@ -438,6 +438,71 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
         ),
       ).toBe(true);
     });
+  });
+
+  it.each([
+    '验收条件 AC-1 (multiply-boundary) 缺少测试执行记录。',
+    '盲测 boundary-suite 缺少当前候选的通过结果。',
+  ])(
+    'shows the open contract evidence blocker despite green ordinary checks: %s',
+    async (question) => {
+      renderRunning(
+        makeDetail({
+          task: makeTask({ status: 'WAITING_INPUT', phase: 'VERIFY' }),
+          requests: [
+            {
+              id: 'req',
+              taskId: 't-42',
+              kind: 'blocker',
+              status: 'open',
+              specVersion: 1,
+              answer: null,
+              question,
+              meta: { gateLevel: 'GATE_3_SANDBOX_TEST' },
+            },
+          ],
+          gateChecks: [
+            {
+              id: 'check',
+              gateLevel: 'GATE_3_SANDBOX_TEST',
+              ruleId: 'gate3.check:unit',
+              status: 'PASS',
+              summary: 'ordinary tests passed',
+            },
+          ],
+        }),
+      );
+      const strip = await screen.findByTestId('gate-status-strip');
+      const gate = strip.querySelector('[data-gate-level="GATE_3_SANDBOX_TEST"]');
+      expect(gate).toHaveTextContent('缺少证据');
+      expect(gate).toHaveTextContent(question);
+      expect(gate).not.toHaveTextContent('PASS');
+    },
+  );
+
+  it('shows the exact blocked compatibility surface in Gate 1', async () => {
+    const question = 'settings.py · default:retry_count.attempts · 默认值变更未获授权';
+    renderRunning(
+      makeDetail({
+        task: makeTask({ status: 'WAITING_INPUT' }),
+        requests: [
+          {
+            id: 'scope',
+            taskId: 't-42',
+            kind: 'blocker',
+            status: 'open',
+            specVersion: 1,
+            answer: null,
+            question,
+            meta: { gateLevel: 'GATE_1_BOUNDARY' },
+          },
+        ],
+      }),
+    );
+    const strip = await screen.findByTestId('gate-status-strip');
+    const gate = strip.querySelector('[data-gate-level="GATE_1_BOUNDARY"]');
+    expect(gate).toHaveTextContent('已阻断');
+    expect(gate).toHaveTextContent(question);
   });
 
   it('renders v0.8 AUTHOR_TESTS phase bar, Gate 1/2/3 live badges, and distinguishes environment ERROR from candidate FAIL', async () => {

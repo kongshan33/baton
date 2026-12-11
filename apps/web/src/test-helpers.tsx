@@ -72,7 +72,7 @@ export function installService(overrides: Partial<Service['handlers']> = {}) {
       agents_list: () => [
         { id: 'codex', kind: 'codex', version: '0.169.0', developer: true, reviewer: false },
         { id: 'claude', kind: 'claude', version: '2.1.90', developer: true, reviewer: true },
-        { id: 'other', kind: 'dsh', version: '1', developer: true, reviewer: false },
+        { id: 'other', kind: 'acp', version: '1', developer: true, reviewer: false },
       ],
       ...overrides,
     },

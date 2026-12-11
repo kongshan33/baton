@@ -1,4 +1,5 @@
 import { shortHash } from '../draft-model';
+import { useI18n } from '../i18n';
 import s from './PolicyBanner.module.css';
 
 interface Props {
@@ -14,6 +15,7 @@ interface Props {
  * Shown whenever base `.baton/policy.json` hash differs from the project's locally trusted snapshot.
  */
 export function PolicyBanner({ mismatch, baseBranch, trustedHash, currentHash, onReview }: Props) {
+  const { locale, isEn, tr } = useI18n();
   if (!mismatch) return null;
   const branch = baseBranch || 'base';
   return (
@@ -22,15 +24,27 @@ export function PolicyBanner({ mismatch, baseBranch, trustedHash, currentHash, o
         !
       </span>
       <span className={s.text}>
-        目标分支 {branch} 的 <code>.baton/policy.json</code> 已变更，已暂停自动应用新策略配置
+        {isEn ? (
+          <>
+            <code>.baton/policy.json</code> on target branch {branch} has changed; auto-applying new
+            policy is paused
+          </>
+        ) : (
+          <>
+            目标分支 {branch} 的 <code>.baton/policy.json</code> 已变更，已暂停自动应用新策略配置
+          </>
+        )}
       </span>
       {currentHash && (
-        <span className={s.hash} title={`当前哈希：${currentHash}`}>
-          {shortHash(trustedHash)} → {shortHash(currentHash)}
+        <span
+          className={s.hash}
+          title={tr(`当前哈希：${currentHash}`, `Current hash: ${currentHash}`)}
+        >
+          {shortHash(trustedHash, locale)} → {shortHash(currentHash, locale)}
         </span>
       )}
       <button type="button" className={s.action} onClick={onReview}>
-        查看差异并确认
+        {tr('查看差异并确认', 'Review diff & confirm')}
       </button>
     </div>
   );

@@ -1,6 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { cx } from '../cx';
 import type { ActionState } from '../hooks/useAction';
+import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import s from './ActionButton.module.css';
 interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> {
@@ -25,7 +26,7 @@ interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'
 export function ActionButton({
   state,
   children,
-  pendingLabel = '处理中',
+  pendingLabel,
   okLabel,
   error,
   timedOut = false,
@@ -35,16 +36,18 @@ export function ActionButton({
   disabled,
   ...rest
 }: Props) {
+  const { tr } = useI18n();
+  const resolvedPendingLabel = pendingLabel ?? tr('处理中', 'Working');
   const failed = state === 'failed';
   const reason = unavailable || (failed ? error : null);
   const label =
     state === 'pending' ? (
       <>
         <span className={s.spin} aria-hidden="true" />
-        {pendingLabel}
+        {resolvedPendingLabel}
       </>
     ) : failed && timedOut ? (
-      '没有响应，重试'
+      tr('没有响应，重试', 'No response, retry')
     ) : state === 'ok' && okLabel ? (
       okLabel
     ) : (

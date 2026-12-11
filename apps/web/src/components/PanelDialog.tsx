@@ -2,6 +2,7 @@ import { useMutation } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import { logout } from '../api';
 import { cx } from '../cx';
+import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
 import type { IdentityView, ProjectView } from '../types';
@@ -12,10 +13,8 @@ interface Props {
   identity: IdentityView;
   onClose: () => void;
 }
-const titles: Record<'settings', string> = {
-  settings: '本地设置',
-};
 export function PanelDialog({ kind, project, identity, onClose }: Props) {
+  const { tr } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const el = dialog.current;
@@ -30,28 +29,33 @@ export function PanelDialog({ kind, project, identity, onClose }: Props) {
       onClose={onClose}
     >
       <h2 id="panel-title" className={d.heading}>
-        {kind ? titles[kind] : ''}
+        {kind === 'settings' ? tr('本地设置', 'Local Settings') : ''}
       </h2>
       <div className={d.body}>
         {kind === 'settings' && <Settings project={project} identity={identity} />}
       </div>
       <form method="dialog">
-        <button className={b.ghost}>关闭</button>
+        <button className={b.ghost}>{tr('关闭', 'Close')}</button>
       </form>
     </dialog>
   );
 }
 function Settings({ project, identity }: { project: ProjectView | null; identity: IdentityView }) {
+  const { tr } = useI18n();
   const out = useMutation({
     mutationFn: logout,
     onSuccess: () => location.reload(),
   });
   return (
     <>
-      <p>当前项目 · {project?.name ?? '无'}</p>
-      <p>本地身份 · {identity.id}</p>
+      <p>
+        {tr('当前项目', 'Current project')} · {project?.name ?? tr('无', 'None')}
+      </p>
+      <p>
+        {tr('本地身份', 'Local identity')} · {identity.id}
+      </p>
       <button className={b.ghost} onClick={() => out.mutate()}>
-        退出工作台
+        {tr('退出工作台', 'Sign out')}
       </button>
       {out.error && <p>{out.error.message}</p>}
     </>

@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react';
 import { cx } from '../cx';
 import { validateModelId } from '../draft-model';
+import { useI18n } from '../i18n';
 import type { IntegrationModelsView } from '../types';
 import s from './DeveloperModelSelector.module.css';
 
@@ -29,6 +30,7 @@ export function DeveloperModelSelector({
   agentsHref,
   onChange,
 }: Props) {
+  const { locale, tr } = useI18n();
   const [open, setOpen] = useState(false);
   const [customInput, setCustomInput] = useState('');
   const [customOpen, setCustomOpen] = useState(false);
@@ -45,7 +47,9 @@ export function DeveloperModelSelector({
     try {
       await onChange(next);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '保存开发模型失败');
+      setError(
+        e instanceof Error ? e.message : tr('保存开发模型失败', 'Failed to save developer model'),
+      );
     } finally {
       setSaving(false);
     }
@@ -54,7 +58,7 @@ export function DeveloperModelSelector({
   const handleCustomSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!preference) return;
-    const validation = validateModelId(customInput);
+    const validation = validateModelId(customInput, locale);
     if (validation) {
       setError(validation);
       return;
@@ -66,26 +70,32 @@ export function DeveloperModelSelector({
   };
 
   return (
-    <section className={s.wrap} aria-label="开发模型">
+    <section className={s.wrap} aria-label={tr('开发模型', 'Developer model')}>
       <div className={s.head}>
-        <span className={s.label}>开发模型</span>
+        <span className={s.label}>{tr('开发模型', 'Developer model')}</span>
         <span className={s.val}>
           {!preference ? (
             <>
-              自动分配 <span className={s.sub}>（按规则路由）</span>
+              {tr('自动分配', 'Auto-assign')}{' '}
+              <span className={s.sub}>{tr('（按规则路由）', '(route by rules)')}</span>
             </>
           ) : (
             <>
               <span>{selected?.integrationId ?? preference.integrationId}</span>
               <span className={s.sub}>
-                · {preference.model ? preference.model : '跟随工具默认'}
+                · {preference.model ? preference.model : tr('跟随工具默认', 'Tool default')}
               </span>
               {selected?.quotaState === 'limited' && (
-                <span className={s.warn}>当前额度受限，启动时将自动改派</span>
+                <span className={s.warn}>
+                  {tr(
+                    '当前额度受限，启动时将自动改派',
+                    'Quota limited; will auto-reassign on start',
+                  )}
+                </span>
               )}
             </>
           )}
-          {locked && <span className={s.lock}>已锁定</span>}
+          {locked && <span className={s.lock}>{tr('已锁定', 'Locked')}</span>}
         </span>
         {!locked && (
           <button
@@ -95,7 +105,11 @@ export function DeveloperModelSelector({
             aria-controls="dev-model-panel"
             onClick={() => setOpen((v) => !v)}
           >
-            {open ? '收起' : preference ? '更改' : '指定'}
+            {open
+              ? tr('收起', 'Collapse')
+              : preference
+                ? tr('更改', 'Change')
+                : tr('指定', 'Select')}
           </button>
         )}
       </div>
@@ -104,8 +118,13 @@ export function DeveloperModelSelector({
         <div id="dev-model-panel" className={s.panel}>
           <div className={s.sec}>
             <div className={s.secHead}>
-              <span>1. 选择开发工具</span>
-              <small>仅作用于本任务的开发与修复阶段，不影响独立审查</small>
+              <span>{tr('1. 选择开发工具', '1. Choose developer tool')}</span>
+              <small>
+                {tr(
+                  '仅作用于本任务的开发与修复阶段，不影响独立审查',
+                  'Applies only to implementation and repair for this task; independent review is unaffected',
+                )}
+              </small>
             </div>
             <div className={s.grid}>
               <button
@@ -115,8 +134,8 @@ export function DeveloperModelSelector({
                 aria-pressed={!preference}
                 onClick={() => void apply(null)}
               >
-                自动分配
-                <span className={s.meta}>按规则路由</span>
+                {tr('自动分配', 'Auto-assign')}
+                <span className={s.meta}>{tr('按规则路由', 'Route by rules')}</span>
               </button>
               {integrations.map((item) => {
                 const active = preference?.integrationId === item.integrationId;
@@ -127,12 +146,15 @@ export function DeveloperModelSelector({
                         type="button"
                         className={s.pill}
                         disabled
-                        title="开发角色未通过认证，不可选"
+                        title={tr(
+                          '开发角色未通过认证，不可选',
+                          'Developer role not certified; unavailable',
+                        )}
                       >
                         {item.integrationId}
-                        <span className={s.tag}>未认证</span>
+                        <span className={s.tag}>{tr('未认证', 'Uncertified')}</span>
                       </button>
-                      <a href={agentsHref}>去认证</a>
+                      <a href={agentsHref}>{tr('去认证', 'Certify')}</a>
                     </span>
                   );
                 }
@@ -148,7 +170,9 @@ export function DeveloperModelSelector({
                     {item.integrationId}
                     {item.version && <span className={s.meta}>{item.version}</span>}
                     {item.quotaState === 'limited' && (
-                      <span className={cx(s.tag, s.tagWarn)}>额度受限</span>
+                      <span className={cx(s.tag, s.tagWarn)}>
+                        {tr('额度受限', 'Quota limited')}
+                      </span>
                     )}
                   </button>
                 );
@@ -156,7 +180,10 @@ export function DeveloperModelSelector({
             </div>
             {selected?.quotaState === 'limited' && (
               <p className={s.notice} role="status">
-                当前额度受限，启动时将自动改派给其他合格开发工具（且不会跨工具透传模型名）。
+                {tr(
+                  '当前额度受限，启动时将自动改派给其他合格开发工具（且不会跨工具透传模型名）。',
+                  'Currently quota-limited; on start, the task will be automatically reassigned to another qualified developer tool (without passing model names across tools).',
+                )}
               </p>
             )}
           </div>
@@ -164,8 +191,18 @@ export function DeveloperModelSelector({
           {preference && selected && (
             <div className={s.sec}>
               <div className={s.secHead}>
-                <span>2. 选择模型（{selected.integrationId}）</span>
-                <small>仅读取本地配置或缓存列表，不发起推理</small>
+                <span>
+                  {tr(
+                    `2. 选择模型（${selected.integrationId}）`,
+                    `2. Choose model (${selected.integrationId})`,
+                  )}
+                </span>
+                <small>
+                  {tr(
+                    '仅读取本地配置或缓存列表，不发起推理',
+                    'Reads local config or cached list only; does not run inference',
+                  )}
+                </small>
               </div>
               <div className={s.grid}>
                 <button
@@ -177,7 +214,7 @@ export function DeveloperModelSelector({
                     void apply({ integrationId: preference.integrationId, model: null })
                   }
                 >
-                  跟随工具默认
+                  {tr('跟随工具默认', 'Tool default')}
                 </button>
                 {selected.models.map((opt) => {
                   const active = preference.model === opt.id;
@@ -203,7 +240,7 @@ export function DeveloperModelSelector({
                     disabled={saving}
                     onClick={() => setCustomOpen((v) => !v)}
                   >
-                    自定义模型 ID…
+                    {tr('自定义模型 ID…', 'Custom model ID…')}
                   </button>
                 )}
               </div>
@@ -212,15 +249,18 @@ export function DeveloperModelSelector({
                   <input
                     type="text"
                     value={customInput}
-                    placeholder="例如 gpt-5.2-codex 或 claude-sonnet-4"
-                    aria-label="自定义模型 ID"
+                    placeholder={tr(
+                      '例如 gpt-5.2-codex 或 claude-sonnet-4',
+                      'e.g. gpt-5.2-codex or claude-sonnet-4',
+                    )}
+                    aria-label={tr('自定义模型 ID', 'Custom model ID')}
                     onChange={(e) => {
                       setCustomInput(e.currentTarget.value);
                       setError(null);
                     }}
                   />
                   <button type="submit" className={s.pill} disabled={saving}>
-                    应用模型 ID
+                    {tr('应用模型 ID', 'Apply model ID')}
                   </button>
                 </form>
               )}
@@ -232,7 +272,12 @@ export function DeveloperModelSelector({
               {error}
             </p>
           )}
-          <p className={s.foot}>更换开发模型不会触发能力重测，也不计入人工介入。</p>
+          <p className={s.foot}>
+            {tr(
+              '更换开发模型不会触发能力重测，也不计入人工介入。',
+              'Changing the developer model does not trigger recertification or count as a human intervention.',
+            )}
+          </p>
         </div>
       )}
     </section>

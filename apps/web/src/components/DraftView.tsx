@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { api } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
+import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import b from '../styles/button.module.css';
 import type {
   AcceptanceVerify,
@@ -30,18 +31,20 @@ interface Props {
   onNavigate?: (href: string) => void;
 }
 
-function defaultLinkLabel(reason: StartAvailabilityReason): string {
+function defaultLinkLabel(reason: StartAvailabilityReason, locale: Locale): string {
   if (reason.code === 'check_set_missing' || reason.code === 'check_set_proposal_open')
-    return '检查设置';
-  if (reason.code === 'git_identity_missing') return 'Git 身份';
-  if (reason.code.includes('agent') || reason.code.includes('integration')) return 'Agent 页';
-  return '前往处理';
+    return trStatic('检查设置', 'Check settings', locale);
+  if (reason.code === 'git_identity_missing') return trStatic('Git 身份', 'Git identity', locale);
+  if (reason.code.includes('agent') || reason.code.includes('integration'))
+    return trStatic('Agent 页', 'Agents page', locale);
+  return trStatic('前往处理', 'Resolve', locale);
 }
 
 /**
  * Full Task Formation / Draft View (Tasks 29.2 & 37.4 draft part).
  */
 export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Props) {
+  const { locale, tr } = useI18n();
   const client = useQueryClient();
   const [talkOpen, setTalkOpen] = useState(false);
   const [manualEditOpen, setManualEditOpen] = useState(false);
@@ -127,7 +130,9 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
       });
       await refreshDraft();
     } catch (e) {
-      setAnswerError(e instanceof Error ? e.message : '提交答复失败');
+      setAnswerError(
+        e instanceof Error ? e.message : tr('提交答复失败', 'Failed to submit answer'),
+      );
     } finally {
       setAnswering(false);
     }
@@ -140,7 +145,9 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
       await api('draft_suggestion_accept', { taskId, suggestionId });
       await refreshDraft();
     } catch (e) {
-      setEditError(e instanceof Error ? e.message : '接受建议失败');
+      setEditError(
+        e instanceof Error ? e.message : tr('接受建议失败', 'Failed to accept suggestion'),
+      );
     } finally {
       setEditing(false);
     }
@@ -154,7 +161,7 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
       setManualEditOpen(false);
       await refreshDraft();
     } catch (e) {
-      setEditError(e instanceof Error ? e.message : '保存契约失败');
+      setEditError(e instanceof Error ? e.message : tr('保存契约失败', 'Failed to save contract'));
     } finally {
       setEditing(false);
     }
@@ -174,7 +181,11 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
       }
       await refreshDraft();
     } catch (e) {
-      setEditError(e instanceof Error ? e.message : '更新不变量确认状态失败');
+      setEditError(
+        e instanceof Error
+          ? e.message
+          : tr('更新不变量确认状态失败', 'Failed to update invariant confirmation'),
+      );
     } finally {
       setEditing(false);
     }
@@ -187,7 +198,9 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
       await api('draft_edit', { taskId, riskLevel });
       await refreshDraft();
     } catch (e) {
-      setEditError(e instanceof Error ? e.message : '更新风险等级失败');
+      setEditError(
+        e instanceof Error ? e.message : tr('更新风险等级失败', 'Failed to update risk level'),
+      );
     } finally {
       setEditing(false);
     }
@@ -209,7 +222,11 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
       await api('draft_edit', { taskId, acceptanceItems: nextItems });
       await refreshDraft();
     } catch (e) {
-      setEditError(e instanceof Error ? e.message : '更新验收验证方式失败');
+      setEditError(
+        e instanceof Error
+          ? e.message
+          : tr('更新验收验证方式失败', 'Failed to update acceptance verification method'),
+      );
     } finally {
       setEditing(false);
     }
@@ -231,7 +248,9 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
       await api('draft_message_send', { taskId, text });
       await refreshDraft();
     } catch (e) {
-      setDiscussError(e instanceof Error ? e.message : '发送消息失败');
+      setDiscussError(
+        e instanceof Error ? e.message : tr('发送消息失败', 'Failed to send message'),
+      );
     } finally {
       setSendingMsg(false);
     }
@@ -242,23 +261,32 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
   return (
     <div className={s.page} data-testid="draft-view">
       <button type="button" className={s.back} onClick={onBack}>
-        ← 今天
+        {tr('← 今天', '← Today')}
       </button>
 
       <section className={s.intro}>
         <Mascot mood={availability.confirm.available ? 'idle' : 'need'} />
         <div className={s.bubble} aria-live="polite">
           {draft?.openQuestion
-            ? '先把下面这个关键问题定下来，确认无误后再启动。'
+            ? tr(
+                '先把下面这个关键问题定下来，确认无误后再启动。',
+                'Resolve the key question below first, then confirm and start.',
+              )
             : availability.confirm.available
-              ? '契约已就绪，确认后即可启动任务。'
-              : '正在整理契约，你可以查看下方字段或补充细节。'}
+              ? tr(
+                  '契约已就绪，确认后即可启动任务。',
+                  'The contract is ready. Confirm to start the task.',
+                )
+              : tr(
+                  '正在整理契约，你可以查看下方字段或补充细节。',
+                  'Drafting the contract. You can inspect fields below or add details.',
+                )}
         </div>
       </section>
 
       <ErrorLine text={draftQuery.error?.message ?? editError} />
 
-      {draftQuery.isLoading && <p className={s.fine}>正在读取草稿…</p>}
+      {draftQuery.isLoading && <p className={s.fine}>{tr('正在读取草稿…', 'Loading draft…')}</p>}
 
       {draft && (
         <>
@@ -308,7 +336,12 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
                 role="status"
               >
                 {availability.confirm.available ? (
-                  <span>所有必填项与门禁前置已满足，可以启动。</span>
+                  <span>
+                    {tr(
+                      '所有必填项与门禁前置已满足，可以启动。',
+                      'All required fields and gate prerequisites are satisfied. Ready to start.',
+                    )}
+                  </span>
                 ) : displayReasons.length > 0 ? (
                   displayReasons.map((r, i) => (
                     <span key={i}>
@@ -328,13 +361,18 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
                               : undefined
                           }
                         >
-                          {defaultLinkLabel(r)}
+                          {defaultLinkLabel(r, locale)}
                         </a>
                       )}
                     </span>
                   ))
                 ) : (
-                  <span>请补全契约或确认问题后再启动。</span>
+                  <span>
+                    {tr(
+                      '请补全契约或确认问题后再启动。',
+                      'Complete the contract or resolve open questions before starting.',
+                    )}
+                  </span>
                 )}
               </div>
 
@@ -345,7 +383,7 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
                   aria-expanded={talkOpen}
                   onClick={() => setTalkOpen((v) => !v)}
                 >
-                  调整契约
+                  {tr('调整契约', 'Adjust Contract')}
                 </button>
                 <ActionButton
                   type="button"
@@ -354,10 +392,10 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
                   error={startDefaults.error}
                   timedOut={startDefaults.timedOut}
                   disabled={!availability.defaults.available}
-                  pendingLabel="启动中…"
+                  pendingLabel={tr('启动中…', 'Starting…')}
                   onClick={() => void startDefaults.run()}
                 >
-                  按默认启动
+                  {tr('按默认启动', 'Start with Defaults')}
                 </ActionButton>
                 <ActionButton
                   type="button"
@@ -366,10 +404,10 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
                   error={startConfirm.error}
                   timedOut={startConfirm.timedOut}
                   disabled={!availability.confirm.available}
-                  pendingLabel="启动中…"
+                  pendingLabel={tr('启动中…', 'Starting…')}
                   onClick={() => void startConfirm.run()}
                 >
-                  确认并启动
+                  {tr('确认并启动', 'Confirm & Start')}
                 </ActionButton>
               </div>
             </div>

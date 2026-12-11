@@ -199,6 +199,37 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('DraftView contract card, blocking question, progress, and v0.8 fields (Tasks 29.2 & 37.4)', () => {
+  it('submits a file-specific maintenance authorization only after an explicit save', async () => {
+    const draft = baseDraft();
+    service = installService({
+      draft_get: () => draft,
+      draft_edit: () => ({ ok: true }),
+      integration_models_list: () => ({ integrations: [] }),
+    });
+    const user = userEvent.setup();
+    renderApp();
+    await user.click(await screen.findByText('维护项与兼容性授权'));
+    const field = screen.getByLabelText(/维护项，每行填写/);
+    await user.type(field, 'M-1 | settings.py');
+    await user.click(screen.getByRole('button', { name: '保存授权' }));
+    expect(field).toHaveFocus();
+    expect(service.calls.some((c) => c.method === 'draft_edit')).toBe(false);
+    await user.type(field, ' | rename local counter');
+    await user.click(screen.getByRole('button', { name: '保存授权' }));
+    await waitFor(() =>
+      expect(service.calls).toContainEqual({
+        method: 'draft_edit',
+        params: {
+          taskId: 't-draft-1',
+          changePlan: {
+            maintenance: [{ id: 'M-1', file: 'settings.py', description: 'rename local counter' }],
+            surfaces: [],
+          },
+        },
+      }),
+    );
+  });
+
   it('renders field source tags, round highlights, suggestions, imported discussion, progress summary, and blocking question', async () => {
     const draft = baseDraft();
     service = installService({
@@ -431,7 +462,7 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     );
   });
 
-  it('opens local session pull picker from Today page and imports a supported session', async () => {
+  it('opens import dialog from Today page with push prompt and paste import', async () => {
     vi.stubGlobal('location', {
       pathname: '/',
       search: '',
@@ -439,29 +470,7 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
       assign: vi.fn(),
     });
     service = installService({
-      draft_session_list: () => ({
-        sessions: [
-          {
-            sessionRef: 's-1',
-            harness: 'claude',
-            title: '重构鉴权中间件',
-            cwd: '/repo',
-            updatedAt: 1000,
-            messageCount: 14,
-            formatSupported: true,
-          },
-          {
-            sessionRef: 's-2',
-            harness: 'codex',
-            title: '旧版格式会话',
-            cwd: '/repo',
-            updatedAt: 900,
-            formatSupported: false,
-            unsupportedReason: '格式未实测',
-          },
-        ],
-      }),
-      draft_session_read: () => ({ taskId: 't-imported-1' }),
+      draft_import: () => ({ taskId: 't-imported-1' }),
       draft_get: () =>
         baseDraft({ task: baseTask({ id: 't-imported-1', title: '重构鉴权中间件' }) }),
       integration_models_list: () => ({ integrations: defaultIntegrations }),
@@ -471,17 +480,16 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
 
     await user.click(await screen.findByRole('button', { name: '导入讨论' }));
     const dialog = await screen.findByRole('dialog', { name: '导入讨论' });
-    expect(await within(dialog).findByText('重构鉴权中间件')).toBeInTheDocument();
-    expect(within(dialog).getByLabelText('选择会话 旧版格式会话')).toBeDisabled();
+    expect(within(dialog).getByText(/请调用 baton_propose_task/)).toBeInTheDocument();
 
-    await user.click(within(dialog).getByLabelText('选择会话 重构鉴权中间件'));
-    expect(within(dialog).getByText(/将只读读取会话/)).toBeInTheDocument();
-    await user.click(within(dialog).getByRole('button', { name: '读取并整理' }));
+    await user.click(within(dialog).getByRole('tab', { name: '粘贴' }));
+    await user.type(within(dialog).getByLabelText('讨论内容'), '目标：重构鉴权中间件');
+    await user.click(within(dialog).getByRole('button', { name: '整理成契约' }));
 
     await waitFor(() =>
       expect(service.calls).toContainEqual({
-        method: 'draft_session_read',
-        params: { projectId: 'p', sessionRef: 's-1' },
+        method: 'draft_import',
+        params: { projectId: 'p', content: '目标：重构鉴权中间件', kind: 'paste' },
       }),
     );
     expect(await screen.findByTestId('draft-view')).toBeInTheDocument();

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
+import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import type { Status } from '../types';
 import { ActionButton } from './ActionButton';
@@ -94,6 +95,7 @@ export function CircuitBreakWaiverView({
   onOpenRevise,
   onBack,
 }: CircuitBreakWaiverViewProps) {
+  const { tr } = useI18n();
   const defaultBranch = task?.branch || `baton/handoff-${taskId}`;
   const [handoffBranch, setHandoffBranch] = useState(defaultBranch);
   const [confirmAbandon, setConfirmAbandon] = useState(false);
@@ -113,7 +115,12 @@ export function CircuitBreakWaiverView({
       taskId,
       idempotencyKey: makeIdempotencyKey('circuit_break_extend', taskId),
     });
-    setCbResult('已追加 1 轮修复（已计 1 次人工介入，修复预算已顺延）。');
+    setCbResult(
+      tr(
+        '已追加 1 轮修复（已计 1 次人工介入，修复预算已顺延）。',
+        'Extended by 1 repair round (1 human intervention recorded; repair budget extended).',
+      ),
+    );
     onResolved?.('circuit_break', res);
   });
 
@@ -123,14 +130,20 @@ export function CircuitBreakWaiverView({
       taskId,
       branch,
     });
-    setCbResult(`已导出接管分支：${res?.branch ?? branch}`);
+    const target = res?.branch ?? branch;
+    setCbResult(tr(`已导出接管分支：${target}`, `Exported handoff branch: ${target}`));
     onResolved?.('circuit_break', res);
   });
 
   const abandonAction = useAction(async () => {
     const res = await api('circuit_break_abandon', { taskId });
     setConfirmAbandon(false);
-    setCbResult('已放弃任务，状态已标记为 FAILED，改动不会合并。');
+    setCbResult(
+      tr(
+        '已放弃任务，状态已标记为 FAILED，改动不会合并。',
+        'Task abandoned. Status set to FAILED; changes will not be merged.',
+      ),
+    );
     onResolved?.('circuit_break', res);
   });
 
@@ -142,8 +155,12 @@ export function CircuitBreakWaiverView({
       lockfileHash: dependencyApproval.lockfileHash,
       idempotencyKey: makeIdempotencyKey('deps_cache_build', dependencyApproval.lockfileHash),
     });
+    const shortHash = dependencyApproval.lockfileHash.slice(0, 12);
     setDepResult(
-      `已批准依赖变更并触发缓存重建（${dependencyApproval.lockfileHash.slice(0, 12)}）。`,
+      tr(
+        `已批准依赖变更并触发缓存重建（${shortHash}）。`,
+        `Dependency change approved; cache rebuild triggered (${shortHash}).`,
+      ),
     );
     onResolved?.('dependency', res);
   });
@@ -151,7 +168,10 @@ export function CircuitBreakWaiverView({
   async function handleIssueWaiver(item: EscalationItem, hunk: EscalationHunk, key: string) {
     const reason = (waiverReasons[key] ?? '').trim();
     if (!reason) {
-      setWaiverError((prev) => ({ ...prev, [key]: '请填写豁免原因' }));
+      setWaiverError((prev) => ({
+        ...prev,
+        [key]: tr('请填写豁免原因', 'Please enter a waiver reason'),
+      }));
       return;
     }
     setWaiverPending((prev) => ({ ...prev, [key]: true }));
@@ -159,19 +179,19 @@ export function CircuitBreakWaiverView({
     try {
       const res = await api<{ id?: string; decisionId?: string }>('waiver_issue', {
         taskId,
+        gateResultId: item.id,
         ruleId: item.ruleId,
         file: hunk.file,
         hunkHash: hunk.hunkHash,
         reason,
-        idempotencyKey: makeIdempotencyKey('waiver_issue', `${item.ruleId}:${hunk.hunkHash}`),
       });
-      const decisionId = res?.decisionId ?? res?.id ?? '已签发';
+      const decisionId = res?.decisionId ?? res?.id ?? tr('已签发', 'Issued');
       setWaivedKeys((prev) => ({ ...prev, [key]: decisionId }));
       onResolved?.('waiver', res);
     } catch (e) {
       setWaiverError((prev) => ({
         ...prev,
-        [key]: e instanceof Error ? e.message : '签发豁免失败',
+        [key]: e instanceof Error ? e.message : tr('签发豁免失败', 'Failed to issue waiver'),
       }));
     } finally {
       setWaiverPending((prev) => ({ ...prev, [key]: false }));
@@ -182,25 +202,36 @@ export function CircuitBreakWaiverView({
 
   if (!hasAny) {
     return (
-      <section className={s.stack} aria-label="熔断仲裁与豁免">
+      <section
+        className={s.stack}
+        aria-label={tr('熔断仲裁与豁免', 'Circuit-break adjudication & waivers')}
+      >
         {onBack && (
           <div>
             <button type="button" className={b.ghost} onClick={onBack}>
-              ← 返回
+              {tr('← 返回', '← Back')}
             </button>
           </div>
         )}
-        <div className={s.empty}>当前没有待处理的熔断、依赖审批或豁免仲裁事项。</div>
+        <div className={s.empty}>
+          {tr(
+            '当前没有待处理的熔断、依赖审批或豁免仲裁事项。',
+            'No pending circuit-break, dependency approval, or waiver items.',
+          )}
+        </div>
       </section>
     );
   }
 
   return (
-    <section className={s.stack} aria-label="熔断仲裁与豁免">
+    <section
+      className={s.stack}
+      aria-label={tr('熔断仲裁与豁免', 'Circuit-break adjudication & waivers')}
+    >
       {onBack && (
         <div>
           <button type="button" className={b.ghost} onClick={onBack}>
-            ← 返回
+            {tr('← 返回', '← Back')}
           </button>
         </div>
       )}
@@ -208,37 +239,47 @@ export function CircuitBreakWaiverView({
       {circuitBreak && (
         <article className={s.card} data-testid="circuit-break-card">
           <div className={s.cardHeader}>
-            <span className={s.dangerTag}>熔断待裁决</span>
-            <h3 className={s.title}>修复已达上限，需要你决定下一步</h3>
+            <span className={s.dangerTag}>{tr('熔断待裁决', 'Circuit break')}</span>
+            <h3 className={s.title}>
+              {tr('修复已达上限，需要你决定下一步', 'Repair limit reached — choose next step')}
+            </h3>
           </div>
           <p className={s.desc}>{circuitBreak.summary}</p>
           <div className={s.metaRow}>
             <span>
-              修复轮次：
+              {tr('修复轮次：', 'Repair rounds: ')}
               <code>
                 {repairRounds}/{maxRepairs}
               </code>
             </span>
             {task?.specVersion != null && (
               <span>
-                契约版本：<code>v{task.specVersion}</code>
+                {tr('契约版本：', 'Contract version: ')}
+                <code>v{task.specVersion}</code>
               </span>
             )}
           </div>
           <p className={s.riskNote}>
-            熔断后的「追加一轮」属于高风险操作：仅限指挥台本机确认、计 1 次人工介入、每个任务限 1
-            次，并自动额外顺延 1 轮修复预算与尝试上限。
+            {tr(
+              '熔断后的「追加一轮」属于高风险操作：仅限指挥台本机确认、计 1 次人工介入、每个任务限 1 次，并自动额外顺延 1 轮修复预算与尝试上限。',
+              'Extending by 1 round after a circuit break is high-risk: requires local command-center confirmation, counts as 1 human intervention, is limited to once per task, and extends repair budget and attempt limit by 1 round.',
+            )}
           </p>
 
           <div className={s.choices}>
             <div className={s.choiceRow}>
               <div className={s.choiceInfo}>
                 <div className={s.choiceTitle}>
-                  <span>追加一轮修复</span>
-                  <span className={s.kindTag}>高风险 · 计 1 次介入 · 限 1 次</span>
+                  <span>{tr('追加一轮修复', 'Extend 1 repair round')}</span>
+                  <span className={s.kindTag}>
+                    {tr('高风险 · 计 1 次介入 · 限 1 次', 'High risk · 1 intervention · max once')}
+                  </span>
                 </div>
                 <p className={s.choiceSub}>
-                  额外顺延 1 轮修复预算与时间预算，重新排队进入修复阶段。
+                  {tr(
+                    '额外顺延 1 轮修复预算与时间预算，重新排队进入修复阶段。',
+                    'Extend repair and time budgets by 1 round and requeue into repair.',
+                  )}
                 </p>
               </div>
               <ActionButton
@@ -246,26 +287,36 @@ export function CircuitBreakWaiverView({
                 state={extendAction.state}
                 error={extendAction.error}
                 timedOut={extendAction.timedOut}
-                pendingLabel="追加中…"
-                unavailable={alreadyExtended ? '本任务已使用过一次追加机会（限 1 次）' : null}
+                pendingLabel={tr('追加中…', 'Extending…')}
+                unavailable={
+                  alreadyExtended
+                    ? tr(
+                        '本任务已使用过一次追加机会（限 1 次）',
+                        'Extension already used for this task (max once)',
+                      )
+                    : null
+                }
                 onClick={() => void extendAction.run()}
               >
-                追加一轮
+                {tr('追加一轮', 'Extend 1 round')}
               </ActionButton>
             </div>
 
             <div className={s.choiceRow}>
               <div className={s.choiceInfo}>
-                <div className={s.choiceTitle}>导出分支接管</div>
+                <div className={s.choiceTitle}>{tr('导出分支接管', 'Export handoff branch')}</div>
                 <p className={s.choiceSub}>
-                  将当前工作区改动导出到独立分支，由你在本地手动接管完成。
+                  {tr(
+                    '将当前工作区改动导出到独立分支，由你在本地手动接管完成。',
+                    'Export current workspace changes to a separate branch to finish locally.',
+                  )}
                 </p>
               </div>
               <div className={s.inlineForm}>
                 <input
                   type="text"
                   className={s.input}
-                  aria-label="导出接管分支名"
+                  aria-label={tr('导出接管分支名', 'Handoff branch name')}
                   value={handoffBranch}
                   onChange={(e) => setHandoffBranch(e.target.value)}
                 />
@@ -275,18 +326,23 @@ export function CircuitBreakWaiverView({
                   state={handoffAction.state}
                   error={handoffAction.error}
                   timedOut={handoffAction.timedOut}
-                  pendingLabel="导出中…"
+                  pendingLabel={tr('导出中…', 'Exporting…')}
                   onClick={() => void handoffAction.run()}
                 >
-                  导出分支接管
+                  {tr('导出分支接管', 'Export handoff branch')}
                 </ActionButton>
               </div>
             </div>
 
             <div className={s.choiceRow}>
               <div className={s.choiceInfo}>
-                <div className={s.choiceTitle}>放弃任务</div>
-                <p className={s.choiceSub}>终止本任务并标记为 FAILED，当前候选改动不会合并。</p>
+                <div className={s.choiceTitle}>{tr('放弃任务', 'Abandon task')}</div>
+                <p className={s.choiceSub}>
+                  {tr(
+                    '终止本任务并标记为 FAILED，当前候选改动不会合并。',
+                    'Stop this task, mark it FAILED, and discard candidate changes.',
+                  )}
+                </p>
               </div>
               <button
                 type="button"
@@ -294,16 +350,25 @@ export function CircuitBreakWaiverView({
                 disabled={abandonAction.state === 'pending'}
                 onClick={() => setConfirmAbandon(true)}
               >
-                放弃
+                {tr('放弃', 'Abandon')}
               </button>
             </div>
           </div>
 
           {confirmAbandon && (
-            <div className={s.confirmBox} role="alertdialog" aria-label="确认放弃任务">
-              <span>确定放弃该任务？放弃后任务将标记为 FAILED，且改动不会合并。</span>
+            <div
+              className={s.confirmBox}
+              role="alertdialog"
+              aria-label={tr('确认放弃任务', 'Confirm abandon task')}
+            >
+              <span>
+                {tr(
+                  '确定放弃该任务？放弃后任务将标记为 FAILED，且改动不会合并。',
+                  'Abandon this task? It will be marked FAILED and changes will not be merged.',
+                )}
+              </span>
               <button type="button" className={b.ghost} onClick={() => setConfirmAbandon(false)}>
-                暂不放弃
+                {tr('暂不放弃', 'Cancel')}
               </button>
               <button
                 type="button"
@@ -311,7 +376,9 @@ export function CircuitBreakWaiverView({
                 disabled={abandonAction.state === 'pending'}
                 onClick={() => void abandonAction.run()}
               >
-                {abandonAction.state === 'pending' ? '处理中…' : '确认放弃'}
+                {abandonAction.state === 'pending'
+                  ? tr('处理中…', 'Abandoning…')
+                  : tr('确认放弃', 'Confirm abandon')}
               </button>
             </div>
           )}
@@ -327,24 +394,31 @@ export function CircuitBreakWaiverView({
       {dependencyApproval && (
         <article className={s.card} data-testid="dependency-sbom-card">
           <div className={s.cardHeader}>
-            <span className={s.kindTag}>新增依赖审批</span>
-            <h3 className={s.title}>核对 SBOM 差异并重建依赖缓存</h3>
+            <span className={s.kindTag}>{tr('新增依赖审批', 'Dependency approval')}</span>
+            <h3 className={s.title}>
+              {tr('核对 SBOM 差异并重建依赖缓存', 'Review SBOM diff and rebuild dependency cache')}
+            </h3>
           </div>
           <p className={s.desc}>
             {dependencyApproval.summary ||
-              '候选改动引入了新的或变更的第三方依赖，需在指挥台核对 SBOM 差异后批准重建依赖缓存。'}
+              tr(
+                '候选改动引入了新的或变更的第三方依赖，需在指挥台核对 SBOM 差异后批准重建依赖缓存。',
+                'Candidate changes introduced new or updated third-party dependencies. Review the SBOM diff before approving a dependency cache rebuild.',
+              )}
           </p>
           <div className={s.metaRow}>
             <span>
-              生态：<code>{dependencyApproval.ecosystem}</code>
+              {tr('生态：', 'Ecosystem: ')}
+              <code>{dependencyApproval.ecosystem}</code>
             </span>
             <span>
-              Lockfile 哈希：<code>{dependencyApproval.lockfileHash}</code>
+              {tr('Lockfile 哈希：', 'Lockfile hash: ')}
+              <code>{dependencyApproval.lockfileHash}</code>
             </span>
           </div>
 
           {dependencyApproval.sbomDiff.length > 0 ? (
-            <ul className={s.sbomList} aria-label="依赖 SBOM 差异">
+            <ul className={s.sbomList} aria-label={tr('依赖 SBOM 差异', 'Dependency SBOM diff')}>
               {dependencyApproval.sbomDiff.map((dep, i) => (
                 <li
                   key={`${dep.name}-${i}`}
@@ -370,7 +444,12 @@ export function CircuitBreakWaiverView({
               ))}
             </ul>
           ) : (
-            <p className={s.desc}>未提供逐项包清单，请核对上方 lockfile 哈希后决定是否重建缓存。</p>
+            <p className={s.desc}>
+              {tr(
+                '未提供逐项包清单，请核对上方 lockfile 哈希后决定是否重建缓存。',
+                'No package-level diff provided. Verify the lockfile hash above before rebuilding the cache.',
+              )}
+            </p>
           )}
 
           <ActionButton
@@ -378,10 +457,10 @@ export function CircuitBreakWaiverView({
             state={depRebuildAction.state}
             error={depRebuildAction.error}
             timedOut={depRebuildAction.timedOut}
-            pendingLabel="重建缓存中…"
+            pendingLabel={tr('重建缓存中…', 'Rebuilding cache…')}
             onClick={() => void depRebuildAction.run()}
           >
-            批准并重建依赖缓存
+            {tr('批准并重建依赖缓存', 'Approve & rebuild cache')}
           </ActionButton>
 
           {depResult && (
@@ -395,12 +474,24 @@ export function CircuitBreakWaiverView({
       {escalations.length > 0 && (
         <article className={s.card} data-testid="escalate-waiver-card">
           <div className={s.cardHeader}>
-            <span className={s.dangerTag}>防雷 / 受保护路径升级（ESCALATE）</span>
-            <h3 className={s.title}>签发 hunk 绑定豁免（Waiver）或修改契约升版</h3>
+            <span className={s.dangerTag}>
+              {tr(
+                '防雷 / 受保护路径升级（ESCALATE）',
+                'Anti-sabotage / protected-path escalation (ESCALATE)',
+              )}
+            </span>
+            <h3 className={s.title}>
+              {tr(
+                '签发 hunk 绑定豁免（Waiver）或修改契约升版',
+                'Issue hunk-bound waiver or revise contract',
+              )}
+            </h3>
           </div>
           <p className={s.desc}>
-            豁免严格绑定到单条规则、文件与 hunk 哈希（且绑定当前契约版本 v{task?.specVersion ?? 1}
-            ），任何代码或契约变动都会使豁免失效。
+            {tr(
+              `豁免只对当前候选和契约 v${task?.specVersion ?? 1} 的这条规则、文件和 hunk 生效。签发后 24 小时到期。`,
+              `This waiver covers this candidate, contract v${task?.specVersion ?? 1}, rule, file, and hunk. It expires in 24 hours.`,
+            )}
           </p>
 
           <div className={s.escalateList}>
@@ -408,7 +499,7 @@ export function CircuitBreakWaiverView({
               const hunks: EscalationHunk[] =
                 item.offending.length > 0
                   ? item.offending
-                  : [{ file: '(未定位具体文件)', hunkHash: item.id }];
+                  : [{ file: tr('(未定位具体文件)', '(file unspecified)'), hunkHash: item.id }];
               return hunks.map((hunk, idx) => {
                 const key = `${item.id}:${hunk.file}:${hunk.hunkHash}:${idx}`;
                 const issuedId = waivedKeys[key];
@@ -423,7 +514,11 @@ export function CircuitBreakWaiverView({
                         {hunk.line != null ? `:${hunk.line}` : ''}
                       </code>
                       <code>hunk:{hunk.hunkHash}</code>
-                      {issuedId && <span className={s.okTag}>已签发豁免 · {issuedId}</span>}
+                      {issuedId && (
+                        <span className={s.okTag}>
+                          {tr(`已签发豁免 · ${issuedId}`, `Waiver issued · ${issuedId}`)}
+                        </span>
+                      )}
                     </div>
                     <div className={s.choiceSub}>{item.summary}</div>
 
@@ -432,8 +527,8 @@ export function CircuitBreakWaiverView({
                         <input
                           type="text"
                           className={s.textInput}
-                          aria-label={`豁免原因 ${hunk.file}`}
-                          placeholder="输入豁免原因（必填）"
+                          aria-label={tr(`豁免原因 ${hunk.file}`, `Waiver reason for ${hunk.file}`)}
+                          placeholder={tr('输入豁免原因（必填）', 'Enter waiver reason (required)')}
                           value={waiverReasons[key] ?? ''}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -445,10 +540,10 @@ export function CircuitBreakWaiverView({
                           type="button"
                           state={isPending ? 'pending' : err ? 'failed' : 'idle'}
                           error={err}
-                          pendingLabel="签发中…"
+                          pendingLabel={tr('签发中…', 'Issuing…')}
                           onClick={() => void handleIssueWaiver(item, hunk, key)}
                         >
-                          签发 hunk 豁免
+                          {tr('签发 hunk 豁免', 'Issue hunk waiver')}
                         </ActionButton>
                         {onOpenRevise && (
                           <button
@@ -460,7 +555,7 @@ export function CircuitBreakWaiverView({
                               onResolved?.('revise', { file: hunk.file, ruleId: item.ruleId });
                             }}
                           >
-                            修改契约并升版
+                            {tr('修改契约并升版', 'Revise contract')}
                           </button>
                         )}
                       </div>

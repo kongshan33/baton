@@ -1,12 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { tr } from '../i18n';
 /** The three states of a write control (R13.6), plus `idle` before the first attempt. */
 export type ActionState = 'idle' | 'pending' | 'ok' | 'failed';
 /** A write with no result after this long is shown as failed, never as success (R13.10). */
 export const ACTION_TIMEOUT_MS = 30_000;
 export const TIMEOUT_REASON = '30 秒内没有收到服务的结果；按服务返回的事实显示，没有当作成功';
+export function getTimeoutReason(): string {
+  return tr(
+    TIMEOUT_REASON,
+    'No response from the service within 30s; displaying actual service state without assuming success',
+  );
+}
 export class ActionTimeout extends Error {
   constructor() {
-    super(TIMEOUT_REASON);
+    super(getTimeoutReason());
   }
 }
 export interface Action<A extends unknown[]> {
@@ -62,7 +69,7 @@ export function useAction<A extends unknown[]>(
       if (mine !== attempt.current) return false;
       setState('failed');
       setTimedOut(e instanceof ActionTimeout);
-      setError(e instanceof Error && e.message ? e.message : '操作失败');
+      setError(e instanceof Error && e.message ? e.message : tr('操作失败', 'Operation failed'));
       return false;
     } finally {
       clearTimeout(timer);

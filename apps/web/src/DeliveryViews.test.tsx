@@ -62,7 +62,97 @@ afterEach(() => {
 });
 
 describe('ReportView (Tasks 29.4 & 37.4)', () => {
-  it('collapses L1 as "全部正常" when zero deviations and expands on click', async () => {
+  it('opens a sampled completion, shows stream gaps and records the human audit', async () => {
+    let reason = '';
+    const audit = { kind: 'sample', ref: 't-101', label: '', candidateId: 'c-81b2' };
+    const service = installService({
+      task_report_get: () =>
+        baseReport({
+          assurance: {
+            specVersion: 1,
+            candidateId: 'c-81b2',
+            acceptance: [],
+            checkLimits: [],
+            waivers: [],
+            waiverHistoryIncomplete: false,
+            escapedDefects: { affected: 0, merged: 1, rate: 0 },
+            baselineInventoryKnown: true,
+            acceptedBaselines: [
+              {
+                check: 'suite',
+                version: 2,
+                accepted: ['legacy'],
+                observed: ['legacy'],
+                runId: 'receipt-7',
+              },
+            ],
+            executionPlatforms: [
+              {
+                os: 'darwin',
+                arch: 'arm64',
+                release: '24.6.0',
+                runner: 'seatbelt',
+                check: 'suite',
+                runId: 'receipt-7',
+              },
+            ],
+          },
+        }),
+      delivery_quality_get: () => ({
+        targets: [
+          {
+            kind: 'escape_path',
+            ref: '["merge-1","calc.py"]',
+            candidateId: 'candidate-1',
+            label: 'calc.py',
+            escapeEvidence: 'merge-sha · ci_failure/19',
+            decision: { outcome: 'causal', reason: 'negative cartons regressed', actor: 'owner' },
+          },
+          {
+            ...audit,
+            ...(reason ? { decision: { outcome: 'defect', reason, actor: 'owner' } } : {}),
+          },
+        ],
+        waiverUsage: { used: 1, assessedDone: 4, unknownDone: 1 },
+        falseBlockRate: { hits: 0, total: 0, rate: null },
+        reviewMissRate: { hits: 1, total: 2, rate: 0.5 },
+        interventions: { perDoneTask: 1 },
+        greenSampling: {
+          percent: 10,
+          eligible: 12,
+          selected: 1,
+          completed: reason ? 1 : 0,
+          pending: reason ? 0 : 1,
+          findings: reason ? 1 : 0,
+        },
+        stream: { status: 'gap', highest: 3, contiguous: 1, pendingAttribution: 2, stale: false },
+      }),
+      delivery_audit: (a) => {
+        reason = String(a.reason);
+        return {};
+      },
+    });
+    renderWithQuery(<ReportView taskId="t-101" project={project} />);
+    const area = await screen.findByRole('region', { name: '交付保证度声明' });
+    expect(area).toHaveTextContent('legacy');
+    expect(area).toHaveTextContent('darwin 24.6.0 / arm64');
+    const form = await within(area).findByRole('region', { name: '交付质量与复核' });
+    const cause = within(form).getByText('复核逃逸缺陷致因路径 · calc.py').closest('details')!;
+    expect(cause).toHaveAttribute('open');
+    expect(within(cause).getByText(/negative cartons regressed/)).toBeVisible();
+    expect(within(cause).getByText('merge-sha · ci_failure/19')).toBeVisible();
+    expect(form).toHaveTextContent('缺少第 2 号，源端已到 3');
+    expect(form).toHaveTextContent('1/4 (25.0%)');
+    expect(form).toHaveTextContent('无样本');
+    const save = within(form).getByRole('button', { name: '确认该范围存在缺陷' });
+    expect(save).toBeDisabled();
+    const user = userEvent.setup();
+    await user.type(within(form).getByLabelText('独立复核的证据和理由'), '边界用例未被覆盖');
+    await user.click(save);
+    await waitFor(() => expect(form).toHaveTextContent('owner · 发现缺陷 · 边界用例未被覆盖'));
+    expect(service.calls.filter((c) => c.method === 'delivery_audit')).toHaveLength(1);
+  });
+  it('collapses L1 as "未记录偏差" when zero deviations and expands on click', async () => {
     installService();
     const user = userEvent.setup();
     renderWithQuery(<ReportView taskId="t-101" project={project} report={baseReport()} />);
@@ -71,12 +161,73 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       '可以合并：检查 12/12 通过，独立审查通过',
     );
     const collapsed = screen.getByTestId('report-l1-collapsed');
-    expect(collapsed).toHaveTextContent('全部正常');
+    expect(collapsed).toHaveTextContent('未记录偏差');
     expect(screen.queryByTestId('report-l1-expanded')).not.toBeInTheDocument();
 
     await user.click(collapsed);
     expect(screen.getByTestId('report-l1-expanded')).toBeInTheDocument();
     expect(screen.getByTestId('report-coordinator-summary')).toHaveTextContent('摘要');
+  });
+
+  it('shows execution, review-only ACs, exclusions, applied waivers and the observed rate on opening a DONE report', () => {
+    installService();
+    const report = baseReport({
+      assurance: {
+        candidateId: 'c-81b2',
+        specVersion: 1,
+        acceptance: [
+          {
+            id: 'AC-1',
+            text: '加零',
+            basis: 'execution',
+            sourceRef: 'check:1',
+            pair: {
+              acId: 'AC-1',
+              tag: 'zero',
+              title: 'zero',
+              baseRunId: 'base-run',
+              candidateRunId: 'candidate-run',
+              oracleHash: 'oracle',
+              environmentHash: 'env',
+              outcome: 'baseline_green',
+            },
+          },
+          { id: 'AC-2', text: '乘法', basis: 'review', sourceRef: 'review:2' },
+        ],
+        changeTrace: [
+          {
+            hunk: 'frozen-hunk',
+            file: 'settings.py',
+            line: 4,
+            target: 'M-1',
+            reason: '重命名局部计数器',
+          },
+        ],
+        checkLimits: [{ id: 'test:live', reason: '需联网' }],
+        waivers: [{ id: 'w1', ruleId: 'protected', file: 'calc.py', reason: '授权改动' }],
+        waiverHistoryIncomplete: false,
+        escapedDefects: { affected: 1, merged: 4, rate: 0.25 },
+      },
+    });
+    renderWithQuery(<ReportView taskId="t-101" project={project} report={report} />);
+    const declaration = screen.getByRole('region', { name: '交付保证度声明' });
+    expect(declaration).toHaveTextContent('基线与候选同绿（兼容性）');
+    expect(declaration).toHaveTextContent('base-run → candidate-run');
+    for (const text of [
+      'settings.py:4',
+      'M-1',
+      '重命名局部计数器',
+      '有执行证据',
+      '仅审查确认',
+      'check:1',
+      'test:live',
+      '需联网',
+      '授权改动',
+      'w1',
+      '1/4',
+      '25.0%',
+    ])
+      expect(declaration).toHaveTextContent(text);
   });
 
   it('auto-expands L1 with deviation styling when deviations, waivers, or WARN/flaky exist', () => {

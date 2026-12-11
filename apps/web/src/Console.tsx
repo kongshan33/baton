@@ -32,7 +32,8 @@ import {
   readConsolePage,
   type ConsolePage,
 } from './navigate';
-import { views, useView, type View } from './hooks/useView';
+import { views, viewLabel, useView, type View } from './hooks/useView';
+import { useI18n } from './i18n';
 import { NeedsItems } from './components/NeedsItems';
 import { deriveNeeds, deriveRows, greeting, localNeedItems, mood, taskUrl } from './model';
 import type {
@@ -51,6 +52,7 @@ interface Props {
 }
 /** The signed-in "today" page for one project. */
 export function Console({ identity, projects, project }: Props) {
+  const { locale, isEn, tr } = useI18n();
   const client = useQueryClient();
   const today = useQuery({
     queryKey: ['today', project.id],
@@ -97,12 +99,13 @@ export function Console({ identity, projects, project }: Props) {
   });
   const [bell, setBell] = useState<HTMLButtonElement | null>(null);
   const data = live.stale ? null : (today.data ?? null);
-  const needs = useMemo(() => (data ? deriveNeeds(data) : null), [data]);
-  const rows = useMemo(() => (data ? deriveRows(data) : null), [data]);
+  const needs = useMemo(() => (data ? deriveNeeds(data, locale) : null), [data, locale]);
+  const rows = useMemo(() => (data ? deriveRows(data, locale) : null), [data, locale]);
   const items = canReadAllProjects(identity)
     ? globalNeeds.items
-    : needs && [...localNeedItems(needs, project), ...(project.notices ?? [])];
-  const [hello] = useState(() => greeting(new Date().getHours()));
+    : needs && [...localNeedItems(needs, project, locale), ...(project.notices ?? [])];
+  const [hour] = useState(() => new Date().getHours());
+  const hello = greeting(hour, locale);
   const [goal, setGoal] = useState('');
   const [contract, setContract] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -251,7 +254,7 @@ export function Console({ identity, projects, project }: Props) {
             onBack={() => openPage({ kind: 'home' })}
             onStarted={(id) => {
               openPage({ kind: 'home' });
-              setResult('已启动任务「' + id + '」。');
+              setResult(tr('已启动任务「' + id + '」。', 'Started task "' + id + '".'));
               void refresh();
             }}
             onNavigate={(href) => {
@@ -351,21 +354,30 @@ export function Console({ identity, projects, project }: Props) {
           />
         ) : (
           <>
-            <nav className={s.regions} aria-label="工作区域">
+            <nav className={s.regions} aria-label={tr('工作区域', 'Workspace regions')}>
               {views.map((v) => (
                 <button
                   key={v.id}
                   aria-current={view === v.id ? 'page' : undefined}
                   onClick={() => selectView(v.id)}
                 >
-                  {v.label}
+                  {viewLabel(v.id, locale)}
                 </button>
               ))}
             </nav>
             {view !== 'agents' && data?.summary && (
               <p className={s.summary}>
-                今天交付 <b>{data.summary.delivered}</b> 个任务，你介入了{' '}
-                <b>{data.summary.interventions}</b> 次
+                {isEn ? (
+                  <>
+                    Delivered <b>{data.summary.delivered}</b> tasks today with{' '}
+                    <b>{data.summary.interventions}</b> interventions
+                  </>
+                ) : (
+                  <>
+                    今天交付 <b>{data.summary.delivered}</b> 个任务，你介入了{' '}
+                    <b>{data.summary.interventions}</b> 次
+                  </>
+                )}
               </p>
             )}
             {view !== 'agents' && <ErrorLine text={today.error?.message} />}
@@ -398,14 +410,14 @@ export function Console({ identity, projects, project }: Props) {
             )}
             {view === 'needs' && (
               <section>
-                <h2>需要你</h2>
+                <h2>{tr('需要你', 'Needs You')}</h2>
                 {globalNeeds.error && <ErrorLine text={globalNeeds.error} />}
                 {!items ? (
-                  '正在读取…'
+                  tr('正在读取…', 'Loading…')
                 ) : items.length ? (
                   <NeedsItems items={items} currentProjectId={project.id} onOpen={openNeedItem} />
                 ) : (
-                  '没有需要你处理的事项。'
+                  tr('没有需要你处理的事项。', 'Nothing needs your attention.')
                 )}
               </section>
             )}
@@ -422,7 +434,7 @@ export function Console({ identity, projects, project }: Props) {
                 />
               ) : data?.mergeQueue?.length ? (
                 <section>
-                  <h2>合并队列</h2>
+                  <h2>{tr('合并队列', 'Merge Queue')}</h2>
                   <ol>
                     {data.mergeQueue.map((m, i) => (
                       <li key={i}>
@@ -449,8 +461,13 @@ export function Console({ identity, projects, project }: Props) {
               ))}
             {view === 'report' && (
               <section>
-                <h2>汇报</h2>
-                <p>交付数只统计已通过最终门禁的任务。</p>
+                <h2>{tr('汇报', 'Reports')}</h2>
+                <p>
+                  {tr(
+                    '交付数只统计已通过最终门禁的任务。',
+                    'Delivery count only includes tasks that passed the final gate.',
+                  )}
+                </p>
                 {finishedTasks.length > 0 && (
                   <ul>
                     {finishedTasks.map((t) => (
@@ -467,7 +484,7 @@ export function Console({ identity, projects, project }: Props) {
                 )}
                 <p>
                   <button type="button" onClick={() => openPage({ kind: 'all-tasks' })}>
-                    查看全部任务 →
+                    {tr('查看全部任务 →', 'View all tasks →')}
                   </button>
                 </p>
               </section>
@@ -515,7 +532,7 @@ export function Console({ identity, projects, project }: Props) {
         onSubmitted={(submitted) => {
           setGoal('');
           setContract(false);
-          setResult('已提交任务「' + submitted + '」。');
+          setResult(tr('已提交任务「' + submitted + '」。', 'Submitted task "' + submitted + '".'));
           refresh();
         }}
       />

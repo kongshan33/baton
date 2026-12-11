@@ -59,6 +59,9 @@
   color: var(--ink-2);
   font-size: 12px;
 }
+.homePath {
+  overflow-wrap: anywhere;
+}
 .hint {
   color: var(--ink-2);
   font-size: 12px;
@@ -150,4 +153,11 @@
 }
 .dialog::backdrop {
   overflow: hidden;
+}
+
+.identity code {
+  overflow-wrap: anywhere;
+}
+.identity summary {
+  cursor: pointer;
 }

@@ -11,6 +11,7 @@ afterEach(() => {
 const failed: AgentView = {
   id: 'acp-1',
   setupId: 'setup-1',
+  canRetryConnection: true,
   kind: 'acp',
   name: 'Example',
   roles: ['reviewer'],
@@ -21,6 +22,7 @@ const failed: AgentView = {
   reviewer: false,
   filesystemSandboxCertified: false,
   qaWriteScopeCertified: false,
+  qaAuthor: { status: 'pending', missing: ['qa_write_scope'] },
 };
 it('validates inputs, preserves the request key across a lost response, then retries and removes the setup', async () => {
   history.replaceState(null, '', '/?view=agents');
@@ -100,10 +102,61 @@ it('refreshes changed runtime and verification within three seconds, with read-o
     reviewer: true,
     modelFamily: 'example-family',
     qaWriteScopeCertified: true,
+    qaAuthor: { status: 'available', missing: [] },
     failedStep: undefined,
   };
   await waitFor(() => expect(card.getByText('空闲')).toBeInTheDocument(), { timeout: 2950 });
   expect(card.getByText('已验证')).toBeInTheDocument();
   expect(card.getByText('example-family')).toBeInTheDocument();
-  expect(card.getByText('已认证')).toBeInTheDocument();
+  expect(card.getByText('QA 撰写者可派单')).toBeInTheDocument();
+});
+it('lets owners trigger certification for uncertified built-in agents directly from fleet cards', async () => {
+  history.replaceState(null, '', '/?view=agents');
+  let codex: AgentView = {
+    id: 'codex',
+    certifications: {
+      developer: { status: 'pending', expired: false, missing: ['check'], canRetry: true },
+      reviewer: {
+        status: 'prerequisite',
+        expired: false,
+        missing: ['review_contract'],
+        canRetry: false,
+        unavailableReason: 'independent_developer_required',
+      },
+    },
+    kind: 'codex',
+    version: '0.172.0',
+    roles: ['developer', 'reviewer'],
+    runtimeStatus: 'idle',
+    developer: false,
+    reviewer: false,
+    filesystemSandboxCertified: false,
+    qaWriteScopeCertified: false,
+    qaAuthor: { status: 'pending', missing: ['qa_write_scope'] },
+  };
+  const service = installService({
+    agents_list: () => [codex],
+    integrations_certify: () => {
+      codex = {
+        ...codex,
+        status: 'certifying',
+        runtimeStatus: 'busy',
+        certifications: {
+          ...codex.certifications!,
+          developer: { ...codex.certifications!.developer, status: 'running', canRetry: false },
+        },
+      };
+      return { integrationId: 'codex', status: 'certifying', roles: ['developer', 'reviewer'] };
+    },
+  });
+  const user = userEvent.setup();
+  renderApp();
+  const card = within(await screen.findByRole('article', { name: 'codex' }));
+  await user.click(card.getByRole('button', { name: '认证开发' }));
+  expect(service.calls).toContainEqual({
+    method: 'integrations_certify',
+    params: { integrationId: 'codex', roles: ['developer'] },
+  });
+  expect(await card.findByText(/开发认证中/)).toBeInTheDocument();
+  expect(card.queryByRole('button', { name: '移除 Agent' })).toBeNull();
 });

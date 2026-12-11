@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { cx } from '../cx';
 import { computePolicyDiffLines } from '../draft-model';
 import { useAction } from '../hooks/useAction';
+import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import { ActionButton } from './ActionButton';
 import s from './PolicyDiffDrawer.module.css';
@@ -33,6 +34,7 @@ export function PolicyDiffDrawer({
   onTrust,
   onClose,
 }: Props) {
+  const { tr } = useI18n();
   const closeBtn = useRef<HTMLButtonElement>(null);
   const trust = useAction(async () => {
     await onTrust();
@@ -73,17 +75,23 @@ export function PolicyDiffDrawer({
         <div className={s.header}>
           <div className={s.headerMain}>
             <h2 id="policy-drawer-title" className={s.title}>
-              策略变更确认（.baton/policy.json）
+              {tr(
+                '策略变更确认（.baton/policy.json）',
+                'Confirm Policy Change (.baton/policy.json)',
+              )}
             </h2>
             <p className={s.subtitle}>
-              来自合并目标分支 {baseBranch || 'base'}，在确认信任前不会执行新策略配置。
+              {tr(
+                `来自合并目标分支 ${baseBranch || 'base'}，在确认信任前不会执行新策略配置。`,
+                `From target branch ${baseBranch || 'base'}. The new policy will not take effect until trusted.`,
+              )}
             </p>
           </div>
           <button
             ref={closeBtn}
             type="button"
             className={s.close}
-            aria-label="关闭策略变更抽屉"
+            aria-label={tr('关闭策略变更抽屉', 'Close policy change drawer')}
             disabled={busy}
             onClick={onClose}
           >
@@ -93,19 +101,22 @@ export function PolicyDiffDrawer({
         <div className={s.body}>
           <div className={s.hashes}>
             <div className={s.hashRow}>
-              <span>已信任哈希：</span>
-              <code>{trustedHash || '尚无本地信任记录'}</code>
+              <span>{tr('已信任哈希：', 'Trusted hash: ')}</span>
+              <code>{trustedHash || tr('尚无本地信任记录', 'No local trusted snapshot yet')}</code>
             </div>
             <div className={s.hashRow}>
-              <span>当前 base 哈希：</span>
-              <code>{currentHash || '未知'}</code>
+              <span>{tr('当前 base 哈希：', 'Current base hash: ')}</span>
+              <code>{currentHash || tr('未知', 'Unknown')}</code>
             </div>
           </div>
           <p className={s.notice}>
-            确认“信任并应用”属于高风险操作，仅限指挥台本机确认。应用后，门禁与策略检查将按该版本执行。
+            {tr(
+              '确认“信任并应用”属于高风险操作，仅限指挥台本机确认。应用后，门禁与策略检查将按该版本执行。',
+              '"Trust & Apply" is a high-risk action and can only be confirmed locally in the Command Center. Once applied, gates and policy checks will use this version.',
+            )}
           </p>
           <div className={s.diffWrap}>
-            <div className={s.diffTitle}>策略差异（Diff）</div>
+            <div className={s.diffTitle}>{tr('策略差异（Diff）', 'Policy Diff')}</div>
             {lines.length ? (
               <div className={s.diffLines} data-testid="policy-diff">
                 {lines.map((line, i) => (
@@ -126,7 +137,12 @@ export function PolicyDiffDrawer({
                 ))}
               </div>
             ) : (
-              <p className={s.emptyDiff}>无文本差异明细，请核对上方哈希变化。</p>
+              <p className={s.emptyDiff}>
+                {tr(
+                  '无文本差异明细，请核对上方哈希变化。',
+                  'No text diff details available; verify the hash change above.',
+                )}
+              </p>
             )}
           </div>
         </div>
@@ -136,13 +152,13 @@ export function PolicyDiffDrawer({
             state={trust.state}
             error={trust.error}
             timedOut={trust.timedOut}
-            pendingLabel="应用中…"
+            pendingLabel={tr('应用中…', 'Applying…')}
             onClick={() => void trust.run()}
           >
-            信任并应用
+            {tr('信任并应用', 'Trust & Apply')}
           </ActionButton>
           <button type="button" className={b.ghost} disabled={busy} onClick={onClose}>
-            取消
+            {tr('取消', 'Cancel')}
           </button>
         </div>
       </aside>

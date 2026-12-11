@@ -9,16 +9,24 @@ import { useView } from './hooks/useView';
 import { Header } from './components/Header';
 import { ErrorLine } from './components/Message';
 import { openIn, projectHref } from './navigate';
+import { useI18n } from './i18n';
 import type { IdentityView, ProjectView } from './types';
 import b from './styles/button.module.css';
 import s from './App.module.css';
-const idle = { text: '等待连接', connected: false };
 const none = () => {};
 /** Chooses the page state: signing in, no project, or the console for the selected project. */
 export function App() {
+  const { locale, tr } = useI18n();
   const [emptyView, selectEmptyView] = useView();
   const [dismissedPendingId, setDismissedPendingId] = useState<string | null>(null);
   const client = useQueryClient();
+  const prevLocale = useRef(locale);
+  useEffect(() => {
+    if (prevLocale.current !== locale) {
+      prevLocale.current = locale;
+      void client.invalidateQueries();
+    }
+  }, [locale, client]);
   const [sessionError, setSessionError] = useState<string | null>(null);
   const autoConnectTried = useRef(false);
   const identity = useQuery({
@@ -31,6 +39,7 @@ export function App() {
   const projects = useQuery({
     queryKey: ['projects'],
     queryFn: () => api<ProjectView[]>('projects_list'),
+    refetchInterval: 60_000,
     enabled: !!identity.data,
   });
   const pendingWizards = useQuery({
@@ -52,9 +61,13 @@ export function App() {
       setSessionError(null);
       await client.invalidateQueries();
     } catch (e) {
-      setSessionError(e instanceof Error ? e.message : '连接本地工作台失败');
+      setSessionError(
+        e instanceof Error
+          ? e.message
+          : tr('连接本地工作台失败', 'Failed to connect to local console'),
+      );
     }
-  }, [client]);
+  }, [client, tr]);
   useEffect(() => {
     if (unauthenticated && !autoConnectTried.current) {
       autoConnectTried.current = true;
@@ -81,7 +94,7 @@ export function App() {
             project={null}
             nav
             needs={null}
-            connection={{ text: '后台运行中', connected: true }}
+            connection={{ text: tr('后台运行中', 'Running in background'), connected: true }}
             onBell={none}
             agentsActive={emptyView === 'agents'}
             onPanel={(kind) => {
@@ -92,7 +105,7 @@ export function App() {
             {emptyView === 'agents' ? (
               <AgentFleet manage />
             ) : pendingWizards.isPending ? (
-              <p>正在加载…</p>
+              <p>{tr('正在加载…', 'Loading…')}</p>
             ) : (
               <OnboardingWizard
                 initialProjectId={pending?.projectId ?? null}
@@ -129,7 +142,7 @@ export function App() {
           project={null}
           nav
           needs={null}
-          connection={{ text: '没有可访问的项目', connected: false }}
+          connection={{ text: tr('没有可访问的项目', 'No accessible projects'), connected: false }}
           onBell={none}
           agentsActive={emptyView === 'agents'}
           onPanel={(kind) => {
@@ -142,7 +155,9 @@ export function App() {
       </>
     );
   }
-  const connection = unauthenticated ? { text: '正在连接工作台', connected: false } : idle;
+  const connection = unauthenticated
+    ? { text: tr('正在连接工作台', 'Connecting to console'), connected: false }
+    : { text: tr('等待连接', 'Connecting'), connected: false };
   const error =
     sessionError ?? (unauthenticated ? null : (identity.error ?? projects.error)?.message);
   return (
@@ -160,7 +175,7 @@ export function App() {
         <ErrorLine text={error} />
         {unauthenticated && sessionError && (
           <button type="button" className={b.primary} onClick={() => void reconnect()}>
-            重新连接
+            {tr('重新连接', 'Reconnect')}
           </button>
         )}
       </main>

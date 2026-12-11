@@ -1,8 +1,11 @@
+import { DeliveryQuality } from './DeliveryQuality';
+import type { DeliveryAssurance } from '../types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
+import { type Locale, tr as translate, useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import type { ProjectView, ReviewerIndependence } from '../types';
 import { ActionButton } from './ActionButton';
@@ -77,6 +80,7 @@ export interface ReportTrailerPreview {
 }
 
 export interface TaskReportData {
+  assurance?: DeliveryAssurance;
   taskId: string;
   title: string;
   specVersion: number;
@@ -137,6 +141,7 @@ export interface TaskReportData {
 
 /** Raw `ReportCard` shape returned by the server `task_report_get` RPC (`workflow/report.ts`). */
 export interface ServerReportCardPayload {
+  assurance?: DeliveryAssurance;
   taskId: string;
   l0: string;
   l1: { label: string; value: string; sourceRef: string | null; deviation: boolean }[];
@@ -193,26 +198,26 @@ export interface ReportViewProps {
   onLoadEvidence?: (taskId: string, category: ReportEvidenceCategory) => Promise<string>;
 }
 
-const EVIDENCE_TABS: { key: ReportEvidenceCategory; label: string }[] = [
-  { key: 'diff', label: '差异' },
-  { key: 'checks', label: '检查日志' },
-  { key: 'review', label: '审查意见' },
-  { key: 'turns', label: '每回合' },
-  { key: 'events', label: '事件' },
+const EVIDENCE_TABS: { key: ReportEvidenceCategory; labelZh: string; labelEn: string }[] = [
+  { key: 'diff', labelZh: '差异', labelEn: 'Diff' },
+  { key: 'checks', labelZh: '检查日志', labelEn: 'Check logs' },
+  { key: 'review', labelZh: '审查意见', labelEn: 'Review comments' },
+  { key: 'turns', labelZh: '每回合', labelEn: 'Turns' },
+  { key: 'events', labelZh: '事件', labelEn: 'Events' },
 ];
 
-const REDLINE_LABELS: Record<ReportRedlineItem['id'], string> = {
-  no_scope_creep: '无越界修改',
-  no_hardcoding_or_fake: '无硬编码 / 假实现',
-  minimal_diff: '最小必要变更',
-  resource_and_concurrency_safety: '资源与并发安全',
+const REDLINE_LABELS: Record<ReportRedlineItem['id'], [string, string]> = {
+  no_scope_creep: ['无越界修改', 'No scope creep'],
+  no_hardcoding_or_fake: ['无硬编码 / 假实现', 'No hardcoding or fake implementation'],
+  minimal_diff: ['最小必要变更', 'Minimal necessary diff'],
+  resource_and_concurrency_safety: ['资源与并发安全', 'Resource & concurrency safety'],
 };
 
-const INDEPENDENCE_LABELS: Record<'L0' | ReviewerIndependence, string> = {
-  L0: 'L0 · 同源审查',
-  L1: 'L1 · 独立会话',
-  L2: 'L2 · 不同工具',
-  L3: 'L3 · 异构模型族',
+const INDEPENDENCE_LABELS: Record<'L0' | ReviewerIndependence, [string, string]> = {
+  L0: ['L0 · 同源审查', 'L0 · Same-origin review'],
+  L1: ['L1 · 独立会话', 'L1 · Separate session'],
+  L2: ['L2 · 不同工具', 'L2 · Different tool'],
+  L3: ['L3 · 异构模型族', 'L3 · Different model family'],
 };
 
 function formatTrailers(t: ReportTrailerPreview): string {
@@ -226,30 +231,36 @@ function formatTrailers(t: ReportTrailerPreview): string {
   ].join('\n');
 }
 
-function signingText(status: TaskReportData['signingStatus']): string {
-  if (status === 'signed') return '已签名';
-  if (status === 'waiting') return '等待签名解锁';
-  if (status === 'failed') return '签名失败';
-  if (status === 'unsigned') return '未签名';
+function signingText(status: TaskReportData['signingStatus'], locale?: Locale): string {
+  if (status === 'signed') return translate('已签名', 'Signed', locale);
+  if (status === 'waiting') return translate('等待签名解锁', 'Waiting for signing unlock', locale);
+  if (status === 'failed') return translate('签名失败', 'Signing failed', locale);
+  if (status === 'unsigned') return translate('未签名', 'Unsigned', locale);
   return '';
 }
 
-function pushText(status: TaskReportData['pushStatus'], remote?: string, branch?: string): string {
+function pushText(
+  status: TaskReportData['pushStatus'],
+  remote?: string,
+  branch?: string,
+  locale?: Locale,
+): string {
   const target = `${remote || 'origin'}/${branch || 'main'}`;
-  if (status === 'pushed') return `已推送到 ${target}`;
-  if (status === 'pushing') return `正在推送到 ${target}`;
-  if (status === 'failed') return '推送失败';
-  if (status === 'unpushed') return '未推送';
+  if (status === 'pushed') return translate(`已推送到 ${target}`, `Pushed to ${target}`, locale);
+  if (status === 'pushing')
+    return translate(`正在推送到 ${target}`, `Pushing to ${target}`, locale);
+  if (status === 'failed') return translate('推送失败', 'Push failed', locale);
+  if (status === 'unpushed') return translate('未推送', 'Not pushed', locale);
   return '';
 }
 
-function formatDurationMs(ms: number): string {
-  if (!Number.isFinite(ms) || ms <= 0) return '<1 秒';
+function formatDurationMs(ms: number, locale?: Locale): string {
+  if (!Number.isFinite(ms) || ms <= 0) return translate('<1 秒', '<1s', locale);
   if (ms < 1000) return `${Math.round(ms)}ms`;
   const secs = Math.round(ms / 1000);
-  if (secs < 60) return `${secs} 秒`;
+  if (secs < 60) return translate(`${secs} 秒`, `${secs}s`, locale);
   const mins = Math.round(secs / 60);
-  return `${mins} 分钟`;
+  return translate(`${mins} 分钟`, `${mins}m`, locale);
 }
 
 function parseLocation(loc: string | null): { file?: string; line?: number } {
@@ -264,7 +275,10 @@ function isTaskReportData(raw: TaskReportData | ServerReportCardPayload): raw is
 }
 
 /** Normalizes either a pre-formatted `TaskReportData` or a live server `ReportCard` response. */
-export function normalizeReportData(raw: TaskReportData | ServerReportCardPayload): TaskReportData {
+export function normalizeReportData(
+  raw: TaskReportData | ServerReportCardPayload,
+  locale?: Locale,
+): TaskReportData {
   if (isTaskReportData(raw)) {
     return {
       ...raw,
@@ -285,7 +299,9 @@ export function normalizeReportData(raw: TaskReportData | ServerReportCardPayloa
         !(d.kind === 'waiver' && waivers.length > 0) &&
         !(d.kind === 'warn_or_flaky' && gateWarnings.length > 0),
     )
-    .map((d) => (d.detail ? `${d.label}：${d.detail}` : d.label));
+    .map((d) =>
+      d.detail ? translate(`${d.label}：${d.detail}`, `${d.label}: ${d.detail}`, locale) : d.label,
+    );
 
   const redlines: ReportRedlineItem[] | undefined = v08?.redlines?.map((r) => {
     const loc = parseLocation(r.location);
@@ -314,7 +330,9 @@ export function normalizeReportData(raw: TaskReportData | ServerReportCardPayloa
   return {
     taskId: raw.taskId,
     title: raw.taskId,
-    specVersion: 1,
+    specVersion: raw.assurance?.specVersion ?? 1,
+    candidateId: raw.assurance?.candidateId,
+    assurance: raw.assurance,
     l0: raw.l0,
     l1Tags: (raw.l1 ?? []).map((tag, i) => ({
       id: `l1-${i}`,
@@ -331,7 +349,7 @@ export function normalizeReportData(raw: TaskReportData | ServerReportCardPayloa
     l2Phases: (raw.l2 ?? []).map((p) => ({
       phase: p.phase,
       actor: p.executor,
-      duration: formatDurationMs(p.durationMs),
+      duration: formatDurationMs(p.durationMs, locale),
       summary: p.outcome,
     })),
     evidencePurged: raw.evidencePurged,
@@ -345,10 +363,16 @@ export function normalizeReportData(raw: TaskReportData | ServerReportCardPayloa
   };
 }
 
-function validateCommitSubject(message: string): string | null {
+function validateCommitSubject(message: string, locale?: Locale): string | null {
   const first = message.split(/\r?\n/)[0]?.trim() ?? '';
-  if (!first) return '提交说明首行不能为空';
-  if (first.length > 72) return `标题 ${first.length} 个字符，超过 72 字符限制`;
+  if (!first)
+    return translate('提交说明首行不能为空', 'Commit subject line cannot be empty', locale);
+  if (first.length > 72)
+    return translate(
+      `标题 ${first.length} 个字符，超过 72 字符限制`,
+      `Subject is ${first.length} characters, exceeding the 72-character limit`,
+      locale,
+    );
   return null;
 }
 
@@ -364,6 +388,7 @@ export function ReportView({
   onOpenTask,
   onLoadEvidence,
 }: ReportViewProps) {
+  const { locale, tr } = useI18n();
   const client = useQueryClient();
   const reportQuery = useQuery({
     queryKey: ['task-report', taskId],
@@ -372,7 +397,10 @@ export function ReportView({
   });
 
   const rawReport = initialReport !== undefined ? initialReport : (reportQuery.data ?? null);
-  const report = useMemo(() => (rawReport ? normalizeReportData(rawReport) : null), [rawReport]);
+  const report = useMemo(
+    () => (rawReport ? normalizeReportData(rawReport, locale) : null),
+    [rawReport, locale],
+  );
 
   const hasDeviations = useMemo(() => {
     if (!report) return false;
@@ -413,7 +441,7 @@ export function ReportView({
   const evCacheRef = useRef<Partial<Record<ReportEvidenceCategory, string>>>({});
   const inFlightRef = useRef<Set<ReportEvidenceCategory>>(new Set());
 
-  const commitError = commitEditorOpen ? validateCommitSubject(commitMessage) : null;
+  const commitError = commitEditorOpen ? validateCommitSubject(commitMessage, locale) : null;
 
   const enqueueAction = useAction(
     async () => {
@@ -472,7 +500,7 @@ export function ReportView({
       evCacheRef.current[category] = content;
       setEvCache((prev) => ({ ...prev, [category]: content }));
     } catch (e) {
-      const msg = e instanceof Error ? e.message : '证据加载失败';
+      const msg = e instanceof Error ? e.message : tr('证据加载失败', 'Failed to load evidence');
       setEvError((prev) => ({ ...prev, [category]: msg }));
     } finally {
       inFlightRef.current.delete(category);
@@ -499,14 +527,19 @@ export function ReportView({
     if (!report) return [];
     const list = [...report.deviations];
     for (const w of report.waivers ?? []) {
-      list.push(`Waiver 豁免（${w.ruleId} · ${w.file}）：${w.reason}`);
+      list.push(
+        tr(
+          `Waiver 豁免（${w.ruleId} · ${w.file}）：${w.reason}`,
+          `Waiver (${w.ruleId} · ${w.file}): ${w.reason}`,
+        ),
+      );
     }
     for (const g of report.gateWarnings ?? []) {
-      const tag = g.kind === 'flaky' ? 'flaky 抖动' : 'WARN';
-      list.push(`${tag}（${g.ruleId}）：${g.summary}`);
+      const tag = g.kind === 'flaky' ? tr('flaky 抖动', 'Flaky') : 'WARN';
+      list.push(tr(`${tag}（${g.ruleId}）：${g.summary}`, `${tag} (${g.ruleId}): ${g.summary}`));
     }
     return list;
-  }, [report]);
+  }, [report, tr]);
 
   const independenceWarn =
     report?.reviewerIndependence === 'L0' ||
@@ -518,7 +551,7 @@ export function ReportView({
     <div className={s.page} data-testid="report-view">
       {onBack && (
         <button type="button" className={s.back} onClick={onBack}>
-          ← 返回
+          {tr('← 返回', '← Back')}
         </button>
       )}
 
@@ -527,14 +560,22 @@ export function ReportView({
         <div className={s.bubble} aria-live="polite">
           {report
             ? hasDeviations
-              ? '任务已完成，存在偏差项需要你留意，已自动展开。'
-              : '任务已完成，一路正常，可以快速决定是否入队合并。'
-            : '正在读取完成汇报…'}
+              ? tr(
+                  '任务已完成，存在偏差项需要你留意，已自动展开。',
+                  'Task complete with deviations that need your attention (auto-expanded).',
+                )
+              : tr(
+                  '请根据验收证据和检查范围决定是否入队合并。',
+                  'Review the acceptance evidence and check coverage before enqueueing.',
+                )
+            : tr('正在读取完成汇报…', 'Loading completion report…')}
         </div>
       </section>
 
       <ErrorLine text={reportQuery.error?.message} />
-      {reportQuery.isLoading && <p className={s.loadingText}>正在加载汇报…</p>}
+      {reportQuery.isLoading && (
+        <p className={s.loadingText}>{tr('正在加载汇报…', 'Loading report…')}</p>
+      )}
 
       {report && (
         <>
@@ -551,7 +592,10 @@ export function ReportView({
                 {report.reverted ? '↺' : '✓'}
               </span>
               <span className={s.titleMeta}>
-                {report.title} · 契约 v{report.specVersion}
+                {tr(
+                  `${report.title} · 契约 v${report.specVersion}`,
+                  `${report.title} · Spec v${report.specVersion}`,
+                )}
               </span>
               <div className={s.statusBadges}>
                 {report.reviewerIndependence && (
@@ -559,17 +603,20 @@ export function ReportView({
                     className={cx(s.pill, independenceWarn ? s.pillWarn : s.pillOk)}
                     data-testid="report-independence-badge"
                   >
-                    {INDEPENDENCE_LABELS[report.reviewerIndependence]}
+                    {tr(
+                      INDEPENDENCE_LABELS[report.reviewerIndependence][0],
+                      INDEPENDENCE_LABELS[report.reviewerIndependence][1],
+                    )}
                   </span>
                 )}
                 {report.reverted && (
                   <span className={cx(s.pill, s.pillWarn)} data-testid="report-reverted-badge">
-                    已撤销
+                    {tr('已撤销', 'Reverted')}
                   </span>
                 )}
                 {report.evidencePurged && (
                   <span className={s.pill} data-testid="report-purged-badge">
-                    证据已过期清除
+                    {tr('证据已过期清除', 'Evidence purged')}
                   </span>
                 )}
               </div>
@@ -580,18 +627,183 @@ export function ReportView({
               {report.l0}
             </p>
 
-            {report.canEnqueue && !enqueued && !reworked && (
-              <p className={s.needLine}>需要你：决定是否加入合并队列</p>
+            {report.assurance && (
+              <section
+                className={s.v08Section}
+                aria-label={tr('交付保证度声明', 'Delivery assurance')}
+              >
+                <h2>{tr('交付保证度声明', 'Delivery assurance')}</h2>
+                <h3>{tr('验收条件与证据', 'Acceptance criteria and evidence')}</h3>
+                <ul>
+                  {report.assurance.acceptance.map((ac) => (
+                    <li key={ac.id}>
+                      <b>{ac.id}</b> {ac.text} ·{' '}
+                      {
+                        {
+                          execution: tr('有执行证据', 'Execution evidenced'),
+                          review: tr('仅审查确认', 'Review only'),
+                          manual: tr('仅人工确认', 'Manual confirmation only'),
+                          unknown: tr('无可核实证据', 'No verifiable evidence'),
+                        }[ac.basis]
+                      }{' '}
+                      {ac.pair && (
+                        <span>
+                          {ac.pair.outcome === 'fail_to_pass'
+                            ? tr(
+                                '基线断言失败 → 候选通过',
+                                'Base assertion failed → candidate passed',
+                              )
+                            : tr(
+                                '基线与候选同绿（兼容性）',
+                                'Base and candidate passed (compatibility)',
+                              )}{' '}
+                          <code>
+                            {ac.pair.title} · {ac.pair.baseRunId} → {ac.pair.candidateRunId}
+                          </code>
+                        </span>
+                      )}
+                      {ac.sourceRef && <code>{ac.sourceRef}</code>}
+                    </li>
+                  ))}
+                </ul>
+                {report.assurance.changeTrace?.length ? (
+                  <>
+                    <h3>{tr('改动归属', 'Change attribution')}</h3>
+                    <ul>
+                      {report.assurance.changeTrace.map((h) => (
+                        <li key={h.hunk}>
+                          <code>
+                            {h.file}:{h.line} · {h.hunk.slice(0, 12)}
+                          </code>{' '}
+                          → <b>{h.target}</b> {h.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
+                <h3>{tr('未运行或缺少回执的检查', 'Checks omitted or lacking receipts')}</h3>
+                {report.assurance.checkLimits.length ? (
+                  <ul>
+                    {report.assurance.checkLimits.map((c) => (
+                      <li key={c.id}>
+                        <code>{c.id}</code> · {c.reason}
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>
+                    {tr('已记录的检查清单中无此类项目', 'None in the recorded check inventory')}
+                  </p>
+                )}
+                <h3>{tr('已接受的失败基线', 'Accepted failure baselines')}</h3>
+                {report.assurance.acceptedBaselines?.length ? (
+                  <ul>
+                    {report.assurance.acceptedBaselines.map((row) => (
+                      <li key={row.check}>
+                        {row.check} · v{row.version} · {tr('已接受', 'Accepted')}{' '}
+                        {row.accepted.join(', ')} ·{tr('本次命中', 'Observed in run')}{' '}
+                        {row.observed === null
+                          ? tr('未知', 'Unknown')
+                          : row.observed.join(', ') || tr('无', 'None')}{' '}
+                        · <code>{row.runId}</code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>
+                    {report.assurance.baselineInventoryKnown
+                      ? tr('该版本未接受失败基线', 'No accepted failures in this check set')
+                      : tr('历史检查集基线未知', 'Historical baseline inventory unknown')}
+                  </p>
+                )}
+                <h3>{tr('检查执行平台', 'Check execution platforms')}</h3>
+                {report.assurance.executionPlatforms?.length ? (
+                  <ul>
+                    {report.assurance.executionPlatforms.map((row) => (
+                      <li key={row.runId}>
+                        {row.check} · {row.os} {row.release} / {row.arch} · {row.runner} ·{' '}
+                        <code>{row.runId}</code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>{tr('缺少执行平台回执', 'No execution platform receipt')}</p>
+                )}
+                {!!report.assurance.unknownPlatforms?.length && (
+                  <p>
+                    {tr('平台未知', 'Unknown platform')} ·{' '}
+                    {report.assurance.unknownPlatforms.join(', ')}
+                  </p>
+                )}
+                <p>
+                  {tr(
+                    '远端 CI 重跑平台另需远端执行回执。',
+                    'Remote CI requires its own execution receipt.',
+                  )}
+                </p>
+                <h3>{tr('实际使用的 Waiver', 'Waivers applied')}</h3>
+                {report.assurance.waivers.length ? (
+                  <ul>
+                    {report.assurance.waivers.map((w) => (
+                      <li key={w.id}>
+                        <code>{w.ruleId}</code> · {w.file} · {w.reason} <code>{w.id}</code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>{tr('无使用记录', 'None recorded')}</p>
+                )}
+                {report.assurance.waiverHistoryIncomplete && (
+                  <p>
+                    {tr(
+                      '历史回执不足以列全 Waiver',
+                      'Historical receipts do not identify every waiver',
+                    )}
+                  </p>
+                )}
+                <h3>
+                  {tr('项目逃逸缺陷率（累计已观测）', 'Observed project escape rate (all merges)')}
+                </h3>
+                <p>
+                  {report.assurance.escapedDefects.rate === null
+                    ? tr('尚无已合并交付', 'No merged deliveries yet')
+                    : tr(
+                        `${report.assurance.escapedDefects.affected}/${report.assurance.escapedDefects.merged} 个已合并交付有 CI 失败、撤销或紧急修复记录（${(100 * report.assurance.escapedDefects.rate).toFixed(1)}%）`,
+                        `${report.assurance.escapedDefects.affected}/${report.assurance.escapedDefects.merged} merged deliveries have a recorded CI failure, revert or hotfix (${(100 * report.assurance.escapedDefects.rate).toFixed(1)}%)`,
+                      )}
+                </p>
+                {initialReport === undefined && (
+                  <DeliveryQuality taskId={taskId} onOpenTask={onOpenTask} />
+                )}
+              </section>
             )}
-            {enqueued && <p className={cx(s.needLine, s.needLineOk)}>已入队，等待合并</p>}
+
+            {report.canEnqueue && !enqueued && !reworked && (
+              <p className={s.needLine}>
+                {tr(
+                  '需要你：决定是否加入合并队列',
+                  'Action needed: decide whether to add to the merge queue',
+                )}
+              </p>
+            )}
+            {enqueued && (
+              <p className={cx(s.needLine, s.needLineOk)}>
+                {tr('已入队，等待合并', 'Queued for merge')}
+              </p>
+            )}
 
             {/* Reverted banner with link */}
             {report.reverted && (
               <div className={s.revertBanner} data-testid="report-revert-banner">
-                <span>已撤销：该次合并已被撤销任务回滚。</span>
+                <span>
+                  {tr(
+                    '已撤销：该次合并已被撤销任务回滚。',
+                    'Reverted: this merge was rolled back by a revert task.',
+                  )}
+                </span>
                 {report.revertCommitHash && (
                   <span>
-                    撤销提交 <code>{report.revertCommitHash}</code>
+                    {tr('撤销提交', 'Revert commit')} <code>{report.revertCommitHash}</code>
                   </span>
                 )}
                 {report.revertedByTaskId &&
@@ -601,14 +813,20 @@ export function ReportView({
                       className={s.inlineLink}
                       onClick={() => onOpenTask(report.revertedByTaskId!)}
                     >
-                      查看撤销任务 {report.revertedByTaskId}
+                      {tr(
+                        `查看撤销任务 ${report.revertedByTaskId}`,
+                        `View revert task ${report.revertedByTaskId}`,
+                      )}
                     </button>
                   ) : (
                     <a
                       className={s.inlineLink}
                       href={`/?project=${encodeURIComponent(project.id)}&task=${encodeURIComponent(report.revertedByTaskId)}`}
                     >
-                      查看撤销任务 {report.revertedByTaskId}
+                      {tr(
+                        `查看撤销任务 ${report.revertedByTaskId}`,
+                        `View revert task ${report.revertedByTaskId}`,
+                      )}
                     </a>
                   ))}
               </div>
@@ -618,9 +836,17 @@ export function ReportView({
             {report.evidencePurged && (
               <div className={s.purgedBanner} data-testid="report-purged-notice">
                 <span>
-                  证据已过期清除
-                  {report.evidencePurgedAt ? `（清除时间：${report.evidencePurgedAt}）` : ''}
-                  ，仅保留结构化结论与摘要。
+                  {tr('证据已过期清除', 'Evidence expired and purged')}
+                  {report.evidencePurgedAt
+                    ? tr(
+                        `（清除时间：${report.evidencePurgedAt}）`,
+                        ` (purged at ${report.evidencePurgedAt})`,
+                      )
+                    : ''}
+                  {tr(
+                    '，仅保留结构化结论与摘要。',
+                    '; only structured verdicts and summaries remain.',
+                  )}
                 </span>
               </div>
             )}
@@ -630,7 +856,7 @@ export function ReportView({
               <div className={s.metaBar} data-testid="report-delivery-meta">
                 {report.squashCommitHash && (
                   <span>
-                    压缩提交 <code>{report.squashCommitHash}</code>
+                    {tr('压缩提交', 'Squash commit')} <code>{report.squashCommitHash}</code>
                   </span>
                 )}
                 {report.signingStatus && (
@@ -644,7 +870,7 @@ export function ReportView({
                           : s.pillWarn,
                     )}
                   >
-                    {signingText(report.signingStatus)}
+                    {signingText(report.signingStatus, locale)}
                   </span>
                 )}
                 {report.pushStatus && (
@@ -658,7 +884,12 @@ export function ReportView({
                           : s.pillWarn,
                     )}
                   >
-                    {pushText(report.pushStatus, report.commitRemote, report.commitTargetBranch)}
+                    {pushText(
+                      report.pushStatus,
+                      report.commitRemote,
+                      report.commitTargetBranch,
+                      locale,
+                    )}
                   </span>
                 )}
                 {report.pushError && <span className={s.commitHintBad}>{report.pushError}</span>}
@@ -672,8 +903,8 @@ export function ReportView({
                   type="button"
                   variant="primary"
                   state={enqueued ? 'ok' : enqueueAction.state}
-                  okLabel="✓ 已入队"
-                  pendingLabel="入队中…"
+                  okLabel={tr('✓ 已入队', '✓ Enqueued')}
+                  pendingLabel={tr('入队中…', 'Enqueuing…')}
                   error={enqueueAction.error}
                   timedOut={enqueueAction.timedOut}
                   unavailable={
@@ -682,7 +913,7 @@ export function ReportView({
                   disabled={enqueued}
                   onClick={() => void enqueueAction.run()}
                 >
-                  加入合并队列
+                  {tr('加入合并队列', 'Add to merge queue')}
                 </ActionButton>
               )}
 
@@ -693,7 +924,7 @@ export function ReportView({
                   aria-expanded={reworkOpen}
                   onClick={() => setReworkOpen((v) => !v)}
                 >
-                  退回修复
+                  {tr('退回修复', 'Send back for rework')}
                 </button>
               )}
 
@@ -703,7 +934,7 @@ export function ReportView({
                   className={b.ghost}
                   onClick={() => handleOpenEvidence('diff')}
                 >
-                  查看证据
+                  {tr('查看证据', 'View evidence')}
                 </button>
               )}
             </div>
@@ -711,9 +942,12 @@ export function ReportView({
             {reworkOpen && (
               <div className={s.reworkBox}>
                 <p>
-                  说明需要修改的问题。
+                  {tr('说明需要修改的问题。', 'Describe what needs to be fixed.')}
                   {report.repairRounds !== undefined && report.maxRepairs !== undefined
-                    ? `修复轮已用 ${report.repairRounds}/${report.maxRepairs}。`
+                    ? tr(
+                        `修复轮已用 ${report.repairRounds}/${report.maxRepairs}。`,
+                        ` Repair rounds used: ${report.repairRounds}/${report.maxRepairs}.`,
+                      )
                     : ''}
                 </p>
                 <form
@@ -727,8 +961,8 @@ export function ReportView({
                   <input
                     value={reworkReason}
                     onChange={(e) => setReworkReason(e.target.value)}
-                    placeholder="填写退回原因"
-                    aria-label="退回原因"
+                    placeholder={tr('填写退回原因', 'Enter rework reason')}
+                    aria-label={tr('退回原因', 'Rework reason')}
                   />
                   <ActionButton
                     type="submit"
@@ -738,7 +972,7 @@ export function ReportView({
                     timedOut={reworkAction.timedOut}
                     disabled={!reworkReason.trim()}
                   >
-                    确认退回
+                    {tr('确认退回', 'Confirm rework')}
                   </ActionButton>
                 </form>
               </div>
@@ -746,10 +980,15 @@ export function ReportView({
 
             {enqueued && (
               <div className={s.queuedBanner} data-testid="report-enqueued-banner">
-                <span>已加入合并队列。合并时会重放到最新主干并复核门禁证据。</span>
+                <span>
+                  {tr(
+                    '已加入合并队列。合并时会重放到最新主干并复核门禁证据。',
+                    'Added to the merge queue. It will be replayed onto the latest main branch and re-verified before merging.',
+                  )}
+                </span>
                 {onOpenMergeQueue && (
                   <button type="button" className={s.inlineLink} onClick={onOpenMergeQueue}>
-                    查看合并队列
+                    {tr('查看合并队列', 'View merge queue')}
                   </button>
                 )}
               </div>
@@ -760,21 +999,22 @@ export function ReportView({
               <div className={s.commitSection} data-testid="report-commit-section">
                 <p className={s.commitLine}>
                   <span>
-                    合并说明：压缩为 1 个提交
+                    {tr('合并说明：压缩为 1 个提交', 'Merge note: squash into 1 commit')}
                     {report.commitTargetBranch ? (
                       <>
-                        ，目标分支 <code>{report.commitTargetBranch}</code>
+                        {tr('，目标分支 ', ', target branch ')}
+                        <code>{report.commitTargetBranch}</code>
                       </>
                     ) : null}
                     {report.autoPush ? (
                       <>
-                        ，自动推送到{' '}
+                        {tr('，自动推送到 ', ', auto-push to ')}
                         <code>
                           {report.commitRemote || 'origin'}/{report.commitTargetBranch || 'main'}
                         </code>
                       </>
                     ) : null}
-                    。
+                    {tr('。', '.')}
                   </span>
                   <button
                     type="button"
@@ -782,7 +1022,9 @@ export function ReportView({
                     aria-expanded={commitEditorOpen}
                     onClick={() => setCommitEditorOpen((v) => !v)}
                   >
-                    {commitEditorOpen ? '收起提交说明' : '查看/编辑提交说明'}
+                    {commitEditorOpen
+                      ? tr('收起提交说明', 'Hide commit message')
+                      : tr('查看/编辑提交说明', 'View/edit commit message')}
                   </button>
                 </p>
                 {commitEditorOpen && (
@@ -790,7 +1032,7 @@ export function ReportView({
                     <textarea
                       className={s.commitTextarea}
                       rows={9}
-                      aria-label="提交说明"
+                      aria-label={tr('提交说明', 'Commit message')}
                       spellCheck={false}
                       readOnly={enqueued}
                       value={commitMessage}
@@ -799,8 +1041,11 @@ export function ReportView({
                     <p className={cx(s.commitHint, commitError && s.commitHintBad)}>
                       {commitError ??
                         (commitMessage === report.commitMessage
-                          ? '使用默认生成的提交说明'
-                          : '已修改提交说明，入队时将使用你的版本')}
+                          ? tr('使用默认生成的提交说明', 'Using default generated commit message')
+                          : tr(
+                              '已修改提交说明，入队时将使用你的版本',
+                              'Commit message edited; your version will be used when enqueued',
+                            ))}
                     </p>
                   </div>
                 )}
@@ -810,7 +1055,12 @@ export function ReportView({
             {/* Hook-modified files */}
             {report.hookModifiedFiles && report.hookModifiedFiles.length > 0 && (
               <div className={s.hookBox} data-testid="report-hook-files">
-                <p className={s.hookTitle}>被钩子修改的文件（{report.hookModifiedFiles.length}）</p>
+                <p className={s.hookTitle}>
+                  {tr(
+                    `被钩子修改的文件（${report.hookModifiedFiles.length}）`,
+                    `Files modified by hooks (${report.hookModifiedFiles.length})`,
+                  )}
+                </p>
                 <ul className={s.hookList}>
                   {report.hookModifiedFiles.map((file) => (
                     <li key={file}>
@@ -821,7 +1071,6 @@ export function ReportView({
               </div>
             )}
 
-            {/* L1 Tags: collapsed as "全部正常" when zero deviations; auto-expanded when deviations exist */}
             {!l1Expanded ? (
               <button
                 type="button"
@@ -829,8 +1078,8 @@ export function ReportView({
                 data-testid="report-l1-collapsed"
                 onClick={() => setL1Expanded(true)}
               >
-                <span>✓ 全部正常</span>
-                <span className={s.allOkExpand}>展开</span>
+                <span>{tr('未记录偏差', 'No recorded deviations')}</span>
+                <span className={s.allOkExpand}>{tr('展开', 'Expand')}</span>
               </button>
             ) : (
               <div className={s.l1} data-testid="report-l1-expanded">
@@ -861,7 +1110,12 @@ export function ReportView({
 
                 {allDeviations.length > 0 && (
                   <div className={s.deviationBox} data-testid="report-deviations">
-                    <strong>偏差项（{allDeviations.length}）</strong>
+                    <strong>
+                      {tr(
+                        `偏差项（${allDeviations.length}）`,
+                        `Deviations (${allDeviations.length})`,
+                      )}
+                    </strong>
                     <ul className={s.deviationList}>
                       {allDeviations.map((d, i) => (
                         <li key={i}>{d}</li>
@@ -872,7 +1126,7 @@ export function ReportView({
 
                 {report.coordinatorSummary && (
                   <p className={s.summaryLine} data-testid="report-coordinator-summary">
-                    <i className={s.summaryTag}>摘要</i>
+                    <i className={s.summaryTag}>{tr('摘要', 'Summary')}</i>
                     {report.coordinatorSummary}
                   </p>
                 )}
@@ -881,10 +1135,10 @@ export function ReportView({
           </article>
 
           {/* v0.8 Top-level Acceptance Traceability Matrix Coverage */}
-          {report.acceptanceTraceability && (
+          {!report.assurance && report.acceptanceTraceability && (
             <section className={s.v08Section} data-testid="report-traceability">
               <h3 className={s.sectionHeading}>
-                <span>验收追溯矩阵</span>
+                <span>{tr('验收追溯矩阵', 'Acceptance traceability matrix')}</span>
                 <span
                   className={cx(
                     s.pill,
@@ -893,16 +1147,26 @@ export function ReportView({
                       : s.pillWarn,
                   )}
                 >
-                  覆盖率 {report.acceptanceTraceability.covered}/
-                  {report.acceptanceTraceability.total}（
-                  {report.acceptanceTraceability.total > 0
-                    ? Math.round(
-                        (report.acceptanceTraceability.covered /
-                          report.acceptanceTraceability.total) *
-                          100,
-                      )
-                    : 0}
-                  %）
+                  {tr(
+                    `覆盖率 ${report.acceptanceTraceability.covered}/${report.acceptanceTraceability.total}（${
+                      report.acceptanceTraceability.total > 0
+                        ? Math.round(
+                            (report.acceptanceTraceability.covered /
+                              report.acceptanceTraceability.total) *
+                              100,
+                          )
+                        : 0
+                    }%）`,
+                    `Coverage ${report.acceptanceTraceability.covered}/${report.acceptanceTraceability.total} (${
+                      report.acceptanceTraceability.total > 0
+                        ? Math.round(
+                            (report.acceptanceTraceability.covered /
+                              report.acceptanceTraceability.total) *
+                              100,
+                          )
+                        : 0
+                    }%)`,
+                  )}
                 </span>
               </h3>
               <ul className={s.traceList}>
@@ -922,12 +1186,12 @@ export function ReportView({
                       )}
                     >
                       {item.status === 'pass'
-                        ? '已验证'
+                        ? tr('已验证', 'Verified')
                         : item.status === 'fail'
-                          ? '未通过'
+                          ? tr('未通过', 'Failed')
                           : item.status === 'missing'
-                            ? '缺少证据'
-                            : '未知'}
+                            ? tr('缺少证据', 'Missing evidence')
+                            : tr('未知', 'Unknown')}
                     </span>
                   </li>
                 ))}
@@ -939,9 +1203,15 @@ export function ReportView({
           {((report.waivers?.length ?? 0) > 0 || (report.gateWarnings?.length ?? 0) > 0) && (
             <section className={s.v08Section} data-testid="report-waivers-warnings">
               <h3 className={s.sectionHeading}>
-                <span>Waiver 与告警 / 抖动偏差</span>
+                <span>
+                  {tr('Waiver 与告警 / 抖动偏差', 'Waivers & warnings / flaky deviations')}
+                </span>
                 <span className={cx(s.pill, s.pillWarn)}>
-                  {(report.waivers?.length ?? 0) + (report.gateWarnings?.length ?? 0)} 项
+                  {(() => {
+                    const count =
+                      (report.waivers?.length ?? 0) + (report.gateWarnings?.length ?? 0);
+                    return tr(`${count} 项`, `${count} ${count === 1 ? 'item' : 'items'}`);
+                  })()}
                 </span>
               </h3>
               <ul className={s.waiverList}>
@@ -950,7 +1220,9 @@ export function ReportView({
                     <span className={cx(s.pill, s.pillWarn)}>Waiver</span>
                     <span className={s.traceText}>
                       <code>{w.ruleId}</code> · <code>{w.file}</code>
-                      {w.hunkHash ? ` (${w.hunkHash.slice(0, 8)})` : ''}：{w.reason}
+                      {w.hunkHash ? ` (${w.hunkHash.slice(0, 8)})` : ''}
+                      {tr('：', ': ')}
+                      {w.reason}
                     </span>
                   </li>
                 ))}
@@ -958,8 +1230,15 @@ export function ReportView({
                   <li key={`${g.ruleId}-${i}`} className={s.traceItem}>
                     <span className={cx(s.pill, s.pillWarn)}>{g.kind}</span>
                     <span className={s.traceText}>
-                      <code>{g.ruleId}</code>：{g.summary}
-                      {g.rerunOutcomes?.length ? `（重跑：${g.rerunOutcomes.join(' → ')}）` : ''}
+                      <code>{g.ruleId}</code>
+                      {tr('：', ': ')}
+                      {g.summary}
+                      {g.rerunOutcomes?.length
+                        ? tr(
+                            `（重跑：${g.rerunOutcomes.join(' → ')}）`,
+                            ` (reruns: ${g.rerunOutcomes.join(' → ')})`,
+                          )
+                        : ''}
                     </span>
                   </li>
                 ))}
@@ -971,8 +1250,10 @@ export function ReportView({
           {report.redlines && report.redlines.length > 0 && (
             <section className={s.v08Section} data-testid="report-redlines">
               <h3 className={s.sectionHeading}>
-                <span>审查 4 条红线</span>
-                <span className={s.sectionSub}>防作弊与最小变更核验</span>
+                <span>{tr('审查 4 条红线', '4 Review Redlines')}</span>
+                <span className={s.sectionSub}>
+                  {tr('防作弊与最小变更核验', 'Anti-cheating & minimal-diff checks')}
+                </span>
               </h3>
               <ul className={s.redlineList}>
                 {report.redlines.map((r) => (
@@ -982,9 +1263,13 @@ export function ReportView({
                   >
                     <div className={s.redlineHead}>
                       <span className={cx(s.pill, r.verdict === 'pass' ? s.pillOk : s.pillDanger)}>
-                        {r.verdict === 'pass' ? '通过' : '不通过'}
+                        {r.verdict === 'pass' ? tr('通过', 'Pass') : tr('不通过', 'Fail')}
                       </span>
-                      <strong>{REDLINE_LABELS[r.id] ?? r.id}</strong>
+                      <strong>
+                        {REDLINE_LABELS[r.id]
+                          ? tr(REDLINE_LABELS[r.id][0], REDLINE_LABELS[r.id][1])
+                          : r.id}
+                      </strong>
                       {r.file && (
                         <code className={s.fileLine}>
                           {r.file}
@@ -1003,8 +1288,12 @@ export function ReportView({
           {(report.trailers || report.trailerPreviewText) && (
             <section className={s.v08Section} data-testid="report-trailers">
               <h3 className={s.sectionHeading}>
-                <span>压缩提交 Trailer 预览（6 项）</span>
-                <span className={s.sectionSub}>供离线 baton verify 核验</span>
+                <span>
+                  {tr('压缩提交 Trailer 预览（6 项）', 'Squash commit trailer preview (6)')}
+                </span>
+                <span className={s.sectionSub}>
+                  {tr('供离线 baton verify 核验', 'For offline baton verify checks')}
+                </span>
               </h3>
               <pre className={s.trailerPre}>
                 {report.trailers ? formatTrailers(report.trailers) : report.trailerPreviewText}
@@ -1020,11 +1309,18 @@ export function ReportView({
             data-testid="report-l2"
           >
             <summary>
-              过程
+              {tr('过程', 'Process')}
               <span className={s.summaryMeta}>
-                {report.l2Phases.length} 个阶段
-                {report.durationLabel ? ` · 用时 ${report.durationLabel}` : ''}
-                {report.usageLabel ? ` · 用量 ${report.usageLabel}` : ''}
+                {tr(
+                  `${report.l2Phases.length} 个阶段`,
+                  `${report.l2Phases.length} ${report.l2Phases.length === 1 ? 'phase' : 'phases'}`,
+                )}
+                {report.durationLabel
+                  ? tr(` · 用时 ${report.durationLabel}`, ` · Duration ${report.durationLabel}`)
+                  : ''}
+                {report.usageLabel
+                  ? tr(` · 用量 ${report.usageLabel}`, ` · Usage ${report.usageLabel}`)
+                  : ''}
               </span>
             </summary>
             <ol className={s.timeline}>
@@ -1053,19 +1349,28 @@ export function ReportView({
             data-testid="report-l3"
           >
             <summary>
-              证据
+              {tr('证据', 'Evidence')}
               <span className={s.summaryMeta}>
-                {report.evidencePurged ? '证据已过期清除' : '点开才加载'}
+                {report.evidencePurged
+                  ? tr('证据已过期清除', 'Evidence purged')
+                  : tr('点开才加载', 'Loads on expand')}
               </span>
             </summary>
 
             {report.evidencePurged ? (
               <p className={s.loadingText} data-testid="report-l3-purged">
-                证据已过期清除，不再提供原始正文。
+                {tr(
+                  '证据已过期清除，不再提供原始正文。',
+                  'Evidence has expired and been purged; raw content is no longer available.',
+                )}
               </p>
             ) : (
               <>
-                <div className={s.tabs} role="tablist" aria-label="证据类型">
+                <div
+                  className={s.tabs}
+                  role="tablist"
+                  aria-label={tr('证据类型', 'Evidence category')}
+                >
                   {EVIDENCE_TABS.filter(
                     (tab) => !report.l3Categories || report.l3Categories.includes(tab.key),
                   ).map((tab) => (
@@ -1080,29 +1385,39 @@ export function ReportView({
                         void loadCategory(tab.key);
                       }}
                     >
-                      {tab.label}
+                      {tr(tab.labelZh, tab.labelEn)}
                     </button>
                   ))}
                 </div>
 
                 <div className={s.pane} role="tabpanel" data-testid="report-l3-pane">
                   {evLoading[activeCategory] ? (
-                    <div className={s.evLoading}>正在加载证据…</div>
+                    <div className={s.evLoading}>{tr('正在加载证据…', 'Loading evidence…')}</div>
                   ) : evError[activeCategory] ? (
                     <div className={s.errBox} role="alert" data-testid="report-l3-error">
-                      <span>加载失败：{evError[activeCategory]}。其他类别证据不受影响。</span>
+                      <span>
+                        {tr(
+                          `加载失败：${evError[activeCategory]}。其他类别证据不受影响。`,
+                          `Failed to load: ${evError[activeCategory]}. Other evidence categories are unaffected.`,
+                        )}
+                      </span>
                       <button
                         type="button"
                         className={s.retryBtn}
                         onClick={() => void loadCategory(activeCategory, true)}
                       >
-                        重试
+                        {tr('重试', 'Retry')}
                       </button>
                     </div>
                   ) : evCache[activeCategory] !== undefined ? (
                     <pre className={s.code}>{evCache[activeCategory]}</pre>
                   ) : (
-                    <p className={s.loadingText}>选择上方类别以加载详细证据。</p>
+                    <p className={s.loadingText}>
+                      {tr(
+                        '选择上方类别以加载详细证据。',
+                        'Select a category above to load detailed evidence.',
+                      )}
+                    </p>
                   )}
                 </div>
               </>

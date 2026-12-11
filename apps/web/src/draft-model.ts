@@ -1,3 +1,4 @@
+import { tr, type Locale } from './i18n';
 import type { AcceptanceVerify, FieldSource, RiskLevel } from './types';
 
 export type VerificationKind = AcceptanceVerify['kind'];
@@ -10,10 +11,31 @@ export const fieldSourceLabels: Record<FieldSource | 'default', string> = {
   default: '默认假设',
 };
 
+const fieldSourceLabelsEn: Record<FieldSource | 'default', string> = {
+  coordinator: 'Drafted by coordinator',
+  imported: 'Imported discussion',
+  user: 'Confirmed by you',
+  defaulted: 'Default assumption',
+  default: 'Default assumption',
+};
+
+export function fieldSourceLabel(source: FieldSource | 'default', locale?: Locale): string {
+  return tr(fieldSourceLabels[source], fieldSourceLabelsEn[source], locale);
+}
+
 export const riskLevelLabels: Record<RiskLevel, string> = {
   standard: '标准风险',
   high: '高风险',
 };
+
+const riskLevelLabelsEn: Record<RiskLevel, string> = {
+  standard: 'Standard Risk',
+  high: 'High Risk',
+};
+
+export function riskLevelLabel(level: RiskLevel, locale?: Locale): string {
+  return tr(riskLevelLabels[level], riskLevelLabelsEn[level], locale);
+}
 
 export const verificationMethodLabels: Record<VerificationKind, string> = {
   acceptance_test: '验收测试',
@@ -22,14 +44,31 @@ export const verificationMethodLabels: Record<VerificationKind, string> = {
   manual: '人工确认',
 };
 
+const verificationMethodLabelsEn: Record<VerificationKind, string> = {
+  acceptance_test: 'Acceptance Test',
+  command: 'Command',
+  review: 'Independent Review',
+  manual: 'Manual Confirmation',
+};
+
+export function verificationMethodLabel(kind: VerificationKind, locale?: Locale): string {
+  return tr(verificationMethodLabels[kind], verificationMethodLabelsEn[kind], locale);
+}
+
 /** Validates custom developer model ID per R6.17 (1-128 chars, [A-Za-z0-9._:@/-], no leading '-'). */
-export function validateModelId(raw: string): string | null {
+export function validateModelId(raw: string, locale?: Locale): string | null {
   const value = raw.trim();
-  if (!value) return '请输入模型 ID';
-  if (value.length > 128) return '模型 ID 长度不能超过 128 个字符';
-  if (value.startsWith('-')) return '模型 ID 不能以连字符 "-" 开头';
+  if (!value) return tr('请输入模型 ID', 'Please enter a model ID', locale);
+  if (value.length > 128)
+    return tr('模型 ID 长度不能超过 128 个字符', 'Model ID must be at most 128 characters', locale);
+  if (value.startsWith('-'))
+    return tr('模型 ID 不能以连字符 "-" 开头', 'Model ID cannot start with "-"', locale);
   if (!/^[A-Za-z0-9._:@/-]+$/.test(value))
-    return '模型 ID 仅允许字母、数字和 . _ : @ / -，不能含空白或控制字符';
+    return tr(
+      '模型 ID 仅允许字母、数字和 . _ : @ / -，不能含空白或控制字符',
+      'Model ID may only contain letters, digits, and . _ : @ / - (no whitespace or control chars)',
+      locale,
+    );
   return null;
 }
 
@@ -84,7 +123,7 @@ export function computePolicyDiffLines(
   return result;
 }
 
-export function shortHash(hash: string | null | undefined): string {
-  if (!hash) return '未信任';
+export function shortHash(hash: string | null | undefined, locale?: Locale): string {
+  if (!hash) return tr('未信任', 'Untrusted', locale);
   return hash.length > 12 ? hash.slice(0, 12) : hash;
 }

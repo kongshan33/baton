@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api, logout } from '../api';
 import { cx } from '../cx';
+import { LOCALE_OPTIONS, tr as trStatic, useI18n, type Locale } from '../i18n';
 import type { AgentView, IdentityView, PolicyStatusView, ProjectView } from '../types';
 import { ErrorLine, ResultLine } from './Message';
 import s from './SettingsView.module.css';
@@ -57,6 +58,7 @@ export interface CheckTrialView {
   infra_reason?: string | null;
   duration_ms?: number | null;
   actions?: string[];
+  stale?: boolean;
 }
 
 export interface CheckDiffEntry {
@@ -92,6 +94,7 @@ export interface ChecksGetResponse {
   currentVersion: number | null;
   items: CheckSetItemView[];
   targetBranch: string | null;
+  proposalStale?: boolean;
   openProposal: OpenCheckProposalView | null;
   trials: CheckTrialView[];
 }
@@ -136,7 +139,7 @@ export interface DepsGetResponse {
 }
 
 export type NotificationCategory = 'needs_you' | 'completed' | 'failed' | 'info';
-export type NotificationChannel = 'in_app' | 'desktop' | 'telegram';
+export type NotificationChannel = 'in_app' | 'desktop';
 export type ChannelFlags = Record<NotificationChannel, boolean>;
 export type NotificationRuleMatrix = Record<NotificationCategory, ChannelFlags>;
 
@@ -200,12 +203,12 @@ interface ProjectRemovePreviewView {
   previewDigest: string;
 }
 
-const SECTIONS: { id: SettingsSection; label: string }[] = [
-  { id: 'checks', label: '检查与提议' },
-  { id: 'deps', label: '依赖缓存' },
-  { id: 'policy', label: '策略与盲测' },
-  { id: 'git', label: '目标分支与 Git' },
-  { id: 'global', label: '全局设置' },
+const SECTIONS: { id: SettingsSection; label: string; labelEn: string }[] = [
+  { id: 'checks', label: '检查与提议', labelEn: 'Checks' },
+  { id: 'deps', label: '依赖缓存', labelEn: 'Dependencies' },
+  { id: 'policy', label: '策略与盲测', labelEn: 'Policy & Blind' },
+  { id: 'git', label: '目标分支与 Git', labelEn: 'Branch & Git' },
+  { id: 'global', label: '全局设置', labelEn: 'Global' },
 ];
 
 const USE_LABEL: Record<string, string> = {
@@ -215,11 +218,25 @@ const USE_LABEL: Record<string, string> = {
   test: '测试',
 };
 
+const USE_LABEL_EN: Record<string, string> = {
+  build: 'Build',
+  typecheck: 'Typecheck',
+  lint: 'Lint',
+  test: 'Test',
+};
+
 const SOURCE_LABEL: Record<string, string> = {
   package_json: '来自 package.json',
   pyproject: '来自 pyproject.toml',
   stack_default: '技术栈默认',
   user: '手动添加',
+};
+
+const SOURCE_LABEL_EN: Record<string, string> = {
+  package_json: 'From package.json',
+  pyproject: 'From pyproject.toml',
+  stack_default: 'Stack default',
+  user: 'Manually added',
 };
 
 const DEP_STATE_LABEL: Record<string, string> = {
@@ -229,24 +246,60 @@ const DEP_STATE_LABEL: Record<string, string> = {
   failed: '构建失败',
 };
 
-const DEFAULT_NOTIFICATION_RULES: NotificationRuleMatrix = {
-  needs_you: { in_app: true, desktop: true, telegram: true },
-  completed: { in_app: true, desktop: false, telegram: false },
-  failed: { in_app: true, desktop: true, telegram: true },
-  info: { in_app: true, desktop: false, telegram: false },
+const DEP_STATE_LABEL_EN: Record<string, string> = {
+  ready: 'Ready',
+  proposed: 'Pending build',
+  building: 'Building',
+  failed: 'Build failed',
 };
 
-const NOTIFICATION_CATEGORIES: { id: NotificationCategory; label: string; desc: string }[] = [
-  { id: 'needs_you', label: '需要你', desc: '等待人工裁决、答复或签收' },
-  { id: 'completed', label: '已完成', desc: '任务完成或合并成功' },
-  { id: 'failed', label: '失败', desc: '任务、合并或推送失败' },
-  { id: 'info', label: '信息', desc: '常规状态与提示' },
+const DEFAULT_NOTIFICATION_RULES: NotificationRuleMatrix = {
+  needs_you: { in_app: true, desktop: true },
+  completed: { in_app: true, desktop: false },
+  failed: { in_app: true, desktop: true },
+  info: { in_app: true, desktop: false },
+};
+
+const NOTIFICATION_CATEGORIES: {
+  id: NotificationCategory;
+  label: string;
+  labelEn: string;
+  desc: string;
+  descEn: string;
+}[] = [
+  {
+    id: 'needs_you',
+    label: '需要你',
+    labelEn: 'Needs You',
+    desc: '等待人工裁决、答复或签收',
+    descEn: 'Waiting for human decision, answer, or sign-off',
+  },
+  {
+    id: 'completed',
+    label: '已完成',
+    labelEn: 'Completed',
+    desc: '任务完成或合并成功',
+    descEn: 'Task completed or merged',
+  },
+  {
+    id: 'failed',
+    label: '失败',
+    labelEn: 'Failed',
+    desc: '任务、合并或推送失败',
+    descEn: 'Task, merge, or push failed',
+  },
+  {
+    id: 'info',
+    label: '信息',
+    labelEn: 'Info',
+    desc: '常规状态与提示',
+    descEn: 'General status and notices',
+  },
 ];
 
-const NOTIFICATION_CHANNELS: { id: NotificationChannel; label: string }[] = [
-  { id: 'in_app', label: '应用内' },
-  { id: 'desktop', label: '桌面通知' },
-  { id: 'telegram', label: 'Telegram' },
+const NOTIFICATION_CHANNELS: { id: NotificationChannel; label: string; labelEn: string }[] = [
+  { id: 'in_app', label: '应用内', labelEn: 'In-app' },
+  { id: 'desktop', label: '桌面通知', labelEn: 'Desktop' },
 ];
 
 const DEFAULT_RETENTION: RetentionDaysMap = {
@@ -257,30 +310,58 @@ const DEFAULT_RETENTION: RetentionDaysMap = {
   backup: 30,
 };
 
-const AST_RULE_LABELS: { key: string; label: string }[] = [
-  { key: 'blockSuppressions', label: '拦截抑制注释（@ts-ignore / eslint-disable）' },
-  { key: 'blockEmptyCatch', label: '拦截空 catch 块' },
-  { key: 'blockSecurityDowngrade', label: '拦截安全降级（CORS * / 禁用 TLS）' },
-  { key: 'warnMockInSrc', label: '生产目录硬编码 Mock / TODO 告警' },
-  { key: 'reportNewCapabilities', label: '报告新增敏感能力调用' },
+const AST_RULE_LABELS: { key: string; label: string; labelEn: string }[] = [
+  {
+    key: 'blockSuppressions',
+    label: '拦截抑制注释（@ts-ignore / eslint-disable）',
+    labelEn: 'Block suppression comments (@ts-ignore / eslint-disable)',
+  },
+  { key: 'blockEmptyCatch', label: '拦截空 catch 块', labelEn: 'Block empty catch blocks' },
+  {
+    key: 'blockSecurityDowngrade',
+    label: '拦截安全降级（CORS * / 禁用 TLS）',
+    labelEn: 'Block security downgrades (CORS * / disabled TLS)',
+  },
+  {
+    key: 'warnMockInSrc',
+    label: '生产目录硬编码 Mock / TODO 告警',
+    labelEn: 'Warn on hardcoded Mock / TODO in production source',
+  },
+  {
+    key: 'reportNewCapabilities',
+    label: '报告新增敏感能力调用',
+    labelEn: 'Report new sensitive capability calls',
+  },
 ];
 
-export function formatRetentionNotice(backupDays: number | null, deletedAt = Date.now()): string {
+export function formatRetentionNotice(
+  backupDays: number | null,
+  deletedAt = Date.now(),
+  locale?: Locale,
+): string {
   if (backupDays === null) {
-    return '已删除内容会保存在现有备份中（当前备份保留期限为不自动清除）';
+    return trStatic(
+      '已删除内容会保存在现有备份中（当前备份保留期限为不自动清除）',
+      'Deleted content remains in existing backups (backup retention is currently set to never auto-purge)',
+      locale,
+    );
   }
   const expectedClearDate = new Date(deletedAt + backupDays * 86_400_000)
     .toISOString()
     .slice(0, 10);
-  return `已删除内容最长会在备份中保留 ${backupDays} 天，到期后随备份清除（预计清除日期 ${expectedClearDate}）`;
+  return trStatic(
+    `已删除内容最长会在备份中保留 ${backupDays} 天，到期后随备份清除（预计清除日期 ${expectedClearDate}）`,
+    `Deleted content may remain in backups for up to ${backupDays} days before being purged (estimated clear date: ${expectedClearDate})`,
+    locale,
+  );
 }
 
 function makeKey(prefix: string): string {
   return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : '操作失败';
+function errorText(err: unknown, locale?: Locale): string {
+  return err instanceof Error ? err.message : trStatic('操作失败', 'Operation failed', locale);
 }
 
 function asStringList(value: unknown): string[] {
@@ -317,6 +398,7 @@ export function SettingsView({
   onBack,
   onChanged,
 }: SettingsViewProps) {
+  const { locale, isEn, setLocale, tr } = useI18n();
   const [section, setSection] = useState<SettingsSection>(initialSection);
 
   useEffect(() => {
@@ -509,18 +591,46 @@ export function SettingsView({
   }, [checksData]);
 
   const confirmIssues: string[] = [];
+  if (checksData?.proposalStale) {
+    confirmIssues.push(
+      tr(
+        '目标分支的清单文件已变更，请先点击「重新探测」或「试跑检查」更新后再确认。',
+        'Target branch manifests have changed; click "Redetect" or "Run Trial" before confirming.',
+      ),
+    );
+  }
   for (const item of displayCandidates) {
     const trial = trialByKey.get(item.key);
     const selection = selections[item.key];
     if (!trial) {
-      confirmIssues.push(`${item.command} 尚无试跑结果，请先完成试跑。`);
+      confirmIssues.push(
+        tr(
+          `${item.command} 尚无试跑结果，请先完成试跑。`,
+          `${item.command} has no trial result yet; run a trial first.`,
+        ),
+      );
+    } else if (trial.stale) {
+      confirmIssues.push(
+        tr(
+          `${item.command} 的试跑结果已过期，请先重新试跑。`,
+          `${item.command} trial result is stale; re-run the trial first.`,
+        ),
+      );
     } else if (selection?.required !== false && !trial.actions?.includes('enable')) {
       if (trial.actions?.includes('known_failure')) {
         if (!selection?.knownFailure)
-          confirmIssues.push(`${item.command} 存在基线失败，请选择如何处理。`);
+          confirmIssues.push(
+            tr(
+              `${item.command} 存在基线失败，请选择如何处理。`,
+              `${item.command} has baseline failures; choose how to handle them.`,
+            ),
+          );
       } else {
         confirmIssues.push(
-          `${item.command} 当前无法设为必需，请修复后重新试跑，或取消「设为必需」。`,
+          tr(
+            `${item.command} 当前无法设为必需，请修复后重新试跑，或取消「设为必需」。`,
+            `${item.command} cannot be marked required yet; fix and re-run trial, or uncheck "Required".`,
+          ),
         );
       }
     }
@@ -529,7 +639,9 @@ export function SettingsView({
     displayCandidates.length &&
     displayCandidates.every((c) => selections[c.key]?.required === false)
   )
-    confirmIssues.push('请至少选择一项符合条件的必需检查。');
+    confirmIssues.push(
+      tr('请至少选择一项符合条件的必需检查。', 'Select at least one eligible required check.'),
+    );
 
   const hasNoTestWarning = useMemo(() => {
     if (!checksData) return false;
@@ -544,7 +656,7 @@ export function SettingsView({
     setChecksNotice(null);
     try {
       await api('checks_detect', { projectId: project.id });
-      setChecksNotice('已完成重新探测');
+      setChecksNotice(tr('已完成重新探测', 'Redetection complete'));
       await loadChecks();
       onChanged?.();
     } catch (e) {
@@ -562,7 +674,12 @@ export function SettingsView({
     try {
       const items = displayCandidates.map((c) => ({ key: c.key }));
       await api('checks_trial', { projectId: project.id, items });
-      setChecksNotice('已启动试跑检查，完成后可刷新试跑结果。');
+      setChecksNotice(
+        tr(
+          '已启动试跑检查，完成后可刷新试跑结果。',
+          'Check trial started. Refresh trial results once complete.',
+        ),
+      );
       await loadChecks();
       onChanged?.();
     } catch (e) {
@@ -602,15 +719,29 @@ export function SettingsView({
         ...(checksData.openProposal ? { proposalId: checksData.openProposal.id } : {}),
         idempotencyKey: makeKey('checks-confirm'),
       });
-      setChecksNotice('已确认检查集合');
+      setChecksNotice(tr('已确认检查集合', 'Check set confirmed'));
       await loadChecks();
       onChanged?.();
     } catch (e) {
-      setChecksError(
-        errorText(e) === 'trial_not_eligible'
-          ? '最新试跑结果不满足必需检查条件，请重新查看试跑结果并处理未通过的检查。'
-          : errorText(e),
-      );
+      const code = errorText(e, locale);
+      if (code === 'trial_not_eligible') {
+        setChecksError(
+          tr(
+            '最新试跑结果不满足必需检查条件，请重新查看试跑结果并处理未通过的检查。',
+            'Latest trial results do not meet required check criteria; review and handle failing checks.',
+          ),
+        );
+      } else if (code === 'trial_stale') {
+        setChecksError(
+          tr(
+            '试跑结果已过期（目标分支、清单或命令已变化），请先点击「试跑检查」重新试跑后再确认。',
+            'Trial results are stale (target branch, manifests, or commands changed). Click "Run Trial" before confirming.',
+          ),
+        );
+        void loadChecks();
+      } else {
+        setChecksError(code);
+      }
     } finally {
       setChecksBusy(false);
     }
@@ -626,7 +757,7 @@ export function SettingsView({
         projectId: project.id,
         proposalId: checksData.openProposal.id,
       });
-      setChecksNotice('已忽略检查更新提议');
+      setChecksNotice(tr('已忽略检查更新提议', 'Check update proposal dismissed'));
       await loadChecks();
       onChanged?.();
     } catch (e) {
@@ -648,7 +779,7 @@ export function SettingsView({
         ...(hash ? { lockfileHash: hash } : {}),
         idempotencyKey: makeKey('deps-build'),
       });
-      setDepsNotice(`已启动 ${eco} 依赖缓存构建`);
+      setDepsNotice(tr(`已启动 ${eco} 依赖缓存构建`, `Started ${eco} dependency cache build`));
       await loadDeps();
       onChanged?.();
     } catch (e) {
@@ -666,7 +797,11 @@ export function SettingsView({
       await api('deps_scripts_set', { projectId: project.id, allowed });
       setScriptsConfirmOpen(false);
       setScriptsAudited(false);
-      setDepsNotice(allowed ? '已开启依赖安装脚本（高风险）' : '已关闭依赖安装脚本');
+      setDepsNotice(
+        allowed
+          ? tr('已开启依赖安装脚本（高风险）', 'Dependency install scripts enabled (high risk)')
+          : tr('已关闭依赖安装脚本', 'Dependency install scripts disabled'),
+      );
       await loadDeps();
       onChanged?.();
     } catch (e) {
@@ -687,7 +822,7 @@ export function SettingsView({
         projectId: project.id,
         policyHash: policyData.currentHash,
       });
-      setPolicyNotice('已信任并应用当前策略');
+      setPolicyNotice(tr('已信任并应用当前策略', 'Current policy trusted and applied'));
       await loadPolicy();
       onChanged?.();
     } catch (e) {
@@ -701,7 +836,7 @@ export function SettingsView({
   async function handleSetBranch() {
     const trimmed = branchInput.trim();
     if (!trimmed) {
-      setGitError('请输入目标分支名称');
+      setGitError(tr('请输入目标分支名称', 'Please enter a target branch name'));
       return;
     }
     setGitBusy(true);
@@ -709,7 +844,7 @@ export function SettingsView({
     setGitNotice(null);
     try {
       await api('target_branch_set', { projectId: project.id, branch: trimmed });
-      setGitNotice(`目标分支已更新为 ${trimmed}`);
+      setGitNotice(tr(`目标分支已更新为 ${trimmed}`, `Target branch updated to ${trimmed}`));
       await loadGit();
       onChanged?.();
     } catch (e) {
@@ -730,7 +865,11 @@ export function SettingsView({
         allowed,
       });
       setSameSourceConfirm(false);
-      setGitNotice(allowed ? '已开启项目级同源审查' : '已关闭项目级同源审查');
+      setGitNotice(
+        allowed
+          ? tr('已开启项目级同源审查', 'Project same-source review enabled')
+          : tr('已关闭项目级同源审查', 'Project same-source review disabled'),
+      );
       await loadGit();
       onChanged?.();
     } catch (e) {
@@ -756,7 +895,7 @@ export function SettingsView({
       else if (patch.requireSigning !== undefined) setRequireSigning(patch.requireSigning);
       if (typeof updated?.pushAfterMerge === 'boolean') setPushAfterMerge(updated.pushAfterMerge);
       else if (patch.pushAfterMerge !== undefined) setPushAfterMerge(patch.pushAfterMerge);
-      setGitNotice('Git 交付设置已更新');
+      setGitNotice(tr('Git 交付设置已更新', 'Git delivery settings updated'));
       onChanged?.();
     } catch (e) {
       setGitError(errorText(e));
@@ -793,7 +932,7 @@ export function SettingsView({
         idempotencyKey: makeKey('project-remove'),
       });
       setRemovePreview(null);
-      setGitNotice('已移除项目');
+      setGitNotice(tr('已移除项目', 'Project removed'));
       onChanged?.();
       onBack();
     } catch (e) {
@@ -828,7 +967,7 @@ export function SettingsView({
           needs_you: { ...updated.needs_you, in_app: true },
         });
       }
-      setGlobalNotice('通知规则已保存');
+      setGlobalNotice(tr('通知规则已保存', 'Notification rules saved'));
     } catch (e) {
       setRules(prev);
       setGlobalError(errorText(e));
@@ -843,7 +982,7 @@ export function SettingsView({
     setRetentionDays({ ...retentionDays, [category]: days });
     try {
       await api('retention_set', { category, days });
-      setGlobalNotice('保留期限已更新');
+      setGlobalNotice(tr('保留期限已更新', 'Retention period updated'));
     } catch (e) {
       setRetentionDays(prev);
       setGlobalError(errorText(e));
@@ -856,7 +995,7 @@ export function SettingsView({
     setGlobalNotice(null);
     try {
       await logout();
-      setGlobalNotice('已退出工作台');
+      setGlobalNotice(tr('已退出工作台', 'Signed out'));
       onChanged?.();
     } catch (e) {
       setGlobalError(errorText(e));
@@ -876,7 +1015,10 @@ export function SettingsView({
       );
       setCredResetConfirm(false);
       setGlobalNotice(
-        `本地访问凭据已重置（第 ${res?.generation ?? 1} 代），旧会话与未兑换链接已失效`,
+        tr(
+          `本地访问凭据已重置（第 ${res?.generation ?? 1} 代），旧会话与未兑换链接已失效`,
+          `Local access credentials reset (generation ${res?.generation ?? 1}); previous sessions and unused login links are now invalid`,
+        ),
       );
       onChanged?.();
     } catch (e) {
@@ -916,18 +1058,29 @@ export function SettingsView({
     <div className={s.wrap} data-testid="settings-view">
       <div className={s.topBar}>
         <button type="button" className={s.back} onClick={onBack}>
-          ← 返回
+          {tr('← 返回', '← Back')}
         </button>
       </div>
 
       <div className={s.header}>
-        <h1 className={s.title}>设置 · {project.name}</h1>
+        <h1 className={s.title}>
+          {tr('设置', 'Settings')} · {project.name}
+        </h1>
         <p className={s.subtitle}>
-          标 <span className={s.highRisk}>高风险</span> 的设置仅限指挥台或本机 CLI 修改
+          {isEn ? (
+            <>
+              Settings marked <span className={s.highRisk}>High Risk</span> can only be changed from
+              the Command Center or local CLI
+            </>
+          ) : (
+            <>
+              标 <span className={s.highRisk}>高风险</span> 的设置仅限指挥台或本机 CLI 修改
+            </>
+          )}
         </p>
       </div>
 
-      <div className={s.tabs} role="tablist" aria-label="设置分组">
+      <div className={s.tabs} role="tablist" aria-label={tr('设置分组', 'Settings sections')}>
         {SECTIONS.map((tab) => (
           <button
             key={tab.id}
@@ -937,14 +1090,18 @@ export function SettingsView({
             className={cx(s.tab, section === tab.id && s.tabActive)}
             onClick={() => setSection(tab.id)}
           >
-            {tab.label}
+            {isEn ? tab.labelEn : tab.label}
           </button>
         ))}
       </div>
 
       {/* Section 1: Checks & Proposals */}
       {section === 'checks' && (
-        <section className={s.section} role="tabpanel" aria-label="检查与提议">
+        <section
+          className={s.section}
+          role="tabpanel"
+          aria-label={tr('检查与提议', 'Checks & Proposals')}
+        >
           <ErrorLine text={checksError} />
           {checksNotice && <ResultLine text={checksNotice} />}
 
@@ -952,15 +1109,18 @@ export function SettingsView({
             <div className={s.cardHead}>
               <div>
                 <h2 className={s.cardTitle}>
-                  必需检查集合
+                  {tr('必需检查集合', 'Required Checks')}
                   {checksData && checksData.currentVersion !== null ? (
                     <span className={cx(s.tag, s.tagOk)}>v{checksData.currentVersion}</span>
                   ) : (
-                    <span className={cx(s.tag, s.tagWarn)}>未确认</span>
+                    <span className={cx(s.tag, s.tagWarn)}>{tr('未确认', 'Unconfirmed')}</span>
                   )}
                 </h2>
                 <p className={s.cardDesc}>
-                  门禁检查以项目脚本为主、技术栈默认为辅，每条检查须经你确认后生效。
+                  {tr(
+                    '门禁检查以项目脚本为主、技术栈默认为辅，每条检查须经你确认后生效。',
+                    'Gate checks are detected from project scripts with stack defaults as fallback. Each check takes effect only after your confirmation.',
+                  )}
                 </p>
               </div>
               <div className={s.actions}>
@@ -970,7 +1130,7 @@ export function SettingsView({
                   disabled={checksBusy || checksLoading}
                   onClick={() => void handleDetectChecks()}
                 >
-                  重新探测
+                  {tr('重新探测', 'Redetect')}
                 </button>
                 <button
                   type="button"
@@ -978,7 +1138,7 @@ export function SettingsView({
                   disabled={checksBusy || checksLoading || displayCandidates.length === 0}
                   onClick={() => void handleTrialChecks()}
                 >
-                  试跑检查
+                  {tr('试跑检查', 'Run Trial')}
                 </button>
                 <button
                   type="button"
@@ -986,7 +1146,7 @@ export function SettingsView({
                   disabled={checksBusy || checksLoading}
                   onClick={() => void loadChecks()}
                 >
-                  刷新试跑结果
+                  {tr('刷新试跑结果', 'Refresh Trial Results')}
                 </button>
                 <button
                   type="button"
@@ -999,7 +1159,7 @@ export function SettingsView({
                   }
                   onClick={() => void handleConfirmChecks()}
                 >
-                  确认检查集合
+                  {tr('确认检查集合', 'Confirm Check Set')}
                 </button>
               </div>
             </div>
@@ -1012,14 +1172,27 @@ export function SettingsView({
 
             {checksData?.currentVersion === null && (
               <p className={cx(s.notice, s.noticeWarn)}>
-                当前尚未确认必需检查集合：确认检查集合前无法启动新任务。
+                {tr(
+                  '当前尚未确认必需检查集合：确认检查集合前无法启动新任务。',
+                  'Required check set is not confirmed yet: new tasks cannot start until confirmed.',
+                )}
               </p>
             )}
 
-            <p className={cx(s.notice, s.noticeWarn)}>{CHECK_PRIVILEGE_NOTICE}</p>
+            <p className={cx(s.notice, s.noticeWarn)}>
+              {tr(
+                CHECK_PRIVILEGE_NOTICE,
+                'These commands come from repository files and run with your user permissions',
+              )}
+            </p>
 
             {hasNoTestWarning && (
-              <p className={cx(s.notice, s.noticeWarn)}>{NO_TEST_CHECK_WARNING}</p>
+              <p className={cx(s.notice, s.noticeWarn)}>
+                {tr(
+                  NO_TEST_CHECK_WARNING,
+                  'Gates can only verify build and static checks without a test check',
+                )}
+              </p>
             )}
 
             {checksData?.openProposal && (
@@ -1031,33 +1204,50 @@ export function SettingsView({
                 data-testid="checks-proposal"
               >
                 <div>
-                  <strong>存在待处理的检查更新提议</strong>（基于 v
-                  {checksData.openProposal.baseVersion}，提交{' '}
-                  <code className={s.code}>{checksData.openProposal.revision.slice(0, 7)}</code>）
+                  <strong>{tr('存在待处理的检查更新提议', 'Pending check update proposal')}</strong>
+                  {isEn ? (
+                    <>
+                      {' '}
+                      (based on v{checksData.openProposal.baseVersion}, commit{' '}
+                      <code className={s.code}>{checksData.openProposal.revision.slice(0, 7)}</code>
+                      )
+                    </>
+                  ) : (
+                    <>
+                      （基于 v{checksData.openProposal.baseVersion}，提交{' '}
+                      <code className={s.code}>{checksData.openProposal.revision.slice(0, 7)}</code>
+                      ）
+                    </>
+                  )}
                 </div>
                 <ul className={s.diffList}>
                   {checksData.openProposal.diff.added.map((a) => (
                     <li key={`add-${a.key}`}>
-                      + 新增 <code className={s.code}>{a.command}</code>（
-                      {USE_LABEL[a.use] ?? a.use}）
+                      + {tr('新增', 'Add')} <code className={s.code}>{a.command}</code> (
+                      {(isEn ? USE_LABEL_EN : USE_LABEL)[a.use] ?? a.use})
                     </li>
                   ))}
                   {checksData.openProposal.diff.removed.map((r) => (
                     <li key={`rm-${r.key}`}>
-                      - 移除 <code className={s.code}>{r.command}</code>（
-                      {USE_LABEL[r.use] ?? r.use}）
+                      - {tr('移除', 'Remove')} <code className={s.code}>{r.command}</code> (
+                      {(isEn ? USE_LABEL_EN : USE_LABEL)[r.use] ?? r.use})
                     </li>
                   ))}
                   {checksData.openProposal.diff.changed.map((ch) => (
                     <li key={`ch-${ch.after.key}`}>
-                      ~ 变更 <code className={s.code}>{ch.before.command}</code> →{' '}
+                      ~ {tr('变更', 'Change')} <code className={s.code}>{ch.before.command}</code> →{' '}
                       <code className={s.code}>{ch.after.resolvedCommand}</code>
                     </li>
                   ))}
                   {checksData.openProposal.diff.added.length === 0 &&
                     checksData.openProposal.diff.removed.length === 0 &&
                     checksData.openProposal.diff.changed.length === 0 && (
-                      <li>清单摘要已更新，候选命令与当前一致。</li>
+                      <li>
+                        {tr(
+                          '清单摘要已更新，候选命令与当前一致。',
+                          'Manifest digest updated; candidate commands match the current set.',
+                        )}
+                      </li>
                     )}
                 </ul>
                 <div className={s.actions}>
@@ -1067,16 +1257,21 @@ export function SettingsView({
                     disabled={checksBusy}
                     onClick={() => void handleDismissProposal()}
                   >
-                    忽略提议
+                    {tr('忽略提议', 'Dismiss Proposal')}
                   </button>
                 </div>
               </div>
             )}
 
             {checksLoading && !checksData ? (
-              <p className={s.statusText}>正在读取检查配置…</p>
+              <p className={s.statusText}>{tr('正在读取检查配置…', 'Loading check settings…')}</p>
             ) : displayCandidates.length === 0 ? (
-              <p className={s.statusText}>暂未探测到候选检查项，点击「重新探测」扫描仓库清单。</p>
+              <p className={s.statusText}>
+                {tr(
+                  '暂未探测到候选检查项，点击「重新探测」扫描仓库清单。',
+                  'No candidate checks detected yet. Click "Redetect" to scan repository manifests.',
+                )}
+              </p>
             ) : (
               displayCandidates.map((item) => {
                 const trial = trialByKey.get(item.key);
@@ -1088,40 +1283,56 @@ export function SettingsView({
                     <div className={s.checkRowHead}>
                       <div className={s.itemInfo}>
                         <div className={s.itemTitle}>
-                          <span className={s.tag}>{USE_LABEL[item.use] ?? item.use}</span>
+                          <span className={s.tag}>
+                            {(isEn ? USE_LABEL_EN : USE_LABEL)[item.use] ?? item.use}
+                          </span>
                           <code className={s.code}>{item.command}</code>
                         </div>
                         <span className={s.resolvedCmd}>→ {item.resolvedCommand}</span>
                         <div className={s.badges}>
-                          <span className={s.tag}>{SOURCE_LABEL[item.source] ?? item.source}</span>
+                          <span className={s.tag}>
+                            {(isEn ? SOURCE_LABEL_EN : SOURCE_LABEL)[item.source] ?? item.source}
+                          </span>
                           {sel.required ? (
-                            <span className={cx(s.tag, s.tagOk)}>必需</span>
+                            <span className={cx(s.tag, s.tagOk)}>{tr('必需', 'Required')}</span>
                           ) : (
-                            <span className={s.tag}>非必需</span>
+                            <span className={s.tag}>{tr('非必需', 'Optional')}</span>
                           )}
                           {sel.knownFailure && (
-                            <span className={cx(s.tag, s.tagWarn)}>记为已知失败</span>
+                            <span className={cx(s.tag, s.tagWarn)}>
+                              {tr('记为已知失败', 'Known failure')}
+                            </span>
                           )}
                           {trial && (
                             <span
                               className={cx(
                                 s.tag,
-                                trial.result === 'pass'
-                                  ? s.tagOk
-                                  : trial.result === 'baseline_fail'
-                                    ? s.tagWarn
-                                    : s.tagDanger,
+                                trial.stale
+                                  ? s.tagWarn
+                                  : trial.result === 'pass'
+                                    ? s.tagOk
+                                    : trial.result === 'baseline_fail'
+                                      ? s.tagWarn
+                                      : s.tagDanger,
                               )}
                             >
-                              {trial.result === 'pass'
-                                ? '试跑通过'
-                                : trial.result === 'baseline_fail'
-                                  ? `基线已有失败${failureIds.length ? `（${failureIds.length} 项）` : ''}`
-                                  : trial.result === 'timeout'
-                                    ? '试跑超时'
-                                    : trial.result === 'infra'
-                                      ? `环境故障${trial.infra_reason ? `：${trial.infra_reason}` : ''}`
-                                      : '试跑中断'}
+                              {trial.stale
+                                ? tr('试跑已过期', 'Trial stale')
+                                : trial.result === 'pass'
+                                  ? tr('试跑通过', 'Trial passed')
+                                  : trial.result === 'baseline_fail'
+                                    ? tr(
+                                        `基线已有失败${failureIds.length ? `（${failureIds.length} 项）` : ''}`,
+                                        `Baseline failures${failureIds.length ? ` (${failureIds.length})` : ''}`,
+                                      )
+                                    : trial.result === 'timeout'
+                                      ? tr('试跑超时', 'Trial timed out')
+                                      : trial.result === 'infra'
+                                        ? tr(
+                                            `环境故障${trial.infra_reason ? `：${trial.infra_reason}` : ''}`,
+                                            `Infra error${trial.infra_reason ? `: ${trial.infra_reason}` : ''}`,
+                                          )
+                                        : tr('试跑中断', 'Trial interrupted')}
                             </span>
                           )}
                         </div>
@@ -1137,16 +1348,17 @@ export function SettingsView({
                             }))
                           }
                         />
-                        设为必需
+                        {tr('设为必需', 'Required')}
                       </label>
                     </div>
 
                     {trial?.result === 'baseline_fail' && (
                       <div className={s.baselineBox} data-testid={`baseline-options-${item.key}`}>
                         <div>
-                          目标分支基线存在失败
-                          {failureIds.length > 0 ? `（例如 ${failureIds[0]}）` : ''}
-                          ，请选择处理方式：
+                          {tr(
+                            `目标分支基线存在失败${failureIds.length > 0 ? `（例如 ${failureIds[0]}）` : ''}，请选择处理方式：`,
+                            `Target branch baseline has failures${failureIds.length > 0 ? ` (e.g. ${failureIds[0]})` : ''}. Choose how to handle:`,
+                          )}
                         </div>
                         <div className={s.actions}>
                           <button
@@ -1159,12 +1371,15 @@ export function SettingsView({
                                 [item.key]: {
                                   required: true,
                                   knownFailure: true,
-                                  note: '已选择记为已知失败并加入，仅拦截新增失败',
+                                  note: tr(
+                                    '已选择记为已知失败并加入，仅拦截新增失败',
+                                    'Marked as known failure and included; only new failures will block',
+                                  ),
                                 },
                               }))
                             }
                           >
-                            记为已知失败并加入
+                            {tr('记为已知失败并加入', 'Record as Known Failure & Include')}
                           </button>
                           <button
                             type="button"
@@ -1175,12 +1390,15 @@ export function SettingsView({
                                 [item.key]: {
                                   required: false,
                                   knownFailure: false,
-                                  note: '已选择先修好，暂不加入必需门禁',
+                                  note: tr(
+                                    '已选择先修好，暂不加入必需门禁',
+                                    'Deferred to fix first; excluded from required gate for now',
+                                  ),
                                 },
                               }))
                             }
                           >
-                            先修好，暂不加入
+                            {tr('先修好，暂不加入', 'Fix First, Skip for Now')}
                           </button>
                           <button
                             type="button"
@@ -1191,12 +1409,12 @@ export function SettingsView({
                                 [item.key]: {
                                   required: false,
                                   knownFailure: false,
-                                  note: '已设为非必需检查',
+                                  note: tr('已设为非必需检查', 'Set as optional check'),
                                 },
                               }))
                             }
                           >
-                            暂不设为必需
+                            {tr('暂不设为必需', 'Keep Optional')}
                           </button>
                         </div>
                         {sel.note && <span>{sel.note}</span>}
@@ -1212,7 +1430,11 @@ export function SettingsView({
 
       {/* Section 2: Dependency Cache */}
       {section === 'deps' && (
-        <section className={s.section} role="tabpanel" aria-label="依赖缓存">
+        <section
+          className={s.section}
+          role="tabpanel"
+          aria-label={tr('依赖缓存', 'Dependency Cache')}
+        >
           <ErrorLine text={depsError} />
           {depsNotice && <ResultLine text={depsNotice} />}
 
@@ -1220,10 +1442,14 @@ export function SettingsView({
             <div className={s.cardHead}>
               <div>
                 <h2 className={s.cardTitle}>
-                  依赖缓存 <span className={s.highRisk}>高风险</span>
+                  {tr('依赖缓存', 'Dependency Cache')}{' '}
+                  <span className={s.highRisk}>{tr('高风险', 'High Risk')}</span>
                 </h2>
                 <p className={s.cardDesc}>
-                  依赖缓存构建是唯一联网步骤；检查与试跑在断网沙箱内只读挂载该缓存。
+                  {tr(
+                    '依赖缓存构建是唯一联网步骤；检查与试跑在断网沙箱内只读挂载该缓存。',
+                    'Building the dependency cache is the only networked step; checks and trials mount this cache read-only inside an offline sandbox.',
+                  )}
                 </p>
               </div>
               <button
@@ -1232,20 +1458,30 @@ export function SettingsView({
                 disabled={depsBusy || depsLoading}
                 onClick={() => void loadDeps()}
               >
-                刷新状态
+                {tr('刷新状态', 'Refresh Status')}
               </button>
             </div>
 
             {depsLoading && !depsData ? (
-              <p className={s.statusText}>正在读取依赖缓存状态…</p>
+              <p className={s.statusText}>
+                {tr('正在读取依赖缓存状态…', 'Loading dependency cache status…')}
+              </p>
             ) : depsData ? (
               <>
                 {depsData.error && (
-                  <p className={cx(s.notice, s.noticeWarn)}>读取提示：{depsData.error}</p>
+                  <p className={cx(s.notice, s.noticeWarn)}>
+                    {tr('读取提示：', 'Note: ')}
+                    {depsData.error}
+                  </p>
                 )}
 
                 {depsData.lockfiles.length === 0 && depsData.caches.length === 0 ? (
-                  <p className={s.statusText}>目标分支未检测到 npm 或 uv lockfile。</p>
+                  <p className={s.statusText}>
+                    {tr(
+                      '目标分支未检测到 npm 或 uv lockfile。',
+                      'No npm or uv lockfile detected on the target branch.',
+                    )}
+                  </p>
                 ) : (
                   depsData.lockfiles.map((lf) => {
                     const cache = depsData.caches.find(
@@ -1275,12 +1511,17 @@ export function SettingsView({
                                     : s.tagWarn,
                               )}
                             >
-                              {state ? (DEP_STATE_LABEL[state] ?? state) : '未构建'}
+                              {state
+                                ? ((isEn ? DEP_STATE_LABEL_EN : DEP_STATE_LABEL)[state] ?? state)
+                                : tr('未构建', 'Not built')}
                             </span>
                           </div>
                           <div className={s.itemMeta}>
-                            lockfile 哈希：<code className={s.code}>{lf.hash.slice(0, 12)}</code>
-                            {cache?.failure ? ` · 失败原因：${cache.failure}` : ''}
+                            {tr('lockfile 哈希：', 'Lockfile hash: ')}
+                            <code className={s.code}>{lf.hash.slice(0, 12)}</code>
+                            {cache?.failure
+                              ? tr(` · 失败原因：${cache.failure}`, ` · Failure: ${cache.failure}`)
+                              : ''}
                           </div>
                         </div>
                         <button
@@ -1289,7 +1530,9 @@ export function SettingsView({
                           disabled={depsBusy || state === 'building'}
                           onClick={() => void handleBuildDeps(lf.ecosystem, lf.hash)}
                         >
-                          {state === 'building' ? '构建中…' : '构建依赖缓存'}
+                          {state === 'building'
+                            ? tr('构建中…', 'Building…')
+                            : tr('构建依赖缓存', 'Build Cache')}
                         </button>
                       </div>
                     );
@@ -1319,12 +1562,14 @@ export function SettingsView({
                                   : s.tagWarn,
                             )}
                           >
-                            {DEP_STATE_LABEL[c.state] ?? c.state}
+                            {(isEn ? DEP_STATE_LABEL_EN : DEP_STATE_LABEL)[c.state] ?? c.state}
                           </span>
                         </div>
                         <div className={s.itemMeta}>
-                          触发来源：{c.trigger}
-                          {c.failure ? ` · 失败原因：${c.failure}` : ''}
+                          {tr(`触发来源：${c.trigger}`, `Trigger: ${c.trigger}`)}
+                          {c.failure
+                            ? tr(` · 失败原因：${c.failure}`, ` · Failure: ${c.failure}`)
+                            : ''}
                         </div>
                       </div>
                       <button
@@ -1333,7 +1578,7 @@ export function SettingsView({
                         disabled={depsBusy || c.state === 'building'}
                         onClick={() => void handleBuildDeps(c.ecosystem, c.lockfileHash)}
                       >
-                        构建依赖缓存
+                        {tr('构建依赖缓存', 'Build Cache')}
                       </button>
                     </div>
                   ))}
@@ -1345,18 +1590,28 @@ export function SettingsView({
             <div className={cx(s.item, s.itemFirst)}>
               <div className={s.itemInfo}>
                 <div className={s.itemTitle}>
-                  允许依赖安装脚本 <span className={s.highRisk}>高风险</span>
+                  {tr('允许依赖安装脚本', 'Allow Dependency Install Scripts')}{' '}
+                  <span className={s.highRisk}>{tr('高风险', 'High Risk')}</span>
                 </div>
                 <div className={s.itemMeta}>
-                  默认关闭（npm 使用 <code className={s.code}>--ignore-scripts</code>，uv 使用{' '}
-                  <code className={s.code}>--no-build</code>）。
+                  {isEn ? (
+                    <>
+                      Disabled by default (npm uses <code className={s.code}>--ignore-scripts</code>
+                      , uv uses <code className={s.code}>--no-build</code>).
+                    </>
+                  ) : (
+                    <>
+                      默认关闭（npm 使用 <code className={s.code}>--ignore-scripts</code>，uv 使用{' '}
+                      <code className={s.code}>--no-build</code>）。
+                    </>
+                  )}
                 </div>
               </div>
               <button
                 type="button"
                 role="switch"
                 aria-checked={Boolean(depsData?.allowDependencyScripts)}
-                aria-label="允许依赖安装脚本"
+                aria-label={tr('允许依赖安装脚本', 'Allow dependency install scripts')}
                 className={cx(s.btn, depsData?.allowDependencyScripts ? s.btnDanger : s.btnLine)}
                 disabled={depsBusy || !depsData}
                 onClick={() => {
@@ -1368,25 +1623,42 @@ export function SettingsView({
                   }
                 }}
               >
-                {depsData?.allowDependencyScripts ? '已开启 · 点击关闭' : '已关闭 · 点击开启'}
+                {depsData?.allowDependencyScripts
+                  ? tr('已开启 · 点击关闭', 'Enabled · Click to disable')
+                  : tr('已关闭 · 点击开启', 'Disabled · Click to enable')}
               </button>
             </div>
 
-            <p className={cx(s.notice, s.noticeWarn)}>{DEPENDENCY_SCRIPTS_NOTICE}</p>
+            <p className={cx(s.notice, s.noticeWarn)}>
+              {tr(
+                DEPENDENCY_SCRIPTS_NOTICE,
+                'Dependency install scripts will run inside the sandbox; you are responsible for auditing this project’s dependencies',
+              )}
+            </p>
 
             {scriptsConfirmOpen && (
               <div className={s.confirmBox} data-testid="deps-scripts-confirm">
                 <div>
-                  <strong>确认开启依赖安装脚本？</strong>
+                  <strong>
+                    {tr('确认开启依赖安装脚本？', 'Confirm enabling dependency install scripts?')}
+                  </strong>
                 </div>
-                <div>{DEPENDENCY_SCRIPTS_NOTICE}</div>
+                <div>
+                  {tr(
+                    DEPENDENCY_SCRIPTS_NOTICE,
+                    'Dependency install scripts will run inside the sandbox; you are responsible for auditing this project’s dependencies',
+                  )}
+                </div>
                 <label className={s.checkboxLabel}>
                   <input
                     type="checkbox"
                     checked={scriptsAudited}
                     onChange={(e) => setScriptsAudited(e.target.checked)}
                   />
-                  我已人工审计这个项目的依赖
+                  {tr(
+                    '我已人工审计这个项目的依赖',
+                    'I have manually audited this project’s dependencies',
+                  )}
                 </label>
                 <div className={s.actions}>
                   <button
@@ -1395,7 +1667,7 @@ export function SettingsView({
                     disabled={!scriptsAudited || depsBusy}
                     onClick={() => void handleSetScripts(true)}
                   >
-                    确认开启（高风险）
+                    {tr('确认开启（高风险）', 'Confirm Enable (High Risk)')}
                   </button>
                   <button
                     type="button"
@@ -1406,7 +1678,7 @@ export function SettingsView({
                       setScriptsAudited(false);
                     }}
                   >
-                    取消
+                    {tr('取消', 'Cancel')}
                   </button>
                 </div>
               </div>
@@ -1417,7 +1689,11 @@ export function SettingsView({
 
       {/* Section 3: Project Policy & Blind Checks (Task 37.2) */}
       {section === 'policy' && (
-        <section className={s.section} role="tabpanel" aria-label="策略与盲测">
+        <section
+          className={s.section}
+          role="tabpanel"
+          aria-label={tr('策略与盲测', 'Policy & Blind Checks')}
+        >
           <ErrorLine text={policyError} />
           {policyNotice && <ResultLine text={policyNotice} />}
 
@@ -1425,17 +1701,34 @@ export function SettingsView({
             <div className={s.cardHead}>
               <div>
                 <h2 className={s.cardTitle}>
-                  项目策略（.baton/policy.json · 只读）
+                  {tr(
+                    '项目策略（.baton/policy.json · 只读）',
+                    'Project Policy (.baton/policy.json · Read-only)',
+                  )}
                   {policyData?.mismatch && (
-                    <span className={cx(s.tag, s.tagWarn)}>base 策略有变更</span>
+                    <span className={cx(s.tag, s.tagWarn)}>
+                      {tr('base 策略有变更', 'Base policy changed')}
+                    </span>
                   )}
                 </h2>
                 <p className={s.cardDesc}>
-                  始终从合并目标分支{' '}
-                  <code className={s.code}>
-                    {policyData?.baseBranch ?? project.targetBranch ?? 'main'}
-                  </code>{' '}
-                  读取，绝不采用候选分支或未提交改动。
+                  {isEn ? (
+                    <>
+                      Always read from target branch{' '}
+                      <code className={s.code}>
+                        {policyData?.baseBranch ?? project.targetBranch ?? 'main'}
+                      </code>
+                      ; never from candidate branches or uncommitted changes.
+                    </>
+                  ) : (
+                    <>
+                      始终从合并目标分支{' '}
+                      <code className={s.code}>
+                        {policyData?.baseBranch ?? project.targetBranch ?? 'main'}
+                      </code>{' '}
+                      读取，绝不采用候选分支或未提交改动。
+                    </>
+                  )}
                 </p>
               </div>
               {policyData?.mismatch && policyData.currentHash && (
@@ -1445,29 +1738,36 @@ export function SettingsView({
                   disabled={policyBusy}
                   onClick={() => void handleTrustPolicy()}
                 >
-                  信任并应用
+                  {tr('信任并应用', 'Trust & Apply')}
                 </button>
               )}
             </div>
 
             {policyLoading && !policyData ? (
-              <p className={s.statusText}>正在读取项目策略…</p>
+              <p className={s.statusText}>{tr('正在读取项目策略…', 'Loading project policy…')}</p>
             ) : policyData ? (
               <div className={s.policyGrid}>
                 {policyData.error && (
-                  <p className={cx(s.notice, s.noticeDanger)}>策略解析异常：{policyData.error}</p>
+                  <p className={cx(s.notice, s.noticeDanger)}>
+                    {tr('策略解析异常：', 'Policy parse error: ')}
+                    {policyData.error}
+                  </p>
                 )}
 
                 <div className={s.policyRow}>
-                  <span className={s.policyLabel}>当前生效策略哈希</span>
+                  <span className={s.policyLabel}>
+                    {tr('当前生效策略哈希', 'Active policy hash')}
+                  </span>
                   <div>
                     <code className={s.code} data-testid="policy-active-hash">
-                      {policyData.trustedHash ?? policyData.currentHash ?? '未配置'}
+                      {policyData.trustedHash ??
+                        policyData.currentHash ??
+                        tr('未配置', 'Not configured')}
                     </code>
                     {policyData.baseCommit && (
                       <span className={s.itemMeta}>
                         {' '}
-                        · base 提交{' '}
+                        · {tr('base 提交', 'base commit')}{' '}
                         <code className={s.code}>{policyData.baseCommit.slice(0, 7)}</code>
                       </span>
                     )}
@@ -1475,7 +1775,12 @@ export function SettingsView({
                 </div>
 
                 <div className={s.policyRow}>
-                  <span className={s.policyLabel}>不可变评测路径（immutableEvalPaths）</span>
+                  <span className={s.policyLabel}>
+                    {tr(
+                      '不可变评测路径（immutableEvalPaths）',
+                      'Immutable eval paths (immutableEvalPaths)',
+                    )}
+                  </span>
                   <div className={s.pillList}>
                     {immutableEvalPaths.length > 0 ? (
                       immutableEvalPaths.map((p) => (
@@ -1484,13 +1789,15 @@ export function SettingsView({
                         </code>
                       ))
                     ) : (
-                      <span className={s.statusText}>未配置</span>
+                      <span className={s.statusText}>{tr('未配置', 'Not configured')}</span>
                     )}
                   </div>
                 </div>
 
                 <div className={s.policyRow}>
-                  <span className={s.policyLabel}>受保护路径（protectedPaths）</span>
+                  <span className={s.policyLabel}>
+                    {tr('受保护路径（protectedPaths）', 'Protected paths (protectedPaths)')}
+                  </span>
                   <div className={s.pillList}>
                     {protectedPaths.length > 0 ? (
                       protectedPaths.map((p) => (
@@ -1499,13 +1806,18 @@ export function SettingsView({
                         </code>
                       ))
                     ) : (
-                      <span className={s.statusText}>未配置</span>
+                      <span className={s.statusText}>{tr('未配置', 'Not configured')}</span>
                     )}
                   </div>
                 </div>
 
                 <div className={s.policyRow}>
-                  <span className={s.policyLabel}>先红验收测试路径（acceptanceTestPaths）</span>
+                  <span className={s.policyLabel}>
+                    {tr(
+                      '先红验收测试路径（acceptanceTestPaths）',
+                      'Red-first acceptance test paths (acceptanceTestPaths)',
+                    )}
+                  </span>
                   <div className={s.pillList}>
                     {(acceptanceTestPaths.length > 0
                       ? acceptanceTestPaths
@@ -1519,13 +1831,17 @@ export function SettingsView({
                 </div>
 
                 <div className={s.policyRow}>
-                  <span className={s.policyLabel}>防作弊 AST 规则开关</span>
+                  <span className={s.policyLabel}>
+                    {tr('防作弊 AST 规则开关', 'Anti-tamper AST rules')}
+                  </span>
                   <div className={s.pillList}>
-                    {AST_RULE_LABELS.map(({ key, label }) => {
+                    {AST_RULE_LABELS.map(({ key, label, labelEn }) => {
                       const on = astRules ? astRules[key] !== false : true;
                       return (
                         <span key={key} className={cx(s.tag, on ? s.tagOk : s.tagWarn)}>
-                          {label}：{on ? '开启' : '关闭'}
+                          {isEn
+                            ? `${labelEn}: ${on ? 'On' : 'Off'}`
+                            : `${label}：${on ? '开启' : '关闭'}`}
                         </span>
                       );
                     })}
@@ -1533,22 +1849,31 @@ export function SettingsView({
                 </div>
 
                 <div className={s.policyRow}>
-                  <span className={s.policyLabel}>新增依赖审批策略</span>
+                  <span className={s.policyLabel}>
+                    {tr('新增依赖审批策略', 'New dependency approval policy')}
+                  </span>
                   <div>
                     <span className={cx(s.tag, requireApprovalOnNewDeps ? s.tagOk : s.tagWarn)}>
-                      {requireApprovalOnNewDeps ? '需人工审批（ESCALATE）' : '未启用审批'}
+                      {requireApprovalOnNewDeps
+                        ? tr('需人工审批（ESCALATE）', 'Human approval required (ESCALATE)')
+                        : tr('未启用审批', 'Approval disabled')}
                     </span>
                   </div>
                 </div>
 
                 <div className={s.policyRow}>
-                  <span className={s.policyLabel}>审查独立性下限</span>
+                  <span className={s.policyLabel}>
+                    {tr('审查独立性下限', 'Minimum reviewer independence')}
+                  </span>
                   <div>
                     <span className={cx(s.tag, s.tagOk)} data-testid="policy-independence">
                       {minReviewerIndependence}
                     </span>
                     <span className={s.itemMeta}>
-                      （L1 同源新会话 / L2 异工具 / L3 异工具且异模型族）
+                      {tr(
+                        '（L1 同源新会话 / L2 异工具 / L3 异工具且异模型族）',
+                        ' (L1 same-source fresh session / L2 different tool / L3 different tool & model family)',
+                      )}
                     </span>
                   </div>
                 </div>
@@ -1560,13 +1885,18 @@ export function SettingsView({
             <div className={s.cardHead}>
               <div>
                 <h2 className={s.cardTitle}>
-                  宿主盲测集（BlindCheckRef）
+                  {tr('宿主盲测集（BlindCheckRef）', 'Host Blind Checks (BlindCheckRef)')}
                   <span className={cx(s.tag, sandboxCertified ? s.tagOk : s.tagWarn)}>
-                    {sandboxCertified ? '沙箱已认证' : '前置沙箱未认证'}
+                    {sandboxCertified
+                      ? tr('沙箱已认证', 'Sandbox certified')
+                      : tr('前置沙箱未认证', 'Sandbox not certified')}
                   </span>
                 </h2>
                 <p className={s.cardDesc}>
-                  盲测脚本与输入保存在仓库外的宿主受控目录，仓库内仅记录 id 与 contentHash。
+                  {tr(
+                    '盲测脚本与输入保存在仓库外的宿主受控目录，仓库内仅记录 id 与 contentHash。',
+                    'Blind check scripts and inputs live in a host-controlled directory outside the repo; the repo only stores id and contentHash.',
+                  )}
                 </p>
               </div>
               <button
@@ -1575,14 +1905,18 @@ export function SettingsView({
                 disabled={!sandboxCertified}
                 aria-disabled={!sandboxCertified}
               >
-                {sandboxCertified ? '管理宿主盲测集' : '开启宿主盲测（已禁用）'}
+                {sandboxCertified
+                  ? tr('管理宿主盲测集', 'Manage Host Blind Checks')
+                  : tr('开启宿主盲测（已禁用）', 'Enable Host Blind Checks (Disabled)')}
               </button>
             </div>
 
             {!sandboxCertified && (
               <p className={cx(s.notice, s.noticeWarn)} data-testid="blind-checks-prereq">
-                前置项未满足：项目中存在尚未通过文件系统沙箱认证的开发者 harness（需在 work/p0
-                隔离仓库实测验证拒绝读取状态目录与宿主盲测目录），当前禁止开启宿主盲测。
+                {tr(
+                  '前置项未满足：项目中存在尚未通过文件系统沙箱认证的开发者 harness（需在 work/p0 隔离仓库实测验证拒绝读取状态目录与宿主盲测目录），当前禁止开启宿主盲测。',
+                  'Prerequisite unmet: one or more developer harnesses are not yet certified for filesystem sandboxing (must pass live work/p0 isolation checks denying reads of state and blind-check directories). Host blind checks remain disabled.',
+                )}
               </p>
             )}
 
@@ -1596,7 +1930,12 @@ export function SettingsView({
                 ))}
               </ul>
             ) : (
-              <p className={s.statusText}>当前策略未引用宿主盲测集。</p>
+              <p className={s.statusText}>
+                {tr(
+                  '当前策略未引用宿主盲测集。',
+                  'No host blind checks referenced by current policy.',
+                )}
+              </p>
             )}
           </div>
         </section>
@@ -1604,7 +1943,11 @@ export function SettingsView({
 
       {/* Section 4: Target Branch & Git */}
       {section === 'git' && (
-        <section className={s.section} role="tabpanel" aria-label="目标分支与 Git">
+        <section
+          className={s.section}
+          role="tabpanel"
+          aria-label={tr('目标分支与 Git', 'Target Branch & Git')}
+        >
           <ErrorLine text={gitError} />
           {gitNotice && <ResultLine text={gitNotice} />}
 
@@ -1612,21 +1955,34 @@ export function SettingsView({
             <div className={cx(s.item, s.itemFirst)}>
               <div className={s.itemInfo}>
                 <div className={s.itemTitle}>
-                  合并目标分支 <span className={s.highRisk}>高风险</span>
+                  {tr('合并目标分支', 'Merge Target Branch')}{' '}
+                  <span className={s.highRisk}>{tr('高风险', 'High Risk')}</span>
                 </div>
                 <div className={s.itemMeta}>
-                  当前目标分支：
-                  <code className={s.code}>
-                    {checksData?.targetBranch ?? project.targetBranch ?? '未设置'}
-                  </code>
-                  。合并队列存在进行中条目时不可修改。
+                  {isEn ? (
+                    <>
+                      Current target branch:{' '}
+                      <code className={s.code}>
+                        {checksData?.targetBranch ?? project.targetBranch ?? 'Not set'}
+                      </code>
+                      . Cannot be changed while merge queue entries are in progress.
+                    </>
+                  ) : (
+                    <>
+                      当前目标分支：
+                      <code className={s.code}>
+                        {checksData?.targetBranch ?? project.targetBranch ?? '未设置'}
+                      </code>
+                      。合并队列存在进行中条目时不可修改。
+                    </>
+                  )}
                 </div>
               </div>
               <div className={s.actions}>
                 <input
                   type="text"
                   className={s.input}
-                  aria-label="合并目标分支"
+                  aria-label={tr('合并目标分支', 'Merge target branch')}
                   value={branchInput}
                   onChange={(e) => setBranchInput(e.target.value)}
                   placeholder="main"
@@ -1637,7 +1993,7 @@ export function SettingsView({
                   disabled={gitBusy}
                   onClick={() => void handleSetBranch()}
                 >
-                  更新目标分支
+                  {tr('更新目标分支', 'Update Target Branch')}
                 </button>
               </div>
             </div>
@@ -1645,10 +2001,14 @@ export function SettingsView({
             <div className={s.item}>
               <div className={s.itemInfo}>
                 <div className={s.itemTitle}>
-                  允许同源审查 <span className={s.highRisk}>高风险</span>
+                  {tr('允许同源审查', 'Allow Same-Source Review')}{' '}
+                  <span className={s.highRisk}>{tr('高风险', 'High Risk')}</span>
                 </div>
                 <div className={s.itemMeta}>
-                  默认关闭：缺少独立异构审查者时任务暂停等你决定；开启后同源审查会记为偏差，不计入独立审查指标。
+                  {tr(
+                    '默认关闭：缺少独立异构审查者时任务暂停等你决定；开启后同源审查会记为偏差，不计入独立审查指标。',
+                    'Off by default: tasks pause for your decision when no independent heterogeneous reviewer is available. When enabled, same-source reviews are marked as deviations and excluded from independence metrics.',
+                  )}
                 </div>
               </div>
               <button
@@ -1663,14 +2023,19 @@ export function SettingsView({
                   }
                 }}
               >
-                {sameSource?.allowed ? '已开启 · 点击关闭' : '已关闭 · 点击开启'}
+                {sameSource?.allowed
+                  ? tr('已开启 · 点击关闭', 'Enabled · Click to disable')
+                  : tr('已关闭 · 点击开启', 'Disabled · Click to enable')}
               </button>
             </div>
 
             {sameSourceConfirm && (
               <div className={s.confirmBox}>
                 <div>
-                  开启项目级同源审查后，同工具新会话的审查会在汇报卡标注「同源审查」并计为偏差。
+                  {tr(
+                    '开启项目级同源审查后，同工具新会话的审查会在汇报卡标注「同源审查」并计为偏差。',
+                    'Once enabled, fresh-session reviews using the same tool will be labeled "Same-source review" on the report card and recorded as a deviation.',
+                  )}
                 </div>
                 <div className={s.actions}>
                   <button
@@ -1679,14 +2044,14 @@ export function SettingsView({
                     disabled={gitBusy}
                     onClick={() => void handleSetSameSource(true)}
                   >
-                    确认开启同源审查
+                    {tr('确认开启同源审查', 'Confirm Enable Same-Source Review')}
                   </button>
                   <button
                     type="button"
                     className={cx(s.btn, s.btnLine)}
                     onClick={() => setSameSourceConfirm(false)}
                   >
-                    取消
+                    {tr('取消', 'Cancel')}
                   </button>
                 </div>
               </div>
@@ -1696,19 +2061,26 @@ export function SettingsView({
           <div className={s.card}>
             <div className={cx(s.item, s.itemFirst)}>
               <div className={s.itemInfo}>
-                <div className={s.itemTitle}>提交签名状态</div>
+                <div className={s.itemTitle}>{tr('提交签名状态', 'Commit Signing Status')}</div>
                 <div className={s.itemMeta}>
-                  使用你本机的 Git 签名配置（gpg-agent / ssh-agent）静默签名，Baton
-                  不读取私钥或口令。
+                  {tr(
+                    '使用你本机的 Git 签名配置（gpg-agent / ssh-agent）静默签名，Baton 不读取私钥或口令。',
+                    'Signs silently using your local Git signing setup (gpg-agent / ssh-agent); Baton never reads private keys or passphrases.',
+                  )}
                 </div>
               </div>
               <div className={s.actions}>
                 {gitSetup?.signing?.hasSigningKey ? (
                   <span className={cx(s.tag, s.tagOk)}>
-                    已配置签名密钥（{gitSetup.signing.format}）
+                    {tr(
+                      `已配置签名密钥（${gitSetup.signing.format}）`,
+                      `Signing key configured (${gitSetup.signing.format})`,
+                    )}
                   </span>
                 ) : (
-                  <span className={cx(s.tag, s.tagWarn)}>未配置签名密钥</span>
+                  <span className={cx(s.tag, s.tagWarn)}>
+                    {tr('未配置签名密钥', 'No signing key configured')}
+                  </span>
                 )}
                 {gitSetup && (
                   <button
@@ -1719,7 +2091,9 @@ export function SettingsView({
                       void handleUpdateGitSettings({ requireSigning: !requireSigning })
                     }
                   >
-                    {requireSigning ? '要求签名：已开启' : '要求签名：已关闭'}
+                    {requireSigning
+                      ? tr('要求签名：已开启', 'Require signing: On')
+                      : tr('要求签名：已关闭', 'Require signing: Off')}
                   </button>
                 )}
               </div>
@@ -1728,14 +2102,21 @@ export function SettingsView({
             <div className={s.item}>
               <div className={s.itemInfo}>
                 <div className={s.itemTitle}>
-                  合并后推送与 pre-push 钩子
+                  {tr('合并后推送与 pre-push 钩子', 'Post-Merge Push & pre-push Hooks')}
                   {gitSetup?.prePush && (
-                    <span className={cx(s.tag, s.tagWarn)}>已检测到 pre-push 钩子</span>
+                    <span className={cx(s.tag, s.tagWarn)}>
+                      {tr('已检测到 pre-push 钩子', 'pre-push hook detected')}
+                    </span>
                   )}
                 </div>
                 <div className={s.itemMeta}>
-                  仅快进推送、绝不强制推送，使用你的本机 Git 凭据。
-                  {gitSetup?.remote ? ` 默认远端：${gitSetup.remote}` : ''}
+                  {tr(
+                    '仅快进推送、绝不强制推送，使用你的本机 Git 凭据。',
+                    'Fast-forward push only, never force-push, using your local Git credentials.',
+                  )}
+                  {gitSetup?.remote
+                    ? tr(` 默认远端：${gitSetup.remote}`, ` Default remote: ${gitSetup.remote}`)
+                    : ''}
                 </div>
               </div>
               {gitSetup && (
@@ -1745,19 +2126,37 @@ export function SettingsView({
                   disabled={gitBusy}
                   onClick={() => void handleUpdateGitSettings({ pushAfterMerge: !pushAfterMerge })}
                 >
-                  {pushAfterMerge ? '合并后自动推送：已开启' : '合并后自动推送：已关闭'}
+                  {pushAfterMerge
+                    ? tr('合并后自动推送：已开启', 'Auto-push after merge: On')
+                    : tr('合并后自动推送：已关闭', 'Auto-push after merge: Off')}
                 </button>
               )}
             </div>
-            <p className={cx(s.notice, s.noticeWarn)}>{PRE_PUSH_NOTICE}</p>
+            <p className={cx(s.notice, s.noticeWarn)}>
+              {tr(
+                PRE_PUSH_NOTICE,
+                'If the repository configures a pre-push hook, pushing runs outside the offline sandbox with your user permissions, network, and Git credentials (MVP boundary)',
+              )}
+            </p>
 
             <div className={s.item}>
               <div className={s.itemInfo}>
-                <div className={s.itemTitle}>提交规则文件</div>
+                <div className={s.itemTitle}>{tr('提交规则文件', 'Commit Rule Files')}</div>
                 <div className={s.itemMeta}>
-                  生成压缩提交说明时优先遵循仓库内的 <code className={s.code}>AGENTS.md</code>、
-                  <code className={s.code}>CONTRIBUTING.md</code> 与{' '}
-                  <code className={s.code}>commitlint</code> 配置。
+                  {isEn ? (
+                    <>
+                      Squash commit messages follow repository{' '}
+                      <code className={s.code}>AGENTS.md</code>,{' '}
+                      <code className={s.code}>CONTRIBUTING.md</code>, and{' '}
+                      <code className={s.code}>commitlint</code> configs when present.
+                    </>
+                  ) : (
+                    <>
+                      生成压缩提交说明时优先遵循仓库内的 <code className={s.code}>AGENTS.md</code>、
+                      <code className={s.code}>CONTRIBUTING.md</code> 与{' '}
+                      <code className={s.code}>commitlint</code> 配置。
+                    </>
+                  )}
                 </div>
                 {projectRules.length > 0 && (
                   <div className={s.pillList} data-testid="project-rules-list">
@@ -1776,10 +2175,14 @@ export function SettingsView({
             <div className={cx(s.item, s.itemFirst)}>
               <div className={s.itemInfo}>
                 <div className={s.itemTitle}>
-                  移除项目 <span className={s.highRisk}>高风险</span>
+                  {tr('移除项目', 'Remove Project')}{' '}
+                  <span className={s.highRisk}>{tr('高风险', 'High Risk')}</span>
                 </div>
                 <div className={s.itemMeta}>
-                  从 Baton 中移除该项目及其本地控制面数据；原 Git 仓库文件、分支与提交不会被删除。
+                  {tr(
+                    '从 Baton 中移除该项目及其本地控制面数据；原 Git 仓库文件、分支与提交不会被删除。',
+                    'Removes this project and its local control-plane data from Baton; original Git repository files, branches, and commits are untouched.',
+                  )}
                 </div>
               </div>
               <button
@@ -1788,30 +2191,43 @@ export function SettingsView({
                 disabled={gitBusy}
                 onClick={() => void handlePreviewRemove()}
               >
-                移除项目
+                {tr('移除项目', 'Remove Project')}
               </button>
             </div>
 
             {removePreview && (
               <div className={s.confirmBox} data-testid="project-remove-confirm">
                 <div>
-                  <strong>确认移除项目「{removePreview.projectName}」？</strong>
+                  <strong>
+                    {tr(
+                      `确认移除项目「${removePreview.projectName}」？`,
+                      `Confirm removing project "${removePreview.projectName}"?`,
+                    )}
+                  </strong>
                 </div>
                 {(removePreview.nonTerminalTasks > 0 || removePreview.activeMergeEntries > 0) && (
                   <p className={cx(s.notice, s.noticeDanger)}>
-                    项目当前存在 {removePreview.nonTerminalTasks} 个未结束任务、
-                    {removePreview.activeMergeEntries} 个活动合并队列条目，请先处理后再移除。
+                    {tr(
+                      `项目当前存在 ${removePreview.nonTerminalTasks} 个未结束任务、${removePreview.activeMergeEntries} 个活动合并队列条目，请先处理后再移除。`,
+                      `This project has ${removePreview.nonTerminalTasks} unfinished tasks and ${removePreview.activeMergeEntries} active merge queue entries; resolve them before removing.`,
+                    )}
                   </p>
                 )}
                 <div>{removePreview.repoUntouchedNotice}</div>
                 <div>
                   {removePreview.retentionNotice.text ??
-                    formatRetentionNotice(removePreview.retentionNotice.backupDays)}
+                    formatRetentionNotice(
+                      removePreview.retentionNotice.backupDays,
+                      undefined,
+                      locale,
+                    )}
                 </div>
                 {(removePreview.worktrees.length > 0 || removePreview.branches.length > 0) && (
                   <div className={s.itemMeta}>
-                    将保留已有 worktree {removePreview.worktrees.length} 个、分支{' '}
-                    {removePreview.branches.length} 个。
+                    {tr(
+                      `将保留已有 worktree ${removePreview.worktrees.length} 个、分支 ${removePreview.branches.length} 个。`,
+                      `Will preserve ${removePreview.worktrees.length} existing worktree(s) and ${removePreview.branches.length} branch(es).`,
+                    )}
                   </div>
                 )}
                 <div className={s.actions}>
@@ -1825,7 +2241,7 @@ export function SettingsView({
                     }
                     onClick={() => void handleConfirmRemove()}
                   >
-                    确认移除项目
+                    {tr('确认移除项目', 'Confirm Remove Project')}
                   </button>
                   <button
                     type="button"
@@ -1833,7 +2249,7 @@ export function SettingsView({
                     disabled={gitBusy}
                     onClick={() => setRemovePreview(null)}
                   >
-                    取消
+                    {tr('取消', 'Cancel')}
                   </button>
                 </div>
               </div>
@@ -1844,29 +2260,77 @@ export function SettingsView({
 
       {/* Section 5: Global Settings */}
       {section === 'global' && (
-        <section className={s.section} role="tabpanel" aria-label="全局设置">
+        <section
+          className={s.section}
+          role="tabpanel"
+          aria-label={tr('全局设置', 'Global Settings')}
+        >
           <a href={'/?' + new URLSearchParams({ project: project.id, view: 'agents' })}>
-            管理 Agent 舰队
+            {tr('管理 Agent 舰队', 'Manage Agent Fleet')}
           </a>
           <ErrorLine text={globalError} />
           {globalNotice && <ResultLine text={globalNotice} />}
 
+          <div className={s.card} data-testid="language-settings-card">
+            <div className={cx(s.item, s.itemFirst)}>
+              <div className={s.itemInfo}>
+                <div className={s.itemTitle}>
+                  {tr('界面语言 / Language', 'Language / 界面语言')}
+                </div>
+                <div className={s.itemMeta}>
+                  {tr(
+                    '切换工作台的显示语言，立即生效并保存在本机浏览器中。',
+                    'Switch the Command Center display language. Takes effect immediately and is saved in this browser.',
+                  )}
+                </div>
+              </div>
+              <div
+                className={s.actions}
+                role="group"
+                aria-label={tr('界面语言', 'Display language')}
+              >
+                {LOCALE_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={locale === opt.value}
+                    className={cx(s.btn, locale === opt.value ? undefined : s.btnLine)}
+                    onClick={() => {
+                      setLocale(opt.value);
+                      setGlobalNotice(
+                        opt.value === 'en' ? 'Language switched to English' : '已切换为简体中文',
+                      );
+                    }}
+                  >
+                    {opt.nativeLabel}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
           <div className={s.card}>
             <div className={s.cardHead}>
               <div>
-                <h2 className={s.cardTitle}>通知矩阵</h2>
+                <h2 className={s.cardTitle}>{tr('通知矩阵', 'Notification Matrix')}</h2>
                 <p className={s.cardDesc}>
-                  “需要你”类通知的应用内渠道始终保持开启，确保关键人工裁决不会被静默忽略。
+                  {tr(
+                    '“需要你”类通知的应用内渠道始终保持开启，确保关键人工裁决不会被静默忽略。',
+                    'In-app notifications for "Needs You" always stay on so critical human decisions are never silently missed.',
+                  )}
                 </p>
               </div>
             </div>
 
-            <table className={s.matrix} aria-label="通知规则矩阵">
+            <table
+              className={s.matrix}
+              aria-label={tr('通知规则矩阵', 'Notification rules matrix')}
+            >
               <thead>
                 <tr>
-                  <th>事件类别</th>
+                  <th>{tr('事件类别', 'Event Category')}</th>
                   {NOTIFICATION_CHANNELS.map((ch) => (
-                    <th key={ch.id}>{ch.label}</th>
+                    <th key={ch.id}>{isEn ? ch.labelEn : ch.label}</th>
                   ))}
                 </tr>
               </thead>
@@ -1874,8 +2338,8 @@ export function SettingsView({
                 {NOTIFICATION_CATEGORIES.map((cat) => (
                   <tr key={cat.id}>
                     <td>
-                      <div className={s.itemTitle}>{cat.label}</div>
-                      <div className={s.itemMeta}>{cat.desc}</div>
+                      <div className={s.itemTitle}>{isEn ? cat.labelEn : cat.label}</div>
+                      <div className={s.itemMeta}>{isEn ? cat.descEn : cat.desc}</div>
                     </td>
                     {NOTIFICATION_CHANNELS.map((ch) => {
                       const locked = cat.id === 'needs_you' && ch.id === 'in_app';
@@ -1884,7 +2348,7 @@ export function SettingsView({
                         <td key={ch.id}>
                           <input
                             type="checkbox"
-                            aria-label={`${cat.label} · ${ch.label}`}
+                            aria-label={`${isEn ? cat.labelEn : cat.label} · ${isEn ? ch.labelEn : ch.label}`}
                             checked={checked}
                             disabled={locked}
                             onChange={(e) =>
@@ -1903,27 +2367,32 @@ export function SettingsView({
           <div className={s.card}>
             <div className={s.cardHead}>
               <div>
-                <h2 className={s.cardTitle}>保留期限与删除边界</h2>
+                <h2 className={s.cardTitle}>
+                  {tr('保留期限与删除边界', 'Retention & Deletion Boundaries')}
+                </h2>
                 <p className={s.cardDesc}>
-                  按数据类别配置保留天数；原仓库文件、Agent 自身会话历史与外部备份不受自动清理影响。
+                  {tr(
+                    '按数据类别配置保留天数；原仓库文件、Agent 自身会话历史与外部备份不受自动清理影响。',
+                    'Configure retention days per data category; repository files, native agent histories, and external backups are never auto-purged.',
+                  )}
                 </p>
               </div>
             </div>
 
             <div className={cx(s.item, s.itemFirst)}>
               <div className={s.itemInfo}>
-                <div className={s.itemTitle}>对话记录</div>
-                <div className={s.itemMeta}>默认 90 天</div>
+                <div className={s.itemTitle}>{tr('对话记录', 'Conversations')}</div>
+                <div className={s.itemMeta}>{tr('默认 90 天', 'Default 90 days')}</div>
               </div>
               <select
                 className={s.select}
-                aria-label="对话记录保留天数"
+                aria-label={tr('对话记录保留天数', 'Conversation retention days')}
                 value={retentionDays.conversation ?? 'never'}
                 onChange={(e) => void handleRetentionChange('conversation', e.target.value)}
               >
                 {[30, 90, 180, 365].map((d) => (
                   <option key={d} value={d}>
-                    {d} 天
+                    {tr(`${d} 天`, `${d} days`)}
                   </option>
                 ))}
               </select>
@@ -1931,18 +2400,18 @@ export function SettingsView({
 
             <div className={s.item}>
               <div className={s.itemInfo}>
-                <div className={s.itemTitle}>运行日志</div>
-                <div className={s.itemMeta}>默认 30 天</div>
+                <div className={s.itemTitle}>{tr('运行日志', 'Run Logs')}</div>
+                <div className={s.itemMeta}>{tr('默认 30 天', 'Default 30 days')}</div>
               </div>
               <select
                 className={s.select}
-                aria-label="运行日志保留天数"
+                aria-label={tr('运行日志保留天数', 'Run log retention days')}
                 value={retentionDays.log ?? 'never'}
                 onChange={(e) => void handleRetentionChange('log', e.target.value)}
               >
                 {[7, 30, 90].map((d) => (
                   <option key={d} value={d}>
-                    {d} 天
+                    {tr(`${d} 天`, `${d} days`)}
                   </option>
                 ))}
               </select>
@@ -1950,18 +2419,23 @@ export function SettingsView({
 
             <div className={s.item}>
               <div className={s.itemInfo}>
-                <div className={s.itemTitle}>任务证据</div>
-                <div className={s.itemMeta}>默认 180 天，过期清除后不用于新门禁判定</div>
+                <div className={s.itemTitle}>{tr('任务证据', 'Task Evidence')}</div>
+                <div className={s.itemMeta}>
+                  {tr(
+                    '默认 180 天，过期清除后不用于新门禁判定',
+                    'Default 180 days; purged evidence is excluded from future gate evaluations',
+                  )}
+                </div>
               </div>
               <select
                 className={s.select}
-                aria-label="任务证据保留天数"
+                aria-label={tr('任务证据保留天数', 'Task evidence retention days')}
                 value={retentionDays.evidence ?? 'never'}
                 onChange={(e) => void handleRetentionChange('evidence', e.target.value)}
               >
                 {[90, 180, 365].map((d) => (
                   <option key={d} value={d}>
-                    {d} 天
+                    {tr(`${d} 天`, `${d} days`)}
                   </option>
                 ))}
               </select>
@@ -1969,33 +2443,43 @@ export function SettingsView({
 
             <div className={s.item}>
               <div className={s.itemInfo}>
-                <div className={s.itemTitle}>知识条目</div>
-                <div className={s.itemMeta}>默认不过期，按有效期与依赖失效管理</div>
+                <div className={s.itemTitle}>{tr('知识条目', 'Knowledge Entries')}</div>
+                <div className={s.itemMeta}>
+                  {tr(
+                    '默认不过期，按有效期与依赖失效管理',
+                    'Never expires by default; managed by validity and dependency invalidation',
+                  )}
+                </div>
               </div>
-              <span className={s.tag}>不过期</span>
+              <span className={s.tag}>{tr('不过期', 'Never expires')}</span>
             </div>
 
             <div className={s.item}>
               <div className={s.itemInfo}>
-                <div className={s.itemTitle}>数据库备份</div>
-                <div className={s.itemMeta}>决定已删除内容在备份中的最长保留期限</div>
+                <div className={s.itemTitle}>{tr('数据库备份', 'Database Backups')}</div>
+                <div className={s.itemMeta}>
+                  {tr(
+                    '决定已删除内容在备份中的最长保留期限',
+                    'Controls the maximum time deleted data can remain in backups',
+                  )}
+                </div>
               </div>
               <select
                 className={s.select}
-                aria-label="数据库备份保留天数"
+                aria-label={tr('数据库备份保留天数', 'Database backup retention days')}
                 value={retentionDays.backup ?? 'never'}
                 onChange={(e) => void handleRetentionChange('backup', e.target.value)}
               >
                 {[7, 30, 90].map((d) => (
                   <option key={d} value={d}>
-                    {d} 天
+                    {tr(`${d} 天`, `${d} days`)}
                   </option>
                 ))}
               </select>
             </div>
 
             <p className={s.notice} data-testid="retention-notice">
-              {formatRetentionNotice(retentionDays.backup)}
+              {formatRetentionNotice(retentionDays.backup, undefined, locale)}
             </p>
           </div>
 
@@ -2003,11 +2487,21 @@ export function SettingsView({
             <div className={cx(s.item, s.itemFirst)}>
               <div className={s.itemInfo}>
                 <div className={s.itemTitle}>
-                  本机身份与会话 <span className={s.highRisk}>高风险</span>
+                  {tr('本机身份与会话', 'Local Identity & Session')}{' '}
+                  <span className={s.highRisk}>{tr('高风险', 'High Risk')}</span>
                 </div>
                 <div className={s.itemMeta}>
-                  当前身份：<code className={s.code}>{identity.id}</code>（角色：{identity.role} ·
-                  渠道：{identity.via}）
+                  {isEn ? (
+                    <>
+                      Current identity: <code className={s.code}>{identity.id}</code> (role:{' '}
+                      {identity.role} · channel: {identity.via})
+                    </>
+                  ) : (
+                    <>
+                      当前身份：<code className={s.code}>{identity.id}</code>（角色：{identity.role}{' '}
+                      · 渠道：{identity.via}）
+                    </>
+                  )}
                 </div>
               </div>
               <div className={s.actions}>
@@ -2017,7 +2511,7 @@ export function SettingsView({
                   disabled={globalBusy}
                   onClick={() => setCredResetConfirm(true)}
                 >
-                  重置本地凭据
+                  {tr('重置本地凭据', 'Reset Local Credentials')}
                 </button>
                 <button
                   type="button"
@@ -2025,7 +2519,7 @@ export function SettingsView({
                   disabled={globalBusy}
                   onClick={() => void handleLogout()}
                 >
-                  退出工作台
+                  {tr('退出工作台', 'Sign Out')}
                 </button>
               </div>
             </div>
@@ -2033,11 +2527,15 @@ export function SettingsView({
             {credResetConfirm && (
               <div className={s.confirmBox} data-testid="credential-reset-confirm">
                 <div>
-                  <strong>确认重置本地访问凭据？</strong>
+                  <strong>
+                    {tr('确认重置本地访问凭据？', 'Confirm resetting local access credentials?')}
+                  </strong>
                 </div>
                 <div>
-                  重置后将生成新的 256-bit
-                  访问令牌，当前所有浏览器会话与未兑换的一次性登录链接会立即失效。
+                  {tr(
+                    '重置后将生成新的 256-bit 访问令牌，当前所有浏览器会话与未兑换的一次性登录链接会立即失效。',
+                    'A new 256-bit access token will be generated; all current browser sessions and unused one-time login links will be invalidated immediately.',
+                  )}
                 </div>
                 <div className={s.actions}>
                   <button
@@ -2046,7 +2544,7 @@ export function SettingsView({
                     disabled={globalBusy}
                     onClick={() => void handleCredentialReset()}
                   >
-                    确认重置凭据
+                    {tr('确认重置凭据', 'Confirm Reset')}
                   </button>
                   <button
                     type="button"
@@ -2054,7 +2552,7 @@ export function SettingsView({
                     disabled={globalBusy}
                     onClick={() => setCredResetConfirm(false)}
                   >
-                    取消
+                    {tr('取消', 'Cancel')}
                   </button>
                 </div>
               </div>

@@ -28,6 +28,7 @@ export type {
 export type {
   AcceptanceItem,
   AcceptanceVerify,
+  DeliveryAssurance,
   Assumption,
   Decision,
   DraftNote,

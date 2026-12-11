@@ -1,9 +1,16 @@
+import { useLocale } from '../i18n';
 import type { Mood } from '../model';
-import { moodLabel } from '../model';
+import { getMoodLabel } from '../model';
 import s from './Mascot.module.css';
 export function Mascot({ mood }: { mood: Mood }) {
+  const locale = useLocale();
   return (
-    <div className={s.mascot} role="img" aria-label={'Baton · ' + moodLabel[mood]} data-mood={mood}>
+    <div
+      className={s.mascot}
+      role="img"
+      aria-label={'Baton · ' + getMoodLabel(mood, locale)}
+      data-mood={mood}
+    >
       <svg viewBox="0 0 72 72" width="72" height="72" aria-hidden="true">
         <g className={s.body}>
           <line
