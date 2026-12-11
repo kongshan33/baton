@@ -11,6 +11,7 @@ final class Controller: ObservableObject {
   @Published var mismatch = false
   @Published var available = false
   @Published var notificationPermission: NotificationPermission = .unknown
+  @Published var locale: AppLocale = AppLocale.current()
   private let service = Result { try Service() }
   private let agent = SMAppService.agent(plistName: "dev.baton.service.plist")
   private var notifications: NotificationManager?
@@ -60,6 +61,11 @@ final class Controller: ObservableObject {
     }
   }
 
+  func setLocale(_ next: AppLocale) {
+    locale = next
+    next.save()
+  }
+
   private func bind(_ next: Instance?) {
     if instance != next {
       instance = next
@@ -85,7 +91,11 @@ final class Controller: ObservableObject {
       agent.status == .enabled || pending != nil
     {
       guard api.stoppedCleanly(previous) else {
-        throw Failure("服务已断开，等待服务恢复或停写与退出回执")
+        throw Failure(
+          tr(
+            "服务已断开，等待服务恢复或停写与退出回执",
+            "Service disconnected; waiting for recovery or clean stop receipt",
+            locale: locale))
       }
       if agent.status == .enabled { try await agent.unregister() }
       pending = nil
@@ -100,7 +110,13 @@ final class Controller: ObservableObject {
         return
       }
     }
-    if pending != nil && current != pending { throw Failure("等待原服务的停写与退出回执") }
+    if pending != nil && current != pending {
+      throw Failure(
+        tr(
+          "等待原服务的停写与退出回执",
+          "Waiting for write-stop and exit receipt from the previous service",
+          locale: locale))
+    }
     bind(current)
     mismatch = false
     guard let current else {
@@ -111,7 +127,11 @@ final class Controller: ObservableObject {
     }
     if case let .mismatch(client, server) = versionCheck(Service.version, current.protocolVersion) {
       mismatch = true
-      throw Failure("协议不一致（菜单栏 \(client)，服务 \(server)），请升级或重启服务")
+      throw Failure(
+        tr(
+          "协议不一致（菜单栏 \(client)，服务 \(server)），请升级或重启服务",
+          "Protocol mismatch (menu bar \(client), service \(server)); upgrade or restart the service",
+          locale: locale))
     }
     var req = try api.request(current, "menubar/status")
     req.setValue(etag, forHTTPHeaderField: "If-None-Match")
@@ -122,7 +142,12 @@ final class Controller: ObservableObject {
       status = try JSONDecoder().decode(Status.self, from: data)
       etag = http.value(forHTTPHeaderField: "ETag")
     case 304 where etag != nil: break
-    default: throw Failure("读取菜单状态失败（HTTP \(http.statusCode)）")
+    default:
+      throw Failure(
+        tr(
+          "读取菜单状态失败（HTTP \(http.statusCode)）",
+          "Failed to load menu status (HTTP \(http.statusCode))",
+          locale: locale))
     }
     available = true
     message = nil
@@ -190,11 +215,23 @@ final class Controller: ObservableObject {
   func start() async throws {
     let api = try service.get()
     if try await api.health() == nil {
-      guard pending == nil else { throw Failure("等待停写确认") }
-      if agent.status == .requiresApproval { throw Failure("请在系统设置的登录项中允许 Baton") }
+      guard pending == nil else {
+        throw Failure(tr("等待停写确认", "Waiting for write-stop confirmation", locale: locale))
+      }
+      if agent.status == .requiresApproval {
+        throw Failure(
+          tr(
+            "请在系统设置的登录项中允许 Baton",
+            "Allow Baton in System Settings → Login Items",
+            locale: locale))
+      }
       if agent.status == .enabled {
         // launchd may retain a normally exited job until it is unregistered.
-        throw Failure("托管服务尚未就绪，请检查服务日志与停止回执")
+        throw Failure(
+          tr(
+            "托管服务尚未就绪，请检查服务日志与停止回执",
+            "Managed service is not ready; check service logs and stop receipt",
+            locale: locale))
       }
       try agent.register()
       let deadline = ContinuousClock.now + .seconds(15)
@@ -204,10 +241,22 @@ final class Controller: ObservableObject {
           healthy = true
           break
         }
-        if agent.status == .requiresApproval { throw Failure("请在系统设置的登录项中允许 Baton") }
+        if agent.status == .requiresApproval {
+          throw Failure(
+            tr(
+              "请在系统设置的登录项中允许 Baton",
+              "Allow Baton in System Settings → Login Items",
+              locale: locale))
+        }
         try await Task.sleep(for: .milliseconds(200))
       }
-      guard healthy else { throw Failure("15 秒内未发现健康服务，请检查 Baton 日志") }
+      guard healthy else {
+        throw Failure(
+          tr(
+            "15 秒内未发现健康服务，请检查 Baton 日志",
+            "No healthy service detected within 15s; check Baton logs",
+            locale: locale))
+      }
     }
     try await refresh()
   }
@@ -215,7 +264,9 @@ final class Controller: ObservableObject {
   func open(target: NotificationClickTarget? = nil) async throws {
     try await start()
     let api = try service.get()
-    guard let instance, !mismatch else { throw Failure("服务不可用") }
+    guard let instance, !mismatch else {
+      throw Failure(tr("服务不可用", "Service unavailable", locale: locale))
+    }
     let payload = exchangeRequestBody(for: target)
     let (data, http) = try await api.send(api.request(instance, "exchange", body: payload))
     struct Exchange: Decodable { let url: URL }
@@ -223,7 +274,7 @@ final class Controller: ObservableObject {
       let url = try? JSONDecoder().decode(Exchange.self, from: data).url,
       url.scheme == "http", url.host == "127.0.0.1", url.port == instance.url.port,
       url.user == nil, url.password == nil, url.path == "/open", NSWorkspace.shared.open(url)
-    else { throw Failure("无法打开 Baton") }
+    else { throw Failure(tr("无法打开 Baton", "Unable to open Baton", locale: locale)) }
   }
 
   func openNotificationSettings() {
@@ -232,10 +283,16 @@ final class Controller: ObservableObject {
 
   private func confirmed(_ count: Int) -> Bool {
     let alert = NSAlert()
-    alert.messageText = "取消 \(count) 个活动执行并停止服务？"
-    alert.informativeText = "Baton 会等待执行者确认停写。"
-    alert.addButton(withTitle: "返回")
-    alert.addButton(withTitle: "取消执行并停止")
+    alert.messageText = tr(
+      "取消 \(count) 个活动执行并停止服务？",
+      "Cancel \(count) active run(s) and stop service?",
+      locale: locale)
+    alert.informativeText = tr(
+      "Baton 会等待执行者确认停写。",
+      "Baton will wait for workers to confirm writes have stopped.",
+      locale: locale)
+    alert.addButton(withTitle: tr("返回", "Back", locale: locale))
+    alert.addButton(withTitle: tr("取消执行并停止", "Cancel Runs & Stop", locale: locale))
     NSApp.activate(ignoringOtherApps: true)
     return alert.runModal() == .alertSecondButtonReturn
   }
@@ -245,12 +302,20 @@ final class Controller: ObservableObject {
     if !restart { try await refresh() }
     guard let current = instance else {
       if quit && pending == nil {
-        if agent.status == .enabled { throw Failure("服务仍由系统托管，等待停止回执") }
+        if agent.status == .enabled {
+          throw Failure(
+            tr(
+              "服务仍由系统托管，等待停止回执",
+              "Service is still managed by the system; waiting for stop receipt",
+              locale: locale))
+        }
         NSApp.terminate(nil)
       }
       return
     }
-    guard try await api.health() == current else { throw Failure("服务实例已变化") }
+    guard try await api.health() == current else {
+      throw Failure(tr("服务实例已变化", "Service instance changed", locale: locale))
+    }
     if pending == nil {
       guard
         let cancel = cancellationFlag(
@@ -267,15 +332,27 @@ final class Controller: ObservableObject {
         else { return }
         (_, http) = try await requestStop(accepted)
       }
-      guard http.statusCode == 202 else { throw Failure("服务拒绝停止（HTTP \(http.statusCode)）") }
+      guard http.statusCode == 202 else {
+        throw Failure(
+          tr(
+            "服务拒绝停止（HTTP \(http.statusCode)）",
+            "Service refused stop (HTTP \(http.statusCode))",
+            locale: locale))
+      }
       pending = current
     }
     quitAfterStop = quit
     restartAfterStop = restart
-    message = "正在排空，等待执行者停写…"
+    message = tr("正在排空，等待执行者停写…", "Draining, waiting for workers to stop…", locale: locale)
     let deadline = ContinuousClock.now + .seconds(30)
     while !api.stoppedCleanly(current) {
-      guard ContinuousClock.now < deadline else { throw Failure("仍在排空，等待停写与服务退出确认") }
+      guard ContinuousClock.now < deadline else {
+        throw Failure(
+          tr(
+            "仍在排空，等待停写与服务退出确认",
+            "Still draining; awaiting write-stop and exit confirmation",
+            locale: locale))
+      }
       try await Task.sleep(for: .milliseconds(250))
     }
     if agent.status == .enabled { try await agent.unregister() }
@@ -295,6 +372,12 @@ final class Controller: ObservableObject {
       try SMAppService.mainApp.register()
     }
     login = SMAppService.mainApp.status == .enabled
-    if SMAppService.mainApp.status == .requiresApproval { throw Failure("请在系统设置中允许开机自启") }
+    if SMAppService.mainApp.status == .requiresApproval {
+      throw Failure(
+        tr(
+          "请在系统设置中允许开机自启",
+          "Allow launch at login in System Settings",
+          locale: locale))
+    }
   }
 }

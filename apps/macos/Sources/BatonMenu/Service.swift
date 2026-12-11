@@ -24,7 +24,7 @@ struct Service {
   init() throws {
     guard let path = Bundle.main.object(forInfoDictionaryKey: "BatonStateDirectory") as? String,
       path.hasPrefix("/")
-    else { throw Failure("请从已配置的 Baton.app 启动") }
+    else { throw Failure(tr("请从已配置的 Baton.app 启动", "Launch from a configured Baton.app")) }
     self.init(state: URL(fileURLWithPath: path))
   }
 
@@ -42,7 +42,7 @@ struct Service {
       guard record.url.scheme == "http", record.url.host == "127.0.0.1",
         record.url.user == nil, record.url.password == nil, record.pid > 0
       else {
-        throw Failure("服务发现文件无效")
+        throw Failure(tr("服务发现文件无效", "Invalid service discovery file"))
       }
       return record
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
@@ -58,11 +58,18 @@ struct Service {
       let pid: Int32
       let protocolVersion: Int
     }
-    guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw Failure("健康检查失败") }
+    guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+      throw Failure(tr("健康检查失败", "Health check failed"))
+    }
     let health = try JSONDecoder().decode(Health.self, from: data)
-    guard record.pid == health.pid else { throw Failure("发现文件与服务 PID 不一致") }
+    guard record.pid == health.pid else {
+      throw Failure(tr("发现文件与服务 PID 不一致", "Discovery file PID does not match service"))
+    }
     if health.protocolVersion != record.protocolVersion {
-      throw Failure("发现文件与服务协议版本不一致，请检查 Baton 安装")
+      throw Failure(
+        tr(
+          "发现文件与服务协议版本不一致，请检查 Baton 安装",
+          "Discovery file protocol version mismatches service; check Baton installation"))
     }
     return record
   }
@@ -81,7 +88,7 @@ struct Service {
         $0.role == "owner" && ($0.identity ?? "user") == "user"
           && ($0.channelClass ?? "local") == "local"
       }), !account.id.contains("/"), !account.id.isEmpty
-    else { throw Failure("缺少本机用户凭据") }
+    else { throw Failure(tr("缺少本机用户凭据", "Missing local user credential")) }
     let digest = SHA256.hash(data: Data(state.path.utf8)).prefix(6).map {
       String(format: "%02x", $0)
     }.joined()
@@ -96,7 +103,9 @@ struct Service {
     {
       return value
     }
-    guard result == errSecItemNotFound else { throw Failure("读取 Baton 钥匙串凭据失败") }
+    guard result == errSecItemNotFound else {
+      throw Failure(tr("读取 Baton 钥匙串凭据失败", "Failed to read Baton Keychain credential"))
+    }
     return try String(
       contentsOf: state.appendingPathComponent("tokens").appendingPathComponent(
         account.id + ".token"), encoding: .utf8
@@ -106,11 +115,14 @@ struct Service {
 
   func request(_ instance: Instance, _ path: String) throws -> URLRequest {
     guard instance.protocolVersion == Self.version || path == "stop" else {
-      throw Failure("协议版本不一致")
+      throw Failure(tr("协议版本不一致", "Protocol version mismatch"))
     }
-    guard try recorded() == instance else { throw Failure("服务实例已变化，请刷新") }
+    guard try recorded() == instance else {
+      throw Failure(tr("服务实例已变化，请刷新", "Service instance changed; please refresh"))
+    }
     var request = URLRequest(url: instance.url.appendingPathComponent(path), timeoutInterval: 5)
     request.setValue("Bearer " + (try token()), forHTTPHeaderField: "Authorization")
+    request.setValue(AppLocale.current().rawValue, forHTTPHeaderField: "X-Baton-Locale")
     return request
   }
 
@@ -128,13 +140,18 @@ struct Service {
     let req = try request(instance, "notices/\(encodedId)/receipt", body: receipt)
     let (_, http) = try await send(req)
     guard (200..<300).contains(http.statusCode) else {
-      throw Failure("回报通知回执失败（HTTP \(http.statusCode)）")
+      throw Failure(
+        tr(
+          "回报通知回执失败（HTTP \(http.statusCode)）",
+          "Failed to report notification receipt (HTTP \(http.statusCode))"))
     }
   }
 
   func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
     let (data, response) = try await session.data(for: request)
-    guard let http = response as? HTTPURLResponse else { throw Failure("服务响应无效") }
+    guard let http = response as? HTTPURLResponse else {
+      throw Failure(tr("服务响应无效", "Invalid service response"))
+    }
     return (data, http)
   }
 
@@ -148,7 +165,9 @@ struct Service {
     _ instance: Instance, after cursor: String?,
     consume: @escaping @MainActor (StreamEvent) async throws -> Void
   ) async throws {
-    guard try await health() == instance else { throw Failure("订阅前服务实例已变化") }
+    guard try await health() == instance else {
+      throw Failure(tr("订阅前服务实例已变化", "Service instance changed before subscribing"))
+    }
     var req = try request(instance, "events")
     req.url = req.url?.appending(queryItems: [URLQueryItem(name: "scope", value: "service")])
     req.timeoutInterval = 90
@@ -159,7 +178,9 @@ struct Service {
       try await consume(.reset)
       return
     }
-    guard code == 200 else { throw Failure("无法订阅服务状态") }
+    guard code == 200 else {
+      throw Failure(tr("无法订阅服务状态", "Unable to subscribe to service status"))
+    }
     try await consume(.status(id: cursor))  // Close the snapshot-to-subscription gap after every reconnect.
     var id: String?
     struct EventHeader: Decodable { let kind: String }
