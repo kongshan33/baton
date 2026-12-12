@@ -11,7 +11,9 @@
 - **已完成**　2026-12-12，[41.3 响应与恢复](docs/reports/p6/execution-20261212.md)本机验收通过。41.3.1 复现慢检查并补派工关联，41.3.2 盘点执行窗口，41.3.3 核对 v10 升级、恢复及领取，41.3.4 保持 Agent 执行权到停写，41.3.5 接入普通和重放检查，41.3.6 核对 Git 范围和外部结果，41.3.7 对照后拆分阶段推进，41.3.8 将慢检查与三类执行器的重启矩阵纳入默认回归。
 - **验证范围**　`npm run check` 通过，`npm test` 服务端和 Chrome 初次 593/604。修复后 11 项失败与新增用例定向 12/12，修订相关 9/9，占用保护相关 8/8，Vitest 补跑 154/154。未重复全量。 [时间线与回执](docs/reports/p6/execution-20261212.json)记录释放前 6/6、恢复矩阵 27/27、Python 监管 37/37、跨进程 SIGKILL 以及真实 SSH 与本地裸库。未测 OpenPGP、外部模型和生产远端。
 - **交接**　保留 [41.1 合并保证](docs/reports/p6/merge-delivery-20261212.md)、[41.2 阻塞矩阵与恢复](docs/reports/p6/routing-20261212.md#支线交接用阻塞矩阵)、[派工唯一性](docs/reports/p6/routing-20261212.json)及[第一轮慢检查原始观测](docs/reports/p6/slow-operations-prep-20261212.json)。已向 C 交接[展示字段和允许动作](docs/reports/p6/execution-20261212.md#服务端交接)，类型提交 `55e04e7`，执行提交 `08fd2f9`。保留[用户决策对照表](docs/reports/p6/user-decision-matrix-20261212.md)与[字段清单](docs/reports/p6/user-decision-fields-20261212.md)作为原始准备资料。
-- **当前阻塞与下一步**　41.3 必需项无遗留。未确认停写时保留资源，不凭超时重派。未自动整合第二轮支线。待明确指令后再从 [41.4.1](docs/internals/specs/coordinator-command-center/tasks.md#task-41-4) 接续，未开始 41.4。
+- **第二轮整合**　[交接与定向验证](docs/reports/p6/round-2-integration-20261212.md)。以 `4193663` 为主线，按提交接入 B 的 `88b5f15` 和 C 的 `b51b5bf`。`beca4f4` 对齐正式 `ExecutionView`，合并条目的 `canCancel`、`cancelDisabledReason` 与实际取消共用规则。受理后等待停写确认，推送结果重读同一条目。B 的[采样说明](docs/reports/p6/sampling-prep-20261212.md)、[字段](docs/reports/p6/sampling-fields-20261212.md)和[空表](docs/reports/p6/sampling-template-20261212.csv)仅作准备，未入组。
+- **第三轮起点**　41.3 必需项无遗留。按第二轮整合后的 `origin/main` 建立共同基线，待明确指令后从 [41.4.1](docs/internals/specs/coordinator-command-center/tasks.md#task-41-4) 核对页面与服务端事实。未确认停写时保留资源，不凭超时重派。41.4、41.5 未启动、未签收。
+- **优先补齐 41.4.4**　当前 `task_report_get` 缺少操作授权，真实完成卡不显示入队和返工入口。服务端分别复用对应命令的资格规则，提供 `canEnqueue`、`enqueueDisabledReason`、`canRework`、`reworkDisabledReason`。前端透传四字段，返工不再共用 `canEnqueue`。不能仅凭 DONE 放行。执行时服务端重新校验身份、渠道、项目、候选、版本和当前状态。
 
 ## 交接与遗留事项
 
