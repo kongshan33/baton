@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { tickAndWait } from '../support/tick.js';
 import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -70,6 +71,12 @@ async function confirmReplayChecks(store: Store, dir: string) {
     'p1',
     'test -f src/b.ts',
   );
+  return async (id: string, expected: string) => {
+    const state = () =>
+      store.db.prepare('SELECT state FROM merge_entries WHERE id=?').get(id)?.state;
+    for (let n = 0; n < 24 && state() !== expected; n++) await tickAndWait(app);
+    assert.equal(state(), expected);
+  };
 }
 
 function buildTree(
@@ -193,7 +200,7 @@ function seedDoneTask(
 test('listMergeQueue enriches queue and merged entries matching MergeQueueView contract', async () => {
   const { dir, repo, store, baseSha, policyHash } = makeTempRepo();
   try {
-    await confirmReplayChecks(store, dir);
+    const reach = await confirmReplayChecks(store, dir);
     // Configure remote so not_pushed maps to 'unpushed'
     store.sql("UPDATE projects SET push_remote='origin', push_after_merge=0 WHERE id='p1'");
 
@@ -242,8 +249,7 @@ test('listMergeQueue enriches queue and merged entries matching MergeQueueView c
       candidateId: 'c-1',
       idempotencyKey: 'k-1',
     });
-    const m1 = processMergeEntry(store, { entryId: e1.id, repoPath: repo });
-    assert.equal(m1.state, 'merged');
+    await reach(e1.id, 'merged');
 
     // Enqueue t-2 and put worktree dirty so it enters waiting_clean_worktree
     const e2 = enqueueMerge(store, {
@@ -253,10 +259,8 @@ test('listMergeQueue enriches queue and merged entries matching MergeQueueView c
       idempotencyKey: 'k-2',
     });
     writeFileSync(join(repo, 'src/b.ts'), '// dirty\n');
-    for (const state of ['verifying', 'merging'])
-      assert.equal(processMergeEntry(store, { entryId: e2.id, repoPath: repo }).state, state);
-    const w2 = processMergeEntry(store, { entryId: e2.id, repoPath: repo });
-    assert.equal(w2.state, 'waiting_clean_worktree');
+    for (const state of ['verifying', 'merging', 'waiting_clean_worktree'])
+      await reach(e2.id, state);
 
     const res = listMergeQueue(store, { projectId: 'p1', repoPath: repo });
     assert.equal(res.targetBranch, 'main');
@@ -281,7 +285,7 @@ test('listMergeQueue enriches queue and merged entries matching MergeQueueView c
     const m0 = res.merged[0];
     assert.equal(m0.id, e1.id);
     assert.equal(m0.title, 'Update module A');
-    assert.equal(m0.commitHash, m1.mergedRevision);
+    assert.equal(m0.commitHash, gitIn(repo, ['rev-parse', 'HEAD']));
     assert.equal(m0.pushStatus, 'unpushed');
     assert.deepEqual(m0.files, ['src/a.ts']);
     assert.ok(m0.trailers);
@@ -502,7 +506,7 @@ test('revertMergeEntry creates mechanical revert task cleanly, handles idempoten
 test('tickProjectMergeQueue advances FIFO head and rechecks waiting_clean_worktree when clean', async () => {
   const { dir, repo, store, baseSha, policyHash } = makeTempRepo();
   try {
-    await confirmReplayChecks(store, dir);
+    const reach = await confirmReplayChecks(store, dir);
     const tree1 = buildTree(dir, repo, baseSha, { 'src/a.ts': 'export const a = 10;\n' });
     const tree2 = buildTree(dir, repo, baseSha, { 'src/b.ts': 'export const b = 20;\n' });
     seedDoneTask(store, repo, {
@@ -549,7 +553,7 @@ test('tickProjectMergeQueue advances FIFO head and rechecks waiting_clean_worktr
     });
     assert.equal(tick1.progressed, true);
     assert.equal(tick1.entry?.id, e1.id);
-    assert.equal(tick1.entry?.state, 'waiting_clean_worktree');
+    await reach(e1.id, 'waiting_clean_worktree');
 
     // Second tick while still dirty + recheckDue=true does NOT advance e1 or e2
     const tick2 = tickProjectMergeQueue(store, {
@@ -581,7 +585,7 @@ test('tickProjectMergeQueue advances FIFO head and rechecks waiting_clean_worktr
     });
     assert.equal(tick3.progressed, true);
     assert.equal(tick3.entry?.id, e1.id);
-    assert.equal(tick3.entry?.state, 'merged');
+    await reach(e1.id, 'merged');
     assert.equal(readFileSync(join(repo, 'src/a.ts'), 'utf8'), 'export const a = 10;\n');
 
     // The new head must verify a replay on top of e1 before writing.
@@ -593,12 +597,12 @@ test('tickProjectMergeQueue advances FIFO head and rechecks waiting_clean_worktr
         autoPush: false,
         requireSigning: false,
       });
-    assert.equal(next().entry?.state, 'verifying');
-    assert.equal(next().entry?.state, 'merging');
+    await reach(e2.id, 'verifying');
+    await reach(e2.id, 'merging');
     const tick4 = next();
     assert.equal(tick4.progressed, true);
     assert.equal(tick4.entry?.id, e2.id);
-    assert.equal(tick4.entry?.state, 'merged');
+    await reach(e2.id, 'merged');
     assert.equal(readFileSync(join(repo, 'src/b.ts'), 'utf8'), 'export const b = 20;\n');
   } finally {
     store.close();

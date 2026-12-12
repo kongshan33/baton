@@ -4,6 +4,7 @@
  * No model is called. Skipped when Chrome is not installed (set BATON_CHROME to point at it).
  */
 import test from 'node:test';
+import { tickAndWait } from '../support/tick.js';
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -1094,7 +1095,8 @@ test(
       }).id;
       rpc('tasks_draft_start', { taskId, mode: 'confirm' });
       for (let i = 0; i < 80 && rpc('tasks_get', { taskId }).task.status !== 'DONE'; i++)
-        app.tick();
+        await tickAndWait(app);
+      assert.equal(rpc('tasks_get', { taskId }).task.status, 'DONE');
       const q = () => rpc('delivery_quality_get', { taskId });
       assert.equal(q().greenSampling.pending, 1);
       host = await serve(app);
@@ -1360,7 +1362,7 @@ for (const reason of [
         const { task } = await reply.json();
         let current = task;
         for (let step = 0; step < 80 && current.phase !== 'REVIEW'; step++) {
-          app.tick();
+          await tickAndWait(app);
           current = app.dispatch(owner, 'tasks_get', { taskId: task.id }, 'command_center').task;
         }
         assert.equal(current.phase, 'REVIEW');
