@@ -138,6 +138,7 @@ import {
   channelOf,
   defaultVia,
   identityOf,
+  isCommandCenterUser,
   isLocal,
   requireAnswerer,
   requireHighRisk,
@@ -478,10 +479,14 @@ export class App {
       throw new ApiError(403, 'task access denied');
     return t;
   }
-  project(p: Principal, id: string) {
+  private projectRow(p: Principal, id: string) {
     projectAccess(p, id);
     const row = readProjectRow(this.store, id);
     if (!row || row.lifecycle === 'removed') throw new ApiError(404, 'project missing');
+    return row;
+  }
+  project(p: Principal, id: string) {
+    this.projectRow(p, id);
     return this.store.get<Project>('projects', id)!;
   }
   /** Tasks and background project jobs whose execution has not been confirmed stopped. */
@@ -1681,13 +1686,11 @@ export class App {
           throw e;
         }
       },
-      merge_queue_list: ({ principal: p, via }, a) => {
+      merge_queue_list: (ctx, a) => {
         const projectId = text(a.projectId, 'projectId', 200);
-        projectAccess(p, projectId);
-        const row = readProjectRow(this.store, projectId);
-        if (!row || row.lifecycle === 'removed') throw new ApiError(404, 'project missing');
+        const row = this.projectRow(ctx.principal, projectId);
         return listMergeQueue(this.store, {
-          canCancel: via === 'command_center' && identityOf(p) === 'user',
+          canCancel: isCommandCenterUser(ctx),
           projectId,
           repoPath: row.repoPath,
         });
@@ -1698,7 +1701,7 @@ export class App {
           .prepare('SELECT project_id FROM merge_entries WHERE id=?')
           .get(entryId) as { project_id: string } | undefined;
         if (!row) throw new ApiError(404, 'merge entry not found');
-        this.project(p, row.project_id);
+        this.projectRow(p, row.project_id);
         try {
           return cancelMergeEntry(this.store, { entryId, actor: p.id });
         } catch (e) {

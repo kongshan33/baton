@@ -979,26 +979,32 @@ describe('41.4.4 delivery decisions', () => {
     else expect(screen.getByTestId('decision-summary')).not.toHaveTextContent('未确认入队权限');
   });
 
-  it('keeps in-flight push acknowledgements separate from success and failure', async () => {
-    let pushing = false;
-    const service = installService({
-      merge_queue_list: () => ({
-        targetBranch: 'main',
-        queue: [],
-        merged: [{ ...row, pushStatus: pushing ? 'pushing' : 'failed' }],
-      }),
-      merge_process_next: () => {
-        pushing = true;
-        return { id: row.id, pushStatus: 'pushing' };
-      },
-    });
-    renderWithQuery(<MergeQueueView project={project} canWrite />);
-    await userEvent.setup().click(await screen.findByRole('button', { name: '重试推送' }));
-    expect(await screen.findByText('已合并 · 推送中')).toBeVisible();
-    expect(screen.queryByText('服务已确认推送。')).toBeNull();
-    expect(screen.queryByText(/尚未确认推送成功/)).toBeNull();
-    expect(service.calls.filter((c) => c.method === 'merge_queue_list').length).toBeGreaterThan(1);
-  });
+  it.each(['pushing', 'pushed'])(
+    'waits for queue confirmation after a %s response',
+    async (receipt) => {
+      let pushing = false;
+      const service = installService({
+        merge_queue_list: () => ({
+          targetBranch: 'main',
+          queue: [],
+          merged: [{ ...row, pushStatus: pushing ? 'pushing' : 'failed' }],
+        }),
+        merge_process_next: () => {
+          pushing = true;
+          return { id: row.id, pushStatus: receipt };
+        },
+      });
+      renderWithQuery(<MergeQueueView project={project} canWrite />);
+      await userEvent.setup().click(await screen.findByRole('button', { name: '重试推送' }));
+      expect(await screen.findByText('已合并 · 推送中')).toBeVisible();
+      expect(screen.queryByText('服务已确认推送。')).toBeNull();
+      expect(screen.queryByText(/已推送到/)).toBeNull();
+      expect(screen.queryByText(/尚未确认推送成功/)).toBeNull();
+      expect(service.calls.filter((c) => c.method === 'merge_queue_list').length).toBeGreaterThan(
+        1,
+      );
+    },
+  );
 
   it('does not describe an HTTP success with a failed push as delivered', async () => {
     installService({
@@ -1050,7 +1056,15 @@ describe('41.4.4 delivery decisions', () => {
       <MergeQueueView
         project={project}
         data={{
-          queue: [{ ...row, state: 'queued' }],
+          queue: [
+            {
+              ...row,
+              state: 'queued',
+              canCancel: true,
+              cancelDisabledReason: null,
+              execution: null,
+            },
+          ],
           merged: [{ ...row, id: 'other', pushStatus: 'failed' }],
           targetBranch: 'main',
         }}
@@ -1059,44 +1073,133 @@ describe('41.4.4 delivery decisions', () => {
     expect(screen.getByText(/当前仅可查看/)).toBeVisible();
     expect(screen.queryByRole('button', { name: /移出|推送|撤销合并|请求取消/ })).toBeNull();
   });
-  it('uses merge_cancel only when the server offers it and reads back an unknown outcome', async () => {
-    let requested = false;
+  it('removes an explicitly authorized queued entry with no execution record', async () => {
+    let removed = false;
     const service = installService({
       merge_queue_list: () => ({
-        queue: [
-          {
-            ...row,
-            state: 'rebasing',
-            execution: {
-              operationId: 'op',
-              attemptId: 'a1',
-              executor: 'git',
-              action: 'replay',
-              state: requested ? 'unknown' : 'running',
-              stopRequested: requested,
-              stopConfirmed: false,
-              allowedActions: requested ? [] : ['merge_cancel'],
-            },
-          },
-        ],
+        queue: removed
+          ? []
+          : [
+              {
+                ...row,
+                state: 'queued',
+                execution: null,
+                canCancel: true,
+                cancelDisabledReason: null,
+              },
+            ],
         merged: [],
         targetBranch: 'main',
       }),
       merge_cancel: () => {
-        requested = true;
-        return { cancelled: false, stopRequested: true, entry: { id: row.id } };
+        removed = true;
+        return { cancelled: true, entry: { id: row.id } };
       },
     });
     renderWithQuery(<MergeQueueView project={project} canWrite />);
-    await userEvent.setup().click(await screen.findByRole('button', { name: '请求取消' }));
-    expect(await screen.findByText(/仍保留占用/)).toBeVisible();
-    expect(screen.getByText('取消已受理，等待停写确认。')).toBeVisible();
-    expect(screen.queryByText(/已确认停写/)).toBeNull();
-    expect(screen.queryByText('已移出队列')).toBeNull();
-    expect(screen.queryByRole('button', { name: /请求取消|移出/ })).toBeNull();
-    expect(screen.queryByRole('progressbar')).toBeNull();
+    await userEvent.setup().click(await screen.findByRole('button', { name: '移出队列' }));
+    expect(await screen.findByText('当前没有排队中的任务。')).toBeVisible();
     expect(service.calls.filter((c) => c.method === 'merge_cancel')).toEqual([
       { method: 'merge_cancel', params: { entryId: row.id } },
     ]);
   });
+
+  it('requires a queue grant and, for live operations, a matching allowed action', () => {
+    const entry = { ...row, state: 'queued' as const, execution: null };
+    const running = {
+      operationId: 'op',
+      attemptId: 'a1',
+      executor: 'git',
+      action: 'hooks',
+      state: 'running',
+      stopRequested: false,
+      stopConfirmed: false,
+    } as const;
+    renderWithQuery(
+      <MergeQueueView
+        project={project}
+        canWrite
+        data={{
+          targetBranch: 'main',
+          merged: [],
+          queue: [
+            entry,
+            {
+              ...entry,
+              id: 'denied',
+              canCancel: false,
+              cancelDisabledReason: 'command_center_required',
+            },
+            {
+              ...entry,
+              id: 'busy',
+              canCancel: true,
+              execution: { ...running, allowedActions: [] },
+            },
+            {
+              ...entry,
+              id: 'stale',
+              canCancel: false,
+              cancelDisabledReason: 'protected_state',
+              execution: { ...running, allowedActions: ['merge_cancel'] },
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText('仅限用户在指挥台移出')).toBeVisible();
+    expect(screen.getByText('当前操作期间不可移出')).toBeVisible();
+    expect(screen.queryByRole('button', { name: /请求取消|移出/ })).toBeNull();
+  });
+
+  it.each([false, true])(
+    'waits for a stop when a worker starts before cancellation (initially running: %s)',
+    async (started) => {
+      let requested = false;
+      const service = installService({
+        merge_queue_list: () => ({
+          queue: [
+            {
+              ...row,
+              state: 'rebasing',
+              canCancel: !requested,
+              cancelDisabledReason: requested ? 'stop_requested' : null,
+              execution:
+                started || requested
+                  ? {
+                      operationId: 'op',
+                      attemptId: 'a1',
+                      executor: 'git',
+                      action: 'replay',
+                      state: requested ? 'unknown' : 'running',
+                      stopRequested: requested,
+                      stopConfirmed: false,
+                      allowedActions: requested ? [] : ['merge_cancel'],
+                    }
+                  : null,
+            },
+          ],
+          merged: [],
+          targetBranch: 'main',
+        }),
+        merge_cancel: () => {
+          requested = true;
+          return { cancelled: false, stopRequested: true, entry: { id: row.id } };
+        },
+      });
+      renderWithQuery(<MergeQueueView project={project} canWrite />);
+      await userEvent
+        .setup()
+        .click(await screen.findByRole('button', { name: started ? '请求取消' : '移出队列' }));
+      expect(await screen.findByText(/仍保留占用/)).toBeVisible();
+      expect(screen.getByText('取消已受理，等待停写确认。')).toBeVisible();
+      expect(screen.queryByText(/已确认停写/)).toBeNull();
+      expect(screen.queryByText('已移出队列')).toBeNull();
+      expect(screen.queryByRole('button', { name: /请求取消|移出/ })).toBeNull();
+      expect(screen.queryByRole('progressbar')).toBeNull();
+      expect(service.calls.filter((c) => c.method === 'merge_cancel')).toEqual([
+        { method: 'merge_cancel', params: { entryId: row.id } },
+      ]);
+    },
+  );
 });

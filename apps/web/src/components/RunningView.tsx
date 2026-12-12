@@ -1,5 +1,5 @@
 import { rejectionLabel, waitLabel } from './routingLabels';
-import { ExecutionStatus, isExecuting, type ExecutionSnapshot } from './ExecutionStatus';
+import { ExecutionStatus, isExecuting } from './ExecutionStatus';
 import { DeliveryQuality } from './DeliveryQuality';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
@@ -11,6 +11,7 @@ import { useAction } from '../hooks/useAction';
 import { type Locale, tr as trLocale, useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import type {
+  ExecutionView,
   NeedsYouItem,
   IntegrationModelsView,
   Phase,
@@ -121,7 +122,7 @@ export interface RevisionPreviewData {
 }
 
 export interface RunningTaskDetail {
-  execution?: ExecutionSnapshot | null;
+  execution?: ExecutionView | null;
   queueWait?: QueueWait | null;
   candidateRisk?: { tier: 'docs' | 'standard' | 'high'; sensitivePaths: string[] };
   task: Task;

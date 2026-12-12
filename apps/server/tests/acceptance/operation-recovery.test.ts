@@ -203,14 +203,22 @@ for (const window of windows)
         f.restart();
         assert.equal(view().execution.operationId, op.id);
         if (outcome === 'cancel') {
+          assert.equal(view().canCancel, true);
+          assert.equal(view().cancelDisabledReason, null);
           assert.deepEqual(view().execution.allowedActions, ['merge_cancel']);
           for (let n = 0; n < 2; n++) {
             const ack = f.rpc('merge_cancel', { entryId: q.entryId });
             assert.equal(ack.stopRequested, true);
             assert.equal(ack.cancelled, false);
           }
-          assert.equal(view().execution.stopConfirmed, false);
+          const waiting = view();
+          assert.equal(waiting.canCancel, false);
+          assert.equal(waiting.cancelDisabledReason, 'stop_requested');
+          assert.deepEqual(waiting.execution.allowedActions, []);
+          assert.equal(waiting.execution.stopRequested, true);
+          assert.equal(waiting.execution.stopConfirmed, false);
           await f.until(() => q.row().state === 'cancelled');
+          assert.equal(view(), undefined);
           assert.equal(f.head(), q.target);
           assert.equal(trace(f.store, op.id).state, 'cancelled');
         } else if (outcome === 'stale') {
@@ -259,6 +267,37 @@ for (const window of windows)
       },
     );
   }
+
+test('merge cancellation protects signing, push and local sync even after a previous grant', async (t) => {
+  const f = await start(t, 'clean');
+  const q = await f.enqueue();
+  const list = () => f.rpc('merge_queue_list', { projectId: 'p' });
+  assert.equal(list().queue[0].canCancel, true);
+  const seen = new Set<string>();
+  await f.until(() => {
+    const op = activeOperation(f.store, 'merge:' + q.entryId);
+    if (op) {
+      const { action } = intentOf(op);
+      if (['sign', 'push', 'sync'].includes(action) && !seen.has(action)) {
+        seen.add(action);
+        const entry = list().queue[0];
+        assert.equal(entry.execution.operationId, op.id);
+        assert.equal(entry.canCancel, false);
+        assert.equal(entry.cancelDisabledReason, 'protected_state');
+        assert.deepEqual(entry.execution.allowedActions, []);
+        assert.throws(() => f.rpc('merge_cancel', { entryId: q.entryId }), /cannot cancel/);
+        assert.equal(activeOperation(f.store, op.owner)?.cancel_by, null);
+      }
+    }
+    return ['merged', 'failed'].includes(String(q.row().state));
+  });
+  assert.deepEqual([...seen], ['sign', 'push', 'sync']);
+  const entry = list().merged[0];
+  assert.equal(entry.id, q.entryId);
+  assert.equal(entry.pushStatus, 'pushed');
+  assert.equal(f.remoteHead(), q.row().merged_revision);
+  assert.equal(f.head(), f.remoteHead());
+});
 
 test('41.3.3 check intent rollback leaves neither the candidate cursor nor a worker', async (t) => {
   const f = await routingFixture(t);

@@ -211,6 +211,10 @@ function audit(
   );
 }
 
+export function isCommandCenterUser(ctx: CallContext) {
+  return identityOf(ctx.principal) === 'user' && ctx.via === 'command_center';
+}
+
 /**
  * The single high-risk check (Decision 0022, R15.10～15.11, Task 28.1).
  * Business high-risk writes accept ONLY `identity = user` AND `via = command_center`.
@@ -226,8 +230,7 @@ export function requireHighRisk(
 ) {
   const operation = classify(method, args, relaxation);
   if (!operation) return;
-  const user = identityOf(ctx.principal) === 'user';
-  if (user && ctx.via === 'command_center') return;
+  if (isCommandCenterUser(ctx)) return;
   audit(store, 'permission.denied', ctx, method, args, operation);
   if (operation === 'command_center_only' || ctx.via === 'cli') {
     throw new ApiError(

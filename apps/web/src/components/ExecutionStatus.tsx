@@ -1,17 +1,5 @@
 import { useI18n } from '../i18n';
-
-// Read-only projection of ExecutionView (55e04e7, wired in 08fd2f9). This branch predates that
-// server type. Absence of execution metadata does not grant execution actions.
-export interface ExecutionSnapshot {
-  operationId: string;
-  attemptId: string;
-  executor: 'agent' | 'check' | 'git';
-  action: 'launch' | 'check' | 'fetch' | 'hooks' | 'commit' | 'replay' | 'sign' | 'push' | 'sync';
-  state: 'pending' | 'running' | 'stopping' | 'unknown' | 'stopped';
-  stopRequested: boolean;
-  stopConfirmed: boolean;
-  allowedActions: ('tasks_cancel' | 'merge_cancel')[];
-}
+import type { ExecutionView } from '../types';
 
 const actions = {
   launch: ['启动 Agent', 'Launch agent'],
@@ -25,11 +13,11 @@ const actions = {
   sync: ['同步', 'Sync'],
 } as const;
 
-export function isExecuting(execution?: ExecutionSnapshot | null) {
+export function isExecuting(execution?: ExecutionView | null) {
   return !!execution && !(execution.state === 'stopped' && execution.stopConfirmed);
 }
 
-export function ExecutionStatus({ execution }: { execution?: ExecutionSnapshot | null }) {
+export function ExecutionStatus({ execution }: { execution?: ExecutionView | null }) {
   const { tr } = useI18n();
   if (!execution) return null;
   const label = actions[execution.action];

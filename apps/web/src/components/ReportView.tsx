@@ -1,7 +1,7 @@
 import { DeliveryQuality } from './DeliveryQuality';
-import { ExecutionStatus, isExecuting, type ExecutionSnapshot } from './ExecutionStatus';
+import { ExecutionStatus, isExecuting } from './ExecutionStatus';
 import { useTaskDelivery } from './deliveryStatus';
-import type { NeedsYouItem, DeliveryAssurance, Task } from '../types';
+import type { ExecutionView, NeedsYouItem, DeliveryAssurance, Task } from '../types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
@@ -504,7 +504,7 @@ export function ReportView({
     queryFn: ({ signal }) =>
       api<{
         task?: Task;
-        execution?: ExecutionSnapshot | null;
+        execution?: ExecutionView | null;
         requests?: Array<{
           id: string;
           taskId: string;

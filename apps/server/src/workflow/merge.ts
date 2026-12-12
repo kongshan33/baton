@@ -1,5 +1,11 @@
 import { mergeExecution } from '../core/execution-view.js';
-import { activeOperation, operationTurn, perform, stopOperation } from '../core/operations.js';
+import {
+  activeOperation,
+  intentOf,
+  operationTurn,
+  perform,
+  stopOperation,
+} from '../core/operations.js';
 import { pathCollisions } from '../workspace/collisions.js';
 import { scan } from '../domain/secrets.js';
 import { hash } from '../domain/hash.js';
@@ -14,6 +20,7 @@ import {
   type Candidate,
   type ExecutionView,
   type InputRequest,
+  type MergeCancellationView,
   type Pipeline,
   type Policy,
   type Review,
@@ -1374,7 +1381,7 @@ export interface OverlappingLaterMergeView {
   files: string[];
 }
 
-export interface MergeQueueEntryView {
+export interface MergeQueueEntryView extends MergeCancellationView {
   execution: ExecutionView | null;
   id: string;
   taskId: string;
@@ -1598,12 +1605,10 @@ export function listMergeQueue(
     const task = getTask(taskId);
     const title = task?.title || task?.goal || taskId;
 
+    const cancellation = mergeCancellation(store, id, state, input.canCancel === true);
     const entry: MergeQueueEntryView = {
-      execution: mergeExecution(
-        store,
-        id,
-        !!input.canCancel && !NON_CANCELLABLE_MERGE_STATES.has(state),
-      ),
+      ...cancellation,
+      execution: mergeExecution(store, id, cancellation.canCancel),
       id,
       taskId,
       title,
@@ -1828,6 +1833,23 @@ const NON_CANCELLABLE_MERGE_STATES = new Set([
   'reverted',
 ]);
 
+// The entry can still be queued while the signing worker owns the operation.
+function mergeCancellation(
+  store: Store,
+  id: string,
+  state: string,
+  authorized: boolean,
+): MergeCancellationView {
+  if (!authorized) return { canCancel: false, cancelDisabledReason: 'command_center_required' };
+  if (NON_CANCELLABLE_MERGE_STATES.has(state))
+    return { canCancel: false, cancelDisabledReason: 'protected_state' };
+  const op = activeOperation(store, 'merge:' + id);
+  if (op && ['sign', 'push', 'sync'].includes(intentOf(op).action))
+    return { canCancel: false, cancelDisabledReason: 'protected_state' };
+  if (op?.cancel_by) return { canCancel: false, cancelDisabledReason: 'stop_requested' };
+  return { canCancel: true, cancelDisabledReason: null };
+}
+
 /**
  * Cancels a queued or waiting merge entry (idempotent if already `cancelled`).
  * Refuses entries currently signing/merging, pushing, merged, or reverted.
@@ -1844,7 +1866,10 @@ export function cancelMergeEntry(
   if (existing.state === 'cancelled') {
     return { cancelled: true, entry: existing };
   }
-  if (NON_CANCELLABLE_MERGE_STATES.has(existing.state)) {
+  const decision = mergeCancellation(store, existing.id, existing.state, true);
+  if (decision.cancelDisabledReason === 'stop_requested')
+    return { cancelled: false, stopRequested: true, entry: existing };
+  if (!decision.canCancel) {
     throw new Conflict(`cannot cancel merge entry in state ${existing.state}`);
   }
   if (stopOperation(store, 'merge:' + existing.id, input.actor))

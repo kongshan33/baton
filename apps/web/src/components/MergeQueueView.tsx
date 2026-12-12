@@ -1,11 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
-import { ExecutionStatus, isExecuting, type ExecutionSnapshot } from './ExecutionStatus';
+import { ExecutionStatus, isExecuting } from './ExecutionStatus';
 import { entryNeedsSync, useMergeQueue } from './deliveryStatus';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
-import type { ProjectView, NeedsYouItem } from '../types';
+import type { ExecutionView, MergeCancellationView, ProjectView, NeedsYouItem } from '../types';
 import { Mascot } from './Mascot';
 import { ErrorLine } from './Message';
 import b from '../styles/button.module.css';
@@ -50,8 +50,8 @@ export interface MergeBatonTrailers {
   evidenceDigest: string;
 }
 
-export interface MergeQueueEntry {
-  execution?: ExecutionSnapshot | null;
+export interface MergeQueueEntry extends Partial<MergeCancellationView> {
+  execution?: ExecutionView | null;
   id: string;
   taskId: string;
   title: string;
@@ -227,7 +227,7 @@ export function MergeQueueView({
   }, [entryId, hasTarget]);
   const targetBranch = data?.targetBranch ?? project.targetBranch ?? 'main';
 
-  const [stopReceipts, setStopReceipts] = useState<Record<string, string>>({});
+  const [stopReceipts, setStopReceipts] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<Record<string, string | null>>({});
   const [actionFeedback, setActionFeedback] = useState<Record<string, string | null>>({});
@@ -281,40 +281,51 @@ export function MergeQueueView({
         'merge_process_next',
         { entryId: entry.id, autoPush: true },
       );
-      // A push can still be in progress when the service returns the entry.
-      if (result.id === entry.id && result.pushStatus === 'pushing') return;
-      if (result.id !== entry.id || result.pushStatus !== 'pushed') {
-        throw new Error(
-          result.id === entry.id && result.pushStatus === 'failed'
-            ? [
-                tr('推送仍失败，本地提交已保留。', 'Push still failed. Local commit retained.'),
-                result.pushError,
-              ]
-                .filter(Boolean)
-                .join(' ')
-            : tr(
-                '尚未确认推送成功，请核对项目远端及队列记录。',
-                'Push not confirmed. Check the project remote and queue.',
-              ),
-        );
-      }
-      setActionFeedback((prev) => ({
-        ...prev,
-        [entry.id]: tr('服务已确认推送。', 'Push confirmed by the service.'),
-      }));
+      // Only the refreshed queue can confirm delivery for this entry.
+      if (
+        result.id === entry.id &&
+        (result.pushStatus === 'pushing' || result.pushStatus === 'pushed')
+      )
+        return;
+      throw new Error(
+        result.id === entry.id && result.pushStatus === 'failed'
+          ? [
+              tr('推送仍失败，本地提交已保留。', 'Push still failed. Local commit retained.'),
+              result.pushError,
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : tr(
+              '尚未确认推送成功，请核对项目远端及队列记录。',
+              'Push not confirmed. Check the project remote and queue.',
+            ),
+      );
     });
   }
 
-  function cancelExecution(entry: MergeQueueEntry) {
+  function cancelEntry(entry: MergeQueueEntry) {
     const execution = entry.execution;
-    if (!execution) return null;
-    if (stopReceipts[entry.id] === execution.operationId && !execution.stopConfirmed)
+    const active = isExecuting(execution);
+    if (stopReceipts[entry.id] || entry.cancelDisabledReason === 'stop_requested')
       return (
         <p role="status" className={s.warnLine}>
           {tr('取消已受理，等待停写确认。', 'Cancellation accepted. Awaiting stop confirmation.')}
         </p>
       );
-    if (!canWrite || !execution.allowedActions.includes('merge_cancel')) return null;
+    if (entry.cancelDisabledReason === 'protected_state')
+      return (
+        <span className={s.sub}>
+          {tr('当前操作期间不可移出', 'Removal unavailable during this operation')}
+        </span>
+      );
+    if (entry.cancelDisabledReason === 'command_center_required')
+      return (
+        <span className={s.sub}>
+          {tr('仅限用户在指挥台移出', 'Removal requires a Command Center user')}
+        </span>
+      );
+    if (!canWrite || entry.canCancel !== true) return null;
+    if (active && !execution?.allowedActions.includes('merge_cancel')) return null;
     return (
       <button
         type="button"
@@ -330,7 +341,8 @@ export function MergeQueueView({
             if (result.entry.id === entry.id) {
               if (result.cancelled === true) return;
               if (result.cancelled === false && result.stopRequested === true) {
-                setStopReceipts((previous) => ({ ...previous, [entry.id]: execution.operationId }));
+                // A worker may have started since the queue was displayed.
+                setStopReceipts((previous) => ({ ...previous, [entry.id]: true }));
                 return;
               }
             }
@@ -340,7 +352,7 @@ export function MergeQueueView({
           })
         }
       >
-        {tr('请求取消', 'Request cancellation')}
+        {active ? tr('请求取消', 'Request cancellation') : tr('移出队列', 'Remove from queue')}
       </button>
     );
   }
@@ -924,7 +936,7 @@ export function MergeQueueView({
                   )}
                 </div>
 
-                {cancelExecution(entry)}
+                {cancelEntry(entry)}
               </li>
             );
           })
@@ -1215,7 +1227,6 @@ export function MergeQueueView({
                   )}
                 </div>
 
-                {cancelExecution(m)}
                 {canUndo && revertConfirmId !== m.id && (
                   <button
                     type="button"

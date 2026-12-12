@@ -428,6 +428,11 @@ export interface ExecutionView {
   allowedActions: ('tasks_cancel' | 'merge_cancel')[];
 }
 
+export interface MergeCancellationView {
+  canCancel: boolean;
+  cancelDisabledReason: 'command_center_required' | 'protected_state' | 'stop_requested' | null;
+}
+
 export interface Task {
   mergeFollowup?: {
     entryId: string;

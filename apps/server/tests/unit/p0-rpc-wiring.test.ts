@@ -437,6 +437,31 @@ test('merge_queue_list, merge_cancel, merge_revert, HIGH_RISK audit project_id, 
     assert.equal(list1.targetBranch, 'main');
     assert.equal(list1.queue.length, 1);
     assert.equal(list1.queue[0].id, enq1.id);
+    assert.equal(list1.queue[0].execution, null);
+    assert.equal(list1.queue[0].canCancel, true);
+    assert.equal(list1.queue[0].cancelDisabledReason, null);
+
+    const other = { ...owner, projects: ['different-project'] };
+    const coordinator: Principal = { ...owner, identity: 'coordinator' };
+    for (const [principal, via] of [
+      [owner, 'cli'],
+      [coordinator, 'command_center'],
+    ] as const) {
+      const { queue } = app.dispatch(principal, 'merge_queue_list', { projectId: project.id }, via);
+      assert.equal(queue[0].execution, null);
+      assert.equal(queue[0].canCancel, false);
+      assert.equal(queue[0].cancelDisabledReason, 'command_center_required');
+    }
+    assert.throws(
+      () => app.dispatch(other, 'merge_queue_list', { projectId: project.id }, 'command_center'),
+      (err: unknown) => err instanceof ApiError && err.status === 403,
+    );
+    for (const principal of [other, coordinator]) {
+      assert.throws(
+        () => app.dispatch(principal, 'merge_cancel', { entryId: enq1.id }, 'command_center'),
+        (err: unknown) => err instanceof ApiError && err.status === 403,
+      );
+    }
 
     // Non-command_center merge_cancel must 403 and log project_id resolved from merge_entries
     assert.throws(
@@ -499,6 +524,12 @@ test('merge_queue_list, merge_cancel, merge_revert, HIGH_RISK audit project_id, 
     assert.equal(list2.merged.length, 1);
     assert.equal(list2.merged[0].id, enq2.id);
     assert.equal(list2.merged[0].state, 'merged');
+    assert.equal(list2.merged[0].canCancel, false);
+    assert.equal(list2.merged[0].cancelDisabledReason, 'protected_state');
+    assert.throws(
+      () => app.dispatch(owner, 'merge_cancel', { entryId: enq2.id }, 'command_center'),
+      (err: unknown) => err instanceof ApiError && err.status === 409,
+    );
 
     // merge_revert rejected on cli, succeeds on command_center
     assert.throws(
