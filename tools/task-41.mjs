@@ -49,8 +49,8 @@ function show(request) {
         : '前置阶段尚未签收。可按明确指令处理指定范围，不代签、不提前切换主线。';
   const selected =
     request === id
-      ? '按下列子项顺序推进。'
-      : '本轮只执行 ' + request + '，同阶段其余子项仅供核对依赖和边界。';
+      ? '连续完成本阶段所有未完成子项，不逐项等确认，阶段末统一验收。'
+      : '本轮只执行 ' + request + '，其余子项仅供参考。保留进度，阶段未结束不跑全量。';
   const card = detail
     .split('\n')
     .map((line) => (line.startsWith('- **' + request + ' ') ? '> 本轮 ' + line.slice(2) : line))
@@ -76,7 +76,7 @@ function show(request) {
     section(design, id),
     card,
     between(plan, '**每次交接**', '<a id="task-41-1">'),
-    '交付前执行 npm run check 和 npm test，按 AGENTS.md 记录证据。只读查看本指引不等于验收。',
+    '开发中只做必要的定向验证。阶段末统一执行一次 npm run check 和 npm test，修复后只复测失败及受影响项。按 AGENTS.md 记录证据，用户明确要求不测试时跳过。',
     '文档入口（仓库根目录）\n' + pointers.join('\n'),
   ]
     .filter(Boolean)

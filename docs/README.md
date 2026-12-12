@@ -49,5 +49,5 @@ ARCHITECTURE 和对应原型；不因此新增决策记录。
 
 1. 根据 diff 找到受影响的文档职责。
 2. 同步行为、配置与状态，保留未验证边界。
-3. 运行 `npm run check` 与 `npm test`；真实集成另按阶段报告记录版本、命令与结果。
+3. 按 [AGENTS.md](../AGENTS.md#验证与交付) 在阶段末统一运行 `npm run check` 与 `npm test`。分步交接复用有效证据。真实集成另按阶段报告记录版本、命令与结果。
 4. 提交前检查 `git diff --cached --stat` 与 `git diff --cached`，按 AGENTS.md 的提交规则提交。

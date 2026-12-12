@@ -15,7 +15,7 @@
 
 ## 交接与遗留事项
 
-每轮结束时更新上半页，保留阶段号、已做和未做、命令与证据链接、阻塞原因、下一条可执行动作。长记录放入 [P6 报告](docs/reports/p6/)。切换阶段时把报告链接写在任务勾选行，标题指向首个未完成阶段，运行 [交接检查](apps/server/tests/unit/delivery-handoff.test.ts) 和默认回归。
+整阶段连续推进。分步交接时更新上半页，保留阶段号、已做和未做、有效验证记录、阻塞原因和下一条动作。长记录放入 [P6 报告](docs/reports/p6/)。按 [AGENTS.md](AGENTS.md#验证与交付) 在阶段末统一验收。切换阶段时把报告链接写在任务勾选行，标题指向首个未完成阶段。若只更新了交接信息，定向运行[交接检查](apps/server/tests/unit/delivery-handoff.test.ts)，无需再跑全量。
 
 - [路线图](docs/internals/roadmap.md) 保留旧阶段依赖。[当前事实](PROJECT.md) 和任务明细保留真实验收欠项，包括 21.18 的 OpenPGP 未测路径、17.6、22.17、23.11、R6.15/17、33.8、34.3 与 P5-02/03。历史交接可用 `git show fbba994:TASK.md` 查看。
 - 12 月 11 日的[远端授权](docs/reports/p6/remote-authority-20261211.md)、[风险与豁免](docs/reports/p6/risk-waiver-20261211.md)、[验收证据](docs/reports/p6/acceptance-quality-20261211.md)、[改动归属](docs/reports/p6/change-attribution-20261211.md)、[审查复评](docs/reports/p6/review-calibration-20261211.md)和[交付后演练](docs/reports/p6/delivery-closure-20261211.md)仍可追溯。生产信任根、第二位真人批准、生产角色资格与观测另验。盲测保持关闭。

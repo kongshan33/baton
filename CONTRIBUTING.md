@@ -23,15 +23,16 @@
 
 ## 检查
 
-提交前运行：
+按 [AGENTS.md](AGENTS.md#验证与交付) 在阶段末或独立任务交付前统一执行一次检查。同一阶段的子项只做必要的定向验证，修复后只复测失败及受影响项。
 
 ```sh
 npm run check   # 服务端与前端类型检查、Prettier 格式
 npm test        # 构建前端，运行服务端测试（apps/server/tests/unit）、浏览器端到端（需本机 Chrome，缺失时跳过）与 Vitest
-npm run dev:web # 监听 apps/web/ 变化并重新构建到 apps/web/dist，页面由 `baton` 服务提供
 ```
 
-开发[任务 41](docs/internals/specs/coordinator-command-center/tasks.md#41-可信交付收口) 时另运行 `sh tools/test-delivery.sh`。该命令编译并运行 `apps/server/tests/acceptance/` 中的待修复用例，失败会返回非零退出码。用例使用模拟 Agent、macOS、Git、`/usr/local/bin/python3` 与 `work/p0/` 下的临时仓库，推送只使用本地文件协议。编译产物单独放在 `work/p0/delivery-build/`。
+本地开发时可用 `npm run dev:web` 监听 `apps/web/` 变化并重新构建到 `apps/web/dist`，页面由 `baton` 服务提供。
+
+开发[任务 41](docs/internals/specs/coordinator-command-center/tasks.md#41-可信交付收口) 时按需筛选专项用例，例如 `sh tools/test-delivery.sh --test-name-pattern="^41[.]2 "`。该命令编译并运行 `apps/server/tests/acceptance/` 中匹配的用例，失败会返回非零退出码。用例使用模拟 Agent、macOS、Git、`/usr/local/bin/python3` 与 `work/p0/` 下的临时仓库，推送只使用本地文件协议。编译产物单独放在 `work/p0/delivery-build/`。
 
 `npm test` 中的[交接检查](apps/server/tests/unit/delivery-handoff.test.ts)核对 `TASK.md` 标题中的阶段号与任务 41 首个未勾选项。每个完成项须在同一行链接 `docs/reports/p6/` 下写明阶段号的 Markdown 报告。41.1 和 41.2 一经勾选，对应验收用例会自动随默认回归运行。报告内容和真实验收仍需人工核对。
 

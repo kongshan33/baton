@@ -6,8 +6,9 @@ Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库
 
 - 先检查 `git status --short`，保留已有的未提交修改；不要重置、清理或覆盖与当前任务无关的文件。
 - 先读 `PROJECT.md`（当前事实）、`TASK.md`（活跃任务）与 `docs/README.md`（文档职责），再按任务查阅 `DECISIONS.md` 与相关决策记录。
-- 继续主线或只收到“执行 41.2”“执行 41.2.4”这类编号时，先在仓库根运行 `node tools/task-41.mjs`（默认当前阶段）或在末尾加指定编号。主线语境的“第 N 步”对应 41.N，明确点名历史计划的按该计划。读取决策 0027、`docs/internals/architecture.md`「总体架构」及主规格对应条目。先复述本轮目标、涉及节点、禁止改变的条件、要验证的反例，再核对当前代码和证据。
-- 点名子项时只处理该子项及必要依赖。点名整阶段时按分步说明完成各项。已签收的先核实证据，前置未过时说明依赖、继续可独立推进的范围，不能代签或跳过。用户明确的新任务优先。
+- 继续主线或只收到“执行 41.2”“执行 41.2.4”这类编号时，先在仓库根运行 `node tools/task-41.mjs`（默认当前阶段）或在末尾加指定编号。主线语境的“第 N 步”对应 41.N，明确点名历史计划的按该计划。读取决策 0027、`docs/internals/architecture.md`「总体架构」及主规格对应条目。核对本轮目标、涉及节点、必须保留的条件、反例和已有证据。
+- 默认连续开发、阶段末统一验收。“执行 41.2”覆盖该阶段全部未完成子项。按依赖顺序连续推进到阶段验收，不在子项之间停下等确认。遇到阻塞先继续能独立推进的工作，保留未验收项。只简报关键进展、实际阻塞和最终结果。
+- “执行 41.2.4”只处理指定子项及必要依赖。同一阶段分多次下达或跨会话接续时，复用已有工作和有效证据。子项完成只交接进度，全部子项完成或用户明确要求“验收 41.2”时统一验收。用户另有明确要求时优先执行。
 - 实现前读取 `docs/internals/specs/coordinator-command-center/` 中相关的 `requirements.md`、`design.md`、`tasks.md` 条目，以及对应源码、测试和阶段报告。不要求每次读取全部规格与历史报告。
 - 产品规则见 `docs/internals/product-spec.md`，架构见 `docs/internals/architecture.md`，阶段依赖见 `docs/internals/roadmap.md`。UI 工作还需查阅 `docs/internals/design-system.md`（交互与行为）、`docs/internals/visual-spec.md`（视觉令牌与组件外观）与 `docs/prototypes/v2/`。
 - `docs/history/design-v0.6.md` 是 v0.6 历史基线，不再作为当前实现依据或更新对象。文档统一放在 `docs/`（见 `docs/README.md`）。
@@ -34,7 +35,9 @@ Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库
 ## 验证与交付
 
 - Node.js 版本遵循 `package.json`（当前为 `>=24.15.0 <25`）；安装依赖使用 `npm ci --ignore-scripts`。
-- 交付前运行 `npm run check` 与 `npm test`。CLI 与 Web 使用 `apps/server/dist/` 与 `apps/web/dist/` 产物（`apps/server/dist/cli` 来自 `apps/server/src/`，`apps/web/dist` 来自 `apps/web/`），直接运行前先执行 `npm run build`；测试编译到 `apps/server/build/`。`npm test` 同时运行前端构建、服务端测试、浏览器端到端（需要本机 Chrome，缺失时跳过）与 Vitest。
+- 开发中只为复现问题、验证关键改动或排查失败运行必要的定向用例。阶段验证清单按阶段汇总，禁止每个子项、每次回复或每次切换会话都重复跑全量。用户明确要求不测试时跳过并如实注明。
+- 阶段末统一运行一次 `npm run check` 和一次 `npm test`。独立任务在最终交付时执行一次。失败修复后只复测失败项和受影响范围，补跑因中断未执行的检查。记录全量原结果和定向复测结果，不把单项复测写成全量通过。仅在已有结果因改动失效且无法缩小验证范围，或用户明确要求时重跑全量。
+- CLI 与 Web 使用 `apps/server/dist/` 与 `apps/web/dist/` 产物（`apps/server/dist/cli` 来自 `apps/server/src/`，`apps/web/dist` 来自 `apps/web/`），直接运行前先执行 `npm run build`；测试编译到 `apps/server/build/`。`npm test` 同时运行前端构建、服务端测试、浏览器端到端（需要本机 Chrome，缺失时跳过）与 Vitest。
 - P0 自动测试：`npm run test:harness`；环境准备见 `packages/harness/SETUP.md`。
 - 真实集成按相关阶段说明运行，记录版本、命令、结果和限制，与模拟测试分开。真实调用会产生模型用量，不把 live 脚本作为普通单测随手运行；P0 真实用例保持串行。
 - 交付时说明改动、验证结果及未验证项；测试失败或未运行须如实报告。
