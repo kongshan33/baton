@@ -1652,7 +1652,15 @@ export class App {
                 prior.candidate_id !== candidateId
               )
                 throw new Conflict('merge idempotency key reused for another candidate');
-            } else requireReportAction(this.store, task, isCommandCenterUser(ctx), a, 'enqueue');
+            } else
+              requireReportAction(
+                this.store,
+                task,
+                isCommandCenterUser(ctx),
+                a,
+                'enqueue',
+                this.flow.now(),
+              );
             return enqueueMerge(this.store, {
               projectId,
               taskId,
@@ -2314,7 +2322,7 @@ export class App {
         if (!facts) throw new ApiError(404, 'task missing');
         return {
           ...buildReport(facts),
-          ...reportActions(this.store, t, isCommandCenterUser(ctx)),
+          ...reportActions(this.store, t, isCommandCenterUser(ctx), this.flow.now()),
           gateReassessments: upgradeHistory(this.store, t.id),
         };
       },
@@ -2831,6 +2839,7 @@ export class App {
               isCommandCenterUser(ctx),
               a,
               'rework',
+              this.flow.now(),
             );
             const prepared = prepareTaskRework(this.store, {
               taskId: t.id,

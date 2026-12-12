@@ -17,7 +17,12 @@ import { sourceProblems } from './merge-replay.js';
 import { reworkState } from './rework.js';
 
 /** Read-only. Re-evaluate under the command transaction, including the original gate. */
-export function reportActions(store: Store, task: Task, authorized: boolean): ReportActions {
+export function reportActions(
+  store: Store,
+  task: Task,
+  authorized: boolean,
+  now: number,
+): ReportActions {
   const project = store.db
     .prepare('SELECT lifecycle,target_branch FROM projects WHERE id=?')
     .get(task.projectId);
@@ -82,7 +87,7 @@ export function reportActions(store: Store, task: Task, authorized: boolean): Re
         },
         task,
         candidate,
-        Date.now(),
+        now,
       ).length
     )
       enqueueDisabledReason = tr(
@@ -130,8 +135,9 @@ export function requireReportAction(
   authorized: boolean,
   input: Record<string, unknown>,
   action: 'enqueue' | 'rework',
+  now: number,
 ) {
-  const current = reportActions(store, task, authorized);
+  const current = reportActions(store, task, authorized, now);
   if (task.status !== 'DONE') throw new Conflict('task must be DONE');
   if (
     input.projectId !== task.projectId ||

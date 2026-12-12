@@ -237,7 +237,14 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
       assert.equal(report().assurance.executionPlatforms[0].os, process.platform);
       assert.equal(report().assurance.executionPlatforms[0].runner, 'seatbelt');
       assert.deepEqual(report().assurance.acceptedBaselines, []);
-      const a: DeliveryAssurance = report().assurance;
+      const card = report();
+      // Renewal uses the workflow clock, including when the original waiver has expired.
+      assert.equal(
+        card.canEnqueue,
+        true,
+        card.enqueueDisabledReason ?? 'current waiver must authorize enqueue',
+      );
+      const a: DeliveryAssurance = card.assurance;
       assert.deepEqual(
         a.acceptance.map((x) => x.basis),
         ['execution', 'review', 'execution'],
@@ -255,7 +262,7 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
       assert.deepEqual(a.escapedDefects, { merged: 0, affected: 0, rate: null });
       const entry = rpc('merge_enqueue', {
         specVersion: a.specVersion,
-        reportVersion: report().reportVersion,
+        reportVersion: card.reportVersion,
         projectId: 'p',
         taskId,
         candidateId: a.candidateId,
