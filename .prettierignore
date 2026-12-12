@@ -1,0 +1,2 @@
+# SwiftPM build products, already ignored by apps/macos/.gitignore.
+apps/macos/.build/
