@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { Conflict, type Candidate, type Task } from '../domain/types.js';
 import type { Store } from '../store/store.js';
 import { recordIntervention } from '../store/interventions.js';
+import { pathCollisions } from './collisions.js';
 
 export interface CheckpointRecord {
   taskId: string;
@@ -267,6 +268,34 @@ export function checkpointRollback(
   try {
     const r1 = runGit(task.workspace, ['read-tree', pre.tree], envExtra);
     if (r1.status !== 0) throw new Error(r1.stderr);
+    const ignored = runGit(
+      task.workspace,
+      ['ls-files', '--others', '--ignored', '--exclude-standard', '-z'],
+      envExtra,
+    );
+    const incoming = runGit(task.workspace, [
+      'diff',
+      '--name-only',
+      '--no-renames',
+      '-z',
+      pre.tree,
+      targetTree,
+      '--',
+    ]);
+    const caseFlag = runGit(task.workspace, ['config', '--bool', 'core.ignorecase']);
+    if (
+      ignored.status !== 0 ||
+      incoming.status !== 0 ||
+      (caseFlag.status !== 0 && caseFlag.status !== 1)
+    )
+      throw new Conflict('rollback_paths_unavailable');
+    const collisions = pathCollisions(
+      ignored.stdout.split('\0').filter(Boolean),
+      incoming.stdout.split('\0').filter(Boolean),
+      caseFlag.stdout.trim() === 'true',
+    );
+    if (collisions.length)
+      throw new Conflict('rollback_ignored_path_conflict: ' + collisions.join(', '));
     const r2 = runGit(task.workspace, ['read-tree', '-u', '--reset', targetTree], envExtra);
     if (r2.status !== 0) {
       // Restore pre_rollback on failure
