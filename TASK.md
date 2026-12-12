@@ -11,7 +11,8 @@
 - **已完成**　2026-12-12，[41.2 调度与阻塞](docs/reports/p6/routing-20261212.md)通过。41.2.1 复现并统一规则，41.2.2 共用资格与写入历史，41.2.3 区分容量和范围，41.2.4 保留候选并开唯一待办，41.2.5 复核并原子派工，41.2.6 重试、重启、取消和旧回执交错验证，41.2.7 贯通舰队与 Web 并接入默认回归。[41.1 保证](docs/reports/p6/merge-delivery-20261212.md)保留。
 - **验证范围**　`npm run check` 通过。`npm test` 中 41.1 为 17/17、41.2 入口为 11/11，同一任务的 Chrome 对照通过。服务端与 Chrome 564/571，7 个舰队场景仍断言无审查者时 `QUEUED`。按新规则补强断言后定向 7/7，补跑 Vitest 154/154，未重跑全量。模拟执行者与本地检查，真实模型及生产效果未验。
 - **支线交接**　参见[阻塞矩阵](docs/reports/p6/routing-20261212.md#支线交接用阻塞矩阵)、[恢复动作与字段](docs/reports/p6/routing-20261212.md#4127-同一任务的页面与服务端)和[派工唯一性证据](docs/reports/p6/routing-20261212.json)。从原待办重试只会重新排队，实际派工须经过调度器。未确认停写时保留原执行权。
-- **当前阻塞与下一步**　41.2 必需项无遗留。41.3 尚未开始，慢检查期间请求延迟见[原始观测](docs/reports/p6/delivery-baseline-20261212.json)。收到继续指令后从 [41.3.1](docs/internals/specs/coordinator-command-center/tasks.md#task-41-3) 建立可控复现，保留前两阶段回归。
+- **第一轮支线整合**　已接收[慢检查独立反例与恢复清单](docs/reports/p6/slow-operations-prep-20261212.md)、[用户决策对照表](docs/reports/p6/user-decision-matrix-20261212.md)和[字段清单](docs/reports/p6/user-decision-fields-20261212.md)。支线以 `cb16fdf` 为基线，[慢检查原始观测](docs/reports/p6/slow-operations-prep-20261212.json)保留。各文档开头单列与 41.2 签收版 `dba25c6` 的差异。未改变默认回归或阶段结论。
+- **当前阻塞与下一步**　41.2 必需项无遗留。41.3 尚未开始，慢检查期间的[请求延迟](docs/reports/p6/delivery-baseline-20261212.json)仍待处理。收到继续指令后从 [41.3.1](docs/internals/specs/coordinator-command-center/tasks.md#task-41-3) 复用独立用例，在签收版上复核另一项目的可用槽位与释放前的事件顺序，保留前两阶段回归。
 
 ## 交接与遗留事项
 
