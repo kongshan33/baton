@@ -5,13 +5,15 @@
 
 ## 当前目标
 
-[总架构与实际责任入口](docs/internals/architecture.md#总体架构) · [目标图](docs/internals/baton-target.svg) · [交付流程图](docs/internals/baton-delivery.svg)。目标图中的 Q 是持久化执行意图。三类执行器统一通过回执对账推进状态是 41.3 的验收目标。
+[总架构与实际责任入口](docs/internals/architecture.md#总体架构) · [目标图](docs/internals/baton-target.svg) · [交付流程图](docs/internals/baton-delivery.svg)。目标图中的 Q 是持久化执行意图。Agent 复用启动 Effect，普通检查、重放检查和合并队列长操作通过 v10 数据库的 operations 领取及对账。取消受理后，未确认停写的执行者仍占用资源。
 
 按[决策 0027](docs/decisions/0027-delivery-first.md)优先验证最终交付可信度与用户的人工成本。接续开发只从 [TASK.md](TASK.md) 确认当前阶段与下一步，验收见[任务 41](docs/internals/specs/coordinator-command-center/tasks.md#41-可信交付收口)。
 
 2026-12-12 [本机诊断](docs/reports/p6/delivery-baseline-20261212.json)发现四类缺口。[41.1 合并与推送](docs/reports/p6/merge-delivery-20261212.md)已通过新候选重验、冲突独立复审、推送范围核对和中断对账的 17 项入口验收，默认回归通过。本机隔离仓库已验证 SSH 签名、钩子、裸仓库推送和检出分支保护。OpenPGP 未运行。历史验收只覆盖各自版本和实测路径。
 
-2026-12-12 [41.2 调度与恢复](docs/reports/p6/routing-20261212.md)已通过本地入口验收。无合格角色、独立性不足或额度受限时保留候选与检查，进入 `WAITING_INPUT` 并给出唯一派工待办。项目、槽位、工作区和范围暂时受阻时排队，释放后自动继续。派工与决定、尝试、执行权同事务，重复请求和迟到回执不会重复启动。Chrome 验证同一任务从待办到舰队、重试和完成。默认回归中 41.1 为 17/17、41.2 入口为 11/11。服务端与 Chrome 初次 564/571，更新旧状态断言后定向 7/7，Vitest 补跑 154/154。[本机证据](docs/reports/p6/routing-20261212.json)使用模拟执行者，未验证真实模型或生产交付。慢检查期间请求延迟仍待处理。
+2026-12-12 [41.2 调度与恢复](docs/reports/p6/routing-20261212.md)已通过本地入口验收。无合格角色、独立性不足或额度受限时保留候选与检查，进入 `WAITING_INPUT` 并给出唯一派工待办。项目、槽位、工作区和范围暂时受阻时排队，释放后自动继续。派工与决定、尝试、执行权同事务，重复请求和迟到回执不会重复启动。Chrome 验证同一任务从待办到舰队、重试和完成。默认回归中 41.1 为 17/17、41.2 入口为 11/11。服务端与 Chrome 初次 564/571，更新旧状态断言后定向 7/7，Vitest 补跑 154/154。[本机证据](docs/reports/p6/routing-20261212.json)使用模拟执行者，未验证真实模型或生产交付。当时仍有慢检查期间请求延迟的反例。
+
+2026-12-12 [41.3 响应与恢复](docs/reports/p6/execution-20261212.md)通过本机验收。检查释放前，健康、任务、待办、取消均已响应，另一项目启动一次，取消也已持久化。普通检查、合并重放、钩子、签名、推送和本地同步从原操作对账。三类执行者的三个重启窗口共 27 项通过，另用 SIGKILL 验证检查与 Git 控制进程中断后各保留一条操作。[运行证据](docs/reports/p6/execution-20261212.json)区分模拟执行者、本机进程、SSH 与本地裸库。`npm run check` 通过，`npm test` 服务端和 Chrome 初次 593/604。修复后 11 项失败与新增用例定向 12/12，修订相关 9/9，占用保护相关 8/8，Vitest 补跑 154/154。未重复全量。 未测外部模型、OpenPGP 和生产远端。
 
 ## 已实现并验收
 

@@ -1,0 +1,2178 @@
+{
+  "stage": "41.3",
+  "date": "2026-12-12",
+  "timezone": "Asia/Shanghai",
+  "base": "a7d19a1da4380c552c10524f8cb5b5a0bc884350",
+  "contract": "55e04e74cb2ba162c646d2065cd3ca471aef803b",
+  "implementation": "08fd2f9f34a1d138414b1ebe1f6ec09407866727",
+  "tests": "1f65208fecd8841ee9d25653246e6dea4e1e4ff6",
+  "environment": {
+    "os": "macOS 15.8.1 x86_64",
+    "node": "24.15.0",
+    "npm": "11.12.1",
+    "git": "2.39.5 (Apple Git-154)",
+    "harnessPython": "3.12.0",
+    "remote": "local file protocol only",
+    "providerCalls": false
+  },
+  "prep": {
+    "file": "slow-operations-prep-20261212.json",
+    "sha256": "e7406a1be4c41706d6f3f4dc205ed1aecc8f32f069cd758096e1f487bfe6e08e"
+  },
+  "targeted": {
+    "control": {
+      "tests": 84,
+      "pass": 84,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "logSha256": "167ee83dbc639cd078892bf730e78cb27bc2d5f220a22c87fd72a09ce833fa71"
+    },
+    "baseline": {
+      "tests": 1,
+      "pass": 0,
+      "fail": 1,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "41.3.1 service responds and independent work proceeds before check release",
+          "ok": false
+        }
+      ],
+      "logSha256": "fd516b3906fd023e692946207290527891b9c7b6de743277f21e9a2a2f476fee"
+    },
+    "migrations": {
+      "tests": 7,
+      "pass": 7,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "v4 database migrates to v5 after a 0600 backup and backfills v5 fields",
+          "ok": true
+        },
+        {
+          "name": "backup failure leaves the v4 database unchanged and refuses to start",
+          "ok": true
+        },
+        {
+          "name": "new databases start at the latest version without a backup; newer schemas are rejected",
+          "ok": true
+        },
+        {
+          "name": "acceptance IDs are backfilled one-to-one for any acceptance list",
+          "ok": true
+        },
+        {
+          "name": "drain runs the injected-clock core until idle",
+          "ok": true
+        },
+        {
+          "name": "v9 links a previously observed merge on heartbeat without replaying the source event",
+          "ok": true
+        },
+        {
+          "name": "41.3.3 v9 upgrade, v10 restart and restoration of the pre-operation backup",
+          "ok": true
+        }
+      ],
+      "logSha256": "da98b7af66e5a81d99693f6b9623926407afc61a1c6435b8f0bf2ee1657aee8d"
+    },
+    "slow1": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "41.3.1 service responds and independent work proceeds before check release",
+          "ok": true
+        }
+      ],
+      "logSha256": "5ef43381b00903607c740cd78c29f37f253127d7bc20fa8f0b9f908f870846cc"
+    },
+    "git1": {
+      "tests": 7,
+      "pass": 7,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "41.1 unchanged target merges the reviewed tree",
+          "ok": true
+        },
+        {
+          "name": "41.1 replay must recheck the new candidate with limit 5",
+          "ok": true
+        },
+        {
+          "name": "41.1 replay must recheck the new candidate with limit 7",
+          "ok": true
+        },
+        {
+          "name": "41.1 automatic push with clean local history",
+          "ok": true
+        },
+        {
+          "name": "41.1 a second target move invalidates verification, including across restart",
+          "ok": true
+        },
+        {
+          "name": "41.1 remote advance during push replays before retry and keeps local unchanged until then",
+          "ok": true
+        },
+        {
+          "name": "41.1 restart after remote success recovers the exact squash and pending local sync",
+          "ok": true
+        }
+      ],
+      "logSha256": "b744ba23337d8a4480ca5be3fd969ef0b3216abc934a15d208761c2a21fc56d4"
+    },
+    "compare": {
+      "tests": 11,
+      "pass": 11,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "normal task entry pairs acceptance receipts: high-stable",
+          "ok": true
+        },
+        {
+          "name": "41.2 reviewer disqualified after authorization surfaces an actionable block",
+          "ok": true
+        },
+        {
+          "name": "41.2 dispatch transaction rollback leaves no allocation, effect, decision or slot",
+          "ok": true
+        },
+        {
+          "name": "41.2 confirmed takeover commits once and excludes every writer despite a late old receipt",
+          "ok": true
+        },
+        {
+          "name": "tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and advances QUEUED -> RUNNING",
+          "ok": true
+        },
+        {
+          "name": "draft start with green ordinary checks blocks delivery when the required acceptance test has no result",
+          "ok": true
+        },
+        {
+          "name": "draft start with green ordinary checks blocks delivery when the required blind check has no result",
+          "ok": true
+        },
+        {
+          "name": "merge_queue_list, merge_cancel, merge_revert, HIGH_RISK audit project_id, and App.tick() merge auto-progression",
+          "ok": true
+        },
+        {
+          "name": "R19.10 & R19.18: 120s timeout creates revision_stop_unconfirmed, cancel works after timeout (blocked during stop window), and recover sets stop_path=recovery",
+          "ok": true
+        },
+        {
+          "name": "P4 submit idempotency and new workspace policy do not interrupt existing task",
+          "ok": true
+        }
+      ],
+      "logSha256": "a20ba67c237c7fa281266e6981ffdd0a69a2f22bdca185fa308dd0de10dd5097"
+    },
+    "matrix": {
+      "tests": 28,
+      "pass": 25,
+      "fail": 3,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "failedCases": [
+        "41.3.8 C pending restart normal with old and duplicate receipts",
+        "41.3.8 C running restart normal with old and duplicate receipts",
+        "41.3.8 C external restart normal with old and duplicate receipts"
+      ],
+      "logSha256": "0893c16d4656aa04dccf2fcd614a697c1e6666db93c22389f0aaa9a8c496e70e"
+    },
+    "fixes": {
+      "tests": 5,
+      "pass": 5,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "41.1 replay commit-msg rejection waits for user edit and preserves the target",
+          "ok": true
+        },
+        {
+          "name": "41.3.8 C pending restart normal with old and duplicate receipts",
+          "ok": true
+        },
+        {
+          "name": "41.3.8 C running restart normal with old and duplicate receipts",
+          "ok": true
+        },
+        {
+          "name": "41.3.8 C external restart normal with old and duplicate receipts",
+          "ok": true
+        },
+        {
+          "name": "normal task entry: unstarted",
+          "ok": true
+        }
+      ],
+      "logSha256": "ff32d2bc8330969a2bf26743a676f7d33cc1fcf0b764db4cc7b31c87882c5ace"
+    },
+    "edge": {
+      "tests": 4,
+      "pass": 4,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "41.1 a second target move invalidates verification, including across restart",
+          "ok": true
+        },
+        {
+          "name": "41.3.3 fence a late starter after claim before spawn",
+          "ok": true
+        },
+        {
+          "name": "41.3.5 stale candidate cannot count towards the gate",
+          "ok": true
+        },
+        {
+          "name": "41.3.5 stale check version cannot count towards the gate",
+          "ok": true
+        }
+      ],
+      "logSha256": "5b34a26bc654523206351f5a2d4600da360dd68d56af48af11b6e53a6c54e8f1"
+    },
+    "busy": {
+      "tests": 8,
+      "pass": 8,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "src modules only import from lower layers",
+          "ok": true
+        },
+        {
+          "name": "Property 24: purging project p leaves every row and file of project q unchanged",
+          "ok": true
+        },
+        {
+          "name": "a failed purge part is reported and retried; the other parts complete",
+          "ok": true
+        },
+        {
+          "name": "purge refuses while an execution of the project is still running",
+          "ok": true
+        },
+        {
+          "name": "Property 59: target_branch_set rejects iff active MergeEntries exist, preserving existing entry target_branch",
+          "ok": true
+        },
+        {
+          "name": "41.3.6 unconfirmed sync of a merged entry still holds the target and blocks purge",
+          "ok": true
+        },
+        {
+          "name": "Property 28: retentionNotice contains N days and expected clear date equals deletedAt + N days",
+          "ok": true
+        },
+        {
+          "name": "Property 71: project_remove enforces local high-risk channel and zero busy items, keeps other projects untouched, revokes MCP credentials, and runs only read-only git commands",
+          "ok": true
+        }
+      ],
+      "logSha256": "72b22c3b1098c5f3a2f82b51c0c80fdf6244b91898cf1978b56dc8936919f1fb"
+    },
+    "retest": {
+      "tests": 12,
+      "pass": 12,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "41.3.5 a revision during a queued baseline waits for confirmed stop",
+          "ok": true
+        },
+        {
+          "name": "listMergeQueue enriches queue and merged entries matching MergeQueueView contract",
+          "ok": true
+        },
+        {
+          "name": "tickProjectMergeQueue advances FIFO head and rechecks waiting_clean_worktree when clean",
+          "ok": true
+        },
+        {
+          "name": "Property 47: revisionPlan routes every (status, stopRequested, unconfirmedRuns) combination per R19",
+          "ok": true
+        },
+        {
+          "name": "a randomly selected normal delivery opens from Needs You and retains its human audit after reload",
+          "ok": true
+        },
+        {
+          "name": "fleet certification through the native controller: quota",
+          "ok": true
+        },
+        {
+          "name": "fleet certification through the native controller: infra",
+          "ok": true
+        },
+        {
+          "name": "fleet certification through the native controller: auth",
+          "ok": true
+        },
+        {
+          "name": "fleet certification through the native controller: independent_developer_required",
+          "ok": true
+        },
+        {
+          "name": "fleet certification through the native controller: report_missing",
+          "ok": true
+        },
+        {
+          "name": "fleet certification through the native controller: review_contract_invalid",
+          "ok": true
+        },
+        {
+          "name": "fleet certification through the native controller: integration_changed",
+          "ok": true
+        }
+      ],
+      "logSha256": "aea77995f5d46d38f99a025fd5907ce1dfd0623d61440563f53918b1b60ae0f2"
+    },
+    "handoff": {
+      "tests": 4,
+      "pass": 4,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "delivery handoff matches the first open stage and signed-off stages link evidence",
+          "ok": true
+        },
+        {
+          "name": "delivery handoff rejects a skipped stage, missing evidence or stale pointer",
+          "ok": true
+        },
+        {
+          "name": "task 41 retains the target decision, execution, reconciliation and read paths",
+          "ok": true
+        },
+        {
+          "name": "a number loads its own task, shared boundaries and evidence requirements",
+          "ok": true
+        }
+      ],
+      "logSha256": "531d4933c899be5cb24f1037e9bfdb898567677421f2aa72645a4bb95189c968"
+    },
+    "extra": {
+      "tests": 9,
+      "pass": 9,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "cases": [
+        {
+          "name": "R19.6–19.7: RUNNING stop confirmation emits RUNNING->PAUSED->QUEUED in exact order and applies revision",
+          "ok": true
+        },
+        {
+          "name": "R19.14: duplicate confirm with same idempotencyKey counts only 1 intervention",
+          "ok": true
+        },
+        {
+          "name": "R19.10 & R19.18: 120s timeout creates revision_stop_unconfirmed, cancel works after timeout (blocked during stop window), and recover sets stop_path=recovery",
+          "ok": true
+        },
+        {
+          "name": "R19.16: RECOVERING reuses existing recovery stop without adding a duplicate cancel Effect",
+          "ok": true
+        },
+        {
+          "name": "R6.14–6.17, R20.35, v0.8 invariants: developerPreference validation, model launch args, checkSetGate, and invariant confirmation",
+          "ok": true
+        },
+        {
+          "name": "Property 48: revision never applies while unconfirmedRuns is non-empty; cancel during stop window returns 409 without mutating anything; timeout -> late receipt -> retry applies",
+          "ok": true
+        },
+        {
+          "name": "Property 49: create, update, and cancel of unapplied revisions never alter task facts, authorizations, or evidence eligibility",
+          "ok": true
+        },
+        {
+          "name": "Property 50: revised contract never enters inputs or deliver Effects; new Attempt runs in original worktree with launchReason=contract_revision and matching handoff spec_version & acceptanceIds",
+          "ok": true
+        },
+        {
+          "name": "Property 51: applyRevision preserves immutable queue_key and keeps revised task ahead of later QUEUED tasks",
+          "ok": true
+        }
+      ],
+      "logSha256": "d84b1b3c3266066c0cc79190e416c62d58eb7a348ae9ef3f8dc41fa5dd197459"
+    },
+    "vitest": [
+      "Test Files  18 passed (18)",
+      "Tests  154 passed (154)"
+    ]
+  },
+  "slowCheck": {
+    "before": {
+      "case": "41.3.1",
+      "node": "v24.15.0",
+      "timeline": [
+        {
+          "msFromStart": 3394,
+          "event": "ready",
+          "observerPid": 65442,
+          "servicePid": 65445
+        },
+        {
+          "msFromStart": 6058,
+          "event": "check.started",
+          "pid": 66673,
+          "slot": {
+            "integration": "author",
+            "used": 0,
+            "capacity": 4,
+            "selected": true
+          },
+          "slow": {
+            "status": "RUNNING",
+            "phase": "VERIFY",
+            "stopRequested": null
+          },
+          "peer": {
+            "status": "QUEUED",
+            "phase": "IMPLEMENT",
+            "stopRequested": null
+          },
+          "owners": 0,
+          "blocked": 0,
+          "distinctWorkspaces": true
+        },
+        {
+          "msFromStart": 6065,
+          "event": "sent",
+          "name": "/health",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 6065,
+          "event": "sent",
+          "name": "tasks_get",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 6065,
+          "event": "sent",
+          "name": "needs_you_list",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 12079,
+          "event": "before.cancel",
+          "peerStarted": false,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 12080,
+          "event": "sent",
+          "name": "tasks_cancel",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 16092,
+          "event": "before.release",
+          "status": "RUNNING",
+          "phase": "VERIFY",
+          "stopRequested": null,
+          "checkAlive": true,
+          "receipts": 0,
+          "peerStarted": false,
+          "cancelRecorded": false
+        },
+        {
+          "msFromStart": 16092,
+          "event": "release"
+        },
+        {
+          "msFromStart": 16133,
+          "event": "check.pidGone",
+          "beforeRelease": false
+        },
+        {
+          "msFromStart": 16134,
+          "event": "check.receipt",
+          "beforeRelease": false
+        },
+        {
+          "msFromStart": 16441,
+          "event": "response",
+          "name": "/health",
+          "code": 200,
+          "ms": 10382,
+          "beforeRelease": false,
+          "checkAlive": false,
+          "valid": true,
+          "lifecycle": "running"
+        },
+        {
+          "msFromStart": 16447,
+          "event": "response",
+          "name": "tasks_get",
+          "code": 200,
+          "ms": 10385,
+          "beforeRelease": false,
+          "checkAlive": false,
+          "valid": true,
+          "status": "QUEUED",
+          "phase": "REVIEW",
+          "stopRequested": null
+        },
+        {
+          "msFromStart": 16449,
+          "event": "peer.started",
+          "beforeRelease": false
+        },
+        {
+          "msFromStart": 16496,
+          "event": "response",
+          "name": "needs_you_list",
+          "code": 200,
+          "ms": 10433,
+          "beforeRelease": false,
+          "checkAlive": false,
+          "valid": true,
+          "count": 0
+        },
+        {
+          "msFromStart": 16500,
+          "event": "response",
+          "name": "tasks_cancel",
+          "code": 200,
+          "ms": 4421,
+          "beforeRelease": false,
+          "checkAlive": false,
+          "valid": true,
+          "status": "CANCELLED",
+          "phase": "REVIEW",
+          "stopRequested": null
+        },
+        {
+          "msFromStart": 16512,
+          "event": "cancel.recorded",
+          "beforeRelease": false
+        },
+        {
+          "msFromStart": 16620,
+          "event": "settled",
+          "peerLaunch": {
+            "run": "0c3c28c4-cd7a-4b7c-ac10-cba1821280aa",
+            "decision": "4a12070b-635c-4247-9af1-96e398ebd2d6",
+            "chosen": "author"
+          },
+          "settled": true,
+          "status": "CANCELLED",
+          "phase": "REVIEW",
+          "stopRequested": null,
+          "checkAlive": false,
+          "peer": {
+            "status": "RUNNING",
+            "phase": "IMPLEMENT",
+            "stopRequested": null
+          },
+          "owners": 0,
+          "events": [
+            {
+              "cursor": 13,
+              "kind": "attempt.started",
+              "task": "slow",
+              "reason": null,
+              "hasRun": 1
+            },
+            {
+              "cursor": 14,
+              "kind": "execution.stopped",
+              "task": "slow",
+              "reason": null,
+              "hasRun": 1
+            },
+            {
+              "cursor": 20,
+              "kind": "attempt.started",
+              "task": "peer",
+              "reason": null,
+              "hasRun": 1
+            },
+            {
+              "cursor": 21,
+              "kind": "stop.requested",
+              "task": "slow",
+              "reason": "cancel",
+              "hasRun": 0
+            },
+            {
+              "cursor": 22,
+              "kind": "execution.stopped",
+              "task": "slow",
+              "reason": "cancel",
+              "hasRun": 0
+            },
+            {
+              "cursor": 23,
+              "kind": "execution.stopped",
+              "task": "peer",
+              "reason": null,
+              "hasRun": 1
+            }
+          ],
+          "check": {
+            "item": "user:fixture",
+            "candidateId": "e1e76f56-f444-4335-bc9f-ccdf5ddc47ec",
+            "checkId": "58b1e147-63b3-445a-b000-c4fd44bf8ebc",
+            "version": 1,
+            "runner": "seatbelt",
+            "exitCode": 0,
+            "error": null,
+            "releaseObserved": true,
+            "cleanup": {
+              "quiescent": true,
+              "remaining": [],
+              "tracked": [
+                {
+                  "pid": 66673,
+                  "created_at": 1797086429.073864
+                }
+              ],
+              "errors": []
+            }
+          }
+        },
+        {
+          "msFromStart": 16620,
+          "event": "before.release.verdict",
+          "expected": {
+            "/health": true,
+            "tasks_get": true,
+            "needs_you_list": true,
+            "tasks_cancel": true,
+            "peerStarted": true,
+            "cancelRecorded": true
+          },
+          "actual": {
+            "/health": false,
+            "tasks_get": false,
+            "needs_you_list": false,
+            "tasks_cancel": false,
+            "peerStarted": false,
+            "cancelRecorded": false
+          }
+        },
+        {
+          "msFromStart": 17280,
+          "event": "cleanup",
+          "serviceExit": 0,
+          "quiescent": true,
+          "tracked": 56,
+          "remaining": [],
+          "errors": [],
+          "removed": true
+        }
+      ]
+    },
+    "firstFix": {
+      "case": "41.3.1",
+      "node": "v24.15.0",
+      "timeline": [
+        {
+          "msFromStart": 2563,
+          "event": "ready",
+          "observerPid": 72521,
+          "servicePid": 72524
+        },
+        {
+          "msFromStart": 5509,
+          "event": "check.started",
+          "pid": 73851,
+          "slot": {
+            "integration": "author",
+            "used": 0,
+            "capacity": 4,
+            "selected": true
+          },
+          "slow": {
+            "status": "RUNNING",
+            "phase": "VERIFY",
+            "stopRequested": null
+          },
+          "peer": {
+            "status": "QUEUED",
+            "phase": "IMPLEMENT",
+            "stopRequested": null
+          },
+          "owners": 0,
+          "blocked": 0,
+          "distinctWorkspaces": true
+        },
+        {
+          "msFromStart": 5515,
+          "event": "sent",
+          "name": "/health",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 5515,
+          "event": "sent",
+          "name": "tasks_get",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 5515,
+          "event": "sent",
+          "name": "needs_you_list",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 5517,
+          "event": "response",
+          "name": "/health",
+          "code": 200,
+          "ms": 8,
+          "beforeRelease": true,
+          "checkAlive": true,
+          "valid": true,
+          "lifecycle": "running"
+        },
+        {
+          "msFromStart": 5520,
+          "event": "response",
+          "name": "tasks_get",
+          "code": 200,
+          "ms": 9,
+          "beforeRelease": true,
+          "checkAlive": true,
+          "valid": true,
+          "status": "RUNNING",
+          "phase": "VERIFY",
+          "stopRequested": null
+        },
+        {
+          "msFromStart": 5583,
+          "event": "response",
+          "name": "needs_you_list",
+          "code": 200,
+          "ms": 71,
+          "beforeRelease": true,
+          "checkAlive": true,
+          "valid": true,
+          "count": 0
+        },
+        {
+          "msFromStart": 6096,
+          "event": "peer.started",
+          "beforeRelease": true
+        },
+        {
+          "msFromStart": 6096,
+          "event": "before.cancel",
+          "peerStarted": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 6097,
+          "event": "sent",
+          "name": "tasks_cancel",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 6102,
+          "event": "response",
+          "name": "tasks_cancel",
+          "code": 200,
+          "ms": 6,
+          "beforeRelease": true,
+          "checkAlive": true,
+          "valid": true,
+          "status": "RUNNING",
+          "phase": "VERIFY",
+          "stopRequested": "cancel"
+        },
+        {
+          "msFromStart": 6117,
+          "event": "cancel.recorded",
+          "beforeRelease": true
+        },
+        {
+          "msFromStart": 6117,
+          "event": "before.release",
+          "status": "RUNNING",
+          "phase": "VERIFY",
+          "stopRequested": "cancel",
+          "checkAlive": true,
+          "receipts": 0,
+          "peerStarted": true,
+          "cancelRecorded": true
+        },
+        {
+          "msFromStart": 6117,
+          "event": "release"
+        },
+        {
+          "msFromStart": 6160,
+          "event": "check.pidGone",
+          "beforeRelease": false
+        },
+        {
+          "msFromStart": 6245,
+          "event": "check.receipt",
+          "beforeRelease": false
+        },
+        {
+          "msFromStart": 6267,
+          "event": "settled",
+          "peerLaunch": {
+            "run": "9d87e70f-a186-4179-bb8c-e25d93460a7e",
+            "decision": "c0405d0f-c2f2-4d60-a546-45531aa49f72",
+            "chosen": "author"
+          },
+          "settled": true,
+          "status": "CANCELLED",
+          "phase": "VERIFY",
+          "stopRequested": null,
+          "checkAlive": false,
+          "peer": {
+            "status": "RUNNING",
+            "phase": "IMPLEMENT",
+            "stopRequested": null
+          },
+          "owners": 0,
+          "events": [
+            {
+              "cursor": 13,
+              "kind": "attempt.started",
+              "task": "slow",
+              "reason": null,
+              "hasRun": 1
+            },
+            {
+              "cursor": 14,
+              "kind": "execution.stopped",
+              "task": "slow",
+              "reason": null,
+              "hasRun": 1
+            },
+            {
+              "cursor": 19,
+              "kind": "attempt.started",
+              "task": "peer",
+              "reason": null,
+              "hasRun": 1
+            },
+            {
+              "cursor": 20,
+              "kind": "stop.requested",
+              "task": "slow",
+              "reason": "cancel",
+              "hasRun": 0
+            },
+            {
+              "cursor": 21,
+              "kind": "execution.stopped",
+              "task": "slow",
+              "reason": "cancel",
+              "hasRun": 0
+            },
+            {
+              "cursor": 22,
+              "kind": "execution.stopped",
+              "task": "peer",
+              "reason": null,
+              "hasRun": 1
+            }
+          ],
+          "check": {
+            "item": "user:fixture",
+            "candidateId": "61eba702-a9ff-459b-851b-1812d5f61894",
+            "checkId": "fb5ee226-417e-42bc-bd19-40fcdbfcdb69",
+            "version": 1,
+            "runner": "seatbelt",
+            "exitCode": 0,
+            "error": "interrupted",
+            "releaseObserved": true,
+            "cleanup": {
+              "quiescent": true,
+              "remaining": [],
+              "tracked": [
+                {
+                  "pid": 73851,
+                  "created_at": 1797086753.049319
+                }
+              ],
+              "errors": []
+            }
+          }
+        },
+        {
+          "msFromStart": 6268,
+          "event": "before.release.verdict",
+          "expected": {
+            "/health": true,
+            "tasks_get": true,
+            "needs_you_list": true,
+            "tasks_cancel": true,
+            "peerStarted": true,
+            "cancelRecorded": true
+          },
+          "actual": {
+            "/health": true,
+            "tasks_get": true,
+            "needs_you_list": true,
+            "tasks_cancel": true,
+            "peerStarted": true,
+            "cancelRecorded": true
+          }
+        },
+        {
+          "msFromStart": 6926,
+          "event": "cleanup",
+          "serviceExit": 0,
+          "quiescent": true,
+          "tracked": 47,
+          "remaining": [],
+          "errors": [],
+          "removed": true
+        }
+      ]
+    },
+    "default": {
+      "case": "41.3.1",
+      "node": "v24.15.0",
+      "timeline": [
+        {
+          "msFromStart": 3509,
+          "event": "ready",
+          "observerPid": 81707,
+          "servicePid": 23796
+        },
+        {
+          "msFromStart": 7082,
+          "event": "check.started",
+          "pid": 26884,
+          "slot": {
+            "integration": "author",
+            "used": 0,
+            "capacity": 4,
+            "selected": true
+          },
+          "slow": {
+            "status": "RUNNING",
+            "phase": "VERIFY",
+            "stopRequested": null
+          },
+          "peer": {
+            "status": "QUEUED",
+            "phase": "IMPLEMENT",
+            "stopRequested": null
+          },
+          "owners": 0,
+          "blocked": 0,
+          "distinctWorkspaces": true
+        },
+        {
+          "msFromStart": 7089,
+          "event": "sent",
+          "name": "/health",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 7089,
+          "event": "sent",
+          "name": "tasks_get",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 7089,
+          "event": "sent",
+          "name": "needs_you_list",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 7091,
+          "event": "response",
+          "name": "/health",
+          "code": 200,
+          "ms": 8,
+          "beforeRelease": true,
+          "checkAlive": true,
+          "valid": true,
+          "lifecycle": "running"
+        },
+        {
+          "msFromStart": 7097,
+          "event": "response",
+          "name": "tasks_get",
+          "code": 200,
+          "ms": 10,
+          "beforeRelease": true,
+          "checkAlive": true,
+          "valid": true,
+          "status": "RUNNING",
+          "phase": "VERIFY",
+          "stopRequested": null
+        },
+        {
+          "msFromStart": 7170,
+          "event": "response",
+          "name": "needs_you_list",
+          "code": 200,
+          "ms": 83,
+          "beforeRelease": true,
+          "checkAlive": true,
+          "valid": true,
+          "count": 0
+        },
+        {
+          "msFromStart": 7466,
+          "event": "peer.started",
+          "beforeRelease": true
+        },
+        {
+          "msFromStart": 7466,
+          "event": "before.cancel",
+          "peerStarted": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 7468,
+          "event": "sent",
+          "name": "tasks_cancel",
+          "beforeRelease": true,
+          "checkAlive": true
+        },
+        {
+          "msFromStart": 7474,
+          "event": "response",
+          "name": "tasks_cancel",
+          "code": 200,
+          "ms": 7,
+          "beforeRelease": true,
+          "checkAlive": true,
+          "valid": true,
+          "status": "RUNNING",
+          "phase": "VERIFY",
+          "stopRequested": "cancel"
+        },
+        {
+          "msFromStart": 7488,
+          "event": "cancel.recorded",
+          "beforeRelease": true
+        },
+        {
+          "msFromStart": 7488,
+          "event": "before.release",
+          "status": "RUNNING",
+          "phase": "VERIFY",
+          "stopRequested": "cancel",
+          "checkAlive": true,
+          "receipts": 0,
+          "peerStarted": true,
+          "cancelRecorded": true
+        },
+        {
+          "msFromStart": 7489,
+          "event": "release"
+        },
+        {
+          "msFromStart": 7531,
+          "event": "check.pidGone",
+          "beforeRelease": false
+        },
+        {
+          "msFromStart": 7682,
+          "event": "check.receipt",
+          "beforeRelease": false
+        },
+        {
+          "msFromStart": 7705,
+          "event": "settled",
+          "peerLaunch": {
+            "run": "bed25974-a62e-42a4-b46a-9d0f4b598911",
+            "decision": "ab886930-5c73-484b-8a89-27ad0fa5011e",
+            "chosen": "author"
+          },
+          "settled": true,
+          "status": "CANCELLED",
+          "phase": "VERIFY",
+          "stopRequested": null,
+          "checkAlive": false,
+          "peer": {
+            "status": "RUNNING",
+            "phase": "IMPLEMENT",
+            "stopRequested": null
+          },
+          "owners": 0,
+          "events": [
+            {
+              "cursor": 13,
+              "kind": "attempt.started",
+              "task": "slow",
+              "reason": null,
+              "hasRun": 1
+            },
+            {
+              "cursor": 14,
+              "kind": "execution.stopped",
+              "task": "slow",
+              "reason": null,
+              "hasRun": 1
+            },
+            {
+              "cursor": 19,
+              "kind": "attempt.started",
+              "task": "peer",
+              "reason": null,
+              "hasRun": 1
+            },
+            {
+              "cursor": 20,
+              "kind": "stop.requested",
+              "task": "slow",
+              "reason": "cancel",
+              "hasRun": 0
+            },
+            {
+              "cursor": 21,
+              "kind": "execution.stopped",
+              "task": "slow",
+              "reason": "cancel",
+              "hasRun": 0
+            },
+            {
+              "cursor": 22,
+              "kind": "execution.stopped",
+              "task": "peer",
+              "reason": null,
+              "hasRun": 1
+            }
+          ],
+          "check": {
+            "item": "user:fixture",
+            "candidateId": "31b88375-e4fb-41dd-a778-8bd4422fed0b",
+            "checkId": "e49897a8-6db0-4aa8-9a3c-cb2ddf55939c",
+            "version": 1,
+            "runner": "seatbelt",
+            "exitCode": 0,
+            "error": null,
+            "releaseObserved": true,
+            "cleanup": {
+              "quiescent": true,
+              "remaining": [],
+              "tracked": [
+                {
+                  "pid": 26884,
+                  "created_at": 1797088654.896928
+                }
+              ],
+              "errors": []
+            }
+          }
+        },
+        {
+          "msFromStart": 7705,
+          "event": "before.release.verdict",
+          "expected": {
+            "/health": true,
+            "tasks_get": true,
+            "needs_you_list": true,
+            "tasks_cancel": true,
+            "peerStarted": true,
+            "cancelRecorded": true
+          },
+          "actual": {
+            "/health": true,
+            "tasks_get": true,
+            "needs_you_list": true,
+            "tasks_cancel": true,
+            "peerStarted": true,
+            "cancelRecorded": true
+          }
+        },
+        {
+          "msFromStart": 8534,
+          "event": "cleanup",
+          "serviceExit": 0,
+          "quiescent": true,
+          "tracked": 59,
+          "remaining": [],
+          "errors": [],
+          "removed": true
+        }
+      ]
+    }
+  },
+  "recovery": [
+    {
+      "executor": "A",
+      "window": "pending",
+      "outcome": "normal",
+      "operation": "launch:edf5432f-38cf-4791-9392-6f5d15830915",
+      "before": 0,
+      "launches": 1,
+      "events": [
+        "task.created",
+        "task.queued",
+        "attempt.allocated",
+        "attempt.started",
+        "event.ignored",
+        "event.ignored",
+        "driver.completed.observed",
+        "execution.stopped"
+      ],
+      "state": "RUNNING"
+    },
+    {
+      "executor": "C",
+      "window": "pending",
+      "outcome": "normal",
+      "id": "60ce20a7-2ead-465a-b239-a3714e3fc076",
+      "state": "applied",
+      "created_at": 1797088662162,
+      "claimed_at": 1797088662197,
+      "finished_at": 1797088662949,
+      "consumed_at": 1797088662962,
+      "result_hash": "276d52c6b81e479d333f9d96c1e06fdb03fc2ba041846245121b1c1904ca3e10",
+      "action": "check",
+      "attempt": "6a9777df-8863-49f6-bf83-cf2f2ef2c54c",
+      "status": "RUNNING"
+    },
+    {
+      "executor": "W",
+      "window": "pending",
+      "outcome": "normal",
+      "id": "fb3ccca0-9ecd-40a5-a690-0bdf34bdfa5c",
+      "state": "applied",
+      "created_at": 1797088671772,
+      "claimed_at": 1797088672042,
+      "finished_at": 1797088672392,
+      "consumed_at": 1797088675652,
+      "result_hash": "5ea4fb0463d1173c78d89533db224528062c7c12a00f7a9093ea32cb179e341a",
+      "action": "hooks",
+      "attempt": "f9264217-8819-4d4d-8c20-c5e6e5cdd389",
+      "status": "merged",
+      "sha": "cafa3ce657bab96d1c4915c0d3cd416a0bb896a8"
+    },
+    {
+      "executor": "A",
+      "window": "pending",
+      "outcome": "cancel",
+      "operation": "launch:45531504-a38b-4541-bcbc-9eb1b768c59f",
+      "before": 0,
+      "launches": 0,
+      "events": [
+        "task.created",
+        "task.queued",
+        "attempt.allocated",
+        "stop.requested",
+        "execution.stopped",
+        "event.ignored",
+        "event.ignored"
+      ],
+      "state": "CANCELLED"
+    },
+    {
+      "executor": "C",
+      "window": "pending",
+      "outcome": "cancel",
+      "id": "fcda7832-dc02-44c7-b3ab-5de631a90fc2",
+      "state": "cancelled",
+      "created_at": 1797088678436,
+      "claimed_at": null,
+      "finished_at": 1797088678472,
+      "consumed_at": null,
+      "result_hash": null,
+      "action": "check",
+      "attempt": "a923ae50-5ad8-4440-8aa1-c9c60608b416",
+      "status": "CANCELLED"
+    },
+    {
+      "executor": "W",
+      "window": "pending",
+      "outcome": "cancel",
+      "id": "18a000e6-534e-4140-94f4-e86e5a2b5e70",
+      "state": "cancelled",
+      "created_at": 1797088685381,
+      "claimed_at": null,
+      "finished_at": 1797088685480,
+      "consumed_at": null,
+      "result_hash": null,
+      "action": "hooks",
+      "attempt": "db5dba5e-9c28-43f2-94f3-9b17a78f999f",
+      "status": "cancelled",
+      "sha": "479cfc99104380abcbb2b4d059123fbbe77422f5"
+    },
+    {
+      "executor": "A",
+      "window": "pending",
+      "outcome": "stale",
+      "operation": "launch:ed7b8ec6-65eb-45aa-a75b-26fa7d606055",
+      "before": 0,
+      "launches": 0,
+      "events": [
+        "task.created",
+        "task.queued",
+        "attempt.allocated",
+        "spec.revised",
+        "stop.requested",
+        "execution.stopped",
+        "event.ignored",
+        "event.ignored"
+      ],
+      "state": "QUEUED"
+    },
+    {
+      "executor": "C",
+      "window": "pending",
+      "outcome": "stale",
+      "id": "0ed56481-3e53-4954-9a07-d9f480f1df96",
+      "state": "stale",
+      "created_at": 1797088687619,
+      "claimed_at": null,
+      "finished_at": 1797088687634,
+      "consumed_at": null,
+      "result_hash": null,
+      "action": "check",
+      "attempt": "24f8ee99-0513-48d6-a581-efc2da1699bb",
+      "status": "WAITING_INPUT"
+    },
+    {
+      "executor": "W",
+      "window": "pending",
+      "outcome": "stale",
+      "id": "69a6c1a8-6b2f-4d1c-a54b-6b2f1018929b",
+      "state": "stale",
+      "created_at": 1797088694566,
+      "claimed_at": null,
+      "finished_at": null,
+      "consumed_at": 1797088694815,
+      "result_hash": null,
+      "action": "hooks",
+      "attempt": "074e7df0-97e5-4f56-81a6-9ab7f7e206ce",
+      "status": "rebasing",
+      "sha": "34567e0b3f857c3c6f5d61f372e06d645e9067f7"
+    },
+    {
+      "executor": "A",
+      "window": "running",
+      "outcome": "normal",
+      "operation": "launch:ba5e4960-01ae-401d-ad86-38378dd4fe04",
+      "before": 1,
+      "launches": 1,
+      "events": [
+        "task.created",
+        "task.queued",
+        "attempt.allocated",
+        "attempt.started",
+        "event.ignored",
+        "event.ignored",
+        "driver.completed.observed",
+        "execution.stopped"
+      ],
+      "state": "RUNNING"
+    },
+    {
+      "executor": "C",
+      "window": "running",
+      "outcome": "normal",
+      "id": "a96e4263-ba67-41f9-b2b2-7617c0021c36",
+      "state": "applied",
+      "created_at": 1797088698005,
+      "claimed_at": 1797088698006,
+      "finished_at": 1797088698669,
+      "consumed_at": 1797088698680,
+      "result_hash": "81d6047e60098881063d93da9e89bf9e3fb5c4de81eccb824778064027964d2f",
+      "action": "check",
+      "attempt": "10de9bab-0413-4a76-a480-eb4acc97e53d",
+      "status": "RUNNING"
+    },
+    {
+      "executor": "W",
+      "window": "running",
+      "outcome": "normal",
+      "id": "1a982d55-03b7-4e9b-89db-7e23d5719a6b",
+      "state": "applied",
+      "created_at": 1797088707599,
+      "claimed_at": 1797088707600,
+      "finished_at": 1797088711631,
+      "consumed_at": 1797088713578,
+      "result_hash": "4c887687c06a6b1897994b476de434ab6d95491a3c2b063fe7be137181c76fef",
+      "action": "hooks",
+      "attempt": "59bbde88-af4d-433c-8fcd-c74389446367",
+      "status": "merged",
+      "sha": "d11d8bd5476e5a315ddae8d9af78445d9004090d"
+    },
+    {
+      "executor": "A",
+      "window": "running",
+      "outcome": "cancel",
+      "operation": "launch:d2e89c6f-aa7e-4167-b2e1-e0c7990c236e",
+      "before": 1,
+      "launches": 1,
+      "events": [
+        "task.created",
+        "task.queued",
+        "attempt.allocated",
+        "attempt.started",
+        "stop.requested",
+        "execution.stopped",
+        "event.ignored",
+        "event.ignored"
+      ],
+      "state": "CANCELLED"
+    },
+    {
+      "executor": "C",
+      "window": "running",
+      "outcome": "cancel",
+      "id": "9117b71e-fea5-4ab4-8314-a332ba428b79",
+      "state": "cancelled",
+      "created_at": 1797088716419,
+      "claimed_at": 1797088716420,
+      "finished_at": 1797088716995,
+      "consumed_at": null,
+      "result_hash": "fc762f65b76efc01560e379e068ed85b93cd68b67e3494dc2fec8fe9ec47d3e1",
+      "action": "check",
+      "attempt": "6eb05f4f-f9c2-4f32-8346-dc2246b0a91a",
+      "status": "CANCELLED"
+    },
+    {
+      "executor": "W",
+      "window": "running",
+      "outcome": "cancel",
+      "id": "0ac3ce86-a360-456c-a093-68465301692d",
+      "state": "cancelled",
+      "created_at": 1797088726829,
+      "claimed_at": 1797088726830,
+      "finished_at": 1797088727652,
+      "consumed_at": null,
+      "result_hash": "f0d56784896a7cb882c2f776d24b1db5c621e74e5f32406e0572d5d8708e445a",
+      "action": "hooks",
+      "attempt": "903edd85-038c-4b3c-8b20-874e8d88bf00",
+      "status": "cancelled",
+      "sha": "5d38e073ea9707c53224f7b876e98e4a7ae5cd1d"
+    },
+    {
+      "executor": "A",
+      "window": "running",
+      "outcome": "stale",
+      "operation": "launch:6873fa58-1c8b-487d-80b9-f32c543b97e1",
+      "before": 1,
+      "launches": 1,
+      "events": [
+        "task.created",
+        "task.queued",
+        "attempt.allocated",
+        "attempt.started",
+        "spec.revised",
+        "stop.requested",
+        "execution.stopped",
+        "event.ignored",
+        "event.ignored"
+      ],
+      "state": "QUEUED"
+    },
+    {
+      "executor": "C",
+      "window": "running",
+      "outcome": "stale",
+      "id": "b7076e02-594d-443d-910d-5e2c3a953c75",
+      "state": "stale",
+      "created_at": 1797088730217,
+      "claimed_at": 1797088730218,
+      "finished_at": 1797088730732,
+      "consumed_at": null,
+      "result_hash": "e6d1db2883cf79f761c64813813431a8a442e797be6dbf9313d549f66a839009",
+      "action": "check",
+      "attempt": "d8c73a8a-e3eb-4f02-b9e6-f65834229c78",
+      "status": "WAITING_INPUT"
+    },
+    {
+      "executor": "W",
+      "window": "running",
+      "outcome": "stale",
+      "id": "87592ae2-9af2-42c6-b079-aec1e190d716",
+      "state": "stale",
+      "created_at": 1797088737438,
+      "claimed_at": 1797088737439,
+      "finished_at": 1797088739186,
+      "consumed_at": 1797088739240,
+      "result_hash": "77b484efb361aa75153a7d80b053e30ef6c8db6cd9642e9aea2d5621ac5b7deb",
+      "action": "hooks",
+      "attempt": "98b14e87-44f4-45c9-bb22-8fd0cb1f3be4",
+      "status": "rebasing",
+      "sha": "68c47b0d36f1c4a8616de69889b4d652ff294aa6"
+    },
+    {
+      "executor": "A",
+      "window": "external",
+      "outcome": "normal",
+      "operation": "launch:d6e910d9-b645-4ce9-a57b-4af67ef794ba",
+      "before": 1,
+      "launches": 1,
+      "events": [
+        "task.created",
+        "task.queued",
+        "attempt.allocated",
+        "attempt.started",
+        "event.ignored",
+        "event.ignored",
+        "driver.completed.observed",
+        "execution.stopped"
+      ],
+      "state": "RUNNING"
+    },
+    {
+      "executor": "C",
+      "window": "external",
+      "outcome": "normal",
+      "id": "8aebb431-43a0-4b29-9549-632a69344a3b",
+      "state": "applied",
+      "created_at": 1797088741156,
+      "claimed_at": 1797088741157,
+      "finished_at": 1797088741644,
+      "consumed_at": 1797088741653,
+      "result_hash": "4a70167914203a036a1f08acb111a3cb5f04c0511f50d6d0b0cf7b809be31f94",
+      "action": "check",
+      "attempt": "2e4f1d9e-d8c9-417a-b463-e54e3de7ed96",
+      "status": "RUNNING"
+    },
+    {
+      "executor": "W",
+      "window": "external",
+      "outcome": "normal",
+      "id": "faf312d6-611c-461f-bdf6-d38779901c41",
+      "state": "applied",
+      "created_at": 1797088749326,
+      "claimed_at": 1797088749327,
+      "finished_at": 1797088749699,
+      "consumed_at": 1797088751518,
+      "result_hash": "af237e6e5414ccf1cde3277ea7e5eacd66905c418b7d5e3221d4a6ac0f68f541",
+      "action": "hooks",
+      "attempt": "e231dca2-626a-4519-bde1-965d0443c131",
+      "status": "merged",
+      "sha": "7d5b2ba875c6199ecde9d8a305411ad53fcda116"
+    },
+    {
+      "executor": "A",
+      "window": "external",
+      "outcome": "cancel",
+      "operation": "launch:5351a6d5-c620-41fb-8885-9bae8273447c",
+      "before": 1,
+      "launches": 1,
+      "events": [
+        "task.created",
+        "task.queued",
+        "attempt.allocated",
+        "stop.requested",
+        "attempt.started",
+        "execution.stopped",
+        "event.ignored",
+        "event.ignored"
+      ],
+      "state": "CANCELLED"
+    },
+    {
+      "executor": "C",
+      "window": "external",
+      "outcome": "cancel",
+      "id": "aa9da85b-b5d5-4630-90ef-4df4a8a18b65",
+      "state": "cancelled",
+      "created_at": 1797088754004,
+      "claimed_at": 1797088754005,
+      "finished_at": 1797088754623,
+      "consumed_at": null,
+      "result_hash": "acbd324a91a707be87fd907a5dbb60a879c9b55d3a1b04d93cf07374f814fea7",
+      "action": "check",
+      "attempt": "28c1748a-5eed-498f-b66a-2a01c5d7a026",
+      "status": "CANCELLED"
+    },
+    {
+      "executor": "W",
+      "window": "external",
+      "outcome": "cancel",
+      "id": "cac4539e-58ec-465c-92bd-d2a67760c15a",
+      "state": "cancelled",
+      "created_at": 1797088761331,
+      "claimed_at": 1797088761332,
+      "finished_at": 1797088761636,
+      "consumed_at": null,
+      "result_hash": "f11642c2159241648fa778cd358796cd17d7a014c21d0807cee30adc6fa66ea7",
+      "action": "hooks",
+      "attempt": "5246d410-3254-4704-aeca-3e32e6d421d6",
+      "status": "cancelled",
+      "sha": "06c7d6885808a750e792cb94aeb5f8369f25a364"
+    },
+    {
+      "executor": "A",
+      "window": "external",
+      "outcome": "stale",
+      "operation": "launch:8f62c6a3-ea2c-40c6-80c6-1c0a746101dc",
+      "before": 1,
+      "launches": 1,
+      "events": [
+        "task.created",
+        "task.queued",
+        "attempt.allocated",
+        "spec.revised",
+        "stop.requested",
+        "effect.unknown",
+        "execution.stopped",
+        "event.ignored",
+        "event.ignored"
+      ],
+      "state": "QUEUED"
+    },
+    {
+      "executor": "C",
+      "window": "external",
+      "outcome": "stale",
+      "id": "c12bf3f1-b035-47ac-ae52-80011c8982ff",
+      "state": "stale",
+      "created_at": 1797088763962,
+      "claimed_at": 1797088763963,
+      "finished_at": 1797088764450,
+      "consumed_at": null,
+      "result_hash": "781c6b277131130ab678ef61e2f0c739d46b3bdd375d4a312ce055b591c6fef3",
+      "action": "check",
+      "attempt": "00ae5559-1162-4f33-b9b8-c3e014634fc5",
+      "status": "WAITING_INPUT"
+    },
+    {
+      "executor": "W",
+      "window": "external",
+      "outcome": "stale",
+      "id": "5775a11d-d5a0-4037-afbc-7b47528d2d21",
+      "state": "stale",
+      "created_at": 1797088770568,
+      "claimed_at": 1797088770569,
+      "finished_at": 1797088771019,
+      "consumed_at": 1797088771111,
+      "result_hash": "6a9bae159699d3d0ef1e882189626d880e579bbf784005355174bf29d0859b8b",
+      "action": "hooks",
+      "attempt": "2678b330-f8e4-461d-a955-4d19cd099475",
+      "status": "rebasing",
+      "sha": "89ed994862cbca1ce3a35727cb34c63053c0eb10"
+    }
+  ],
+  "followup": {
+    "revision": "d894e466967245757697006c6282c20742f04eaa",
+    "fixtures": "2dafd1b5211f0c6dfa8fa32ca00c458420919c93",
+    "sourceScope": "apps/server",
+    "buildTestExit": 0,
+    "prettier": "changed files passed",
+    "vitestExit": 0
+  },
+  "crossProcess": {
+    "probe": "aaf61d86e1a928776af12f092c072ed92944a066",
+    "command": "node tools/probe-operation-restart.mjs",
+    "receipts": [
+      {
+        "executor": "C",
+        "controller": 43546,
+        "signal": "SIGKILL",
+        "restartedIn": 43428,
+        "observed": "unknown",
+        "claimedBeforeKill": 1797088698335,
+        "finished": 1797088698818,
+        "attempt": "418ea491-60f0-4735-8d37-d84852fab49a",
+        "operations": 1,
+        "id": "b8a15803-0cb0-44fa-ac00-666355514f69",
+        "state": "applied",
+        "result_hash": "a9a733fcbc6d440d18d11d2c97524beead601938cfdd76d6d0c2222cfaf390ec"
+      },
+      {
+        "executor": "W",
+        "controller": 45551,
+        "signal": "SIGKILL",
+        "restartedIn": 43428,
+        "observed": "unknown",
+        "claimedBeforeKill": 1797088708083,
+        "finished": 1797088708503,
+        "attempt": "147e62f6-33a8-420b-8e7c-9478281fd200",
+        "operations": 1,
+        "id": "c7e94fd3-9605-4bf2-b0be-363e3af84b25",
+        "state": "cancelled",
+        "result_hash": "ae12af11e3c44e8e30c4d5dc5e48a4b848c87f60be22a762374578d84c9d57cd"
+      },
+      {
+        "quiescent": true,
+        "tracked": 104,
+        "remaining": [],
+        "errors": []
+      }
+    ]
+  },
+  "supervision": {
+    "filesSha256": {
+      "packages/harness/runtime/worker.py": "9705e3cd33dc3574d8b4c254736c93a89471a7fc935e808c3d45bbf13970d357",
+      "packages/harness/runtime/acp_worker.py": "b14447c771c95e129788f541efa92ce1140cce698e198dfa74998f10404a7997",
+      "packages/harness/runtime/check.py": "9d48d2c45076b11f02d332cbbc687df6710fbfe8330618209143008bc4980721",
+      "packages/harness/runtime/git_child.py": "41e7724d2e82a8b0f51bf6da8d6e4cb12b1eaf70e77fca339099c630eec8d946",
+      "packages/harness/supervisor.py": "3399b9dc7cda19c3d698e88bac4a16c811fc3317c7bafbe3affe9aeca372cbfe",
+      "packages/harness/adapters.py": "136ed3a938b670a0f7a3b82328c6d4ae7c1adbaa37317b369e0d2c59e9122702",
+      "packages/harness/sandbox.py": "53b2505bba5679012d6d2d65031a09568fefdf37e964dd145d01a39400f11364"
+    },
+    "command": "npm run test:harness",
+    "count": 37,
+    "ok": true,
+    "logSha256": "538dad9d516f83f6caae05f8124745482dc5a6d67884ed306459203d0b9b8f39",
+    "cases": [
+      "cancellation_requires_quiescence",
+      "false_success",
+      "ids_and_ports_are_not_http_errors",
+      "role_home_authentication_at_session_creation",
+      "status_codes",
+      "success_text_is_not_error",
+      "unknown_is_not_success",
+      "claude_structured_result_only",
+      "codex_turn_schema_and_completed_final_reply",
+      "claude_guarded_command_applies_profiles",
+      "codex_qa_compiles_task_paths_without_widening",
+      "codex_qa_rejects_legacy_thread_without_permission_confirmation",
+      "managed_agy_worktree_and_role_homes_inside_state",
+      "rejects_empty_scope_and_deny_read_overlap",
+      "rejects_unsafe_scope_patterns",
+      "sandbox_canary_targets",
+      "unsupported_harnesses_fail_closed",
+      "claude_qa_resolves_assigned_paths_without_reading_private_directories",
+      "developer_filesystem_sandbox_enforces_read_deny_and_scope_writes",
+      "qa_write_scope_default_and_custom_acceptance_paths",
+      "worker_acp_records_sandbox_evidence_and_rejects_unsupported",
+      "acp_permission_denied_with_native_outcome",
+      "crashed_parent_keeps_tracked_child",
+      "detached_child_ignores_term",
+      "invalid_envelope_fails",
+      "malformed_event_fails",
+      "no_response_has_deadline",
+      "unmatched_response_is_not_lost",
+      "codex_readonly_probe",
+      "codex_usage_limit_is_quota",
+      "exceptions",
+      "quota_and_auth_signals",
+      "transient_failures_are_infra_not_quota",
+      "dev_allows_once_and_records_approval",
+      "dev_never_uses_allow_always_when_allow_once_missing",
+      "dev_still_denies_other_approval_methods",
+      "reviewer_or_default_denies_with_reject_once"
+    ]
+  },
+  "signAndPush": {
+    "task": "21.18",
+    "timestamp": "2026-12-12T15:01:44.175446+00:00",
+    "macOS": "15.8.1",
+    "git": "git version 2.39.5 (Apple Git-154)",
+    "node": "v24.15.0",
+    "deadlineSeconds": 180,
+    "gpg": "未运行，本机未安装 gpg",
+    "failure": "locked",
+    "marker": "No private key found",
+    "exitCode": 1,
+    "lockedState": "signing_wait",
+    "reason": "locked",
+    "signedState": "merged",
+    "firstPush": "hook_failed",
+    "transportTimeoutMs": 3000,
+    "sleepingHookChildReaped": true,
+    "sha": "70fd29794b2c1c48807d7dee4fbfafa2d775ccbe",
+    "parent": "ac3252eaf0cf0bb1e036f36fd9d2bb0209fd271e",
+    "tree": "3d22e47f7c677dde18be20c18b302035f9febf48",
+    "signatureVerified": true,
+    "authorVerified": true,
+    "queuePrePushCalls": 2,
+    "hookSawSignedHead": true,
+    "unchangedDuringWait": true,
+    "remoteAfterRetry": "70fd29794b2c1c48807d7dee4fbfafa2d775ccbe",
+    "prompted": false,
+    "quiescent": true,
+    "passed": true
+  },
+  "default": {
+    "checkExit": 0,
+    "testExit": 1,
+    "serverAndChrome": {
+      "tests": 604,
+      "pass": 593,
+      "fail": 11,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "focus": [
+      {
+        "name": "delivery handoff matches the first open stage and signed-off stages link evidence",
+        "ok": true
+      },
+      {
+        "name": "delivery handoff rejects a skipped stage, missing evidence or stale pointer",
+        "ok": true
+      },
+      {
+        "name": "41.1 unchanged target merges the reviewed tree",
+        "ok": true
+      },
+      {
+        "name": "41.1 replay must recheck the new candidate with limit 5",
+        "ok": true
+      },
+      {
+        "name": "41.1 replay must recheck the new candidate with limit 7",
+        "ok": true
+      },
+      {
+        "name": "41.1 automatic push with clean local history",
+        "ok": true
+      },
+      {
+        "name": "41.1 automatic push with unpublished local history",
+        "ok": true
+      },
+      {
+        "name": "41.1 a second target move invalidates verification, including across restart",
+        "ok": true
+      },
+      {
+        "name": "41.1 replay binds all items of the current version and rejects an old receipt by ID",
+        "ok": true
+      },
+      {
+        "name": "41.1 competing requests keep FIFO and both contracts on a queue conflict",
+        "ok": true
+      },
+      {
+        "name": "41.1 conflict requires a new independently reviewed task and explicit enqueue",
+        "ok": true
+      },
+      {
+        "name": "41.1 a crash before push cannot authorize a stale replay receipt",
+        "ok": true
+      },
+      {
+        "name": "41.1 remote fast-forward cannot overwrite ignored files in a checked-out branch",
+        "ok": true
+      },
+      {
+        "name": "41.1 remote advance during push replays before retry and keeps local unchanged until then",
+        "ok": true
+      },
+      {
+        "name": "41.1 rejected push preserves the squash on retry, remote advanced = false",
+        "ok": true
+      },
+      {
+        "name": "41.1 rejected push preserves the squash on retry, remote advanced = true",
+        "ok": true
+      },
+      {
+        "name": "41.1 restart between local ref CAS and checkout preserves edits and finishes once",
+        "ok": true
+      },
+      {
+        "name": "41.1 restart after remote success recovers the exact squash and pending local sync",
+        "ok": true
+      },
+      {
+        "name": "41.1 replay commit-msg rejection waits for user edit and preserves the target",
+        "ok": true
+      },
+      {
+        "name": "41.2 reviewer disqualified after authorization surfaces an actionable block",
+        "ok": true
+      },
+      {
+        "name": "41.2 developer certification, quota reset, fingerprint and cancellation before launch",
+        "ok": true
+      },
+      {
+        "name": "41.2 substitute uses its own model and a new reviewer can qualify after authorization",
+        "ok": true
+      },
+      {
+        "name": "41.2 dispatch transaction rollback leaves no allocation, effect, decision or slot",
+        "ok": true
+      },
+      {
+        "name": "41.2 scope links outlive restart, project and workspace limits release automatically",
+        "ok": true
+      },
+      {
+        "name": "41.2 cross-project slot stays reserved until stop, then the queued task runs without a retry",
+        "ok": true
+      },
+      {
+        "name": "41.2 review quota recovers from its request, duplicates cannot dispatch after cancellation",
+        "ok": true
+      },
+      {
+        "name": "41.2 unconfirmed quota failure keeps ownership through restart and late stop after cancel",
+        "ok": true
+      },
+      {
+        "name": "41.2 rechecks task version and quota between context preparation and dispatch",
+        "ok": true
+      },
+      {
+        "name": "41.2 confirmed takeover commits once and excludes every writer despite a late old receipt",
+        "ok": true
+      },
+      {
+        "name": "41.2 reviewer fingerprint and L3 floor both survive certification changes",
+        "ok": true
+      },
+      {
+        "name": "41.3.1 service responds and independent work proceeds before check release",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 A pending restart normal with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 C pending restart normal with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 W pending restart normal with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 A pending restart cancel with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 C pending restart cancel with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 W pending restart cancel with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 A pending restart stale with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 C pending restart stale with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 W pending restart stale with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 A running restart normal with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 C running restart normal with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 W running restart normal with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 A running restart cancel with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 C running restart cancel with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 W running restart cancel with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 A running restart stale with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 C running restart stale with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 W running restart stale with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 A external restart normal with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 C external restart normal with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 W external restart normal with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 A external restart cancel with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 C external restart cancel with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 W external restart cancel with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 A external restart stale with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 C external restart stale with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.8 W external restart stale with old and duplicate receipts",
+        "ok": true
+      },
+      {
+        "name": "41.3.3 check intent rollback leaves neither the candidate cursor nor a worker",
+        "ok": true
+      },
+      {
+        "name": "41.3.3 fence a late starter after claim before spawn",
+        "ok": true
+      },
+      {
+        "name": "41.3.5 stale candidate cannot count towards the gate",
+        "ok": true
+      },
+      {
+        "name": "41.3.5 stale check version cannot count towards the gate",
+        "ok": true
+      },
+      {
+        "name": "task 41 retains the target decision, execution, reconciliation and read paths",
+        "ok": true
+      },
+      {
+        "name": "a number loads its own task, shared boundaries and evidence requirements",
+        "ok": true
+      },
+      {
+        "name": "41.3.3 v9 upgrade, v10 restart and restoration of the pre-operation backup",
+        "ok": true
+      },
+      {
+        "name": "recovery closes an unstarted native job: stale effect",
+        "ok": true
+      },
+      {
+        "name": "recovery closes an unstarted native job: identity check in progress",
+        "ok": true
+      },
+      {
+        "name": "recovery closes an unstarted native job: ACP server version changed",
+        "ok": true
+      },
+      {
+        "name": "P2-01 actual configured ACP, canary-denied outside write, false readonly declaration rejected",
+        "ok": true
+      },
+      {
+        "name": "P2-01 controller SIGKILL leaves supervisor alive; restart cancels child before delayed write",
+        "ok": true
+      },
+      {
+        "name": "P2-02 queued context and selected integration survive a fresh driver before dispatch",
+        "ok": true
+      },
+      {
+        "name": "Property 100: checkpointRollback creates pre_rollback checkpoint so rolling back to pre_rollback restores exact pre-rollback state",
+        "ok": true
+      },
+      {
+        "name": "41.2 one task links Needs You, fleet, retry, busy reviewer and automatic recovery",
+        "ok": true
+      },
+      {
+        "name": "P2-01 worktree isolation, stop-before-freeze, candidate-bound independent check and tamper detection",
+        "ok": true
+      },
+      {
+        "name": "P2-01 user declarations cannot enable roles; changed executable keeps but outdates observations",
+        "ok": true
+      },
+      {
+        "name": "P2-02 fresh coordinator reconstructs source-backed task card without a native session",
+        "ok": true
+      }
+    ],
+    "failures": [
+      "listMergeQueue enriches queue and merged entries matching MergeQueueView contract",
+      "tickProjectMergeQueue advances FIFO head and rechecks waiting_clean_worktree when clean",
+      "Property 47: revisionPlan routes every (status, stopRequested, unconfirmedRuns) combination per R19",
+      "a randomly selected normal delivery opens from Needs You and retains its human audit after reload",
+      "fleet certification through the native controller: quota",
+      "fleet certification through the native controller: infra",
+      "fleet certification through the native controller: auth",
+      "fleet certification through the native controller: independent_developer_required",
+      "fleet certification through the native controller: report_missing",
+      "fleet certification through the native controller: review_contract_invalid",
+      "fleet certification through the native controller: integration_changed"
+    ],
+    "logSha256": "461d0e19e4618b69b511f9a594739e8c8f366ba734f02eac36642e8eaadffa4e"
+  },
+  "postReview": {
+    "newTest": "41.3.6 unconfirmed sync of a merged entry still holds the target and blocks purge",
+    "validation": "targeted.busy",
+    "files": [
+      "src/checks/sets.ts",
+      "src/projects/projects.ts",
+      "src/store/retention.ts",
+      "src/store/store.ts",
+      "tests/unit/prop-59.test.ts"
+    ]
+  }
+}

@@ -44,7 +44,7 @@ flowchart TD
 
 ### 节点与代码的对应
 
-图中 Q 是逻辑上的持久化执行队列。现有代码分散使用 Effects、检查记录与合并条目，三类执行器还没有全部经过一致的异步回执路径。折线表示运行时协作，代码依赖方向见下节。
+图中 Q 是逻辑上的持久化执行队列。Agent 启动沿用 Effect 与 Attempt。服务端为普通检查、重放检查和合并队列的 Git 操作登记 operations，事务提交后才交付执行。控制器以回执、当前版本和外部事实决定是否入账。折线表示运行时协作，代码依赖方向见下节。
 
 | 节点 | 目前的责任入口 | 需要验证或收口的工作 |
 | --- | --- | --- |
@@ -53,9 +53,9 @@ flowchart TD
 | S | `projects/discover.ts`、`agents/registry.ts`、`workflow/routing-facts.ts`、`workflow/scheduler.ts`、`workflow/router.ts`、`workflow/dispatch.ts` | 41.2 共用资格判断与等待原因，实际派工复核版本和容量 |
 | G | `core/gate.ts`、`gate/`、`workflow/bound-checks.ts`、`workflow/reviews.ts` | 41.1、41.3 复用候选、验收与策略版本校验，拒绝过期证据 |
 | M | `workflow/merge.ts`、`workflow/merge-replay.ts` | 41.1 处理显式入队、目标前进、冲突、写前核对与本地同步 |
-| DB、Q | `store/store.ts`、`store/schema-v6.ts`、`core/core.ts`、合并条目与产物归档 | 41.3 业务状态与执行意图一致，跨进程执行可追溯，不增加第二个业务写者 |
-| A、C、W | `agents/native-driver.ts` 与 `packages/harness/`、`workspace/offline-check.ts`、`git/` | 41.3 先处理慢检查，再逐类验证派发、停止和恢复，保留 41.1 的 Git 保证 |
-| R | `Core.recover`、`Workflow.tick`、`processMergeEntry` | 41.1～3 按实际运行、操作标识、版本、外部引用对账，处理部分成功 |
+| DB、Q | `store/store.ts`、`store/migrations.ts`、`core/core.ts`、`core/operations.ts`、合并条目与产物归档 | 41.3 业务状态与执行意图一致，跨进程执行可追溯，不增加第二个业务写者 |
+| A、C、W | `agents/native-driver.ts` 与 `packages/harness/`、`workflow/operation-worker.ts`、`workspace/offline-check.ts`、`git/` | 41.3 先处理慢检查，再逐类验证派发、停止和恢复，保留 41.1 的 Git 保证 |
+| R | `Core.recover`、`reconcileOperations`、`Workflow.tick`、`processMergeEntry` | 41.1～3 按实际运行、操作标识、版本、外部引用对账，处理部分成功 |
 | V | `server/needs-you.ts`、`workflow/report.ts`、`workflow/metrics.ts`、`store/delivery-signals.ts` | 41.4～5 展示可信事实，另采集人工耗时、明确接受和交付后覆盖率 |
 | 全图 | [0027](../decisions/0027-delivery-first.md) 与 [P6 报告](../reports/p6/) | 41.6 用结果决定下一步，0026 仍是提案 |
 

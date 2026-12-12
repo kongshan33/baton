@@ -34,7 +34,7 @@ npm test        # 构建前端，运行服务端测试（apps/server/tests/unit�
 
 开发[任务 41](docs/internals/specs/coordinator-command-center/tasks.md#41-可信交付收口) 时按需筛选专项用例，例如 `sh tools/test-delivery.sh --test-name-pattern="^41[.]2 "`。该命令编译并运行 `apps/server/tests/acceptance/` 中匹配的用例，失败会返回非零退出码。用例使用模拟 Agent、macOS、Git、`/usr/local/bin/python3` 与 `work/p0/` 下的临时仓库，推送只使用本地文件协议。编译产物单独放在 `work/p0/delivery-build/`。
 
-`npm test` 中的[交接检查](apps/server/tests/unit/delivery-handoff.test.ts)核对 `TASK.md` 标题中的阶段号与任务 41 首个未勾选项。每个完成项须在同一行链接 `docs/reports/p6/` 下写明阶段号的 Markdown 报告。41.1 和 41.2 一经勾选，对应验收用例会自动随默认回归运行。报告内容和真实验收仍需人工核对。
+`npm test` 中的[交接检查](apps/server/tests/unit/delivery-handoff.test.ts)核对 `TASK.md` 标题中的阶段号与任务 41 首个未勾选项。每个完成项须在同一行链接 `docs/reports/p6/` 下写明阶段号的 Markdown 报告。41.1、41.2 和 41.3 的入口回归始终运行，含慢检查和三类执行器的重启窗口。只复测 41.3 的交付用例可用 `sh tools/test-delivery.sh --test-name-pattern="^41[.]3[.]"`。报告内容和真实验收仍需人工核对。
 
 改动 `packages/harness/` 的 Python 代码时另运行（venv 准备见 [packages/harness/SETUP.md](packages/harness/SETUP.md)）：
 

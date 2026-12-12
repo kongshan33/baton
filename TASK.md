@@ -1,4 +1,4 @@
-# 当前交接 · 41.3 响应与恢复
+# 当前交接 · 41.4 用户决策（未启动）
 
 **目标**　在保证实际交付可信的前提下，降低每个用户接受结果的人工时间。目标和取舍见 [0027](docs/decisions/0027-delivery-first.md)，验收逐条对照[任务 41](docs/internals/specs/coordinator-command-center/tasks.md#41-可信交付收口)。本页是唯一执行断点，旧对话无需恢复。
 
@@ -8,11 +8,10 @@
 
 ## 下一次从这里开始
 
-- **已完成**　2026-12-12，[41.2 调度与阻塞](docs/reports/p6/routing-20261212.md)通过。41.2.1 复现并统一规则，41.2.2 共用资格与写入历史，41.2.3 区分容量和范围，41.2.4 保留候选并开唯一待办，41.2.5 复核并原子派工，41.2.6 重试、重启、取消和旧回执交错验证，41.2.7 贯通舰队与 Web 并接入默认回归。[41.1 保证](docs/reports/p6/merge-delivery-20261212.md)保留。
-- **验证范围**　`npm run check` 通过。`npm test` 中 41.1 为 17/17、41.2 入口为 11/11，同一任务的 Chrome 对照通过。服务端与 Chrome 564/571，7 个舰队场景仍断言无审查者时 `QUEUED`。按新规则补强断言后定向 7/7，补跑 Vitest 154/154，未重跑全量。模拟执行者与本地检查，真实模型及生产效果未验。
-- **支线交接**　参见[阻塞矩阵](docs/reports/p6/routing-20261212.md#支线交接用阻塞矩阵)、[恢复动作与字段](docs/reports/p6/routing-20261212.md#4127-同一任务的页面与服务端)和[派工唯一性证据](docs/reports/p6/routing-20261212.json)。从原待办重试只会重新排队，实际派工须经过调度器。未确认停写时保留原执行权。
-- **第一轮支线整合**　已接收[慢检查独立反例与恢复清单](docs/reports/p6/slow-operations-prep-20261212.md)、[用户决策对照表](docs/reports/p6/user-decision-matrix-20261212.md)和[字段清单](docs/reports/p6/user-decision-fields-20261212.md)。支线以 `cb16fdf` 为基线，[慢检查原始观测](docs/reports/p6/slow-operations-prep-20261212.json)保留。各文档开头单列与 41.2 签收版 `dba25c6` 的差异。未改变默认回归或阶段结论。
-- **当前阻塞与下一步**　41.2 必需项无遗留。41.3 尚未开始，慢检查期间的[请求延迟](docs/reports/p6/delivery-baseline-20261212.json)仍待处理。收到继续指令后从 [41.3.1](docs/internals/specs/coordinator-command-center/tasks.md#task-41-3) 复用独立用例，在签收版上复核另一项目的可用槽位与释放前的事件顺序，保留前两阶段回归。
+- **已完成**　2026-12-12，[41.3 响应与恢复](docs/reports/p6/execution-20261212.md)本机验收通过。41.3.1 复现慢检查并补派工关联，41.3.2 盘点执行窗口，41.3.3 核对 v10 升级、恢复及领取，41.3.4 保持 Agent 执行权到停写，41.3.5 接入普通和重放检查，41.3.6 核对 Git 范围和外部结果，41.3.7 对照后拆分阶段推进，41.3.8 将慢检查与三类执行器的重启矩阵纳入默认回归。
+- **验证范围**　`npm run check` 通过，`npm test` 服务端和 Chrome 初次 593/604。修复后 11 项失败与新增用例定向 12/12，修订相关 9/9，占用保护相关 8/8，Vitest 补跑 154/154。未重复全量。 [时间线与回执](docs/reports/p6/execution-20261212.json)记录释放前 6/6、恢复矩阵 27/27、Python 监管 37/37、跨进程 SIGKILL 以及真实 SSH 与本地裸库。未测 OpenPGP、外部模型和生产远端。
+- **交接**　保留 [41.1 合并保证](docs/reports/p6/merge-delivery-20261212.md)、[41.2 阻塞矩阵与恢复](docs/reports/p6/routing-20261212.md#支线交接用阻塞矩阵)、[派工唯一性](docs/reports/p6/routing-20261212.json)及[第一轮慢检查原始观测](docs/reports/p6/slow-operations-prep-20261212.json)。已向 C 交接[展示字段和允许动作](docs/reports/p6/execution-20261212.md#服务端交接)，类型提交 `55e04e7`，执行提交 `08fd2f9`。保留[用户决策对照表](docs/reports/p6/user-decision-matrix-20261212.md)与[字段清单](docs/reports/p6/user-decision-fields-20261212.md)作为原始准备资料。
+- **当前阻塞与下一步**　41.3 必需项无遗留。未确认停写时保留资源，不凭超时重派。未自动整合第二轮支线。待明确指令后再从 [41.4.1](docs/internals/specs/coordinator-command-center/tasks.md#task-41-4) 接续，未开始 41.4。
 
 ## 交接与遗留事项
 
