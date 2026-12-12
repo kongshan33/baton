@@ -107,7 +107,7 @@ import {
 } from './auth.js';
 import { resetLocalCredential, type KeychainBackend } from './access.js';
 import { redact } from './redact.js';
-import { handleNeedsYouList } from './needs-you.js';
+import { handleNeedsYouList, resolveNeed, visibleNeeds } from './needs-you.js';
 import { tasksList, type StatusFilter } from './task-list.js';
 import {
   Notifier,
@@ -117,7 +117,6 @@ import {
   type NotificationCategory,
   type NotifyEventInput,
 } from './notify.js';
-import { listNeedsYou } from './needs-you.js';
 import { buildReport, collectReportFacts } from '../workflow/report.js';
 import {
   ProjectBusyError,
@@ -171,6 +170,7 @@ import {
   revertMergeEntry,
   tickProjectMergeQueue,
 } from '../workflow/merge.js';
+import { reportActions, requireReportAction } from '../workflow/report-actions.js';
 import { prepareTaskRework } from '../workflow/rework.js';
 import { MessageEdits } from './message-edits.js';
 import { checkpointRollback, diffCheckpoints, listCheckpoints } from '../workspace/checkpoints.js';
@@ -665,7 +665,14 @@ export class App {
   dispatchNotice(input: NotifyEventInput) {
     const deliveries = this.notifier.notify(input);
     for (const d of deliveries) {
-      if (d.channel !== 'desktop' || d.state !== 'pending') continue;
+      if (d.state !== 'pending') continue;
+      if (d.channel === 'in_app') {
+        this.notifier.deliver(d.noticeId, d.channel, () => ({
+          ok: true,
+          receipt: { proof: 'in_app:' + d.noticeId },
+        }));
+        continue;
+      }
       const prepared = this.notifier.prepareDesktopDelivery(d.noticeId);
       if (prepared?.ok) {
         this.emitServiceEvent('notice.deliver', prepared.payload, 'notice.deliver:' + d.noticeId);
@@ -692,96 +699,50 @@ export class App {
     const rawTarget =
       typeof input.target === 'string' && input.target.trim() ? input.target.trim() : '';
 
-    if (projectId) {
-      projectAccess(p, projectId);
-    }
-
-    if (
-      rawTarget &&
-      rawTarget.startsWith('/') &&
-      !rawTarget.startsWith('//') &&
-      !/[\r\n]/.test(rawTarget)
-    ) {
-      let targetProject = projectId;
-      try {
-        const parsed = new URL(rawTarget, 'http://127.0.0.1');
-        const fromQuery = parsed.searchParams.get('project');
-        if (fromQuery) {
-          projectAccess(p, fromQuery);
-          if (!targetProject) targetProject = fromQuery;
-        } else if (targetProject) {
-          parsed.searchParams.set('project', targetProject);
-          return {
-            redirectTo: parsed.pathname + parsed.search,
-            selectProjectId: targetProject,
-          };
-        }
-      } catch {
-        return { redirectTo: '/' };
-      }
-      return {
-        redirectTo: rawTarget,
-        ...(targetProject ? { selectProjectId: targetProject } : {}),
-      };
-    }
-
-    if (itemId) {
-      const needs = listNeedsYou(this.store, { limit: 200 }).items;
-      const matched = needs.find(
-        (n) => n.itemId === itemId && (!projectId || n.projectId === projectId),
-      );
-      if (matched && hasProjectAccess(p, matched.projectId)) {
-        const params = new URLSearchParams({ project: matched.projectId });
-        if (matched.taskId) {
-          const task = this.store.get<Task>('tasks', matched.taskId);
-          if (task?.status === 'DRAFT' || matched.kind === 'open_question') {
-            params.set('draft', matched.taskId);
-          } else if (
-            matched.kind === 'human_acceptance' ||
-            (task &&
-              (task.status === 'DONE' || task.status === 'FAILED' || task.status === 'CANCELLED'))
-          ) {
-            params.set('report', matched.taskId);
-          } else {
-            params.set('running', matched.taskId);
+    if (rawTarget && (!rawTarget.startsWith('/?') || /[\\\r\n]/.test(rawTarget)))
+      return { redirectTo: '/' };
+    const query = new URLSearchParams(rawTarget.slice(2));
+    if (!projectId && !taskId && !itemId && rawTarget === '/?view=needs') {
+      const first = visibleNeeds(this.store, p)[0];
+      return first
+        ? {
+            redirectTo: '/?' + new URLSearchParams({ project: first.projectId, view: 'needs' }),
+            selectProjectId: first.projectId,
           }
-          return { redirectTo: '/?' + params.toString(), selectProjectId: matched.projectId };
-        }
-        if (matched.link.startsWith('/') && !matched.link.startsWith('//')) {
-          return { redirectTo: matched.link, selectProjectId: matched.projectId };
-        }
-        return { redirectTo: '/?' + params.toString(), selectProjectId: matched.projectId };
-      }
+        : { redirectTo: '/?view=needs' };
     }
-
-    if (projectId) {
-      const params = new URLSearchParams({ project: projectId });
-      if (taskId) {
-        const task = this.store.get<Task>('tasks', taskId);
-        if (task && task.projectId === projectId) {
-          if (task.status === 'DRAFT') params.set('draft', task.id);
-          else if (
-            task.status === 'DONE' ||
-            task.status === 'FAILED' ||
-            task.status === 'CANCELLED'
-          )
-            params.set('report', task.id);
-          else params.set('running', task.id);
-        } else {
-          params.set('running', taskId);
-        }
-      }
-      return { redirectTo: '/?' + params.toString(), selectProjectId: projectId };
-    }
-
-    return { redirectTo: '/' };
+    if (!projectId) return { redirectTo: '/' };
+    projectAccess(p, projectId);
+    if (
+      (query.has('project') && query.get('project') !== projectId) ||
+      (query.has('itemId') && query.get('itemId') !== itemId) ||
+      ['task', 'draft', 'running', 'report'].some((k) => query.has(k) && query.get(k) !== taskId)
+    )
+      throw new ApiError(409, 'notification target changed');
+    const task = taskId ? this.task(p, taskId) : null;
+    if (task && task.projectId !== projectId) throw new ApiError(403, 'task access denied');
+    if (itemId && itemId !== taskId)
+      return {
+        redirectTo: resolveNeed(this.store, p, projectId, taskId, itemId, query),
+        selectProjectId: projectId,
+      };
+    const params = new URLSearchParams({ project: projectId });
+    if (task)
+      params.set(
+        task.status === 'DRAFT'
+          ? 'draft'
+          : ['DONE', 'FAILED', 'CANCELLED'].includes(task.status)
+            ? 'report'
+            : 'running',
+        task.id,
+      );
+    return { redirectTo: '/?' + params, selectProjectId: projectId };
   }
   syncEvents() {
     const prior = this.store.get<{ cursor: number }>('service_meta', 'events')?.cursor ?? 0;
     const rows = this.store.db
       .prepare('SELECT * FROM events WHERE cursor>? ORDER BY cursor LIMIT 1000')
       .all(prior);
-    const toNotify: NotifyEventInput[] = [];
     this.store.tx(() => {
       for (const e of rows) {
         const t = this.store.get<Task>('tasks', String(e.task_id));
@@ -799,7 +760,7 @@ export class App {
             let todoId: string | null = null;
             let summary = t.goal;
             try {
-              const payload = JSON.parse(String(e.payload ?? '{}')) as Record<string, unknown>;
+              const payload = JSON.parse(String(e.body ?? '{}')) as Record<string, unknown>;
               if (typeof payload.requestId === 'string') todoId = payload.requestId;
               else if (typeof payload.todoId === 'string') todoId = payload.todoId;
               if (typeof payload.question === 'string' && payload.question.trim()) {
@@ -811,7 +772,7 @@ export class App {
             } catch {
               // ignore non-JSON payload
             }
-            toNotify.push({
+            this.dispatchNotice({
               sourceEventId: 'core:' + e.cursor,
               eventKind: kind,
               projectId: t.projectId,
@@ -830,9 +791,6 @@ export class App {
         this.emitServiceEvent('service.status', {}, 'service.status:core:' + lastCursor);
       }
     });
-    for (const input of toNotify) {
-      this.dispatchNotice(input);
-    }
   }
   private checkFeedCursor(after: number) {
     if (after <= 0) return;
@@ -861,6 +819,13 @@ export class App {
     return this.store.db
       .prepare('SELECT * FROM feed WHERE project_id=? AND cursor>? ORDER BY cursor LIMIT 500')
       .all(SERVICE_FEED_SCOPE, after)
+      .filter((e) => {
+        if (e.kind !== 'notice.deliver') return true;
+        const notice = JSON.parse(String(e.doc));
+        return (
+          hasProjectAccess(p, notice.projectId) && (!p.taskIds || p.taskIds.includes(notice.taskId))
+        );
+      })
       .map((e) => {
         const payload = JSON.parse(String(e.doc)) as Record<string, unknown>;
         return {
@@ -1664,22 +1629,40 @@ export class App {
           reason,
         });
       },
-      merge_enqueue: ({ principal: p }, a) => {
+      merge_enqueue: (ctx, a) => {
+        const p = ctx.principal;
         const projectId = text(a.projectId, 'projectId', 200);
         this.project(p, projectId);
         const taskId = text(a.taskId, 'taskId', 200);
         const candidateId = text(a.candidateId, 'candidateId', 200);
         const idempotencyKey = text(a.idempotencyKey, 'idempotencyKey', 200);
         try {
-          return enqueueMerge(this.store, {
-            projectId,
-            taskId,
-            candidateId,
-            idempotencyKey,
-            commitMessage:
-              a.commitMessage === undefined
-                ? undefined
-                : text(a.commitMessage, 'commitMessage', 20000),
+          return this.store.tx(() => {
+            const task = this.task(p, taskId);
+            if (task.projectId !== projectId) throw new ApiError(403, 'task access denied');
+            const prior = this.store.db
+              .prepare(
+                'SELECT task_id,project_id,candidate_id FROM merge_entries WHERE idempotency_key=?',
+              )
+              .get(idempotencyKey);
+            if (prior) {
+              if (
+                prior.task_id !== taskId ||
+                prior.project_id !== projectId ||
+                prior.candidate_id !== candidateId
+              )
+                throw new Conflict('merge idempotency key reused for another candidate');
+            } else requireReportAction(this.store, task, isCommandCenterUser(ctx), a, 'enqueue');
+            return enqueueMerge(this.store, {
+              projectId,
+              taskId,
+              candidateId,
+              idempotencyKey,
+              commitMessage:
+                a.commitMessage === undefined
+                  ? undefined
+                  : text(a.commitMessage, 'commitMessage', 20000),
+            });
           });
         } catch (e) {
           if (e instanceof Conflict) throw new ApiError(409, e.message);
@@ -2073,8 +2056,10 @@ export class App {
       },
       integrations_add: ({ via }, a) => this.integrations.add(a, via),
       integrations_retry: (_ctx, a) => this.integrations.retry(a.integrationId),
-      integrations_certify: (_ctx, a) =>
-        this.integrations.recertify(a.integrationId, a.roles, a.identityOnly === true),
+      integrations_certify: ({ principal }, a) => {
+        owner(principal);
+        return this.integrations.recertify(a.integrationId, a.roles, a.identityOnly === true);
+      },
       integrations_remove: async (_ctx, a) => {
         try {
           return await this.integrations.remove(a.integrationId);
@@ -2083,7 +2068,9 @@ export class App {
           throw error;
         }
       },
-      agents_list: ({ principal: p, via }, a) => {
+      agents_list: (ctx, a) => {
+        const p = ctx.principal;
+        const canManage = p.role === 'owner' && isCommandCenterUser(ctx);
         const allowed =
           p.role === 'owner'
             ? undefined
@@ -2093,12 +2080,17 @@ export class App {
                   .filter((r) => hasProjectAccess(p, r.id))
                   .flatMap((r) => [r.workflow.developer, ...r.workflow.reviewers]),
               );
-        const setups =
-          via === 'command_center' && p.role === 'owner' ? this.integrations.list() : [];
-        const certStates =
-          via === 'command_center' && p.role === 'owner' ? this.integrations.certifyStates() : [];
+        const setups = canManage ? this.integrations.list() : [];
+        const certStates = canManage ? this.integrations.certifyStates() : [];
         const task = a.taskId ? this.task(p, text(a.taskId, 'taskId', 200)) : undefined;
-        const agents = fleetAgents(this.store, this.integrations, setups, allowed, certStates);
+        const agents = fleetAgents(
+          this.store,
+          this.integrations,
+          setups,
+          allowed,
+          certStates,
+          canManage,
+        );
         if (!task || !['DRAFT', 'QUEUED', 'WAITING_INPUT'].includes(task.status)) return agents;
         const preview = previewRouting(this.store, task);
         const queueWait =
@@ -2315,11 +2307,16 @@ export class App {
           Date.now(),
         );
       },
-      task_report_get: ({ principal: p }, a) => {
+      task_report_get: (ctx, a) => {
+        const p = ctx.principal;
         const t = this.task(p, text(a.taskId, 'taskId', 200));
         const facts = collectReportFacts(this.store, t.id);
         if (!facts) throw new ApiError(404, 'task missing');
-        return { ...buildReport(facts), gateReassessments: upgradeHistory(this.store, t.id) };
+        return {
+          ...buildReport(facts),
+          ...reportActions(this.store, t, isCommandCenterUser(ctx)),
+          gateReassessments: upgradeHistory(this.store, t.id),
+        };
       },
       task_evidence_get: ({ principal: p }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
@@ -2749,7 +2746,8 @@ export class App {
           return core.task(t.id);
         });
       },
-      tasks_resume: ({ principal: p }, a) => {
+      tasks_resume: (ctx, a) => {
+        const p = ctx.principal;
         manage(p);
         const t = this.task(p, a.taskId);
         const resume = () => {
@@ -2760,6 +2758,7 @@ export class App {
         };
         if (a.requestId === undefined) return resume();
         // Closing a routing request and requeueing it is a single owner action.
+        if (!isCommandCenterUser(ctx)) throw new ApiError(403, 'Command Center user required');
         owner(p);
         return this.store.tx(() => {
           const request = this.store.get<InputRequest>(
@@ -2802,10 +2801,22 @@ export class App {
       tasks_approve: ({ principal: p }, a) => {
         owner(p);
         this.task(p, a.taskId);
+        if (a.requestId !== undefined) {
+          const req = this.store.get<InputRequest>('requests', text(a.requestId, 'requestId', 200));
+          if (
+            !req ||
+            req.taskId !== a.taskId ||
+            req.status !== 'open' ||
+            req.kind !== 'acceptance' ||
+            req.question !== 'Human acceptance required for candidate ' + a.candidateId
+          )
+            throw new ApiError(409, 'Acceptance request changed. Refresh before retrying.');
+        }
         this.flow.approve(a.taskId, a.candidateId, text(a.source, 'source'));
         return { approved: true };
       },
-      task_rework: ({ principal: p, via }, a) => {
+      task_rework: (ctx, a) => {
+        const { principal: p, via } = ctx;
         const t = this.task(p, text(a.taskId, 'taskId', 200));
         const reason = redactText(text(a.reason, 'reason', 4000));
         const inputId =
@@ -2814,6 +2825,13 @@ export class App {
             : `rework:${t.id}:${randomUUID()}`;
         try {
           return this.store.tx(() => {
+            requireReportAction(
+              this.store,
+              this.task(p, t.id),
+              isCommandCenterUser(ctx),
+              a,
+              'rework',
+            );
             const prepared = prepareTaskRework(this.store, {
               taskId: t.id,
               reason,

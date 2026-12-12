@@ -249,6 +249,8 @@ for (const mode of [
           projectId: 'p',
           taskId,
           candidateId: assurance.candidateId,
+          specVersion: assurance.specVersion,
+          reportVersion: rpc('task_report_get', { taskId }).reportVersion,
           idempotencyKey: 'audit-secret',
         };
         const sample = 'ghp_' + 'F'.repeat(36);

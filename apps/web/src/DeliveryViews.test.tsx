@@ -50,6 +50,8 @@ const baseReport = (patch: Partial<TaskReportData> = {}): TaskReportData => ({
   durationLabel: '10 分钟',
   usageLabel: '28k tokens',
   canEnqueue: true,
+  canRework: false,
+  reportVersion: 'r1',
   commitMessage: 'fix(auth): return to previous page after timeout\n\nPreserve returnTo query.',
   commitTargetBranch: 'main',
   commitRemote: 'origin',
@@ -455,6 +457,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     await user.clear(textarea);
     await user.type(textarea, 'fix(auth): keep redirect query after relogin');
 
+    expect(screen.queryByRole('button', { name: '退回修复' })).toBeNull();
     await user.click(screen.getByRole('button', { name: '加入合并队列' }));
     await waitFor(() =>
       expect(service.calls).toContainEqual(
@@ -464,6 +467,8 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
             projectId: 'p',
             taskId: 't-101',
             candidateId: 'c-81b2',
+            specVersion: 1,
+            reportVersion: 'r1',
             commitMessage: 'fix(auth): keep redirect query after relogin',
           }),
         }),

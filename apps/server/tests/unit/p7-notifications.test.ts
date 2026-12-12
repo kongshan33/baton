@@ -213,11 +213,7 @@ test('P7b: desktop notice streams via service SSE, accepts receipt, and preserve
     const inAppRow = store.db
       .prepare("SELECT state FROM notice_deliveries WHERE notice_id = ? AND channel = 'in_app'")
       .get(inApp!.noticeId) as { state: string };
-    assert.equal(
-      inAppRow.state,
-      'pending',
-      'in_app delivery must stay unaffected by desktop failure',
-    );
+    assert.equal(inAppRow.state, 'sent', 'in_app delivery must stay unaffected by desktop failure');
 
     // Second notice: report sent receipt -> desktop becomes sent
     const deliveries2 = app.dispatchNotice({
@@ -303,7 +299,16 @@ test('P7b: clicking notification exchanges one-time link, switches project, and 
     // Redeem link without following redirect
     const openRes = await fetch(openUrl, { redirect: 'manual' });
     assert.equal(openRes.status, 302);
-    assert.equal(openRes.headers.get('location'), '/?project=proj-2&running=task-beta');
+    const target = new URL(openRes.headers.get('location')!, url);
+    assert.deepEqual(Object.fromEntries(target.searchParams), {
+      project: 'proj-2',
+      running: 'task-beta',
+      itemId: 'task:task-beta',
+      needKind: 'question',
+      needAt: '0',
+      requestId: 'req-beta',
+    });
+    assert.equal((await fetch(openUrl, { redirect: 'manual' })).status, 401);
     assert.ok(openRes.headers.get('set-cookie')?.includes('baton_session='));
 
     // Verify last-selected project switched to proj-2

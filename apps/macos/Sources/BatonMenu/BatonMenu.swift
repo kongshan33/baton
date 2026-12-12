@@ -49,7 +49,7 @@ struct BatonMenu: App {
               "需要你（\(model.status.needsYou)）",
               "Needs You (\(model.status.needsYou))",
               locale: model.locale)
-          ) { model.perform { try await model.open() } }
+          ) { model.perform { try await model.open(needsYou: true) } }
           .disabled(model.mismatch)
         case .start:
           Button(tr("启动服务", "Start Service", locale: model.locale)) {

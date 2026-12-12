@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { listProjects } from '../projects/projects.js';
+import { visibleNeeds } from './needs-you.js';
+import { readAllProjectRows } from '../projects/projects.js';
 import type { Store } from '../store/store.js';
 import { hasProjectAccess } from './auth.js';
 import type { Principal } from './types.js';
@@ -11,13 +12,13 @@ export function menubarStatus(
   executions: readonly { projectId: string }[],
   draining: boolean,
 ) {
-  const projects = listProjects(store, (id) => hasProjectAccess(principal, id)).filter(
-    (project) => project.lifecycle === 'active',
+  const projects = readAllProjectRows(store).filter(
+    (project) => project.lifecycle === 'active' && hasProjectAccess(principal, project.id),
   );
   const active = new Set(projects.map((project) => project.id));
   const body = {
     running: true,
-    needsYou: projects.reduce((count, project) => count + project.needsYouCount, 0),
+    needsYou: visibleNeeds(store, principal).length,
     activeRuns: executions.filter((execution) => active.has(execution.projectId)).length,
     draining,
   };

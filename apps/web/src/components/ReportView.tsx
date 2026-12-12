@@ -1,7 +1,7 @@
 import { DeliveryQuality } from './DeliveryQuality';
 import { ExecutionStatus, isExecuting } from './ExecutionStatus';
 import { useTaskDelivery } from './deliveryStatus';
-import type { ExecutionView, NeedsYouItem, DeliveryAssurance, Task } from '../types';
+import type { ExecutionView, NeedsYouItem, DeliveryAssurance, ReportActions, Task } from '../types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
@@ -84,7 +84,7 @@ export interface ReportTrailerPreview {
   evidenceDigest: string;
 }
 
-export interface TaskReportData {
+export interface TaskReportData extends Partial<ReportActions> {
   assurance?: DeliveryAssurance;
   taskId: string;
   title: string;
@@ -109,8 +109,6 @@ export interface TaskReportData {
   /** Files modified by git commit/pre-commit hooks. */
   hookModifiedFiles?: string[];
   /** Commit delivery & enqueue state. */
-  canEnqueue?: boolean;
-  enqueueDisabledReason?: string | null;
   commitMessage?: string;
   commitTargetBranch?: string;
   commitRemote?: string;
@@ -146,7 +144,7 @@ export interface TaskReportData {
 }
 
 /** Raw `ReportCard` shape returned by the server `task_report_get` RPC (`workflow/report.ts`). */
-export interface ServerReportCardPayload {
+export interface ServerReportCardPayload extends Partial<ReportActions> {
   assurance?: DeliveryAssurance;
   taskId: string;
   l0: string;
@@ -428,8 +426,13 @@ export function normalizeReportData(
   return {
     taskId: raw.taskId,
     title: raw.taskId,
-    specVersion: raw.assurance?.specVersion ?? 1,
-    candidateId: raw.assurance?.candidateId,
+    specVersion: raw.specVersion ?? raw.assurance?.specVersion ?? 1,
+    candidateId: raw.candidateId ?? raw.assurance?.candidateId,
+    reportVersion: raw.reportVersion,
+    canEnqueue: raw.canEnqueue,
+    enqueueDisabledReason: raw.enqueueDisabledReason,
+    canRework: raw.canRework,
+    reworkDisabledReason: raw.reworkDisabledReason,
     assurance: raw.assurance,
     l0: raw.l0,
     l0Parts: raw.l0Parts,
@@ -535,11 +538,18 @@ export function ReportView({
   const report = wrongTask || taskDetailQuery.error || reportQuery.error ? null : normalized;
   const completed = !!report && task?.status === 'DONE';
   const delivery = useTaskDelivery(project.id, taskId, completed, needs);
-  const canEnqueue =
-    canWrite &&
-    report?.canEnqueue === true &&
-    !!report.candidateId &&
-    (initialReport !== undefined || delivery?.unmerged === true);
+  const binding =
+    canWrite && report?.candidateId && report.reportVersion
+      ? {
+          projectId: project.id,
+          taskId: report.taskId,
+          candidateId: report.candidateId,
+          specVersion: report.specVersion,
+          reportVersion: report.reportVersion,
+        }
+      : null;
+  const canEnqueue = !!binding && report?.canEnqueue === true;
+  const canRework = !!binding && report?.canRework === true;
   const execution = taskDetailQuery.data?.execution;
   const waitingForStop =
     task?.stopRequested === 'cancel' && task.status !== 'CANCELLED' && !execution?.stopConfirmed;
@@ -579,15 +589,18 @@ export function ReportView({
 
   const [commitEditorOpen, setCommitEditorOpen] = useState(false);
   const [commitMessage, setCommitMessage] = useState(report?.commitMessage ?? '');
-  useEffect(() => {
-    if (report?.commitMessage !== undefined) {
-      setCommitMessage(report.commitMessage);
-    }
-  }, [report?.commitMessage, report?.taskId]);
 
   const [reworkOpen, setReworkOpen] = useState(false);
   const [reworkReason, setReworkReason] = useState('');
   const [enqueued, setEnqueued] = useState(false);
+  const [staleDecision, setStaleDecision] = useState(false);
+  useEffect(() => {
+    setReworkOpen(false);
+    setReworkReason('');
+    setCommitEditorOpen(false);
+    setCommitMessage(report?.commitMessage ?? '');
+    setEnqueued(false);
+  }, [report?.taskId, report?.commitMessage, report?.reportVersion]);
   const [reworked, setReworked] = useState(false);
   const [approvedId, setApprovedId] = useState<string | null>(null);
   const request = taskDetailQuery.data?.requests?.find(
@@ -621,6 +634,7 @@ export function ReportView({
       return await api<T>(method, params);
     } catch (error) {
       if (error instanceof ApiError && [403, 409].includes(error.status)) {
+        setStaleDecision(true);
         await Promise.all(
           [
             ['task-detail', taskId],
@@ -647,6 +661,7 @@ export function ReportView({
       await submitDecision('tasks_approve', {
         taskId: report.taskId,
         candidateId: pendingHumanAcceptance.candidateId,
+        requestId,
         source: 'command_center',
       });
     },
@@ -683,18 +698,17 @@ export function ReportView({
 
   const enqueueAction = useAction(
     async () => {
-      if (!report?.candidateId || !canEnqueue) return;
+      if (!binding || !canEnqueue) return;
       await submitDecision('merge_enqueue', {
-        projectId: project.id,
-        taskId: report.taskId,
-        candidateId: report.candidateId,
-        idempotencyKey: `enqueue-${report.taskId}-${report.candidateId}`,
+        ...binding,
+        idempotencyKey: `enqueue-${binding.reportVersion}`,
         commitMessage: commitMessage.trim() || undefined,
       });
     },
     {
       onSuccess: () => {
         setEnqueued(true);
+        void client.invalidateQueries({ queryKey: ['task-report', taskId] });
         void client.invalidateQueries({ queryKey: ['today', project.id] });
         void client.invalidateQueries({ queryKey: ['merge-queue', project.id] });
       },
@@ -704,9 +718,9 @@ export function ReportView({
   const reworkNextTaskId = useRef<string | null>(null);
   const reworkAction = useAction(
     async () => {
-      if (!report) return;
+      if (!binding || !canRework) return;
       const res = await submitDecision<{ taskId?: string; status?: string }>('task_rework', {
-        taskId: report.taskId,
+        ...binding,
         reason: reworkReason.trim(),
       });
       reworkNextTaskId.current = res?.taskId ?? null;
@@ -1014,9 +1028,26 @@ export function ReportView({
                   </p>
                 )}
 
-                {!pendingHumanAcceptance && !canEnqueue && report.enqueueDisabledReason && (
-                  <p className={s.needLine}>{report.enqueueDisabledReason}</p>
+                {staleDecision && (
+                  <p role="alert" className={s.needLine}>
+                    {tr(
+                      '原操作已过期，请刷新后核对最新记录。',
+                      'This action expired. Refresh and review current records.',
+                    )}
+                  </p>
                 )}
+                {completed &&
+                  !canRework &&
+                  report.reworkDisabledReason &&
+                  report.reworkDisabledReason !== report.enqueueDisabledReason && (
+                    <p className={s.needLine}>{report.reworkDisabledReason}</p>
+                  )}
+                {completed &&
+                  !pendingHumanAcceptance &&
+                  !canEnqueue &&
+                  report.enqueueDisabledReason && (
+                    <p className={s.needLine}>{report.enqueueDisabledReason}</p>
+                  )}
                 {!pendingHumanAcceptance &&
                   !completed &&
                   !canEnqueue &&
@@ -1072,7 +1103,7 @@ export function ReportView({
                   </ActionButton>
                 )}
 
-                {!pendingHumanAcceptance && canEnqueue && !enqueued && !reworked && (
+                {!pendingHumanAcceptance && canRework && !reworked && (
                   <button
                     type="button"
                     className={b.ghost}
@@ -1103,7 +1134,7 @@ export function ReportView({
                 )}
               </div>
             </div>
-            {canEnqueue && reworkOpen && (
+            {canRework && reworkOpen && (
               <div className={s.reworkBox}>
                 <p>
                   {tr('说明需要修改的问题。', 'Describe what needs to be fixed.')}

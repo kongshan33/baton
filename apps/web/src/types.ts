@@ -34,6 +34,7 @@ export type {
   AcceptanceItem,
   AcceptanceVerify,
   DeliveryAssurance,
+  ReportActions,
   Assumption,
   Decision,
   DraftNote,

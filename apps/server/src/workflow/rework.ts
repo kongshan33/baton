@@ -7,6 +7,8 @@ import {
   type Task,
 } from '../domain/types.js';
 import type { Store } from '../store/store.js';
+import { activeOperation } from '../core/operations.js';
+import { tr } from '../domain/i18n.js';
 import { cancelMergeEntry } from './merge.js';
 
 const BLOCKING_MERGE_STATES = new Set(['signing', 'merging', 'pushing', 'merged', 'reverted']);
@@ -19,6 +21,24 @@ const CANCELLABLE_MERGE_STATES = new Set([
   'signing_wait',
   'conflict',
 ]);
+
+export function reworkState(store: Store, taskId: string) {
+  const entries = store.db
+    .prepare(
+      'SELECT id,state,updated_at,candidate_id FROM merge_entries WHERE task_id=? ORDER BY position,id',
+    )
+    .all(taskId) as { id: string; state: string; updated_at: number; candidate_id: string }[];
+  const active = entries.some((e) => activeOperation(store, 'merge:' + e.id));
+  const blocker = entries.some((e) => BLOCKING_MERGE_STATES.has(e.state))
+    ? tr(
+        '已签入、正在签名、合并或推送，无法返工。',
+        'Cannot rework during signing, merge, push or after merge.',
+      )
+    : active
+      ? tr('等待合并执行停止后再返工。', 'Wait for merge execution to stop before rework.')
+      : null;
+  return { entries, blocker };
+}
 
 export interface ReworkDraftContract {
   parentTaskId: string;
@@ -60,22 +80,21 @@ export function prepareTaskRework(
     throw new Conflict(`task must be DONE before rework (is ${task.status})`);
   }
 
-  const entries = store.db
-    .prepare('SELECT id, state FROM merge_entries WHERE task_id=? ORDER BY position ASC, id ASC')
-    .all(task.id) as Array<{ id: string; state: string }>;
-
-  for (const entry of entries) {
-    if (BLOCKING_MERGE_STATES.has(entry.state)) {
-      throw new Conflict('cannot rework a task that is signing, pushing, or already merged');
-    }
-  }
+  const { entries, blocker } = reworkState(store, task.id);
+  if (blocker)
+    throw new Conflict(
+      entries.some((e) => BLOCKING_MERGE_STATES.has(e.state))
+        ? 'cannot rework a task that is signing, pushing, or already merged'
+        : blocker,
+    );
 
   const now = input.now ?? Date.now();
   const cancelledMergeEntryIds: string[] = [];
   store.tx(() => {
     for (const entry of entries) {
       if (CANCELLABLE_MERGE_STATES.has(entry.state)) {
-        cancelMergeEntry(store, { entryId: entry.id, actor: input.actor, now });
+        if (!cancelMergeEntry(store, { entryId: entry.id, actor: input.actor, now }).cancelled)
+          throw new Conflict('merge execution has not stopped');
         cancelledMergeEntryIds.push(entry.id);
       }
     }

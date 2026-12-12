@@ -18,6 +18,7 @@ export function fleetAgents(
   setups: Setup[],
   allowed?: Set<string>,
   certifyStates: CertifyState[] = [],
+  canManage = false,
 ): AgentView[] {
   const facts = new Map(new Registry(store).routingSnapshot().map((i) => [i.id, i]));
   const runs = store.db
@@ -51,6 +52,14 @@ export function fleetAgents(
     const effectiveStatus = setup && setup.status !== 'removed' ? setup.status : cert?.status;
     const effectiveFailedStep = setup ? setup.failedStep : cert?.failedStep;
     const certifications = integrations.certifications(i, observations);
+    if (!canManage) {
+      for (const plan of Object.values(certifications)) {
+        plan.canRetry = false;
+        plan.unavailableReason = 'command_center_required';
+        delete plan.developerLoginHome;
+        delete plan.qaLoginHome;
+      }
+    }
     const qaCandidate = qaAuthorOption(i, observations, Date.now());
     const qaSelection = selectQaAuthor({ options: [qaCandidate] });
     const contract = observations.find((o) => o.capability === 'review_contract');
@@ -144,7 +153,7 @@ export function fleetAgents(
         changedFrom: cert?.changedFrom,
         probed: cert?.probed,
         observed: cert?.observed,
-        canCheck: !integrations.identityCheckBlocker(i.id),
+        canCheck: canManage && !integrations.identityCheckBlocker(i.id),
       },
       certifications,
       developer: certifications.developer.status === 'passed',

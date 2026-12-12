@@ -256,7 +256,7 @@ function actionText(task: ReportTaskInput, mergePreview?: ReportMergePreview | n
   if (task.status === 'FAILED') return tr('查看失败', 'View Failure');
   if (task.status === 'DONE') {
     if (mergePreview?.result === 'conflict') return tr('解决冲突', 'Resolve Conflict');
-    return tr('可合并', 'Ready to Merge');
+    return tr('查看交付', 'View delivery');
   }
   if (task.status === 'DRAFT') return tr('确认启动', 'Confirm & Start');
   return tr('无需操作', 'No Action');

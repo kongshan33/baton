@@ -200,7 +200,7 @@ export function needKindLabel(kind: string, locale?: Locale): string {
  */
 type NeedTarget = Pick<NeedsYouItem, 'projectId' | 'taskId' | 'kind' | 'link'>;
 export function needHref(
-  item: NeedTarget & Partial<Pick<NeedsYouItem, 'itemId' | 'retry' | 'createdAt'>>,
+  item: NeedTarget & Partial<Pick<NeedsYouItem, 'itemId' | 'retry' | 'createdAt' | 'requestId'>>,
 ) {
   const target = needTarget(item);
   if (!item.itemId) return target;
@@ -211,6 +211,7 @@ export function needHref(
   url.searchParams.set('itemId', item.itemId);
   url.searchParams.set('needKind', item.kind);
   if (item.createdAt != null) url.searchParams.set('needAt', String(item.createdAt));
+  if (item.requestId) url.searchParams.set('requestId', item.requestId);
   if (item.retry) {
     url.searchParams.set('requestId', item.retry.requestId);
     url.searchParams.set('decisionId', item.retry.decisionId);

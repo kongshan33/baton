@@ -254,6 +254,8 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
       assert.equal(a.waiverHistoryIncomplete, false);
       assert.deepEqual(a.escapedDefects, { merged: 0, affected: 0, rate: null });
       const entry = rpc('merge_enqueue', {
+        specVersion: a.specVersion,
+        reportVersion: report().reportVersion,
         projectId: 'p',
         taskId,
         candidateId: a.candidateId,

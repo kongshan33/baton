@@ -130,6 +130,7 @@ export interface ProjectView {
   lastSelected?: boolean;
 }
 export interface NeedsYouItem {
+  requestId?: string;
   retry?: RoutingRetry;
   itemId: string;
   projectId: string;

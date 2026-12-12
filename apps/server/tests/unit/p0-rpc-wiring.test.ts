@@ -160,6 +160,15 @@ function seedDoneTask(
   };
   h.store.put('tasks', task.id, task);
   h.store.put('candidates', candidate.id, candidate);
+  h.store.sql(
+    "INSERT INTO events(id,task_id,version,kind,body) VALUES(?,?,?,'task.completed',?)",
+    'completed-' + task.id,
+    task.id,
+    task.version,
+    JSON.stringify({
+      gate: { candidateId: candidate.id, specVersion: task.specVersion, inputSeq: task.inputSeq },
+    }),
+  );
   return { task, candidate };
 }
 
@@ -422,6 +431,9 @@ test('merge_queue_list, merge_cancel, merge_revert, HIGH_RISK audit project_id, 
         projectId: project.id,
         taskId: t1.id,
         candidateId: cand1.id,
+        specVersion: t1.specVersion,
+        reportVersion: app.dispatch(owner, 'task_report_get', { taskId: t1.id }, 'command_center')
+          .reportVersion,
         idempotencyKey: 'enq-1',
         commitMessage: 'feat: add a.txt',
       },
@@ -497,6 +509,9 @@ test('merge_queue_list, merge_cancel, merge_revert, HIGH_RISK audit project_id, 
         projectId: project.id,
         taskId: t2.id,
         candidateId: cand2.id,
+        specVersion: t2.specVersion,
+        reportVersion: app.dispatch(owner, 'task_report_get', { taskId: t2.id }, 'command_center')
+          .reportVersion,
         idempotencyKey: 'enq-2',
         commitMessage: 'feat: add b.txt',
       },
@@ -570,6 +585,13 @@ test('task_rework enforces HIGH_RISK, preserves DONE immutability, cancels queue
         projectId: project.id,
         taskId: doneTask.id,
         candidateId: candidate.id,
+        specVersion: doneTask.specVersion,
+        reportVersion: app.dispatch(
+          owner,
+          'task_report_get',
+          { taskId: doneTask.id },
+          'command_center',
+        ).reportVersion,
         idempotencyKey: 'enq-rework',
         commitMessage: 'feat: feature v1',
       },
@@ -592,7 +614,19 @@ test('task_rework enforces HIGH_RISK, preserves DONE immutability, cancels queue
     const res = app.dispatch(
       owner,
       'task_rework',
-      { taskId: doneTask.id, reason: 'Missing edge case' },
+      {
+        projectId: project.id,
+        taskId: doneTask.id,
+        candidateId: candidate.id,
+        specVersion: doneTask.specVersion,
+        reportVersion: app.dispatch(
+          owner,
+          'task_report_get',
+          { taskId: doneTask.id },
+          'command_center',
+        ).reportVersion,
+        reason: 'Missing edge case',
+      },
       'command_center',
     );
     assert.equal(res.parentTaskId, doneTask.id);

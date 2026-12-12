@@ -53,7 +53,7 @@ function matchesNeed(page: ConsolePage, item: NeedsYouItem) {
     !origin ||
     origin.projectId !== item.projectId ||
     origin.itemId !== item.itemId ||
-    (origin.requestId && origin.requestId !== item.retry?.requestId) ||
+    (origin.requestId && origin.requestId !== (item.requestId ?? item.retry?.requestId)) ||
     (origin.decisionId && origin.decisionId !== item.retry?.decisionId) ||
     (origin.kind && origin.kind !== item.kind) ||
     (origin.createdAt && origin.createdAt !== String(item.createdAt))

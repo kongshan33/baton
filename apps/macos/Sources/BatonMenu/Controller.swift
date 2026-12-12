@@ -261,13 +261,13 @@ final class Controller: ObservableObject {
     try await refresh()
   }
 
-  func open(target: NotificationClickTarget? = nil) async throws {
+  func open(target: NotificationClickTarget? = nil, needsYou: Bool = false) async throws {
     try await start()
     let api = try service.get()
     guard let instance, !mismatch else {
       throw Failure(tr("服务不可用", "Service unavailable", locale: locale))
     }
-    let payload = exchangeRequestBody(for: target)
+    let payload = exchangeRequestBody(for: target, needsYou: needsYou)
     let (data, http) = try await api.send(api.request(instance, "exchange", body: payload))
     struct Exchange: Decodable { let url: URL }
     guard http.statusCode == 200,

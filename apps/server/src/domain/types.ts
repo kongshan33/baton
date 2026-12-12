@@ -723,6 +723,16 @@ export interface ExecutionPlatform {
   release: string;
   runner: 'seatbelt';
 }
+export interface ReportActions {
+  reportVersion: string;
+  specVersion: number;
+  candidateId: string | null;
+  canEnqueue: boolean;
+  enqueueDisabledReason: string | null;
+  canRework: boolean;
+  reworkDisabledReason: string | null;
+}
+
 export interface DeliveryAssurance {
   acceptedBaselines?: {
     check: string;

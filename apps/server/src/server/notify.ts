@@ -10,7 +10,8 @@ import {
   type Receipt,
   type Task,
 } from '../domain/types.js';
-import { formatNoticeSummary } from '../projects/projects.js';
+import { needTarget } from './needs-you.js';
+import { allNeedsYou, formatNoticeSummary } from '../projects/projects.js';
 import type { Store } from '../store/store.js';
 import { redact } from './redact.js';
 
@@ -160,6 +161,23 @@ export function resolveNoticeTarget(
   store: Store,
   delivery: Pick<NoticeDeliveryDoc, 'projectId' | 'taskId' | 'todoId' | 'category'>,
 ): { itemId: string; projectId: string; taskId: string; target: string } {
+  if (delivery.category === 'needs_you') {
+    const item = allNeedsYou(store, {
+      projectId: delivery.projectId,
+      taskIds: [delivery.taskId],
+    }).find(
+      (n) =>
+        n.taskId === delivery.taskId &&
+        (delivery.todoId ? n.requestId === delivery.todoId : !n.requestId),
+    );
+    if (item)
+      return {
+        itemId: item.itemId,
+        projectId: item.projectId,
+        taskId: delivery.taskId,
+        target: needTarget(item),
+      };
+  }
   const itemId = delivery.todoId || delivery.taskId;
   const params = new URLSearchParams({ project: delivery.projectId });
   const task = store.get<Task>('tasks', delivery.taskId);

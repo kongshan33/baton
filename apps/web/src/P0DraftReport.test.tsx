@@ -87,7 +87,9 @@ const makeReport = (patch: Partial<TaskReportData> = {}): TaskReportData => ({
   deviations: [],
   expandedByDefault: false,
   l2Phases: [{ phase: '开发', actor: 'codex', duration: '1 分钟', summary: '完成' }],
-  canEnqueue: true,
+  canEnqueue: false,
+  canRework: true,
+  reportVersion: 'r1',
   ...patch,
 });
 
@@ -308,6 +310,7 @@ describe('P0 ReportView rework navigation & human approval', () => {
       />,
     );
 
+    expect(screen.queryByRole('button', { name: '加入合并队列' })).toBeNull();
     await user.click(screen.getByRole('button', { name: '退回修复' }));
     await user.type(screen.getByLabelText('退回原因'), '补充空值边界处理');
     await user.click(screen.getByRole('button', { name: '确认退回' }));
@@ -315,7 +318,14 @@ describe('P0 ReportView rework navigation & human approval', () => {
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'task_rework',
-        params: { taskId: 't-done-1', reason: '补充空值边界处理' },
+        params: {
+          projectId: 'p',
+          taskId: 't-done-1',
+          candidateId: 'c-1',
+          specVersion: 1,
+          reportVersion: 'r1',
+          reason: '补充空值边界处理',
+        },
       }),
     );
     await waitFor(() => expect(onOpenTask).toHaveBeenCalledWith('t-rework-2'));
@@ -392,7 +402,12 @@ describe('P0 ReportView rework navigation & human approval', () => {
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'tasks_approve',
-        params: { taskId: 't-done-1', candidateId: 'c-1', source: 'command_center' },
+        params: {
+          taskId: 't-done-1',
+          candidateId: 'c-1',
+          requestId: 'req-1',
+          source: 'command_center',
+        },
       }),
     );
   });

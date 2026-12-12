@@ -103,8 +103,10 @@ public func parseNotificationClickTarget(from userInfo: [AnyHashable: Any]) -> N
 }
 
 /// Builds the JSON payload for `POST /exchange` (R31.17, R23.8).
-public func exchangeRequestBody(for target: NotificationClickTarget?) -> [String: String] {
-  guard let target else { return [:] }
+public func exchangeRequestBody(
+  for target: NotificationClickTarget?, needsYou: Bool = false
+) -> [String: String] {
+  guard let target else { return needsYou ? ["target": "/?view=needs"] : [:] }
   var body: [String: String] = [
     "projectId": target.projectId,
     "itemId": target.itemId,
@@ -119,7 +121,7 @@ public func exchangeRequestBody(for target: NotificationClickTarget?) -> [String
 }
 
 public func isSafeRelativeTarget(_ path: String) -> Bool {
-  path.hasPrefix("/") && !path.hasPrefix("//")
+  path.hasPrefix("/") && !path.hasPrefix("//") && !path.contains("\\")
     && !path.unicodeScalars.contains(where: { $0 == "\r" || $0 == "\n" })
 }
 

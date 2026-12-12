@@ -39,10 +39,11 @@ import Testing
   #expect(body["taskId"] == "task-9")
   #expect(body["target"] == "/?project=proj-2&running=task-9")
   #expect(exchangeRequestBody(for: nil).isEmpty)
+  #expect(exchangeRequestBody(for: nil, needsYou: true) == ["target": "/?view=needs"])
 }
 
 @Test func unsafeNotificationTargetsAreDropped() {
-  for bad in ["https://evil.com/x", "//evil.com/x", "/ok\r\nX-Injected: 1"] {
+  for bad in ["/\\evil.com", "https://evil.com/x", "//evil.com/x", "/ok\r\nX-Injected: 1"] {
     #expect(!isSafeRelativeTarget(bad))
     let notice = DesktopNotice(
       noticeId: "n-bad",

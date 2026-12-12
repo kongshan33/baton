@@ -170,7 +170,7 @@ export function mergeFollowup(
 
 export function sourceProblems(
   store: Store,
-  entry: MergeEntryRow,
+  entry: Pick<MergeEntryRow, 'projectId' | 'candidateId' | 'requiresReview'>,
   task: Task,
   original: Candidate,
   now: number,

@@ -650,7 +650,9 @@ export class Core {
         kind,
         ...extra,
       } satisfies InputRequest);
-      this.notice(t, `input:${id}`);
+      if (extra.meta?.action === 'retry_routing' || kind === 'acceptance')
+        this.event(t, 'input.requested', { requestId: id });
+      else this.notice(t, `input:${id}`);
     }
     this.stop(t, reason);
   }
@@ -1016,6 +1018,8 @@ export class Core {
         .filter((e) => e.status === 'pending' && e.nextAt <= this.now())
         .sort((a, b) => Number(b.kind === 'cancel') - Number(a.kind === 'cancel'));
       for (const e of due) {
+        // Channel-specific deliveries require a Notifier receipt, never a driver acknowledgement.
+        if (e.kind === 'notify' && e.payload.channel) continue;
         const t = this.task(e.taskId);
         if (
           e.kind === 'launch' &&

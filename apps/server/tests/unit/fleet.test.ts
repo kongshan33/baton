@@ -4,6 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REQUIRED_CAPABILITIES } from '../../src/domain/integration.js';
 import { Registry } from '../../src/agents/registry.js';
+import { appendObservation } from '../../src/store/observations.js';
 import { App } from '../../src/server/app.js';
 import type { AgentView } from '../../src/server/types.js';
 import { scenario } from '../support/scenario.js';
@@ -220,4 +221,61 @@ test('identity-only checks fail closed on unreadable versions and require new ev
   } finally {
     h.close();
   }
+});
+
+test('41.4.2 fleet separates shared expiry, a failed contract, blocked access and quota', (t) => {
+  const h = scenario();
+  t.after(() => h.close());
+  const app = new App(h.store, h.dir, h.factory);
+  const reg = new Registry(h.store);
+  const owner = { id: 'owner', role: 'owner' as const, projects: ['*'], tokenHash: '' };
+  const agent = (via: 'cli' | 'command_center' = 'command_center') =>
+    (app.dispatch(owner, 'agents_list', {}, via) as AgentView[]).find((a) => a.id === 'reviewer')!;
+  const plans = () => agent().certifications!;
+  const original = reg.get('reviewer');
+  assert.equal(plans().qa_author?.status, 'pending');
+  for (const name of new Set(Object.values(REQUIRED_CAPABILITIES).flat()))
+    reg.observe(original.id, name, 'pass', 'fixture');
+  reg.observe(original.id, 'review_contract', 'fail', 'fixture');
+  assert.deepEqual(
+    Object.values(plans()).map((p) => p.status),
+    ['passed', 'failed', 'passed'],
+  );
+  assert.deepEqual(plans().reviewer.missing, ['review_contract']);
+  assert.equal(plans().reviewer.canRetry, true);
+  assert.equal(agent('cli').certifications!.reviewer.canRetry, false);
+  assert.throws(
+    () =>
+      app.dispatch(
+        owner,
+        'integrations_certify',
+        { integrationId: original.id, roles: ['reviewer'] },
+        'cli',
+      ),
+    { status: 403 },
+  );
+  appendObservation(h.store, original, {
+    capability: 'review_contract',
+    evidenceLevel: 'unknown',
+    result: 'inconclusive',
+    evidenceRef: 'fixture-private-observation',
+    certification: {
+      role: 'reviewer',
+      probeId: 'test',
+      stage: 'reviewer_run',
+      status: 'blocked',
+      reason: 'auth',
+    },
+  });
+  assert.equal(plans().reviewer.status, 'blocked');
+  assert.equal(plans().reviewer.reason, 'auth');
+  assert.doesNotMatch(JSON.stringify(agent()), /fixture-private-observation/);
+  h.store.put('integrations', original.id, { ...original, quotaSnapshot: { state: 'limited' } });
+  assert.equal(agent().runtimeStatus, 'quota_limited');
+  assert.equal(plans().reviewer.unavailableReason, 'quota');
+  assert.equal(plans().reviewer.canRetry, false);
+  h.store.put('integrations', original.id, { ...original, fingerprint: 'changed' });
+  assert.ok(Object.values(plans()).every((p) => p.expired && p.status !== 'passed'));
+  assert.equal(agent().reviewer, false);
+  assert.equal(agent().developer, false);
 });

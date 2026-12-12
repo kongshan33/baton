@@ -462,6 +462,7 @@ export function listProjects(
 }
 
 export interface NeedsYouListItem {
+  requestId?: string;
   retry?: RoutingRetry;
   itemId: string;
   projectId: string;
@@ -668,10 +669,10 @@ function projectNotices(store: Store, projects: ProjectRow[]) {
  * Computes the cross-project "Needs You" list across all `active` projects using the exact same
  * `needsYou` predicate, ordered by `(createdAt ASC, itemId ASC)` (R23.7, R23.8, Property 70).
  */
-export function listNeedsYou(
+export function allNeedsYou(
   store: Store,
-  options: { cursor?: string; limit?: number; projectId?: string; taskIds?: string[] } = {},
-): { items: NeedsYouListItem[]; nextCursor: string | null } {
+  options: { projectId?: string; taskIds?: string[] } = {},
+) {
   const { ctx, requestInfoByTask, questionInfoByTask } = buildNeedsYouContext(store);
   const activeProjects = new Map<string, ProjectRow>();
   for (const p of readAllProjectRows(store)) {
@@ -698,7 +699,10 @@ export function listNeedsYou(
     const q = questionInfoByTask.get(t.id);
 
     if (!terminal.has(t.status) && req) {
-      kind = 'question';
+      kind =
+        store.get<InputRequest>('requests', req.id)?.kind === 'acceptance'
+          ? 'human_acceptance'
+          : 'question';
       createdAt = req.createdAt;
       summary = req.question;
     } else if (!terminal.has(t.status) && q) {
@@ -723,6 +727,7 @@ export function listNeedsYou(
 
     allItems.push({
       itemId: `task:${t.id}`,
+      ...(!terminal.has(t.status) && (req || q) ? { requestId: req?.id ?? q?.id } : {}),
       ...(!terminal.has(t.status) && req?.retry ? { retry: req.retry } : {}),
       projectId: project.id,
       projectName: project.name,
@@ -738,6 +743,14 @@ export function listNeedsYou(
 
   allItems.sort((a, b) => a.createdAt - b.createdAt || codePointCompare(a.itemId, b.itemId));
 
+  return allItems;
+}
+
+export function listNeedsYou(
+  store: Store,
+  options: { cursor?: string; limit?: number; projectId?: string; taskIds?: string[] } = {},
+): { items: NeedsYouListItem[]; nextCursor: string | null } {
+  const allItems = allNeedsYou(store, options);
   let startIndex = 0;
   if (options.cursor) {
     let parsed: { createdAt: number; itemId: string };

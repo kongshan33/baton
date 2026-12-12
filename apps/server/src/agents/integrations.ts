@@ -412,16 +412,24 @@ export class Integrations {
       const declared = role === 'qa_author' || !setup || setup.roles.includes(role);
       const needsAuthor =
         role === 'reviewer' && missing.length > 0 && !this.registry.independentDeveloper(config);
-      // Re-registration may already have appended a new declaration over the old result.
-      const expired =
-        missing.length > 0 &&
-        (!same || obs.evidenceLevel === 'declared') &&
-        !!this.registry.store.db
+      // A shared capability can expire even after this role's own probe was renewed.
+      const expired = missing.some((name) => {
+        const latest = observations.find((o) => o.capability === name);
+        if (
+          current &&
+          latest &&
+          latest.evidenceLevel !== 'declared' &&
+          latest.envFingerprint === config.fingerprint &&
+          latest.harnessVersion === config.version
+        )
+          return false;
+        return !!this.registry.store.db
           .prepare(
             `SELECT 1 FROM capability_observations WHERE integration_id=? AND capability=?
-         AND evidence_level != 'declared' AND (env_fingerprint != ? OR harness_version != ? OR ?=0) LIMIT 1`,
+           AND evidence_level != 'declared' AND (env_fingerprint != ? OR harness_version != ? OR ?=0) LIMIT 1`,
           )
-          .get(config.id, capability, config.fingerprint, config.version, Number(current));
+          .get(config.id, name, config.fingerprint, config.version, Number(current));
+      });
       const unavailableReason = !declared
         ? 'role_undeclared'
         : !missing.length
@@ -435,11 +443,9 @@ export class Integrations {
       else if (config.identityBlocked && last?.failedStep) {
         status = 'blocked';
         reason = last.failedStep;
-      } else if (needsAuthor) {
+      } else if (needsAuthor && step?.reason === 'independent_developer_required') {
         status = 'prerequisite';
-        reason ??= 'independent_developer_required';
-      } else if (expired) status = 'expired';
-      else if (step?.status === 'blocked' || step?.status === 'failed') {
+      } else if (step?.status === 'blocked' || step?.status === 'failed') {
         status = step.status;
         reason =
           step.reason === 'independent_developer_required'
@@ -456,6 +462,11 @@ export class Integrations {
         )
       )
         status = 'failed';
+      else if (expired) status = 'expired';
+      else if (needsAuthor) {
+        status = 'prerequisite';
+        reason ??= 'independent_developer_required';
+      }
       const homeAuth =
         role === 'developer' &&
         status === 'blocked' &&

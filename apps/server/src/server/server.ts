@@ -1,6 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomBytes, createHash } from 'node:crypto';
-import { Auth, owner } from './auth.js';
+import { Auth, owner, projectAccess } from './auth.js';
 import {
   DEFAULT_OPEN_CODE_TTL_MS,
   OpenCodeStore,
@@ -175,7 +175,19 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
           const redeemed = openCodes.redeemWithTarget(url.searchParams.get('code') ?? '');
           if (!redeemed) throw new ApiError(401, 'open link expired or already used');
           const currentPrincipal = auth.current(redeemed.principal);
+          owner(currentPrincipal);
+          if (identityOf(currentPrincipal) !== 'user')
+            throw new ApiError(403, 'local user required');
+          const target = new URL(redeemed.redirectTo, origin).searchParams;
+          const taskId =
+            target.get('running') ??
+            target.get('draft') ??
+            target.get('report') ??
+            target.get('task');
+          if (taskId && app.task(currentPrincipal, taskId).projectId !== redeemed.selectProjectId)
+            throw new ApiError(403, 'task access denied');
           if (redeemed.selectProjectId) {
+            projectAccess(currentPrincipal, redeemed.selectProjectId);
             try {
               selectProject(app.store, redeemed.selectProjectId);
             } catch {

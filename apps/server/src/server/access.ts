@@ -211,6 +211,7 @@ export class OpenCodeStore {
       typeof rawTarget === 'string' &&
       rawTarget.startsWith('/') &&
       !rawTarget.startsWith('//') &&
+      !rawTarget.includes('\\') &&
       !/[\r\n]/.test(rawTarget)
         ? rawTarget
         : '/';

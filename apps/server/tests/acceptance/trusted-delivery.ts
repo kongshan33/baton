@@ -177,6 +177,8 @@ export async function start(
       projectId: 'p',
       taskId,
       candidateId: original.id,
+      specVersion: task.specVersion,
+      reportVersion: rpc('task_report_get', { taskId }).reportVersion,
       idempotencyKey: 'merge-acceptance',
     };
     const entry = rpc('merge_enqueue', request);
@@ -229,6 +231,8 @@ export async function start(
       projectId: 'p',
       taskId: id,
       candidateId: app.flow.get(id).candidateId!,
+      specVersion: h.store.get<Task>('tasks', id)!.specVersion,
+      reportVersion: rpc('task_report_get', { taskId: id }).reportVersion,
       idempotencyKey: 'peer-entry',
     };
   }
@@ -539,6 +543,8 @@ export function mergeAcceptance() {
       ...q.request,
       taskId: id,
       candidateId: review.candidateId,
+      specVersion: f.task(id).specVersion,
+      reportVersion: f.rpc('task_report_get', { taskId: id }).reportVersion,
       idempotencyKey: 'resolved',
     };
     const resolved = f.rpc('merge_enqueue', request);
@@ -554,7 +560,11 @@ export function mergeAcceptance() {
     assert.ok(JSON.parse(rejected.waitDetail).evidenceIds.includes(old.id));
     assert.equal(f.head(), target);
     f.store.put('reviews', review.id, review);
-    const fresh = { ...request, idempotencyKey: 'resolved-after-restoring-review' };
+    const fresh = {
+      ...request,
+      reportVersion: f.rpc('task_report_get', { taskId: id }).reportVersion,
+      idempotencyKey: 'resolved-after-restoring-review',
+    };
     assert.equal(f.rpc('merge_enqueue', fresh).requiresReview, true);
     await f.until(() => f.rpc('merge_enqueue', fresh).state === 'merged');
     assert.equal(f.rpc('merge_enqueue', fresh).state, 'merged');

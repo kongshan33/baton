@@ -353,6 +353,14 @@ function rowToEntry(r: Record<string, unknown>): MergeEntryRow {
   };
 }
 
+export function currentMergeCandidate(store: Store, taskId: string, pipeline?: Pipeline) {
+  if (pipeline) return pipeline.candidateId;
+  return store
+    .all<Candidate>('candidates')
+    .filter((c) => c.taskId === taskId && c.purpose !== 'baseline' && c.kind !== 'replay')
+    .at(-1)?.id;
+}
+
 /**
  * Idempotent merge enqueue (R10.3, R10.9, R17.5, R20.20, Property 34).
  * Validates task is DONE, candidate is current, and project has a configured `target_branch`.
@@ -394,11 +402,7 @@ export function enqueueMerge(
   if (override && scan(override).length)
     throw new Conflict('commit_message_secret: 提交说明包含凭据，请删除后重试');
   const pipeline = store.get<Pipeline>('pipelines', task.id);
-  const latestCand = store
-    .all<Candidate>('candidates')
-    .filter((c) => c.taskId === task.id && c.purpose !== 'baseline' && c.kind !== 'replay')
-    .at(-1);
-  const currentCandId = pipeline?.candidateId ?? latestCand?.id;
+  const currentCandId = currentMergeCandidate(store, task.id, pipeline);
   if (!currentCandId || currentCandId !== input.candidateId) {
     throw new Conflict('candidate is stale or does not match current candidate');
   }
