@@ -1,6 +1,7 @@
 .deck {
   position: relative;
   padding-bottom: 16px;
+  isolation: isolate;
 }
 .layer {
   position: absolute;
@@ -8,12 +9,12 @@
   right: 0;
   top: 0;
   bottom: 16px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   background: var(--surface);
   border: 1px solid var(--line);
   transition:
-    transform 0.35s var(--spring),
-    opacity 0.35s;
+    transform var(--dur-slow) var(--spring),
+    opacity var(--dur-slow);
 }
 .l1 {
   transform: translateY(8px) scale(0.97);
@@ -28,9 +29,14 @@
   z-index: 2;
   background: var(--surface);
   border: 1px solid var(--warn-line);
-  border-radius: 16px;
-  padding: 18px 18px 14px;
-  box-shadow: 0 8px 24px rgba(180, 83, 9, 0.08);
+  border-radius: var(--radius-card);
+  padding: 18px 20px 16px;
+}
+.highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
 }
 .ct {
   display: flex;
@@ -38,50 +44,77 @@
   gap: 8px;
 }
 .kind {
-  flex: none;
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 8px;
-  border-radius: 99px;
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  composes: badge badgeWarn from '../styles/alert.module.css';
 }
 .title {
   flex: 1;
   min-width: 0;
-  font-weight: 600;
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .more {
   flex: none;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--ink-2);
 }
 .text {
-  margin: 8px 0 12px;
+  margin: 6px 0 14px;
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
 .acts {
   display: flex;
   gap: 8px;
+  flex-wrap: wrap;
 }
 .tick {
   flex: none;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--ok-bg);
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-xl);
+  background: var(--surface);
+  border: 1px solid var(--line);
   color: var(--ok);
   display: grid;
   place-items: center;
-  font-weight: 700;
-  animation: pop 0.5s var(--spring);
+  font-size: 18px;
+  font-weight: 500;
+  animation: pop var(--dur-slow) var(--ease-drill);
 }
 @keyframes pop {
   from {
     transform: scale(0);
+  }
+}
+
+/* The next card is immediately operable; its outgoing copy never takes focus. */
+.departure {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 3;
+  pointer-events: none;
+  transform-origin: center bottom;
+  animation-duration: var(--dur-slow);
+  animation-timing-function: var(--ease-drill);
+  animation-fill-mode: both;
+}
+.sink {
+  animation-name: sink;
+}
+.dismiss {
+  animation-name: dismiss;
+}
+@keyframes sink {
+  to {
+    transform: translateY(16px) scale(0.94);
+    opacity: 0;
+  }
+}
+@keyframes dismiss {
+  to {
+    transform: translateX(12px);
+    opacity: 0;
   }
 }

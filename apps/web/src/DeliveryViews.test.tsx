@@ -169,9 +169,11 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(screen.getByTestId('report-coordinator-summary')).toHaveTextContent('摘要');
   });
 
-  it('shows execution, review-only ACs, exclusions, applied waivers and the observed rate on opening a DONE report', () => {
+  it('shows execution, review-only ACs, exclusions, applied waivers and the observed rate on opening a DONE report', async () => {
     installService();
     const report = baseReport({
+      deviations: ['遗漏一项检查'],
+      enqueueDisabledReason: '先核对候选版本',
       assurance: {
         candidateId: 'c-81b2',
         specVersion: 1,
@@ -203,7 +205,10 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
             reason: '重命名局部计数器',
           },
         ],
-        checkLimits: [{ id: 'test:live', reason: '需联网' }],
+        checkLimits: [
+          { id: 'test:live', reason: '需联网' },
+          { id: 'blind_checks', reason: '契约未绑定盲测' },
+        ],
         waivers: [{ id: 'w1', ruleId: 'protected', file: 'calc.py', reason: '授权改动' }],
         waiverHistoryIncomplete: false,
         escapedDefects: { affected: 1, merged: 4, rate: 0.25 },
@@ -211,6 +216,29 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     });
     renderWithQuery(<ReportView taskId="t-101" project={project} report={report} />);
     const declaration = screen.getByRole('region', { name: '交付保证度声明' });
+    const enqueue = screen.getByRole('button', { name: '加入合并队列' });
+    expect(enqueue).toBeDisabled();
+    const order = [
+      screen.getByRole('heading', { level: 1, name: report.title }),
+      screen.getByTestId('report-l0'),
+      screen.getByText(/需要你：决定是否加入合并队列/),
+      enqueue,
+      screen.getByText('先核对候选版本'),
+      screen.getByTestId('report-deviations'),
+      declaration,
+      within(declaration).getByText(/盲测 · 契约未绑定盲测/),
+      within(declaration).getByRole('heading', { level: 3, name: '项目质量指标（累计）' }),
+    ];
+    for (let i = 1; i < order.length; i++) {
+      expect(
+        order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+    }
+    const identifier = within(declaration).getByText('blind_checks');
+    expect(identifier).not.toBeVisible();
+    expect(within(declaration).getByText('test:live')).toBeVisible();
+    await userEvent.setup().click(within(declaration).getByText('查看检查标识'));
+    expect(identifier).toBeVisible();
     expect(declaration).toHaveTextContent('基线与候选同绿（兼容性）');
     expect(declaration).toHaveTextContent('base-run → candidate-run');
     for (const text of [
@@ -387,6 +415,11 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     await user.click(screen.getByRole('tab', { name: '差异' }));
     expect(screen.getByText('content-for-diff')).toBeInTheDocument();
     expect(loader.mock.calls.filter(([, c]) => c === 'diff')).toHaveLength(1);
+
+    await user.keyboard('{End}');
+    expect(screen.getByRole('tab', { name: '事件', selected: true })).toHaveFocus();
+    expect(screen.getByRole('tabpanel', { name: '事件' })).toHaveTextContent('gate.passed');
+    expect(eventsAttempts).toBe(2);
   });
 
   it('edits commit message inline and submits merge_enqueue', async () => {
@@ -461,7 +494,10 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
   });
 
   it('normalizes and renders a live server ReportCard payload from task_report_get', async () => {
+    const user = userEvent.setup();
+    const loadEvidence = vi.fn(async () => 'check receipt');
     installService({
+      tasks_get: () => ({ task: { title: '核对候选分支', status: 'DONE' } }),
       task_report_get: () => ({
         taskId: 't-live-1',
         l0: '已完成 · 检查 4/4 · 可入队合并',
@@ -542,7 +578,9 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       }),
     });
 
-    renderWithQuery(<ReportView taskId="t-live-1" project={project} />);
+    renderWithQuery(
+      <ReportView taskId="t-live-1" project={project} onLoadEvidence={loadEvidence} />,
+    );
 
     expect(await screen.findByTestId('report-l0')).toHaveTextContent(
       '已完成 · 检查 4/4 · 可入队合并',
@@ -559,6 +597,15 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(screen.getByTestId('report-redlines')).toHaveTextContent('src/core/auth.ts:77');
     expect(screen.getByTestId('report-trailers')).toHaveTextContent('Baton-Task: t-live-1');
     expect(screen.getByTestId('report-l2')).toHaveTextContent('IMPLEMENT');
+    expect(await screen.findByRole('heading', { level: 1, name: '核对候选分支' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: '加入合并队列' })).not.toBeInTheDocument();
+    expect(loadEvidence).not.toHaveBeenCalled();
+    await user.click(
+      within(screen.getByTestId('report-l1-expanded')).getByRole('button', { name: /检查/ }),
+    );
+    expect(await screen.findByText('check receipt')).toBeVisible();
+    expect(loadEvidence).toHaveBeenCalledWith('t-live-1', 'checks');
+    expect(screen.getByTestId('report-l3').querySelector('summary')).toHaveFocus();
   });
 });
 
@@ -644,6 +691,14 @@ describe('MergeQueueView (Tasks 29.5 & 37.4)', () => {
     ],
   });
 
+  it('does not estimate completion or animate an entry behind a blocked head', () => {
+    installService();
+    const data = sampleQueueData();
+    data.queue[1].state = 'verifying';
+    renderWithQuery(<MergeQueueView project={project} data={data} />);
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(screen.getByText('检查中')).toBeVisible();
+  });
   it('renders all queue states, mission prompt, enqueue rejections, policy re-check, and 6 Baton-* trailers', () => {
     installService();
     renderWithQuery(<MergeQueueView project={project} data={sampleQueueData()} entryId="me-4" />);

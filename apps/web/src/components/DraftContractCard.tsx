@@ -16,6 +16,8 @@ import type {
   Invariant,
   RiskLevel,
 } from '../types';
+import b from '../styles/button.module.css';
+import f from '../styles/form.module.css';
 import s from './DraftView.module.css';
 
 import { DraftChangePlan, type ChangePlanInput } from './DraftChangePlan';
@@ -135,7 +137,7 @@ export function DraftContractCard({
           </span>
           <button
             type="button"
-            className={cx(s.mini, s.miniOk)}
+            className={b.primaryCompact}
             disabled={busy || !isDraft}
             onClick={() => void onAcceptSuggestion(sg.id)}
           >
@@ -143,7 +145,7 @@ export function DraftContractCard({
           </button>
           <button
             type="button"
-            className={cx(s.mini, s.miniNo)}
+            className={b.ghostCompact}
             disabled={busy}
             onClick={() => setDismissedSuggestions((prev) => [...prev, sg.id])}
           >
@@ -198,7 +200,7 @@ export function DraftContractCard({
     <article className={s.contract} data-testid="draft-contract-card">
       <div className={s.ch}>
         <h1 className={s.title}>{task.title || task.goal || tr('未命名草稿', 'Untitled draft')}</h1>
-        <span className={cx(s.state, canLaunch && s.stateOk)}>
+        <span className={cx(s.state, canLaunch ? s.stateOk : s.stateWarn)}>
           {canLaunch
             ? tr('草稿 · 可启动', 'Draft · Ready')
             : tr('草稿 · 待你确认', 'Draft · Needs confirmation')}
@@ -206,7 +208,7 @@ export function DraftContractCard({
         {isDraft && (
           <button
             type="button"
-            className={cx(s.mini, s.miniNo)}
+            className={b.ghostCompact}
             onClick={() => {
               setGoalInput(task.goal);
               setScopeInput(task.scope);
@@ -245,18 +247,12 @@ export function DraftContractCard({
         </div>
       )}
 
-      <p className={s.note}>
-        {tr(
-          '草稿不会执行，也不会创建工作区或启动 Agent。',
-          'Drafts do not execute, create workspaces, or launch agents.',
-        )}
-      </p>
-
       {manualEditOpen && isDraft && (
         <form className={s.manualForm} onSubmit={submitManualEdit} data-testid="manual-edit-form">
           <label>
             {tr('目标', 'Goal')}
             <input
+              className={f.control}
               value={goalInput}
               required
               onChange={(e) => setGoalInput(e.currentTarget.value)}
@@ -265,6 +261,7 @@ export function DraftContractCard({
           <label>
             {tr('修改范围', 'Scope')}
             <input
+              className={f.control}
               value={scopeInput}
               required
               onChange={(e) => setScopeInput(e.currentTarget.value)}
@@ -273,6 +270,7 @@ export function DraftContractCard({
           <label>
             {tr('验收条件（每行一条）', 'Acceptance criteria (one per line)')}
             <textarea
+              className={f.control}
               rows={3}
               value={acceptanceInput}
               required
@@ -280,7 +278,7 @@ export function DraftContractCard({
             />
           </label>
           <div>
-            <button type="submit" className={cx(s.mini, s.miniOk)} disabled={busy}>
+            <button type="submit" className={b.primaryCompact} disabled={busy}>
               {tr('保存契约字段', 'Save contract fields')}
             </button>
           </div>
@@ -355,7 +353,7 @@ export function DraftContractCard({
                         <label>
                           <span className={s.fine}>{tr('验证方式：', 'Verification: ')}</span>
                           <select
-                            className={s.selectCompact}
+                            className={f.control}
                             aria-label={tr(`${ac.id} 验证方式`, `${ac.id} verification method`)}
                             value={ac.verify.kind}
                             disabled={busy || !isDraft}
@@ -383,6 +381,7 @@ export function DraftContractCard({
                                 <label>
                                   {tr('预期行为', 'Expected behavior')}
                                   <select
+                                    className={f.control}
                                     value={verify.expectation ?? 'change'}
                                     disabled={busy || !isDraft}
                                     onChange={(e) =>
@@ -410,6 +409,7 @@ export function DraftContractCard({
                                   <label key={key}>
                                     {label}
                                     <input
+                                      className={f.control}
                                       key={verify.cases?.[key]}
                                       defaultValue={verify.cases?.[key] ?? ''}
                                       disabled={busy || !isDraft}
@@ -433,6 +433,7 @@ export function DraftContractCard({
                                 <label>
                                   {tr('测试标签', 'Test tag')}
                                   <input
+                                    className={f.control}
                                     key={verify.testTag}
                                     defaultValue={verify.testTag}
                                     disabled={busy || !isDraft}
@@ -452,6 +453,7 @@ export function DraftContractCard({
                                     'Acceptance test files (one repository-relative path per line)',
                                   )}
                                   <textarea
+                                    className={f.control}
                                     key={verify.oracleFiles?.join('\n')}
                                     defaultValue={verify.oracleFiles?.join('\n') ?? ''}
                                     disabled={busy || !isDraft}
@@ -509,7 +511,7 @@ export function DraftContractCard({
                         aria-checked={active}
                         disabled={busy || !isDraft}
                         className={cx(
-                          s.riskBtn,
+                          b.secondaryCompact,
                           active && (level === 'high' ? s.riskHighActive : s.riskBtnActive),
                         )}
                         onClick={() => void onUpdateRiskLevel(level)}
@@ -529,53 +531,46 @@ export function DraftContractCard({
         <div className={s.fieldRow}>
           <dt>{tr('业务不变量', 'Business Invariants')}</dt>
           <dd>
-            {invariants.length === 0 ? (
-              <span className={s.fine}>
-                {tr(
-                  '暂无业务不变量（可由用户添加或协调者提议）',
-                  'No business invariants yet (can be added by you or proposed by coordinator)',
-                )}
-              </span>
-            ) : (
-              invariants.map((inv) => {
-                const confirmed = inv.source === 'user' || Boolean(inv.confirmedBy);
-                return (
-                  <div key={inv.id} className={s.invRow} data-testid={`invariant-${inv.id}`}>
-                    <span className={s.itemId}>{inv.id}</span>
-                    <div className={s.itemBody}>
-                      <span className={s.itemVal}>{inv.text}</span>
-                    </div>
-                    <span className={cx(s.src, inv.source === 'user' && s.srcUser)}>
-                      {inv.source === 'user'
-                        ? tr('用户声明', 'User declared')
-                        : tr('协调者提议', 'Coordinator proposed')}
-                    </span>
-                    <span className={cx(s.src, confirmed ? s.srcUser : s.srcWarn)}>
-                      {confirmed
-                        ? tr('已确认 · 硬门禁', 'Confirmed · Hard gate')
-                        : tr('待确认 · 暂不进硬门禁', 'Pending · Not in hard gate yet')}
-                    </span>
-                    {isDraft && inv.source === 'coordinator' && (
-                      <button
-                        type="button"
-                        className={cx(s.mini, confirmed ? s.miniNo : s.miniOk)}
-                        disabled={busy}
-                        onClick={() => void onConfirmInvariant(inv.id, !confirmed)}
-                      >
+            {invariants.length === 0
+              ? !isDraft && <span className={s.fine}>{tr('无', 'None')}</span>
+              : invariants.map((inv) => {
+                  const confirmed = inv.source === 'user' || Boolean(inv.confirmedBy);
+                  return (
+                    <div key={inv.id} className={s.invRow} data-testid={`invariant-${inv.id}`}>
+                      <span className={s.itemId}>{inv.id}</span>
+                      <div className={s.itemBody}>
+                        <span className={s.itemVal}>{inv.text}</span>
+                      </div>
+                      <span className={cx(s.src, inv.source === 'user' && s.srcUser)}>
+                        {inv.source === 'user'
+                          ? tr('用户声明', 'User declared')
+                          : tr('协调者提议', 'Coordinator proposed')}
+                      </span>
+                      <span className={cx(s.src, confirmed ? s.srcUser : s.srcWarn)}>
                         {confirmed
-                          ? tr('取消确认', 'Unconfirm')
-                          : tr('确认纳入硬门禁', 'Confirm for hard gate')}
-                      </button>
-                    )}
-                  </div>
-                );
-              })
-            )}
+                          ? tr('已确认 · 硬门禁', 'Confirmed · Hard gate')
+                          : tr('待确认 · 暂不进硬门禁', 'Pending · Not in hard gate yet')}
+                      </span>
+                      {isDraft && inv.source === 'coordinator' && (
+                        <button
+                          type="button"
+                          className={confirmed ? b.ghostCompact : b.primaryCompact}
+                          disabled={busy}
+                          onClick={() => void onConfirmInvariant(inv.id, !confirmed)}
+                        >
+                          {confirmed
+                            ? tr('取消确认', 'Unconfirm')
+                            : tr('确认纳入硬门禁', 'Confirm for hard gate')}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
             {isDraft && (
               <div className={s.acMeta}>
                 <input
                   type="text"
-                  className={s.selectCompact}
+                  className={f.control}
                   placeholder={tr(
                     '新增业务不变量（如：余额不可为负）',
                     'Add business invariant (e.g. balance must never be negative)',
@@ -586,7 +581,7 @@ export function DraftContractCard({
                 />
                 <button
                   type="button"
-                  className={cx(s.mini, s.miniNo)}
+                  className={b.ghostCompact}
                   disabled={busy || !newInvariant.trim()}
                   onClick={addInvariant}
                 >
@@ -620,7 +615,7 @@ export function DraftContractCard({
                 <div className={s.acMeta}>
                   <input
                     type="text"
-                    className={s.selectCompact}
+                    className={f.control}
                     placeholder={tr(
                       '声明接口签名（如 src/auth.ts: parseToken(raw: string) => Token）',
                       'Declare signature (e.g. src/auth.ts: parseToken(raw: string) => Token)',
@@ -631,7 +626,7 @@ export function DraftContractCard({
                   />
                   <button
                     type="button"
-                    className={cx(s.mini, s.miniNo)}
+                    className={b.ghostCompact}
                     disabled={busy || !newSignature.trim()}
                     onClick={addSignature}
                   >

@@ -8,6 +8,8 @@ import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import type { Status } from '../types';
 import { ActionButton } from './ActionButton';
+import { PageHeader } from './PageHeader';
+import p from '../styles/page.module.css';
 import s from './CircuitBreakWaiverView.module.css';
 
 export interface CircuitBreakTaskSummary {
@@ -142,7 +144,7 @@ function WaiverDetail(props: CircuitBreakWaiverViewProps) {
   if (!query.data)
     return (
       <div>
-        <button type="button" className={b.ghost} onClick={props.onBack}>
+        <button type="button" className={p.back} onClick={props.onBack}>
           {tr('← 返回', '← Back')}
         </button>
         <p role={query.error ? 'alert' : 'status'}>
@@ -275,19 +277,22 @@ function WaiverControls({
 
   const hasAny = Boolean(circuitBreak || dependencyApproval || escalations.length > 0);
 
+  const heading = onBack && (
+    <div>
+      <button type="button" className={p.back} onClick={onBack}>
+        {tr('← 返回', '← Back')}
+      </button>
+      <PageHeader inTopBar title={tr('熔断仲裁与豁免', 'Circuit-break adjudication & waivers')} />
+    </div>
+  );
+
   if (!hasAny) {
     return (
       <section
         className={s.stack}
         aria-label={tr('熔断仲裁与豁免', 'Circuit-break adjudication & waivers')}
       >
-        {onBack && (
-          <div>
-            <button type="button" className={b.ghost} onClick={onBack}>
-              {tr('← 返回', '← Back')}
-            </button>
-          </div>
-        )}
+        {heading}
         <div className={s.empty}>
           {tr(
             '当前没有待处理的熔断、依赖审批或豁免仲裁事项。',
@@ -303,21 +308,15 @@ function WaiverControls({
       className={s.stack}
       aria-label={tr('熔断仲裁与豁免', 'Circuit-break adjudication & waivers')}
     >
-      {onBack && (
-        <div>
-          <button type="button" className={b.ghost} onClick={onBack}>
-            {tr('← 返回', '← Back')}
-          </button>
-        </div>
-      )}
+      {heading}
 
       {circuitBreak && (
         <article className={s.card} data-testid="circuit-break-card">
           <div className={s.cardHeader}>
             <span className={s.dangerTag}>{tr('熔断待裁决', 'Circuit break')}</span>
-            <h3 className={s.title}>
+            <h2 className={s.title}>
               {tr('修复已达上限，需要你决定下一步', 'Repair limit reached — choose next step')}
-            </h3>
+            </h2>
           </div>
           <p className={s.desc}>{circuitBreak.summary}</p>
           <div className={s.metaRow}>
@@ -447,7 +446,7 @@ function WaiverControls({
               </button>
               <button
                 type="button"
-                className={s.dangerBtn}
+                className={b.danger}
                 disabled={abandonAction.state === 'pending'}
                 onClick={() => void abandonAction.run()}
               >
@@ -470,9 +469,9 @@ function WaiverControls({
         <article className={s.card} data-testid="dependency-sbom-card">
           <div className={s.cardHeader}>
             <span className={s.kindTag}>{tr('新增依赖审批', 'Dependency approval')}</span>
-            <h3 className={s.title}>
+            <h2 className={s.title}>
               {tr('核对 SBOM 差异并重建依赖缓存', 'Review SBOM diff and rebuild dependency cache')}
-            </h3>
+            </h2>
           </div>
           <p className={s.desc}>
             {dependencyApproval.summary ||
@@ -555,12 +554,12 @@ function WaiverControls({
                 'Anti-sabotage / protected-path escalation (ESCALATE)',
               )}
             </span>
-            <h3 className={s.title}>
+            <h2 className={s.title}>
               {tr(
                 '签发 hunk 绑定豁免（Waiver）或修改契约升版',
                 'Issue hunk-bound waiver or revise contract',
               )}
-            </h3>
+            </h2>
           </div>
           <p className={s.desc}>
             {tr(

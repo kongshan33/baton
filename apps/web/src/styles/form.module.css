@@ -1,29 +1,86 @@
-/* Shared by the login form and the dialogs. */
 .surface {
   background: var(--surface);
   color: var(--ink);
-  border: 1px solid var(--line);
-  border-radius: 18px;
+  border-radius: var(--radius-card);
   padding: 24px;
 }
 .field {
   display: grid;
   gap: 6px;
+  min-width: 0;
   margin: 16px 0;
 }
-.field input,
-.field textarea {
+.field :where(input:not([type='checkbox'], [type='radio']), select, textarea) {
   width: 100%;
-  font: inherit;
-  color: inherit;
-  padding: 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 8px;
 }
-.field textarea {
+.field :where(input:not([type='checkbox'], [type='radio']), select, textarea),
+:where(.control) {
+  color: var(--ink);
+  font-size: var(--text-base);
+  line-height: 1.25rem;
+  max-width: 100%;
+  min-width: 0;
+  min-height: var(--input-height);
+  padding: 8px 12px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-btn);
+}
+.field input[type='search'] {
+  border-radius: var(--radius-xl);
+}
+/* Text fields show focus as a sharp ink edge instead of the offset outline. */
+.field :is(input:not([type='checkbox'], [type='radio']), textarea, select):focus,
+.control:focus {
+  outline: none;
+  border-color: var(--ink);
+  box-shadow: 0 0 0 0.5px var(--ink);
+}
+/* Invalid fields: dashed lower edge; pair with alert.module.css .fieldError via aria-describedby. */
+.field :is(input, textarea, select)[aria-invalid='true'],
+.control[aria-invalid='true'] {
+  border-color: var(--danger);
+  border-bottom-style: dashed;
+}
+.field :is(input, textarea, select)[aria-invalid='true']:focus,
+.control[aria-invalid='true']:focus {
+  box-shadow: 0 0 0 0.5px var(--danger);
+}
+@media (forced-colors: active) {
+  .field :is(input, textarea, select):focus,
+  .control:focus {
+    outline: 2px solid Highlight;
+  }
+}
+.field textarea,
+textarea.control {
+  min-height: 5rem;
   resize: vertical;
 }
 .acts {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+}
+
+/* One border and focus ring for the input and its inline action. */
+.composer {
+  display: flex;
+  gap: 8px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-btn);
+  background: var(--surface);
+}
+.composer:focus-within {
+  border-color: var(--ink);
+  box-shadow: 0 0 0 0.5px var(--ink);
+}
+.composer input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
 }

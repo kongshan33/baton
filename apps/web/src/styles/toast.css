@@ -1,0 +1,60 @@
+/* Shared by the command center and the interactive v2 prototypes. */
+.batonToast {
+  --toast-dot: lab(67.49% -0.51 -3.73);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(34rem, calc(100% - 32px));
+  box-sizing: border-box;
+  padding: 10px 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--toast-surface, rgb(33 33 33 / 85%));
+  backdrop-filter: blur(16px);
+  color: var(--toast-title, #fafafa);
+  box-shadow:
+    inset 0 0.5px 0 rgb(255 255 255 / 40%),
+    inset 0 0 0 0.5px rgb(255 255 255 / 7.5%),
+    inset 0 -0.5px 0 rgb(255 255 255 / 4.3%),
+    0 0 0 0.5px rgb(0 0 0 / 44%),
+    0 2px 6px -2px rgb(0 0 0 / 25%),
+    0 18px 40px -10px rgb(0 0 0 / 40%);
+  font-size: 0.875rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+.batonToast::before {
+  content: '';
+  flex: 0 0 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--toast-dot);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--toast-dot) 15%, transparent),
+    0 0 8px color-mix(in srgb, var(--toast-dot) 36%, transparent);
+}
+.batonToast[data-tone='success'] {
+  --toast-dot: lab(70.76% -21.27 12.54);
+}
+.batonToast[data-tone='info'] {
+  --toast-dot: lab(67.37% -5.79 -24.23);
+}
+.batonToast[data-tone='warning'] {
+  --toast-dot: lab(72.18% 9.01 31.65);
+}
+.batonToast[data-tone='error'] {
+  --toast-dot: lab(62.12% 24.8 13.64);
+}
+
+@media (forced-colors: active) {
+  .batonToast {
+    border: 1px solid CanvasText;
+  }
+  .batonToast::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: none;
+  }
+}

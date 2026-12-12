@@ -1,64 +1,232 @@
 .hero {
+  composes: stagger from '../styles/motion.module.css';
+  padding-top: 24px;
   text-align: center;
 }
-.hero > * {
-  animation: rise 0.6s var(--spring) both;
-}
-.hero > *:nth-child(2) {
-  animation-delay: 0.06s;
-}
-.hero > *:nth-child(3) {
-  animation-delay: 0.12s;
-}
-.hero > *:nth-child(4) {
-  animation-delay: 0.18s;
-}
 .title {
-  font-size: 24px;
-  font-weight: 600;
-  margin: 0 0 20px;
-  letter-spacing: -0.01em;
+  margin: 0 0 24px;
+  font: 400 var(--text-2xl) / 2.125rem var(--font-display);
+  letter-spacing: -0.21px;
+}
+.clause {
+  display: inline-block;
 }
 .ask {
   position: relative;
+  /* Keep the flying task above the isolated deck while the form enters. */
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 6px 6px 22px;
+  gap: 4px;
+  max-width: 650px;
+  min-height: 52px;
+  margin: 0 auto;
+  padding: 4px 8px 4px 12px;
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 99px;
-  box-shadow: 0 6px 24px rgba(26, 26, 26, 0.06);
-  transition:
-    box-shadow 0.2s,
-    border-color 0.2s;
+  box-shadow: var(--shadow-natural-xs);
+  border-radius: var(--radius-full);
+  transition: box-shadow var(--dur-base) var(--ease-standard);
+}
+.flight {
+  position: absolute;
+  z-index: 1;
+  left: 15%;
+  max-width: 70%;
+  padding: 5px 12px;
+  border-radius: var(--radius-full);
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow: var(--shadow-natural-sm);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transform-origin: left center;
+  opacity: 0;
 }
 .ask:focus-within {
-  border-color: var(--line-strong);
-  box-shadow: 0 10px 32px rgba(26, 26, 26, 0.1);
+  box-shadow: var(--shadow-natural-md);
+}
+.ask:has(input:focus-visible) {
+  box-shadow:
+    0 0 0 1px var(--gray-alpha-350),
+    var(--shadow-natural-md);
 }
 .ask input {
   flex: 1;
   min-width: 0;
   height: 44px;
+  padding: 0;
   border: 0;
   outline: 0;
   background: transparent;
-  font: inherit;
-  font-size: 15px;
+  font-size: var(--text-lg);
+  line-height: 1.5rem;
+  color: var(--ink);
+  text-overflow: ellipsis;
+}
+.ask svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform var(--dur-slow) var(--ease-drill);
+}
+.orb {
+  position: relative;
+  overflow: hidden;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background:
+    radial-gradient(ellipse 50% 85% at 66% 90%, #ffc05c, transparent 82%),
+    radial-gradient(ellipse 55% 60% at 14% 78%, #c6320c, transparent 85%),
+    radial-gradient(ellipse 68% 45% at 28% 24%, #fff1c3, transparent 80%),
+    linear-gradient(120deg, #ff8c3c 15%, #ffd07a 37%, #ff611b 59%, #ffb061 79%, #ff682e);
+  box-shadow: inset 0 0 2px #bd360524;
+}
+.orb canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .orb::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(90deg, transparent, rgb(255 255 255 / 40%), transparent);
+    animation: shimmer 2s ease-in-out;
+  }
+}
+@keyframes shimmer {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+    opacity: 0;
+  }
+}
+.manual,
+.mic,
+.importButton {
+  composes: icon from '../styles/button.module.css';
+}
+.ask button {
+  flex: none;
+  border-radius: var(--radius-full);
+  width: var(--control-height);
+  min-height: var(--control-height);
+  transition:
+    background-color 75ms var(--ease-standard),
+    color 75ms var(--ease-standard);
+}
+.ask .manual,
+.ask .mic,
+.ask .importButton {
   color: var(--ink);
 }
-.ask input::placeholder {
-  color: var(--ink-2);
+@media (min-width: 521px) {
+  .manual {
+    margin-inline-start: 4px;
+  }
 }
-.hint {
-  margin: 12px 0 0;
-  color: var(--ink-2);
-  font-size: 12px;
+.ask .importButton {
+  width: auto;
+  font-size: var(--text-xs);
 }
-@keyframes rise {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
+.ask .importButton:enabled:hover {
+  background: transparent;
+}
+.importButton span {
+  background: var(--gray-alpha-100);
+  border-radius: var(--radius-full);
+  padding-inline: 10px;
+  transition: background-color 75ms var(--ease-standard);
+}
+.importButton:enabled:hover span {
+  background: var(--gray-alpha-200);
+}
+.importButton span + span {
+  display: none;
+}
+.mic {
+  position: relative;
+  margin-inline-end: 6px;
+}
+.mic[aria-pressed='true'] {
+  background: var(--gray-alpha-100);
+  color: var(--signal-error);
+}
+.ask .mic svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.55;
+}
+.mic::after {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  background: var(--ink);
+  color: var(--surface);
+  font-size: var(--text-xs);
+  line-height: 20px;
+  padding: 3px 8px;
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+  opacity: 0;
+}
+@media (hover: hover) {
+  .mic:hover::after {
+    opacity: 1;
+    transition: opacity 100ms 300ms;
+  }
+}
+.mic:focus-visible::after {
+  opacity: 1;
+}
+.send {
+  composes: circle from '../styles/button.module.css';
+}
+@media (max-width: 520px) {
+  .ask {
+    gap: 2px;
+  }
+  .importButton span:first-child {
+    display: none;
+  }
+  .importButton span + span {
+    display: block;
+    padding-inline: 5px;
+  }
+  .mic {
+    margin-inline-end: 0;
+  }
+}
+@media (pointer: coarse) {
+  .ask {
+    padding-right: 4px;
+  }
+  .ask .send:is(:enabled, :disabled) {
+    width: var(--touch-target);
+    background-clip: content-box;
+    border: 4px solid transparent;
+  }
+}
+@media (forced-colors: active) {
+  .ask {
+    outline: 1px solid CanvasText;
+  }
+  .orb {
+    display: none;
   }
 }

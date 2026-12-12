@@ -1,5 +1,5 @@
 import { DeliveryQuality } from './DeliveryQuality';
-import type { DeliveryAssurance } from '../types';
+import type { DeliveryAssurance, Task } from '../types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../api';
@@ -9,9 +9,12 @@ import { type Locale, tr as translate, useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import type { ProjectView, ReviewerIndependence } from '../types';
 import { ActionButton } from './ActionButton';
-import { Mascot } from './Mascot';
+import { phaseLabel } from '../model';
+import { navigateTabs } from './navigateTabs';
 import { ErrorLine } from './Message';
 import s from './ReportView.module.css';
+import p from '../styles/page.module.css';
+import { Skeleton } from './Skeleton';
 
 export type ReportEvidenceCategory = 'diff' | 'checks' | 'review' | 'turns' | 'events';
 
@@ -87,6 +90,7 @@ export interface TaskReportData {
   candidateId?: string | null;
   /** L0 conclusion line (<= 40 code points). */
   l0: string;
+  l0Parts?: { result: string; evidence: string; action: string };
   /** L1 tags (<= 5 tags). */
   l1Tags: ReportTagItem[];
   /** Deviations driving auto-expansion of L1. */
@@ -144,6 +148,7 @@ export interface ServerReportCardPayload {
   assurance?: DeliveryAssurance;
   taskId: string;
   l0: string;
+  l0Parts?: TaskReportData['l0Parts'];
   l1: { label: string; value: string; sourceRef: string | null; deviation: boolean }[];
   l1Summary?: string;
   expandedByDefault: boolean;
@@ -263,6 +268,35 @@ function formatDurationMs(ms: number, locale?: Locale): string {
   return translate(`${mins} 分钟`, `${mins}m`, locale);
 }
 
+function failureSummary(error: string, locale: Locale) {
+  if (locale !== 'zh-CN') return error;
+  const retry = 'infrastructure retry budget exhausted: ';
+  const reason = error.startsWith(retry) ? error.slice(retry.length) : error;
+  const label =
+    new Map([
+      ['developer execution failed', '开发阶段执行失败'],
+      ['review execution failed', '审查阶段执行失败'],
+      ['QA_Author execution failed or stop unconfirmed', '测试编写失败或未确认停止'],
+    ]).get(reason) ?? reason;
+  return reason === error ? label : `${label}，已达到基础设施重试上限。`;
+}
+
+function focusSection(summary: HTMLElement | null) {
+  summary?.focus({ preventScroll: true });
+  summary?.scrollIntoView?.({ block: 'center' });
+}
+
+// A disclosure near the bottom can grow past the viewport after the initial focus.
+function revealPanel(panel: HTMLDetailsElement) {
+  if (!panel.open) return;
+  const animations = panel.getAnimations?.() ?? [];
+  void Promise.allSettled(animations.map((animation) => animation.finished)).then(() => {
+    if (panel.open && panel.isConnected && panel.firstElementChild === document.activeElement) {
+      panel.scrollIntoView?.({ block: 'nearest' });
+    }
+  });
+}
+
 function parseLocation(loc: string | null): { file?: string; line?: number } {
   if (!loc) return {};
   const match = loc.match(/^(.*):(\d+)$/);
@@ -272,6 +306,65 @@ function parseLocation(loc: string | null): { file?: string; line?: number } {
 
 function isTaskReportData(raw: TaskReportData | ServerReportCardPayload): raw is TaskReportData {
   return Array.isArray((raw as TaskReportData).l1Tags);
+}
+
+function tagTarget(ref: string | null): ReportTagItem['targetCategory'] {
+  switch (ref?.split(':', 1)[0]) {
+    case 'check':
+      return 'checks';
+    case 'review':
+      return 'review';
+    case 'attempt':
+      return 'timeline';
+    case 'event':
+      return 'events';
+  }
+}
+
+function CheckLimits({ checks }: { checks: DeliveryAssurance['checkLimits'] }) {
+  const { tr } = useI18n();
+  if (!checks.length)
+    return <p>{tr('已记录的检查清单中无此类项目', 'None in the recorded check inventory')}</p>;
+
+  const names = new Map([
+    ['blind_checks', tr('盲测', 'Blind checks')],
+    ['high_risk_quality', tr('高风险复验', 'High-risk verification')],
+    ['mutation_scope', tr('变异测试范围', 'Mutation test scope')],
+    ['check_set', tr('检查清单', 'Check inventory')],
+    ['check_detection', tr('检查发现记录', 'Check discovery')],
+    ['gate2.semantic', tr('语义检查', 'Semantic checks')],
+  ]);
+  const rows = checks.map(({ id, reason }) => ({
+    id,
+    reason,
+    name: id.startsWith('pair:AC-')
+      ? tr(`${id.slice(5)} 基线对照`, `${id.slice(5)} baseline comparison`)
+      : names.get(id),
+  }));
+  const named = rows.filter((row) => row.name);
+  return (
+    <>
+      <ul>
+        {rows.map(({ id, name, reason }) => (
+          <li key={id}>
+            {name ?? <code>{id}</code>} · {reason}
+          </li>
+        ))}
+      </ul>
+      {named.length > 0 && (
+        <details className={s.checkIds}>
+          <summary>{tr('查看检查标识', 'Check identifiers')}</summary>
+          <ul>
+            {named.map(({ id, name }) => (
+              <li key={id}>
+                {name} · <code>{id}</code>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </>
+  );
 }
 
 /** Normalizes either a pre-formatted `TaskReportData` or a live server `ReportCard` response. */
@@ -334,6 +427,7 @@ export function normalizeReportData(
     candidateId: raw.assurance?.candidateId,
     assurance: raw.assurance,
     l0: raw.l0,
+    l0Parts: raw.l0Parts,
     l1Tags: (raw.l1 ?? []).map((tag, i) => ({
       id: `l1-${i}`,
       label: tag.label,
@@ -342,6 +436,7 @@ export function normalizeReportData(
       unknown: tag.value === '未知',
       tone: tag.deviation || tag.value === '未知' ? 'warn' : 'ok',
       sourceRef: tag.sourceRef ?? undefined,
+      targetCategory: tagTarget(tag.sourceRef),
     })),
     deviations,
     expandedByDefault: raw.expandedByDefault,
@@ -401,7 +496,7 @@ export function ReportView({
     queryFn: async () => {
       try {
         return await api<{
-          task?: { status?: string };
+          task?: Task;
           humanAcceptance?: { required: boolean; candidateId: string | null; approved: boolean };
         }>('tasks_get', { taskId });
       } catch {
@@ -417,6 +512,21 @@ export function ReportView({
     [rawReport, locale],
   );
 
+  const task = taskDetailQuery.data?.task;
+  // Earlier report payloads contain only criterion IDs. Use the task contract's own IDs.
+  const criteria = new Map(
+    task?.acceptanceItems?.map(({ id, text }) => [id, text] as const) ??
+      task?.acceptance?.map(
+        (text, index) => [task.acceptanceIds?.[index] ?? `AC-${index + 1}`, text] as const,
+      ),
+  );
+  const specVersion = report?.assurance?.specVersion ?? task?.specVersion ?? report?.specVersion;
+  const title =
+    (report?.title !== taskId && report?.title) ||
+    task?.title ||
+    task?.goal ||
+    tr('任务汇报', 'Task report');
+
   const hasDeviations = useMemo(() => {
     if (!report) return false;
     return (
@@ -429,10 +539,10 @@ export function ReportView({
     );
   }, [report]);
 
-  const [l1Expanded, setL1Expanded] = useState(hasDeviations);
+  const [l1Expanded, setL1Expanded] = useState(false);
   useEffect(() => {
-    setL1Expanded(hasDeviations);
-  }, [hasDeviations, report?.taskId]);
+    setL1Expanded(false);
+  }, [report?.taskId]);
 
   const [commitEditorOpen, setCommitEditorOpen] = useState(false);
   const [commitMessage, setCommitMessage] = useState(report?.commitMessage ?? '');
@@ -475,9 +585,18 @@ export function ReportView({
     },
   );
 
+  const processSummary = useRef<HTMLElement>(null);
+  const evidenceSummary = useRef<HTMLElement>(null);
   const [processOpen, setProcessOpen] = useState(false);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
-  const [activeCategory, setActiveCategory] = useState<ReportEvidenceCategory>('diff');
+  const [selectedCategory, setActiveCategory] = useState<ReportEvidenceCategory>('diff');
+  const evidenceTabs = EVIDENCE_TABS.filter(
+    (tab) => !report?.l3Categories || report.l3Categories.includes(tab.key),
+  );
+  const activeCategory =
+    evidenceTabs.find((tab) => tab.key === selectedCategory)?.key ??
+    evidenceTabs[0]?.key ??
+    selectedCategory;
   const [evCache, setEvCache] = useState<Partial<Record<ReportEvidenceCategory, string>>>({});
   const [evLoading, setEvLoading] = useState<Partial<Record<ReportEvidenceCategory, boolean>>>({});
   const [evError, setEvError] = useState<Partial<Record<ReportEvidenceCategory, string>>>({});
@@ -561,13 +680,20 @@ export function ReportView({
   }
 
   function handleOpenEvidence(category: ReportEvidenceCategory = 'diff') {
+    if (report?.evidencePurged) return;
     setEvidenceOpen(true);
-    void loadCategory(category);
+    void loadCategory(evidenceTabs.find((tab) => tab.key === category)?.key ?? activeCategory);
+    focusSection(evidenceSummary.current);
+  }
+
+  function openProcess() {
+    setProcessOpen(true);
+    focusSection(processSummary.current);
   }
 
   function handleTagJump(tag: ReportTagItem) {
     if (tag.targetCategory === 'timeline') {
-      setProcessOpen(true);
+      openProcess();
       return;
     }
     if (tag.targetCategory) {
@@ -575,81 +701,51 @@ export function ReportView({
     }
   }
 
-  const allDeviations = useMemo(() => {
-    if (!report) return [];
-    const list = [...report.deviations];
-    for (const w of report.waivers ?? []) {
-      list.push(
-        tr(
-          `Waiver 豁免（${w.ruleId} · ${w.file}）：${w.reason}`,
-          `Waiver (${w.ruleId} · ${w.file}): ${w.reason}`,
+  // A compact deviation may already be shown verbatim by its linked tag.
+  const deviations =
+    report?.deviations.filter(
+      (detail) =>
+        !report.l1Tags.some(
+          (tag) =>
+            tag.deviation &&
+            detail === tr(`${tag.label}：${tag.value}`, `${tag.label}: ${tag.value}`),
         ),
-      );
-    }
-    for (const g of report.gateWarnings ?? []) {
-      const tag = g.kind === 'flaky' ? tr('flaky 抖动', 'Flaky') : 'WARN';
-      list.push(tr(`${tag}（${g.ruleId}）：${g.summary}`, `${tag} (${g.ruleId}): ${g.summary}`));
-    }
-    return list;
-  }, [report, tr]);
+    ) ?? [];
 
   const independenceWarn =
     report?.reviewerIndependence === 'L0' ||
     (report?.reviewerIndependence &&
       report?.minReviewerIndependence &&
       report.reviewerIndependence < report.minReviewerIndependence);
+  const failed = task?.status === 'FAILED' || report?.redlines?.some((r) => r.verdict === 'fail');
+  const failure = task?.status === 'FAILED' ? task.error : null;
+  const errorSummary = failure && failureSummary(failure, locale);
+  const showProcessAction = task?.status === 'FAILED' && !!report?.l2Phases.length;
+  const needsAttention =
+    hasDeviations || pendingHumanAcceptance || task?.status === 'WAITING_INPUT' || independenceWarn;
 
   return (
     <div className={s.page} data-testid="report-view">
       {onBack && (
-        <button type="button" className={s.back} onClick={onBack}>
+        <button type="button" className={p.back} onClick={onBack}>
           {tr('← 返回', '← Back')}
         </button>
       )}
 
-      <section className={s.intro}>
-        <Mascot mood={hasDeviations ? 'need' : 'idle'} />
-        <div className={s.bubble} aria-live="polite">
-          {report
-            ? hasDeviations
-              ? tr(
-                  '任务已完成，存在偏差项需要你留意，已自动展开。',
-                  'Task complete with deviations that need your attention (auto-expanded).',
-                )
-              : tr(
-                  '请根据验收证据和检查范围决定是否入队合并。',
-                  'Review the acceptance evidence and check coverage before enqueueing.',
-                )
-            : tr('正在读取完成汇报…', 'Loading completion report…')}
-        </div>
-      </section>
-
       <ErrorLine text={reportQuery.error?.message} />
       {reportQuery.isLoading && (
-        <p className={s.loadingText}>{tr('正在加载汇报…', 'Loading report…')}</p>
+        <Skeleton shape="page" label={tr('正在加载汇报…', 'Loading report…')} />
       )}
 
       {report && (
         <>
-          <article className={s.report} aria-labelledby="report-verdict">
+          <article className={s.report} aria-labelledby="report-title">
             <div className={s.headerRow}>
-              <span
-                className={cx(
-                  s.icon,
-                  report.reverted && s.iconWarn,
-                  report.redlines?.some((r) => r.verdict === 'fail') && s.iconDanger,
-                )}
-                aria-hidden="true"
-              >
-                {report.reverted ? '↺' : '✓'}
-              </span>
-              <span className={s.titleMeta}>
-                {tr(
-                  `${report.title} · 契约 v${report.specVersion}`,
-                  `${report.title} · Spec v${report.specVersion}`,
-                )}
-              </span>
+              <h1 id="report-title" className={s.title}>
+                {title}
+              </h1>
               <div className={s.statusBadges}>
+                <span className={s.pill}>{tr(`契约 v${specVersion}`, `Spec v${specVersion}`)}</span>
                 {report.reviewerIndependence && (
                   <span
                     className={cx(s.pill, independenceWarn ? s.pillWarn : s.pillOk)}
@@ -675,345 +771,134 @@ export function ReportView({
             </div>
 
             {/* L0 Conclusion */}
-            <p className={s.verdict} id="report-verdict" data-testid="report-l0">
-              {report.l0}
-            </p>
-
-            {report.assurance && (
-              <section
-                className={s.v08Section}
-                aria-label={tr('交付保证度声明', 'Delivery assurance')}
-              >
-                <h2>{tr('交付保证度声明', 'Delivery assurance')}</h2>
-                <h3>{tr('验收条件与证据', 'Acceptance criteria and evidence')}</h3>
-                <ul>
-                  {report.assurance.acceptance.map((ac) => (
-                    <li key={ac.id}>
-                      <b>{ac.id}</b> {ac.text} ·{' '}
-                      {
-                        {
-                          execution: tr('有执行证据', 'Execution evidenced'),
-                          review: tr('仅审查确认', 'Review only'),
-                          manual: tr('仅人工确认', 'Manual confirmation only'),
-                          unknown: tr('无可核实证据', 'No verifiable evidence'),
-                        }[ac.basis]
-                      }{' '}
-                      {ac.pair && (
-                        <span>
-                          {ac.pair.outcome === 'fail_to_pass'
-                            ? tr(
-                                '基线断言失败 → 候选通过',
-                                'Base assertion failed → candidate passed',
-                              )
-                            : tr(
-                                '基线与候选同绿（兼容性）',
-                                'Base and candidate passed (compatibility)',
-                              )}{' '}
-                          <code>
-                            {ac.pair.title} · {ac.pair.baseRunId} → {ac.pair.candidateRunId}
-                          </code>
-                        </span>
-                      )}
-                      {ac.sourceRef && <code>{ac.sourceRef}</code>}
-                    </li>
-                  ))}
-                </ul>
-                {report.assurance.changeTrace?.length ? (
-                  <>
-                    <h3>{tr('改动归属', 'Change attribution')}</h3>
-                    <ul>
-                      {report.assurance.changeTrace.map((h) => (
-                        <li key={h.hunk}>
-                          <code>
-                            {h.file}:{h.line} · {h.hunk.slice(0, 12)}
-                          </code>{' '}
-                          → <b>{h.target}</b> {h.reason}
-                        </li>
-                      ))}
-                    </ul>
-                  </>
-                ) : null}
-                <h3>{tr('未运行或缺少回执的检查', 'Checks omitted or lacking receipts')}</h3>
-                {report.assurance.checkLimits.length ? (
-                  <ul>
-                    {report.assurance.checkLimits.map((c) => (
-                      <li key={c.id}>
-                        <code>{c.id}</code> · {c.reason}
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p>
-                    {tr('已记录的检查清单中无此类项目', 'None in the recorded check inventory')}
-                  </p>
-                )}
-                <h3>{tr('已接受的失败基线', 'Accepted failure baselines')}</h3>
-                {report.assurance.acceptedBaselines?.length ? (
-                  <ul>
-                    {report.assurance.acceptedBaselines.map((row) => (
-                      <li key={row.check}>
-                        {row.check} · v{row.version} · {tr('已接受', 'Accepted')}{' '}
-                        {row.accepted.join(', ')} ·{tr('本次命中', 'Observed in run')}{' '}
-                        {row.observed === null
-                          ? tr('未知', 'Unknown')
-                          : row.observed.join(', ') || tr('无', 'None')}{' '}
-                        · <code>{row.runId}</code>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p>
-                    {report.assurance.baselineInventoryKnown
-                      ? tr('该版本未接受失败基线', 'No accepted failures in this check set')
-                      : tr('历史检查集基线未知', 'Historical baseline inventory unknown')}
-                  </p>
-                )}
-                <h3>{tr('检查执行平台', 'Check execution platforms')}</h3>
-                {report.assurance.executionPlatforms?.length ? (
-                  <ul>
-                    {report.assurance.executionPlatforms.map((row) => (
-                      <li key={row.runId}>
-                        {row.check} · {row.os} {row.release} / {row.arch} · {row.runner} ·{' '}
-                        <code>{row.runId}</code>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p>{tr('缺少执行平台回执', 'No execution platform receipt')}</p>
-                )}
-                {!!report.assurance.unknownPlatforms?.length && (
-                  <p>
-                    {tr('平台未知', 'Unknown platform')} ·{' '}
-                    {report.assurance.unknownPlatforms.join(', ')}
-                  </p>
-                )}
-                <p>
-                  {tr(
-                    '远端 CI 重跑平台另需远端执行回执。',
-                    'Remote CI requires its own execution receipt.',
-                  )}
-                </p>
-                <h3>{tr('实际使用的 Waiver', 'Waivers applied')}</h3>
-                {report.assurance.waivers.length ? (
-                  <ul>
-                    {report.assurance.waivers.map((w) => (
-                      <li key={w.id}>
-                        <code>{w.ruleId}</code> · {w.file} · {w.reason} <code>{w.id}</code>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p>{tr('无使用记录', 'None recorded')}</p>
-                )}
-                {report.assurance.waiverHistoryIncomplete && (
-                  <p>
-                    {tr(
-                      '历史回执不足以列全 Waiver',
-                      'Historical receipts do not identify every waiver',
+            <div className={s.overview}>
+              <div className={s.conclusion}>
+                <p className={s.verdict} id="report-verdict" data-testid="report-l0">
+                  <span
+                    className={cx(
+                      s.signal,
+                      (report.reverted || needsAttention) && s.signalWarn,
+                      failed && s.signalDanger,
                     )}
-                  </p>
-                )}
-                <h3>
-                  {tr('项目逃逸缺陷率（累计已观测）', 'Observed project escape rate (all merges)')}
-                </h3>
-                <p>
-                  {report.assurance.escapedDefects.rate === null
-                    ? tr('尚无已合并交付', 'No merged deliveries yet')
-                    : tr(
-                        `${report.assurance.escapedDefects.affected}/${report.assurance.escapedDefects.merged} 个已合并交付有 CI 失败、撤销或紧急修复记录（${(100 * report.assurance.escapedDefects.rate).toFixed(1)}%）`,
-                        `${report.assurance.escapedDefects.affected}/${report.assurance.escapedDefects.merged} merged deliveries have a recorded CI failure, revert or hotfix (${(100 * report.assurance.escapedDefects.rate).toFixed(1)}%)`,
-                      )}
-                </p>
-                {initialReport === undefined && (
-                  <DeliveryQuality taskId={taskId} onOpenTask={onOpenTask} />
-                )}
-              </section>
-            )}
-
-            {pendingHumanAcceptance && (
-              <p className={s.needLine} data-testid="report-human-acceptance-need">
-                {tr(
-                  '需要你：所有自动检查与审查已就绪，请确认验收通过',
-                  'Action needed: automated checks and reviews are ready for your sign-off',
-                )}
-              </p>
-            )}
-            {!pendingHumanAcceptance && report.canEnqueue && !enqueued && !reworked && (
-              <p className={s.needLine}>
-                {tr(
-                  '需要你：决定是否加入合并队列',
-                  'Action needed: decide whether to add to the merge queue',
-                )}
-              </p>
-            )}
-            {enqueued && (
-              <p className={cx(s.needLine, s.needLineOk)}>
-                {tr('已入队，等待合并', 'Queued for merge')}
-              </p>
-            )}
-
-            {/* Reverted banner with link */}
-            {report.reverted && (
-              <div className={s.revertBanner} data-testid="report-revert-banner">
-                <span>
-                  {tr(
-                    '已撤销：该次合并已被撤销任务回滚。',
-                    'Reverted: this merge was rolled back by a revert task.',
-                  )}
-                </span>
-                {report.revertCommitHash && (
-                  <span>
-                    {tr('撤销提交', 'Revert commit')} <code>{report.revertCommitHash}</code>
-                  </span>
-                )}
-                {report.revertedByTaskId &&
-                  (onOpenTask ? (
-                    <button
-                      type="button"
-                      className={s.inlineLink}
-                      onClick={() => onOpenTask(report.revertedByTaskId!)}
-                    >
-                      {tr(
-                        `查看撤销任务 ${report.revertedByTaskId}`,
-                        `View revert task ${report.revertedByTaskId}`,
-                      )}
-                    </button>
+                    aria-hidden="true"
+                  />
+                  {report.l0Parts ? (
+                    <>
+                      <strong>{report.l0Parts.result}</strong>
+                      <span>
+                        {report.l0Parts.evidence
+                          .replaceAll('+', ' · ')
+                          .replace(/检查(?=\d)/g, '检查 ')}
+                      </span>
+                      {!showProcessAction && <span>{report.l0Parts.action}</span>}
+                    </>
                   ) : (
-                    <a
-                      className={s.inlineLink}
-                      href={`/?project=${encodeURIComponent(project.id)}&task=${encodeURIComponent(report.revertedByTaskId)}`}
-                    >
-                      {tr(
-                        `查看撤销任务 ${report.revertedByTaskId}`,
-                        `View revert task ${report.revertedByTaskId}`,
-                      )}
-                    </a>
-                  ))}
-              </div>
-            )}
-
-            {/* Purged evidence notice */}
-            {report.evidencePurged && (
-              <div className={s.purgedBanner} data-testid="report-purged-notice">
-                <span>
-                  {tr('证据已过期清除', 'Evidence expired and purged')}
-                  {report.evidencePurgedAt
-                    ? tr(
-                        `（清除时间：${report.evidencePurgedAt}）`,
-                        ` (purged at ${report.evidencePurgedAt})`,
-                      )
-                    : ''}
-                  {tr(
-                    '，仅保留结构化结论与摘要。',
-                    '; only structured verdicts and summaries remain.',
+                    report.l0
                   )}
-                </span>
+                </p>
+                {errorSummary && <p className={s.failure}>{errorSummary}</p>}
+
+                {pendingHumanAcceptance && (
+                  <p className={s.needLine} data-testid="report-human-acceptance-need">
+                    {tr(
+                      '需要你：所有自动检查与审查已就绪，请确认验收通过',
+                      'Action needed: automated checks and reviews are ready for your sign-off',
+                    )}
+                  </p>
+                )}
+                {!pendingHumanAcceptance && report.canEnqueue && !enqueued && !reworked && (
+                  <p className={s.needLine}>
+                    {tr(
+                      '需要你：决定是否加入合并队列',
+                      'Action needed: decide whether to add to the merge queue',
+                    )}
+                  </p>
+                )}
+                {enqueued && (
+                  <p className={cx(s.needLine, s.needLineOk)}>
+                    {tr('已入队，等待合并', 'Queued for merge')}
+                  </p>
+                )}
+
+                {!pendingHumanAcceptance && !report.canEnqueue && report.enqueueDisabledReason && (
+                  <p className={s.needLine}>{report.enqueueDisabledReason}</p>
+                )}
+                {!pendingHumanAcceptance &&
+                  !report.canEnqueue &&
+                  !report.enqueueDisabledReason &&
+                  !failed &&
+                  hasDeviations && (
+                    <p className={s.needLine}>
+                      {tr(
+                        '请核对下方偏差和验收记录。',
+                        'Review the deviations and acceptance records below.',
+                      )}
+                    </p>
+                  )}
               </div>
-            )}
+              {/* Enqueue / Rework / Evidence actions */}
+              <div className={s.actions}>
+                {showProcessAction && (
+                  <button type="button" className={b.primary} onClick={openProcess}>
+                    {tr('查看执行过程', 'View process')}
+                  </button>
+                )}
+                {pendingHumanAcceptance && (
+                  <ActionButton
+                    type="button"
+                    variant="primary"
+                    state={approved ? 'ok' : approveAction.state}
+                    okLabel={tr('✓ 已确认验收', '✓ Approved')}
+                    pendingLabel={tr('确认中…', 'Approving…')}
+                    error={approveAction.error}
+                    timedOut={approveAction.timedOut}
+                    disabled={approved}
+                    onClick={() => void approveAction.run()}
+                  >
+                    {tr('确认验收通过', 'Approve & Complete')}
+                  </ActionButton>
+                )}
+                {!pendingHumanAcceptance && report.canEnqueue && !reworked && (
+                  <ActionButton
+                    type="button"
+                    variant="primary"
+                    state={enqueued ? 'ok' : enqueueAction.state}
+                    okLabel={tr('✓ 已入队', '✓ Enqueued')}
+                    pendingLabel={tr('入队中…', 'Enqueuing…')}
+                    error={enqueueAction.error}
+                    timedOut={enqueueAction.timedOut}
+                    unavailable={
+                      enqueued ? null : (report.enqueueDisabledReason ?? commitError ?? null)
+                    }
+                    disabled={enqueued}
+                    onClick={() => void enqueueAction.run()}
+                  >
+                    {tr('加入合并队列', 'Add to merge queue')}
+                  </ActionButton>
+                )}
 
-            {/* Squash commit hash, signing & push status */}
-            {(report.squashCommitHash || report.signingStatus || report.pushStatus) && (
-              <div className={s.metaBar} data-testid="report-delivery-meta">
-                {report.squashCommitHash && (
-                  <span>
-                    {tr('压缩提交', 'Squash commit')} <code>{report.squashCommitHash}</code>
-                  </span>
-                )}
-                {report.signingStatus && (
-                  <span
-                    className={cx(
-                      s.pill,
-                      report.signingStatus === 'signed'
-                        ? s.pillOk
-                        : report.signingStatus === 'failed'
-                          ? s.pillDanger
-                          : s.pillWarn,
-                    )}
+                {!pendingHumanAcceptance && report.canEnqueue && !enqueued && !reworked && (
+                  <button
+                    type="button"
+                    className={b.ghost}
+                    aria-expanded={reworkOpen}
+                    onClick={() => setReworkOpen((v) => !v)}
                   >
-                    {signingText(report.signingStatus, locale)}
-                  </span>
+                    {tr('退回修复', 'Send back for rework')}
+                  </button>
                 )}
-                {report.pushStatus && (
-                  <span
-                    className={cx(
-                      s.pill,
-                      report.pushStatus === 'pushed'
-                        ? s.pillOk
-                        : report.pushStatus === 'failed'
-                          ? s.pillDanger
-                          : s.pillWarn,
-                    )}
+
+                {!report.evidencePurged && (
+                  <button
+                    type="button"
+                    className={pendingHumanAcceptance || report.canEnqueue ? b.ghost : b.secondary}
+                    onClick={() => handleOpenEvidence('diff')}
                   >
-                    {pushText(
-                      report.pushStatus,
-                      report.commitRemote,
-                      report.commitTargetBranch,
-                      locale,
-                    )}
-                  </span>
+                    {tr('查看证据', 'View evidence')}
+                  </button>
                 )}
-                {report.pushError && <span className={s.commitHintBad}>{report.pushError}</span>}
               </div>
-            )}
-
-            {/* Enqueue / Rework / Evidence actions */}
-            <div className={s.actions}>
-              {pendingHumanAcceptance && (
-                <ActionButton
-                  type="button"
-                  variant="primary"
-                  state={approved ? 'ok' : approveAction.state}
-                  okLabel={tr('✓ 已确认验收', '✓ Approved')}
-                  pendingLabel={tr('确认中…', 'Approving…')}
-                  error={approveAction.error}
-                  timedOut={approveAction.timedOut}
-                  disabled={approved}
-                  onClick={() => void approveAction.run()}
-                >
-                  {tr('确认验收通过', 'Approve & Complete')}
-                </ActionButton>
-              )}
-              {!pendingHumanAcceptance && report.canEnqueue && !reworked && (
-                <ActionButton
-                  type="button"
-                  variant="primary"
-                  state={enqueued ? 'ok' : enqueueAction.state}
-                  okLabel={tr('✓ 已入队', '✓ Enqueued')}
-                  pendingLabel={tr('入队中…', 'Enqueuing…')}
-                  error={enqueueAction.error}
-                  timedOut={enqueueAction.timedOut}
-                  unavailable={
-                    enqueued ? null : (report.enqueueDisabledReason ?? commitError ?? null)
-                  }
-                  disabled={enqueued}
-                  onClick={() => void enqueueAction.run()}
-                >
-                  {tr('加入合并队列', 'Add to merge queue')}
-                </ActionButton>
-              )}
-
-              {!pendingHumanAcceptance && report.canEnqueue && !enqueued && !reworked && (
-                <button
-                  type="button"
-                  className={b.ghost}
-                  aria-expanded={reworkOpen}
-                  onClick={() => setReworkOpen((v) => !v)}
-                >
-                  {tr('退回修复', 'Send back for rework')}
-                </button>
-              )}
-
-              {!report.evidencePurged && (
-                <button
-                  type="button"
-                  className={b.ghost}
-                  onClick={() => handleOpenEvidence('diff')}
-                >
-                  {tr('查看证据', 'View evidence')}
-                </button>
-              )}
             </div>
-
             {reworkOpen && (
               <div className={s.reworkBox}>
                 <p>
@@ -1146,27 +1031,34 @@ export function ReportView({
               </div>
             )}
 
-            {!l1Expanded ? (
+            {!hasDeviations && (
               <button
                 type="button"
                 className={s.allOkBtn}
                 data-testid="report-l1-collapsed"
-                onClick={() => setL1Expanded(true)}
+                aria-expanded={l1Expanded}
+                onClick={() => setL1Expanded((expanded) => !expanded)}
               >
                 <span>{tr('未记录偏差', 'No recorded deviations')}</span>
-                <span className={s.allOkExpand}>{tr('展开', 'Expand')}</span>
+                <span className={s.chevron} aria-hidden="true" />
               </button>
-            ) : (
+            )}
+            {(hasDeviations || l1Expanded) && (
               <div className={s.l1} data-testid="report-l1-expanded">
                 <div className={s.chips}>
                   {report.l1Tags.map((tag) => {
                     const isWarn = tag.deviation || tag.unknown || tag.tone === 'warn';
                     const isDanger = tag.tone === 'danger';
                     const isOk = !isWarn && !isDanger && tag.tone === 'ok';
+                    const canJump =
+                      tag.targetCategory === 'timeline' ||
+                      (!report.evidencePurged &&
+                        evidenceTabs.some((tab) => tab.key === tag.targetCategory));
+                    const Tag = canJump ? 'button' : 'span';
                     return (
-                      <button
+                      <Tag
                         key={tag.id}
-                        type="button"
+                        type={canJump ? 'button' : undefined}
                         className={cx(
                           s.chip,
                           isOk && s.chipOk,
@@ -1174,25 +1066,37 @@ export function ReportView({
                           isDanger && s.chipDanger,
                         )}
                         data-deviation={isWarn ? 'true' : undefined}
-                        onClick={() => handleTagJump(tag)}
+                        onClick={canJump ? () => handleTagJump(tag) : undefined}
                       >
                         <span>{tag.label}</span>
                         <b>{tag.value}</b>
-                      </button>
+                        {canJump && (
+                          <svg
+                            width="14"
+                            height="14"
+                            viewBox="0 0 16 16"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.4"
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            aria-hidden="true"
+                          >
+                            <path d="M4 12 12 4M5 4h7v7" />
+                          </svg>
+                        )}
+                      </Tag>
                     );
                   })}
                 </div>
 
-                {allDeviations.length > 0 && (
+                {deviations.length > 0 && (
                   <div className={s.deviationBox} data-testid="report-deviations">
                     <strong>
-                      {tr(
-                        `偏差项（${allDeviations.length}）`,
-                        `Deviations (${allDeviations.length})`,
-                      )}
+                      {tr(`偏差项（${deviations.length}）`, `Deviations (${deviations.length})`)}
                     </strong>
                     <ul className={s.deviationList}>
-                      {allDeviations.map((d, i) => (
+                      {deviations.map((d, i) => (
                         <li key={i}>{d}</li>
                       ))}
                     </ul>
@@ -1201,27 +1105,286 @@ export function ReportView({
 
                 {report.coordinatorSummary && (
                   <p className={s.summaryLine} data-testid="report-coordinator-summary">
-                    <i className={s.summaryTag}>{tr('摘要', 'Summary')}</i>
+                    <i className={s.summaryTag}>
+                      {tr('摘要 · 以事实记录为准', 'Summary · Recorded facts take precedence')}
+                    </i>
                     {report.coordinatorSummary}
                   </p>
                 )}
               </div>
             )}
+
+            {/* Reverted banner with link */}
+            {report.reverted && (
+              <div className={s.revertBanner} data-testid="report-revert-banner">
+                <span>
+                  {tr(
+                    '已撤销：该次合并已被撤销任务回滚。',
+                    'Reverted: this merge was rolled back by a revert task.',
+                  )}
+                </span>
+                {report.revertCommitHash && (
+                  <span>
+                    {tr('撤销提交', 'Revert commit')} <code>{report.revertCommitHash}</code>
+                  </span>
+                )}
+                {report.revertedByTaskId &&
+                  (onOpenTask ? (
+                    <button
+                      type="button"
+                      className={s.inlineLink}
+                      onClick={() => onOpenTask(report.revertedByTaskId!)}
+                    >
+                      {tr(
+                        `查看撤销任务 ${report.revertedByTaskId}`,
+                        `View revert task ${report.revertedByTaskId}`,
+                      )}
+                    </button>
+                  ) : (
+                    <a
+                      className={s.inlineLink}
+                      href={`/?project=${encodeURIComponent(project.id)}&task=${encodeURIComponent(report.revertedByTaskId)}`}
+                    >
+                      {tr(
+                        `查看撤销任务 ${report.revertedByTaskId}`,
+                        `View revert task ${report.revertedByTaskId}`,
+                      )}
+                    </a>
+                  ))}
+              </div>
+            )}
+
+            {/* Purged evidence notice */}
+            {report.evidencePurged && (
+              <div className={s.purgedBanner} data-testid="report-purged-notice">
+                <span>
+                  {tr('证据已过期清除', 'Evidence expired and purged')}
+                  {report.evidencePurgedAt
+                    ? tr(
+                        `（清除时间：${report.evidencePurgedAt}）`,
+                        ` (purged at ${report.evidencePurgedAt})`,
+                      )
+                    : ''}
+                  {tr(
+                    '，仅保留结构化结论与摘要。',
+                    '; only structured verdicts and summaries remain.',
+                  )}
+                </span>
+              </div>
+            )}
+
+            {/* Squash commit hash, signing & push status */}
+            {(report.squashCommitHash || report.signingStatus || report.pushStatus) && (
+              <div className={s.metaBar} data-testid="report-delivery-meta">
+                {report.squashCommitHash && (
+                  <span>
+                    {tr('压缩提交', 'Squash commit')} <code>{report.squashCommitHash}</code>
+                  </span>
+                )}
+                {report.signingStatus && (
+                  <span
+                    className={cx(
+                      s.pill,
+                      report.signingStatus === 'signed'
+                        ? s.pillOk
+                        : report.signingStatus === 'failed'
+                          ? s.pillDanger
+                          : s.pillWarn,
+                    )}
+                  >
+                    {signingText(report.signingStatus, locale)}
+                  </span>
+                )}
+                {report.pushStatus && (
+                  <span
+                    className={cx(
+                      s.pill,
+                      report.pushStatus === 'pushed'
+                        ? s.pillOk
+                        : report.pushStatus === 'failed'
+                          ? s.pillDanger
+                          : s.pillWarn,
+                    )}
+                  >
+                    {pushText(
+                      report.pushStatus,
+                      report.commitRemote,
+                      report.commitTargetBranch,
+                      locale,
+                    )}
+                  </span>
+                )}
+                {report.pushError && <span className={s.commitHintBad}>{report.pushError}</span>}
+              </div>
+            )}
           </article>
+
+          {report.assurance && (
+            <section className={s.section} aria-label={tr('交付保证度声明', 'Delivery assurance')}>
+              <h2>{tr('交付保证度声明', 'Delivery assurance')}</h2>
+              <h3>{tr('验收条件与证据', 'Acceptance criteria and evidence')}</h3>
+              <ul className={s.traceList}>
+                {report.assurance.acceptance.map((ac) => (
+                  <li className={s.traceItem} key={ac.id}>
+                    <span className={s.traceId}>{ac.id}</span>
+                    <span className={s.traceText}>
+                      {ac.text !== ac.id && ac.text}
+                      {ac.sourceRef && <code className={s.reference}>{ac.sourceRef}</code>}
+                    </span>
+                    <span className={cx(s.pill, ac.basis === 'unknown' && s.pillWarn)}>
+                      {
+                        {
+                          execution: tr('有执行证据', 'Execution evidenced'),
+                          review: tr('仅审查确认', 'Review only'),
+                          manual: tr('仅人工确认', 'Manual confirmation only'),
+                          unknown: tr('无可核实证据', 'No verifiable evidence'),
+                        }[ac.basis]
+                      }
+                    </span>
+                    {ac.pair && (
+                      <span className={s.pair}>
+                        {ac.pair.outcome === 'fail_to_pass'
+                          ? tr(
+                              '基线断言失败 → 候选通过',
+                              'Base assertion failed → candidate passed',
+                            )
+                          : tr(
+                              '基线与候选同绿（兼容性）',
+                              'Base and candidate passed (compatibility)',
+                            )}{' '}
+                        <code>
+                          {ac.pair.title} · {ac.pair.baseRunId} → {ac.pair.candidateRunId}
+                        </code>
+                      </span>
+                    )}
+                  </li>
+                ))}
+              </ul>
+              {report.assurance.changeTrace?.length ? (
+                <>
+                  <details className={s.more}>
+                    <summary>
+                      {tr('改动归属', 'Change attribution')}
+                      <span className={s.summaryMeta}>{report.assurance.changeTrace.length}</span>
+                    </summary>
+                    <ul>
+                      {report.assurance.changeTrace.map((h) => (
+                        <li key={h.hunk}>
+                          <code>
+                            {h.file}:{h.line} · {h.hunk.slice(0, 12)}
+                          </code>{' '}
+                          → <b>{h.target}</b> {h.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                </>
+              ) : null}
+              <h3>{tr('未运行或缺少回执的检查', 'Checks omitted or lacking receipts')}</h3>
+              <CheckLimits checks={report.assurance.checkLimits} />
+              <h3>{tr('已接受的失败基线', 'Accepted failure baselines')}</h3>
+              {report.assurance.acceptedBaselines?.length ? (
+                <ul>
+                  {report.assurance.acceptedBaselines.map((row) => (
+                    <li key={row.check}>
+                      {row.check} · v{row.version} · {tr('已接受', 'Accepted')}{' '}
+                      {row.accepted.join(', ')} ·{tr('本次命中', 'Observed in run')}{' '}
+                      {row.observed === null
+                        ? tr('未知', 'Unknown')
+                        : row.observed.join(', ') || tr('无', 'None')}{' '}
+                      · <code>{row.runId}</code>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>
+                  {report.assurance.baselineInventoryKnown
+                    ? tr('该版本未接受失败基线', 'No accepted failures in this check set')
+                    : tr('历史检查集基线未知', 'Historical baseline inventory unknown')}
+                </p>
+              )}
+              <details
+                className={s.more}
+                open={
+                  !report.assurance.executionPlatforms?.length ||
+                  !!report.assurance.unknownPlatforms?.length
+                }
+              >
+                <summary>
+                  {tr('检查执行平台', 'Check execution platforms')}
+                  <span className={s.summaryMeta}>
+                    {report.assurance.executionPlatforms?.length ?? 0}
+                  </span>
+                </summary>
+                {report.assurance.executionPlatforms?.length ? (
+                  <ul>
+                    {report.assurance.executionPlatforms.map((row) => (
+                      <li key={row.runId}>
+                        {row.check} · {row.os} {row.release} / {row.arch} · {row.runner} ·{' '}
+                        <code>{row.runId}</code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>{tr('缺少执行平台回执', 'No execution platform receipt')}</p>
+                )}
+                {!!report.assurance.unknownPlatforms?.length && (
+                  <p>
+                    {tr('平台未知', 'Unknown platform')} ·{' '}
+                    {report.assurance.unknownPlatforms.join(', ')}
+                  </p>
+                )}
+                <p>
+                  {tr(
+                    '远端 CI 重跑平台另需远端执行回执。',
+                    'Remote CI requires its own execution receipt.',
+                  )}
+                </p>
+              </details>
+              <h3>{tr('实际使用的 Waiver', 'Waivers applied')}</h3>
+              {report.assurance.waivers.length ? (
+                <ul>
+                  {report.assurance.waivers.map((w) => (
+                    <li key={w.id}>
+                      <code>{w.ruleId}</code> · {w.file} · {w.reason} <code>{w.id}</code>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p>{tr('无使用记录', 'None recorded')}</p>
+              )}
+              {report.assurance.waiverHistoryIncomplete && (
+                <p>
+                  {tr(
+                    '历史回执不足以列全 Waiver',
+                    'Historical receipts do not identify every waiver',
+                  )}
+                </p>
+              )}
+              <h3 className={s.projectMetrics}>
+                {tr('项目质量指标（累计）', 'Project quality metrics (all time)')}
+              </h3>
+              <p>
+                {tr('已观测的逃逸缺陷率', 'Observed escape rate')} ·{' '}
+                {report.assurance.escapedDefects.rate === null
+                  ? tr('尚无已合并交付', 'No merged deliveries yet')
+                  : tr(
+                      `${report.assurance.escapedDefects.affected}/${report.assurance.escapedDefects.merged} 个已合并交付有 CI 失败、撤销或紧急修复记录（${(100 * report.assurance.escapedDefects.rate).toFixed(1)}%）`,
+                      `${report.assurance.escapedDefects.affected}/${report.assurance.escapedDefects.merged} merged deliveries have a recorded CI failure, revert or hotfix (${(100 * report.assurance.escapedDefects.rate).toFixed(1)}%)`,
+                    )}
+              </p>
+              {initialReport === undefined && (
+                <DeliveryQuality taskId={taskId} onOpenTask={onOpenTask} />
+              )}
+            </section>
+          )}
 
           {/* v0.8 Top-level Acceptance Traceability Matrix Coverage */}
           {!report.assurance && report.acceptanceTraceability && (
-            <section className={s.v08Section} data-testid="report-traceability">
-              <h3 className={s.sectionHeading}>
-                <span>{tr('验收追溯矩阵', 'Acceptance traceability matrix')}</span>
-                <span
-                  className={cx(
-                    s.pill,
-                    report.acceptanceTraceability.covered === report.acceptanceTraceability.total
-                      ? s.pillOk
-                      : s.pillWarn,
-                  )}
-                >
+            <section className={s.section} data-testid="report-traceability">
+              <h2 className={s.sectionHeading}>
+                <span>{tr('验收条件', 'Acceptance criteria')}</span>
+                <span className={s.coverage}>
                   {tr(
                     `覆盖率 ${report.acceptanceTraceability.covered}/${report.acceptanceTraceability.total}（${
                       report.acceptanceTraceability.total > 0
@@ -1243,13 +1406,26 @@ export function ReportView({
                     }%)`,
                   )}
                 </span>
-              </h3>
+              </h2>
               <ul className={s.traceList}>
                 {report.acceptanceTraceability.items.map((item) => (
                   <li key={item.id} className={s.traceItem}>
                     <span className={s.traceId}>{item.id}</span>
-                    <span className={s.traceText}>{item.text}</span>
-                    {item.verifyKind && <span className={s.pill}>{item.verifyKind}</span>}
+                    <span className={s.traceText}>
+                      {item.text !== item.id ? item.text : criteria.get(item.id)}
+                      {item.verifyKind && (
+                        <span className={s.verifyKind}>
+                          {
+                            {
+                              acceptance_test: tr('验收测试', 'Acceptance test'),
+                              command: tr('命令检查', 'Command'),
+                              review: tr('审查', 'Review'),
+                              manual: tr('人工验收', 'Manual'),
+                            }[item.verifyKind]
+                          }
+                        </span>
+                      )}
+                    </span>
                     <span
                       className={cx(
                         s.pill,
@@ -1276,11 +1452,9 @@ export function ReportView({
 
           {/* v0.8 Waivers & WARN/flaky explicit details */}
           {((report.waivers?.length ?? 0) > 0 || (report.gateWarnings?.length ?? 0) > 0) && (
-            <section className={s.v08Section} data-testid="report-waivers-warnings">
-              <h3 className={s.sectionHeading}>
-                <span>
-                  {tr('Waiver 与告警 / 抖动偏差', 'Waivers & warnings / flaky deviations')}
-                </span>
+            <section className={s.section} data-testid="report-waivers-warnings">
+              <h2 className={s.sectionHeading}>
+                <span>{tr('豁免与告警', 'Waivers and warnings')}</span>
                 <span className={cx(s.pill, s.pillWarn)}>
                   {(() => {
                     const count =
@@ -1288,7 +1462,7 @@ export function ReportView({
                     return tr(`${count} 项`, `${count} ${count === 1 ? 'item' : 'items'}`);
                   })()}
                 </span>
-              </h3>
+              </h2>
               <ul className={s.waiverList}>
                 {(report.waivers ?? []).map((w) => (
                   <li key={w.id} className={s.traceItem}>
@@ -1323,13 +1497,13 @@ export function ReportView({
 
           {/* v0.8 Review 4 Redlines with file:line */}
           {report.redlines && report.redlines.length > 0 && (
-            <section className={s.v08Section} data-testid="report-redlines">
-              <h3 className={s.sectionHeading}>
-                <span>{tr('审查 4 条红线', '4 Review Redlines')}</span>
+            <section className={s.section} data-testid="report-redlines">
+              <h2 className={s.sectionHeading}>
+                <span>{tr('审查红线', 'Review redlines')}</span>
                 <span className={s.sectionSub}>
                   {tr('防作弊与最小变更核验', 'Anti-cheating & minimal-diff checks')}
                 </span>
-              </h3>
+              </h2>
               <ul className={s.redlineList}>
                 {report.redlines.map((r) => (
                   <li
@@ -1361,30 +1535,42 @@ export function ReportView({
 
           {/* v0.8 6-Trailer Preview */}
           {(report.trailers || report.trailerPreviewText) && (
-            <section className={s.v08Section} data-testid="report-trailers">
-              <h3 className={s.sectionHeading}>
-                <span>
-                  {tr('压缩提交 Trailer 预览（6 项）', 'Squash commit trailer preview (6)')}
-                </span>
-                <span className={s.sectionSub}>
-                  {tr('供离线 baton verify 核验', 'For offline baton verify checks')}
-                </span>
-              </h3>
+            <details className={s.more} data-testid="report-trailers">
+              <summary>
+                {tr('提交凭证', 'Commit trailers')}
+                <span className={s.summaryMeta}>baton verify</span>
+              </summary>
               <pre className={s.trailerPre}>
                 {report.trailers ? formatTrailers(report.trailers) : report.trailerPreviewText}
               </pre>
-            </section>
+            </details>
           )}
 
           {/* L2 Per-phase summary lines */}
           <details
             className={s.more}
             open={processOpen}
-            onToggle={(e) => setProcessOpen(e.currentTarget.open)}
+            onToggle={(e) => {
+              setProcessOpen(e.currentTarget.open);
+              revealPanel(e.currentTarget);
+            }}
             data-testid="report-l2"
           >
-            <summary>
-              {tr('过程', 'Process')}
+            <summary ref={processSummary}>
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M3 11a9 9 0 1 1 2.4 7.1M3 5v6h6M12 7v5l3 2" />
+              </svg>
+              {tr('执行过程', 'Process')}
               <span className={s.summaryMeta}>
                 {tr(
                   `${report.l2Phases.length} 个阶段`,
@@ -1401,13 +1587,25 @@ export function ReportView({
             <ol className={s.timeline}>
               {report.l2Phases.map((p, idx) => (
                 <li key={`${p.phase}-${idx}`} className={cx(p.warning && s.timelineWarn)}>
-                  <span className={s.phaseName}>{p.phase}</span>
+                  <span className={s.phaseName}>
+                    {phaseLabel(p.phase, locale)}
+                    {phaseLabel(p.phase, locale) !== p.phase && <code>{p.phase}</code>}
+                  </span>
                   <span className={s.phaseMuted}>{p.actor}</span>
                   <span className={s.phaseMuted}>{p.duration}</span>
-                  <span>{p.summary}</span>
+                  <span>
+                    {p.summary === 'recovered_stop'
+                      ? tr('已确认停止', 'Stop confirmed')
+                      : p.summary}
+                  </span>
                 </li>
               ))}
             </ol>
+            {failure && failure !== errorSummary && (
+              <p className={s.originalError}>
+                {tr('原始错误', 'Original error')} · <code>{failure}</code>
+              </p>
+            )}
           </details>
 
           {/* L3 Lazy-loaded evidence */}
@@ -1417,19 +1615,31 @@ export function ReportView({
             onToggle={(e) => {
               const nextOpen = e.currentTarget.open;
               setEvidenceOpen(nextOpen);
+              revealPanel(e.currentTarget);
               if (nextOpen && !report.evidencePurged && evCache[activeCategory] === undefined) {
                 void loadCategory(activeCategory);
               }
             }}
             data-testid="report-l3"
           >
-            <summary>
-              {tr('证据', 'Evidence')}
-              <span className={s.summaryMeta}>
-                {report.evidencePurged
-                  ? tr('证据已过期清除', 'Evidence purged')
-                  : tr('点开才加载', 'Loads on expand')}
-              </span>
+            <summary ref={evidenceSummary}>
+              <svg
+                width="18"
+                height="18"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 13h8M8 17h5" />
+              </svg>
+              {tr('任务证据', 'Evidence')}
+              {report.evidencePurged && (
+                <span className={s.summaryMeta}>{tr('证据已过期清除', 'Evidence purged')}</span>
+              )}
             </summary>
 
             {report.evidencePurged ? (
@@ -1444,16 +1654,17 @@ export function ReportView({
                 <div
                   className={s.tabs}
                   role="tablist"
+                  onKeyDown={navigateTabs}
                   aria-label={tr('证据类型', 'Evidence category')}
                 >
-                  {EVIDENCE_TABS.filter(
-                    (tab) => !report.l3Categories || report.l3Categories.includes(tab.key),
-                  ).map((tab) => (
+                  {evidenceTabs.map((tab) => (
                     <button
                       key={tab.key}
                       type="button"
                       role="tab"
-                      className={s.tab}
+                      id={'evidence-' + tab.key}
+                      aria-controls="evidence-panel"
+                      tabIndex={activeCategory === tab.key ? 0 : -1}
                       aria-selected={activeCategory === tab.key}
                       onClick={() => {
                         setEvidenceOpen(true);
@@ -1465,7 +1676,14 @@ export function ReportView({
                   ))}
                 </div>
 
-                <div className={s.pane} role="tabpanel" data-testid="report-l3-pane">
+                <div
+                  className={s.pane}
+                  role="tabpanel"
+                  id="evidence-panel"
+                  aria-labelledby={'evidence-' + activeCategory}
+                  tabIndex={0}
+                  data-testid="report-l3-pane"
+                >
                   {evLoading[activeCategory] ? (
                     <div className={s.evLoading}>{tr('正在加载证据…', 'Loading evidence…')}</div>
                   ) : evError[activeCategory] ? (

@@ -1,15 +1,16 @@
 .panel {
+  composes: floating from './Dialog.module.css';
   position: absolute;
   top: calc(100% + 8px);
   right: 24px;
   z-index: 30;
   width: min(380px, calc(100vw - 24px));
   background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.14);
-  overflow: hidden;
-  animation: rise 0.3s var(--spring);
+  overflow-x: hidden;
+  max-height: calc(100dvh - var(--header-height) - 20px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: rise var(--dur-base) var(--ease-drill);
 }
 .head {
   display: flex;
@@ -19,10 +20,10 @@
 }
 .head b {
   flex: 1;
-  font-size: 14px;
+  font-size: var(--text-base);
 }
 .scope {
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 .body {
@@ -33,8 +34,8 @@
 .group {
   margin: 0;
   padding: 8px 8px 4px;
-  font-size: 11px;
-  color: var(--neutral);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
 }
 .empty {
   margin: 0;
@@ -44,20 +45,20 @@
 }
 .error {
   margin: 0 14px 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--danger-ink);
 }
 .foot {
   margin: 0;
   padding: 10px 14px;
   border-top: 1px solid var(--line);
-  font-size: 11px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(-6px) scale(0.98);
+    transform: translateY(6px);
   }
 }
 @media (max-width: 560px) {

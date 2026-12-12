@@ -3,6 +3,8 @@ import { cx } from '../cx';
 import { validateModelId } from '../draft-model';
 import { useI18n } from '../i18n';
 import type { IntegrationModelsView } from '../types';
+import b from '../styles/button.module.css';
+import f from '../styles/form.module.css';
 import s from './DeveloperModelSelector.module.css';
 
 export interface DeveloperPreferenceValue {
@@ -247,6 +249,7 @@ export function DeveloperModelSelector({
               {customOpen && (
                 <form className={s.custom} onSubmit={handleCustomSubmit}>
                   <input
+                    className={f.control}
                     type="text"
                     value={customInput}
                     placeholder={tr(
@@ -259,7 +262,7 @@ export function DeveloperModelSelector({
                       setError(null);
                     }}
                   />
-                  <button type="submit" className={s.pill} disabled={saving}>
+                  <button type="submit" className={b.primaryCompact} disabled={saving}>
                     {tr('应用模型 ID', 'Apply model ID')}
                   </button>
                 </form>

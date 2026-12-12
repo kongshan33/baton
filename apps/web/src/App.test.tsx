@@ -1,4 +1,6 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { NeedsYou } from './components/NeedsYou';
+import { Header } from './components/Header';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -68,9 +70,9 @@ describe('local session connection', () => {
     service = installService({ projects_list: () => [] });
     renderApp();
     expect(await screen.findByText('没有可访问的项目')).toBeInTheDocument();
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Agent' }));
+    await userEvent.setup().click(screen.getByRole('link', { name: 'Agent 舰队' }));
     expect(await screen.findByRole('article', { name: 'codex' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '设置' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: '设置' })).not.toBeInTheDocument();
   });
 });
 describe('project selection', () => {
@@ -155,6 +157,63 @@ describe('needs you', () => {
     await user.click(later);
     expect(screen.getByRole('button', { name: '稍后' })).toHaveFocus();
   });
+  it('keeps the live card usable during deferral and only dismisses a removed item', async () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    // jsdom exposes WebkitAnimation but no AnimationEvent, so React listens for the prefix.
+    const finish = (element: Element) => {
+      if ('AnimationEvent' in window) fireEvent.animationEnd(element);
+      else fireEvent(element, new Event('webkitAnimationEnd', { bubbles: true }));
+    };
+    const items = threeNeeds();
+    const deck = (needs: typeof items | null) => (
+      <NeedsYou needs={needs} error={null} headingRef={{ current: null }} onOpen={vi.fn()} />
+    );
+    const { container, rerender } = render(deck(items));
+    const later = screen.getByRole('button', { name: '稍后' });
+    await userEvent.setup().click(later);
+    expect(later).toHaveFocus();
+    expect(screen.getByRole('article')).toHaveTextContent('任务乙');
+    const sink = container.querySelector('[inert]')!;
+    expect(sink).toHaveClass('sink');
+    expect(sink).toHaveTextContent('任务甲');
+    finish(sink);
+    expect(container.querySelector('[inert]')).toBeNull();
+    rerender(deck(null));
+    rerender(deck([...items]));
+    expect(screen.getByRole('article')).toHaveTextContent('任务乙');
+    expect(container.querySelector('[inert]')).toBeNull();
+    rerender(deck([items[0], items[2]]));
+    expect(container.querySelector('[inert]')).toHaveClass('dismiss');
+    expect(screen.getByRole('article')).toHaveTextContent('任务丙');
+    finish(container.querySelector('[inert]')!);
+    expect(container.querySelector('[inert]')).toBeNull();
+  });
+  it('animates the badge on a new ID even with unchanged count, never on reorder or resync', () => {
+    const [a, b, c] = threeNeeds();
+    const header = (needs: ReturnType<typeof threeNeeds> | null) => (
+      <Header
+        title="Baton"
+        needs={needs}
+        connection={{ text: '在线', connected: true }}
+        onBell={vi.fn()}
+      />
+    );
+    const { rerender } = render(header([a, b]));
+    const dot = (n: number) =>
+      screen.getByRole('button', { name: `需要你处理的事项，${n} 项` }).querySelector('span');
+    expect(dot(2)).not.toHaveClass('arrived');
+    rerender(header([b, a]));
+    expect(dot(2)).not.toHaveClass('arrived');
+    rerender(header([c, a]));
+    expect(dot(2)).toHaveClass('arrived');
+    rerender(header([a]));
+    expect(dot(1)).not.toHaveClass('arrived');
+    rerender(header(null));
+    rerender(header([a, b, c]));
+    expect(dot(3)).not.toHaveClass('arrived');
+    rerender(header([]));
+    expect(dot(0)).toBeNull();
+  });
   it('links each card to the in-page draft or running view and opens it on click', async () => {
     service = installService();
     service.needs = threeNeeds().slice(0, 1);
@@ -221,7 +280,8 @@ describe('live updates', () => {
     expect(stream.url).toBe('/events?projectId=p&after=41');
     expect(screen.getByText('等待连接')).toBeInTheDocument();
     act(() => stream.open());
-    expect(await screen.findByText('后台运行中')).toBeInTheDocument();
+    expect(screen.getByRole('banner')).toHaveAttribute('data-connected', 'true');
+    expect(screen.queryByText(/后台运行中|本地模式|等待连接/)).not.toBeInTheDocument();
     service.today = { tasks: [task('n', { goal: '新任务' })], requests: [] };
     await act(async () => stream.emit(42));
     expect(await screen.findByText('新任务')).toBeInTheDocument();

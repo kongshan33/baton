@@ -1,13 +1,27 @@
+.floating {
+  border: 0;
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-natural-md);
+}
+@media (forced-colors: active) {
+  /* System colors suppress the shadow, including its 1px edge. */
+  .floating {
+    border: 1px solid CanvasText;
+  }
+}
 .dialog {
+  composes: floating;
   width: min(460px, calc(100% - 32px));
-  box-shadow: 0 16px 60px #1a1b1e29;
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .dialog::backdrop {
-  background: #1a1b1e50;
+  background: var(--gray-alpha-350);
 }
 .heading {
-  font-size: 20px;
   margin: 0;
+  font: 500 var(--text-lg) / 1.5rem var(--font-display);
 }
 .body {
   overflow-wrap: anywhere;

@@ -4,11 +4,12 @@ import { api, ApiError } from './api';
 import { AllTasksView } from './components/AllTasksView';
 import { CircuitBreakWaiverView } from './components/CircuitBreakWaiverView';
 import { DraftView } from './components/DraftView';
-import { Header } from './components/Header';
+import { AppShell } from './components/AppShell';
 import { Hero } from './components/Hero';
 import { ImportDiscussionDialog } from './components/ImportDiscussionDialog';
 import { MergeQueueView } from './components/MergeQueueView';
-import { ErrorLine, ResultLine } from './components/Message';
+import { ErrorLine } from './components/Message';
+import { useToast } from './components/Toast';
 import { NeedsYou } from './components/NeedsYou';
 import { OnboardingWizard } from './components/OnboardingWizard';
 import { AgentFleet } from './components/AgentFleet';
@@ -20,21 +21,15 @@ import { RunningView } from './components/RunningView';
 import { SettingsView } from './components/SettingsView';
 import { useRescueFocus } from './hooks/useRescueFocus';
 import { useAction } from './hooks/useAction';
+import { useHomeReaction } from './hooks/useBatonReaction';
 import { useTodayEvents } from './hooks/useTodayEvents';
 import { ConnectionBanner } from './components/ConnectionBanner';
 import { NoticePanel } from './components/NoticePanel';
 import { useNeedsYou, canReadAllProjects } from './hooks/useNeedsYou';
-import {
-  buildConsolePageUrl,
-  openIn,
-  projectHref,
-  readConsolePage,
-  type ConsolePage,
-} from './navigate';
+import { openIn, projectHref, readConsolePage, type ConsolePage } from './navigate';
 import { useI18n } from './i18n';
 import { deriveRows, greeting, mood } from './model';
 import type { IdentityView, PolicyStatusView, ProjectView, TodayView } from './types';
-import s from './App.module.css';
 
 interface Props {
   page: ConsolePage;
@@ -51,7 +46,7 @@ function pageKindForStatus(status: string | undefined): 'draft' | 'report' | 'ru
 
 /** The signed-in "today" page for one project. */
 export function Console({ identity, projects, project, page, openPage }: Props) {
-  const { locale, isEn, tr } = useI18n();
+  const { locale, tr } = useI18n();
   const client = useQueryClient();
   const today = useQuery({
     queryKey: ['today', project.id],
@@ -99,6 +94,12 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
   const [goal, setGoal] = useState('');
   const [importOpen, setImportOpen] = useState(false);
   const [policyDrawerOpen, setPolicyDrawerOpen] = useState(false);
+  const watching = page.kind === 'home' && live.connection.connected && !live.stale;
+  const { event, play } = useHomeReaction(
+    project.id,
+    watching && !needsQuery.error ? (needs?.length ?? null) : null,
+    watching && !today.error ? (data?.summary?.delivered ?? null) : null,
+  );
   const openDraft = useCallback(
     (id: string | null) => {
       openPage(id ? { kind: 'draft', taskId: id } : { kind: 'home' });
@@ -127,7 +128,10 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
     },
     {
       onSuccess: () => {
-        if (draftRequest.current?.taskId) openDraft(draftRequest.current.taskId);
+        if (draftRequest.current?.taskId) {
+          play('hop', draftRequest.current.taskId);
+          openDraft(draftRequest.current.taskId);
+        }
         draftRequest.current = null;
         setGoal('');
         void refresh();
@@ -222,7 +226,7 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
     },
     [identity.role, navigateLocalHref, project.id],
   );
-  const [result, setResult] = useState('');
+  const { notify, toast } = useToast();
   const heading = useRef<HTMLHeadingElement>(null);
   useRescueFocus(heading);
   useEffect(() => {
@@ -246,64 +250,64 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
   }, [expired]);
   return (
     <>
-      <Header
+      <AppShell
         projects={projects}
         project={project}
-        nav
-        agentsActive={page.kind === 'agents'}
-        settingsActive={page.kind === 'settings'}
-        needs={items?.length}
+        page={page}
+        onNavigate={openPage}
+        mergeCount={mergeCount}
+        mergeNeedsCount={mergeNeeds.length}
+        summary={data?.summary}
+        needs={items}
         connection={live.connection}
         canSelect={identity.role === 'owner'}
-        onToday={() => openPage({ kind: 'home' })}
         onBell={(button) => setBell(bell ? null : button)}
-        onPanel={(kind) => {
-          if (kind === 'agents') {
-            openPage({ kind: 'agents' });
-          } else if (kind === 'settings') {
-            openPage({ kind: 'settings' });
-          } else if (kind === 'add-project') {
-            openPage({ kind: 'onboarding' });
-          }
-        }}
+        notices={
+          bell && (
+            <NoticePanel
+              anchor={bell}
+              currentProjectId={project.id}
+              data={{
+                items,
+                allProjects: canReadAllProjects(identity),
+                error: needsQuery.error,
+              }}
+              onOpen={openNeedItem}
+              onClose={(restore) => {
+                setBell(null);
+                if (restore) bell.focus();
+              }}
+            />
+          )
+        }
+        banners={
+          <>
+            <ConnectionBanner banner={live.banner} onDismiss={live.dismiss} />
+            <PolicyBanner
+              mismatch={Boolean(policyStatus.data?.mismatch)}
+              baseBranch={policyStatus.data?.baseBranch ?? project.targetBranch}
+              trustedHash={policyStatus.data?.trustedHash}
+              currentHash={policyStatus.data?.currentHash}
+              onReview={() => setPolicyDrawerOpen(true)}
+            />
+          </>
+        }
       >
-        {bell && (
-          <NoticePanel
-            anchor={bell}
-            currentProjectId={project.id}
-            data={{
-              items,
-              allProjects: canReadAllProjects(identity),
-              error: needsQuery.error,
-            }}
-            onOpen={openNeedItem}
-            onClose={(restore) => {
-              setBell(null);
-              if (restore) bell.focus();
-            }}
-          />
-        )}
-      </Header>
-      <ConnectionBanner banner={live.banner} onDismiss={live.dismiss} />
-      <PolicyBanner
-        mismatch={Boolean(policyStatus.data?.mismatch)}
-        baseBranch={policyStatus.data?.baseBranch ?? project.targetBranch}
-        trustedHash={policyStatus.data?.trustedHash}
-        currentHash={policyStatus.data?.currentHash}
-        onReview={() => setPolicyDrawerOpen(true)}
-      />
-      <main className={s.main}>
         {page.kind === 'task' ? (
           <p>{tr('正在打开任务…', 'Opening task…')}</p>
         ) : page.kind === 'draft' ? (
           <DraftView
             key={page.taskId}
             taskId={page.taskId}
+            justCreated={event?.reaction === 'hop' && event.taskId === page.taskId}
             project={project}
             onBack={() => openPage({ kind: 'home' })}
             onStarted={(id) => {
+              play('celebrate', id);
               openPage({ kind: 'home' });
-              setResult(tr('已启动任务「' + id + '」。', 'Started task "' + id + '".'));
+              const goal = rows?.find((row) => row.task.id === id)?.task.goal.trim();
+              const title = goal && Array.from(goal).length <= 32 ? goal : id.slice(0, 8);
+              notify(tr(`已启动任务「${title}」`, `Started task “${title}”`));
               void refresh();
             }}
             onNavigate={(href) => {
@@ -396,63 +400,22 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
             projectId={project.id}
             projectName={project.name}
             initialFilter={page.filter ?? 'all'}
-            onBack={() => openPage({ kind: 'home' })}
             onOpenDraft={(id) => openPage({ kind: 'draft', taskId: id })}
             onOpenRunning={(id) => openPage({ kind: 'running', taskId: id })}
             onOpenReport={(id) => openPage({ kind: 'report', taskId: id })}
           />
         ) : (
           <>
-            <nav className={s.regions} aria-label={tr('工作区域', 'Workspace regions')}>
-              {(['home', 'merge'] as const).map((kind) => (
-                <a
-                  key={kind}
-                  href={buildConsolePageUrl({ kind })}
-                  aria-current={page.kind === kind ? 'page' : undefined}
-                  onClick={(event) => {
-                    if (
-                      event.metaKey ||
-                      event.ctrlKey ||
-                      event.shiftKey ||
-                      event.altKey ||
-                      event.button !== 0
-                    )
-                      return;
-                    event.preventDefault();
-                    openPage({ kind });
-                  }}
-                >
-                  {kind === 'home' ? tr('今天', 'Today') : tr('合并队列', 'Merge Queue')}
-                  {kind === 'merge' &&
-                    mergeCount > 0 &&
-                    (mergeNeeds.length
-                      ? tr(
-                          ` (${mergeCount}，${mergeNeeds.length} 需处理)`,
-                          ` (${mergeCount}, ${mergeNeeds.length} need attention)`,
-                        )
-                      : ` (${mergeCount})`)}
-                </a>
-              ))}
-            </nav>
-            {data?.summary && (
-              <p className={s.summary}>
-                {isEn ? (
-                  <>
-                    Delivered <b>{data.summary.delivered}</b> tasks today with{' '}
-                    <b>{data.summary.interventions}</b> interventions
-                  </>
-                ) : (
-                  <>
-                    今天交付 <b>{data.summary.delivered}</b> 个任务，你介入了{' '}
-                    <b>{data.summary.interventions}</b> 次
-                  </>
-                )}
-              </p>
-            )}
             <ErrorLine text={today.error?.message} />
             {page.kind === 'home' && (
               <div>
                 <Hero
+                  celebrating={event?.reaction === 'celebrate'}
+                  startedGoal={
+                    event?.reaction === 'celebrate' && event.taskId
+                      ? rows?.find((row) => row.task.id === event.taskId)?.task.goal
+                      : undefined
+                  }
                   mood={data && needs ? mood(needs.length, data) : 'idle'}
                   greeting={hello}
                   canAsk={['owner', 'coordinator'].includes(identity.role)}
@@ -472,12 +435,13 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
                   onOpen={openNeedItem}
                 />
                 <RunningTasks
+                  key={project.id}
                   rows={rows}
                   projectId={project.id}
                   onOpenAllTasks={() => openPage({ kind: 'all-tasks' })}
                   onOpenTask={openTask}
                 />
-                <ResultLine text={result} />
+                {toast}
               </div>
             )}
             {page.kind === 'merge' && (
@@ -490,7 +454,7 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
             )}
           </>
         )}
-      </main>
+      </AppShell>
       <PolicyDiffDrawer
         open={policyDrawerOpen}
         baseBranch={policyStatus.data?.baseBranch ?? project.targetBranch}
@@ -515,6 +479,7 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
         onClose={() => setImportOpen(false)}
         onImported={(taskId) => {
           setImportOpen(false);
+          play('hop', taskId);
           openDraft(taskId);
           void refresh();
         }}

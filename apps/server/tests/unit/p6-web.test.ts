@@ -87,13 +87,14 @@ function createFixture(t: test.TestContext) {
 }
 
 test('p6-web (29.11): top-level pages and home navigation switch in-page without opening new windows', () => {
+  const sidebar = readFileSync('apps/web/src/components/Sidebar.tsx', 'utf8');
   const header = readFileSync('apps/web/src/components/Header.tsx', 'utf8');
   const consoleSrc = readFileSync('apps/web/src/Console.tsx', 'utf8');
   const routing = readFileSync('apps/web/src/hooks/useConsolePage.ts', 'utf8');
 
-  assert.match(header, /今天/);
-  assert.match(header, /Agent/);
-  assert.match(header, /设置/);
+  for (const label of ['今天', '合并队列', '全部任务', 'Agent 舰队', '设置']) {
+    assert.ok(sidebar.includes(label));
+  }
   assert.match(header, /onBell/);
   assert.match(routing, /popstate/);
   assert.match(consoleSrc, /SettingsView/);
@@ -101,7 +102,7 @@ test('p6-web (29.11): top-level pages and home navigation switch in-page without
   assert.match(consoleSrc, /AllTasksView/);
 
   // In-page navigation only: never open new browser windows/tabs for shell regions
-  for (const src of [header, consoleSrc, routing]) {
+  for (const src of [sidebar, header, consoleSrc, routing]) {
     assert.doesNotMatch(src, /window\.open\s*\(/);
     assert.doesNotMatch(src, /target=['"]_blank['"]/);
   }

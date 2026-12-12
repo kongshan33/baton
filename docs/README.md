@@ -18,7 +18,8 @@
 | `docs/internals/roadmap.md` | 阶段顺序、依赖、出口与状态 | 阶段顺序、范围或状态改变 |
 | `docs/internals/product-spec.md` | 用户流程、产品规则、状态、P0～P7 验收清单 | 产品行为改变；验收勾选附证据 |
 | `docs/internals/architecture.md` | 边界、数据流、数据模型、D-01～D-03 详述 | 模块、契约或数据所有权改变 |
-| `docs/internals/design-system.md` | tokens、组件、动效与交互规范 | 视觉或交互规则改变 |
+| `docs/internals/design-system.md` | 设计原则、布局、组件行为、动效与交互规范 | 交互或行为规则改变 |
+| `docs/internals/visual-spec.md` | 视觉令牌、字体、形状、阴影与组件外观（参照 ElevenLabs 产品端实测） | 视觉规则改变；与 `apps/web/src/styles/tokens.css` 同步 |
 | `docs/internals/competitive.md` | 竞品对照与差异化 | 竞品或定位改变 |
 | `docs/history/design-v0.6.md` | v0.6 设计基线 | 历史文档，不再更新 |
 | `docs/reports/pN/` | 阶段 README、REPORT、evidence.json、检查与测试输出 | 阶段验收时 |

@@ -1,6 +1,9 @@
 import { useId, useState, type FormEvent } from 'react';
 import type { DraftViewData } from '../types';
 import { useI18n } from '../i18n';
+import a from '../styles/alert.module.css';
+import b from '../styles/button.module.css';
+import f from '../styles/form.module.css';
 import s from './DraftView.module.css';
 
 export type ChangePlanInput = Pick<
@@ -58,7 +61,7 @@ export function DraftChangePlan({
       <summary id={id}>
         {tr('维护项与兼容性授权', 'Maintenance and compatibility authorizations')}
       </summary>
-      <form aria-labelledby={id} onSubmit={submit}>
+      <form className={f.field} aria-labelledby={id} onSubmit={submit}>
         <label htmlFor={id + '-m'}>
           {tr(
             '维护项，每行填写 M-编号 | 文件 | 授权的具体改动',
@@ -66,11 +69,13 @@ export function DraftChangePlan({
           )}
         </label>
         <textarea
+          className={f.control}
           id={id + '-m'}
           name="maintenance"
           value={maintenance}
           onChange={(e) => setMaintenance(e.target.value)}
           aria-invalid={invalid.includes('maintenance')}
+          aria-describedby={invalid.includes('maintenance') ? id + '-err' : undefined}
         />
         <label htmlFor={id + '-s'}>
           {tr(
@@ -79,18 +84,20 @@ export function DraftChangePlan({
           )}
         </label>
         <textarea
+          className={f.control}
           id={id + '-s'}
           name="surfaces"
           value={surfaces}
           onChange={(e) => setSurfaces(e.target.value)}
           aria-invalid={invalid.includes('surfaces')}
+          aria-describedby={invalid.includes('surfaces') ? id + '-err' : undefined}
         />
         {invalid.length > 0 && (
-          <p role="alert">
+          <p role="alert" id={id + '-err'} className={a.fieldError}>
             {tr('请用 | 隔开每行的三个字段。', 'Separate all three fields on each line with |.')}
           </p>
         )}
-        <button type="submit" className={s.mini} disabled={busy}>
+        <button type="submit" className={b.secondaryCompact} disabled={busy}>
           {tr('保存授权', 'Save authorizations')}
         </button>
       </form>

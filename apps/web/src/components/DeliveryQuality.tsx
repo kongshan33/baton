@@ -2,6 +2,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '../api';
 import { useAction } from '../hooks/useAction';
+import b from '../styles/button.module.css';
+import f from '../styles/form.module.css';
 import { useI18n } from '../i18n';
 
 type Target = {
@@ -108,39 +110,47 @@ function ReceiptAudit({ taskId, target }: { taskId: string; target: Target }) {
         </p>
       ) : (
         <>
-          <label>
+          <label className={f.field}>
             {tr('独立复核的证据和理由', 'Independent evidence and rationale')}
             <textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2000} />
           </label>
-          <button
-            type="button"
-            disabled={!reason.trim() || save.state === 'pending'}
-            onClick={() => void save.run(true, rejected)}
-          >
-            {target.kind === 'escape_path'
-              ? tr('确认致因并将该路径升为高风险', 'Confirm cause and raise this path to high risk')
-              : rejected
-                ? tr('审查指出了该缺陷', 'Review identified the defect')
-                : tr('确认该范围存在缺陷', 'Confirm defect in scope')}
-          </button>
-          {rejected && (
+          <div className={f.acts}>
             <button
+              className={b.secondaryCompact}
               type="button"
               disabled={!reason.trim() || save.state === 'pending'}
-              onClick={() => void save.run(true, false)}
+              onClick={() => void save.run(true, rejected)}
             >
-              {tr('审查漏掉了该缺陷', 'Review missed this defect')}
+              {target.kind === 'escape_path'
+                ? tr(
+                    '确认致因并将该路径升为高风险',
+                    'Confirm cause and raise this path to high risk',
+                  )
+                : rejected
+                  ? tr('审查指出了该缺陷', 'Review identified the defect')
+                  : tr('确认该范围存在缺陷', 'Confirm defect in scope')}
             </button>
-          )}
-          <button
-            type="button"
-            disabled={!reason.trim() || save.state === 'pending'}
-            onClick={() => void save.run(false)}
-          >
-            {target.kind === 'escape_path'
-              ? tr('排除该路径', 'Rule out this path')
-              : tr('确认该范围未发现缺陷', 'Found no defect in scope')}
-          </button>
+            {rejected && (
+              <button
+                className={b.secondaryCompact}
+                type="button"
+                disabled={!reason.trim() || save.state === 'pending'}
+                onClick={() => void save.run(true, false)}
+              >
+                {tr('审查漏掉了该缺陷', 'Review missed this defect')}
+              </button>
+            )}
+            <button
+              className={b.secondaryCompact}
+              type="button"
+              disabled={!reason.trim() || save.state === 'pending'}
+              onClick={() => void save.run(false)}
+            >
+              {target.kind === 'escape_path'
+                ? tr('排除该路径', 'Rule out this path')
+                : tr('确认该范围未发现缺陷', 'Found no defect in scope')}
+            </button>
+          </div>
           {save.error && <p role="alert">{save.error}</p>}
         </>
       )}
@@ -178,60 +188,54 @@ export function DeliveryQuality({
   return (
     <section aria-label={tr('交付质量与复核', 'Delivery quality and audits')}>
       {summary && (
-        <>
-          <h3>{tr('项目质量指标（累计）', 'Project quality metrics (all time)')}</h3>
-          <dl>
-            <dt>{tr('每个 DONE 的人工介入', 'Interventions per DONE')}</dt>
-            <dd>
-              {q.interventions.perDoneTask === 'unknown'
-                ? tr('无样本', 'No samples')
-                : q.interventions.perDoneTask.toFixed(2)}
-            </dd>
-            <dt>{tr('Waiver 使用率（有回执的 DONE）', 'Waiver use among assessed completions')}</dt>
-            <dd>
-              {ratio(q.waiverUsage.used, q.waiverUsage.assessedDone)} ·{' '}
-              {tr('历史未知', 'Unknown history')} {q.waiverUsage.unknownDone}
-            </dd>
-            <dt>
-              {tr(
-                '误拦率（复核确认良性的门禁判定）',
-                'False blocks among adjudicated benign cases',
-              )}
-            </dt>
-            <dd>{ratio(q.falseBlockRate.hits, q.falseBlockRate.total)}</dd>
-            <dt>
-              {tr(
-                '审查漏检率（复核确认有缺陷的审查回执）',
-                'Misses among reviews adjudicated defective',
-              )}
-            </dt>
-            <dd>{ratio(q.reviewMissRate.hits, q.reviewMissRate.total)}</dd>
-            <dt>
-              {tr('全绿随机抽检（启用后）', 'Random green audits since activation')} ({g.percent}%)
-            </dt>
-            <dd>
-              {tr(
-                `全绿 ${g.eligible} · 抽中 ${g.selected} · 完成 ${g.completed} · 待审 ${g.pending} · 发现缺陷 ${g.findings}`,
-                `${g.eligible} eligible · ${g.selected} selected · ${g.completed} completed · ${g.pending} pending · ${g.findings} defective`,
-              )}
-            </dd>
-            <dt>{tr('交付后事件转发', 'Post-merge event stream')}</dt>
-            <dd>
-              {stream.status === 'unmonitored'
-                ? tr('尚无转发器心跳', 'No forwarder heartbeat')
-                : stream.status === 'gap'
-                  ? tr(
-                      `缺少第 ${stream.contiguous + 1} 号，源端已到 ${stream.highest}`,
-                      `Missing sequence ${stream.contiguous + 1}, source at ${stream.highest}`,
-                    )
-                  : stream.status === 'healthy'
-                    ? tr('心跳正常，序号连续', 'Heartbeat current, sequence contiguous')
-                    : ''}
-              {stream.stale && tr(' 心跳超时', ' Heartbeat overdue')} ·{' '}
-              {tr('待归因', 'Unattributed')} {stream.pendingAttribution}
-            </dd>
-          </dl>
-        </>
+        <dl>
+          <dt>{tr('每个 DONE 的人工介入', 'Interventions per DONE')}</dt>
+          <dd>
+            {q.interventions.perDoneTask === 'unknown'
+              ? tr('无样本', 'No samples')
+              : q.interventions.perDoneTask.toFixed(2)}
+          </dd>
+          <dt>{tr('Waiver 使用率（有回执的 DONE）', 'Waiver use among assessed completions')}</dt>
+          <dd>
+            {ratio(q.waiverUsage.used, q.waiverUsage.assessedDone)} ·{' '}
+            {tr('历史未知', 'Unknown history')} {q.waiverUsage.unknownDone}
+          </dd>
+          <dt>
+            {tr('误拦率（复核确认良性的门禁判定）', 'False blocks among adjudicated benign cases')}
+          </dt>
+          <dd>{ratio(q.falseBlockRate.hits, q.falseBlockRate.total)}</dd>
+          <dt>
+            {tr(
+              '审查漏检率（复核确认有缺陷的审查回执）',
+              'Misses among reviews adjudicated defective',
+            )}
+          </dt>
+          <dd>{ratio(q.reviewMissRate.hits, q.reviewMissRate.total)}</dd>
+          <dt>
+            {tr('全绿随机抽检（启用后）', 'Random green audits since activation')} ({g.percent}%)
+          </dt>
+          <dd>
+            {tr(
+              `全绿 ${g.eligible} · 抽中 ${g.selected} · 完成 ${g.completed} · 待审 ${g.pending} · 发现缺陷 ${g.findings}`,
+              `${g.eligible} eligible · ${g.selected} selected · ${g.completed} completed · ${g.pending} pending · ${g.findings} defective`,
+            )}
+          </dd>
+          <dt>{tr('交付后事件转发', 'Post-merge event stream')}</dt>
+          <dd>
+            {stream.status === 'unmonitored'
+              ? tr('尚无转发器心跳', 'No forwarder heartbeat')
+              : stream.status === 'gap'
+                ? tr(
+                    `缺少第 ${stream.contiguous + 1} 号，源端已到 ${stream.highest}`,
+                    `Missing sequence ${stream.contiguous + 1}, source at ${stream.highest}`,
+                  )
+                : stream.status === 'healthy'
+                  ? tr('心跳正常，序号连续', 'Heartbeat current, sequence contiguous')
+                  : ''}
+            {stream.stale && tr(' 心跳超时', ' Heartbeat overdue')} · {tr('待归因', 'Unattributed')}{' '}
+            {stream.pendingAttribution}
+          </dd>
+        </dl>
       )}
       {!!q.repairs?.length && (
         <>
@@ -241,7 +245,11 @@ export function DeliveryQuality({
               <li key={r.taskId}>
                 <code>{r.revision}</code> ·{' '}
                 {onOpenTask ? (
-                  <button type="button" onClick={() => onOpenTask(r.taskId)}>
+                  <button
+                    className={b.secondaryCompact}
+                    type="button"
+                    onClick={() => onOpenTask(r.taskId)}
+                  >
                     {tr('打开修复任务', 'Open repair task')} {r.taskId}
                   </button>
                 ) : (

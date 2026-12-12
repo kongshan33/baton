@@ -1,9 +1,12 @@
+import { useArrivals } from '../hooks/useArrivals';
+import m from '../styles/motion.module.css';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import { allTasksUrl, taskUrl, type Row } from '../model';
 import { Empty } from './Empty';
 import sec from './Section.module.css';
 import t from './TaskList.module.css';
+const taskId = (row: Row) => row.task.id;
 interface Props {
   rows: Row[] | null;
   projectId: string;
@@ -12,6 +15,7 @@ interface Props {
 }
 export function RunningTasks({ rows, projectId, onOpenAllTasks, onOpenTask }: Props) {
   const { tr } = useI18n();
+  const added = useArrivals(rows, taskId);
   return (
     <section className={sec.block} aria-labelledby="h-run">
       <div className={sec.head}>
@@ -41,7 +45,7 @@ export function RunningTasks({ rows, projectId, onOpenAllTasks, onOpenTask }: Pr
           <Empty as="li">{tr('没有进行中的任务。', 'No tasks in progress.')}</Empty>
         )}
         {rows?.map((r) => (
-          <li key={r.task.id} className={t.task}>
+          <li key={r.task.id} className={cx(t.task, added.has(r.task.id) && m.arrival)}>
             <a
               className={t.row}
               href={taskUrl(projectId, r.task)}
@@ -74,7 +78,7 @@ export function RunningTasks({ rows, projectId, onOpenAllTasks, onOpenTask }: Pr
 function Step({ line, dot }: { line: boolean | null; dot: string }) {
   return (
     <>
-      {line !== null && <i className={cx(t.ln, line && t.done)} />}
+      {line !== null && <i className={cx(t.ln, dot === 'cur' ? t.flow : line && t.done)} />}
       <span className={cx(t.dot, dot && t[dot])}>{dot === 'done' ? '✓' : ''}</span>
     </>
   );

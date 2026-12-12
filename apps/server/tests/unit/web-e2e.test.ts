@@ -86,7 +86,14 @@ test(
       const { page, problems } = await open(context);
       await page.goto(f.link());
       await page.getByRole('heading', { name: /今天交给 Baton 什么/ }).waitFor();
-      await page.getByText('后台运行中').waitFor();
+      await page.locator('header[data-connected="true"]').waitFor();
+      assert.equal(
+        await page
+          .getByRole('banner')
+          .getByText(/后台运行中|本地模式/)
+          .count(),
+        0,
+      );
       assert.equal(await needsCount(page), '2');
       assert.equal(await page.locator('ul > li').count(), 6);
       assert.match(await page.locator('article').innerText(), /应该保留旧的错误码吗？|额度已用尽/);
@@ -140,7 +147,7 @@ test(
         await page.getByRole('heading', { name: 'Agent 舰队' }).waitFor();
         assert.equal(
           await page
-            .getByRole('button', { name: 'Agent', exact: true })
+            .getByRole('link', { name: 'Agent 舰队', exact: true })
             .getAttribute('aria-current'),
           'page',
         );
@@ -182,7 +189,7 @@ test('events from the service update the page without a reload', options, async 
     const context = await browser.newContext();
     const { page } = await open(context);
     await page.goto(f.link());
-    await page.getByText('后台运行中').waitFor();
+    await page.locator('header[data-connected="true"]').waitFor();
     assert.equal(await needsCount(page), '2');
     f.seed('p', '实时出现的任务', { status: 'RUNNING', phase: 'VERIFY' }, '这是新问题吗？');
     await page.getByText('实时出现的任务').first().waitFor({ timeout: 10000 });
@@ -198,11 +205,11 @@ test('a reload resumes the event stream from the stored cursor', options, async 
     const urls: string[] = [];
     page.on('request', (r) => r.url().includes('/events') && urls.push(r.url()));
     await page.goto(f.link());
-    await page.getByText('后台运行中').waitFor();
+    await page.locator('header[data-connected="true"]').waitFor();
     f.seed('p', '游标任务', {});
     await page.getByText('游标任务').first().waitFor({ timeout: 10000 });
     await page.reload();
-    await page.getByText('后台运行中').waitFor();
+    await page.locator('header[data-connected="true"]').waitFor();
     const after = (u: string) => new URL(u).searchParams.get('after');
     assert.equal(after(urls[0]), '0');
     assert.notEqual(after(urls.at(-1)!), '0', 'the reload should resume, not replay from zero');
@@ -250,7 +257,7 @@ test('an open task detail refreshes in place on a project event', options, async
     try {
       const { page } = await open(context);
       await page.goto(f.link());
-      await page.getByText('后台运行中').waitFor();
+      await page.locator('header[data-connected="true"]').waitFor();
       const task = f.seed('p', '详情刷新前', { status: 'RUNNING' });
       await page.getByRole('link', { name: /详情刷新前/ }).click();
       await page.getByRole('heading', { name: '详情刷新前' }).waitFor();
@@ -314,7 +321,7 @@ test('Escape closes the fleet dialog', options, async () => {
     const context = await browser.newContext();
     const { page } = await open(context);
     await page.goto(f.link());
-    await page.getByRole('button', { name: 'Agent', exact: true }).click();
+    await page.getByRole('link', { name: 'Agent 舰队', exact: true }).click();
     await page.getByRole('button', { name: '添加 ACP Agent' }).click();
     const agentDialog = page.getByRole('dialog', { name: '添加 ACP Agent' });
     await agentDialog.waitFor();
@@ -331,11 +338,11 @@ test(
       const context = await browser.newContext();
       const { page, problems } = await open(context);
       await page.goto(f.link());
-      await page.getByRole('button', { name: 'Agent', exact: true }).click();
+      await page.getByRole('link', { name: 'Agent 舰队', exact: true }).click();
       await page.getByRole('heading', { name: 'Agent 舰队' }).waitFor();
       await page.getByRole('article').first().waitFor();
       assert.equal(new URL(page.url()).searchParams.get('view'), 'agents');
-      await page.getByRole('button', { name: '设置' }).click();
+      await page.getByRole('link', { name: '设置', exact: true }).click();
       await page.getByRole('tab', { name: '全局设置' }).click();
       await page.getByRole('button', { name: '退出工作台' }).click();
       await page.getByRole('heading', { name: '设置' }).waitFor();
@@ -357,7 +364,17 @@ test('mobile fleet adds a missing ACP command and removes the failed setup', opt
     try {
       const { page, problems } = await open(context);
       await page.goto(f.link());
-      await page.getByRole('button', { name: 'Agent', exact: true }).click();
+      const menu = page.getByRole('button', { name: '打开导航' });
+      await menu.click();
+      const drawer = page.getByRole('dialog', { name: '侧边导航' });
+      assert.equal(await drawer.locator(':focus').count(), 1);
+      await page.keyboard.press('Escape');
+      await drawer.waitFor({ state: 'hidden' });
+      assert.equal(await menu.evaluate((el) => el === document.activeElement), true);
+      await menu.click();
+      await page.getByRole('link', { name: 'Agent 舰队', exact: true }).click();
+      await drawer.waitFor({ state: 'hidden' });
+      assert.equal(await menu.getAttribute('aria-expanded'), 'false');
       await page.getByRole('button', { name: '添加 ACP Agent' }).click();
       const dialog = page.getByRole('dialog', { name: '添加 ACP Agent' });
       await dialog.getByLabel('启动命令').fill('/baton-no-such-fleet-command');
@@ -431,9 +448,344 @@ test('the mobile layout has no horizontal scrolling', options, async () => {
       inner: window.innerWidth,
     }));
     assert.ok(scroll <= inner, `page is ${scroll}px wide in a ${inner}px viewport`);
+    const menu = page.getByRole('button', { name: '打开导航' });
+    const drawer = page.getByRole('dialog', { name: '侧边导航' });
+    await menu.click();
+    assert.equal(await drawer.evaluate((el) => getComputedStyle(el).transitionDuration), '0.3s');
+    assert.equal((await drawer.boundingBox())?.width, 256);
+    await page.mouse.click(350, 200);
+    await drawer.waitFor({ state: 'hidden' });
+    await menu.click();
+    await page.setViewportSize({ width: 1024, height: 844 });
+    await drawer.waitFor({ state: 'detached' });
+    const sidebar = page.getByRole('complementary', { name: '侧边导航' });
+    assert.equal((await sidebar.boundingBox())?.width, 256);
+    assert.equal((await page.getByRole('banner').boundingBox())?.height, 50);
+    const close = page.getByRole('button', { name: '关闭导航' });
+    await close.click();
+    // The desktop sidebar stays mounted for the slide-out and preserves its scroll position.
+    await page.waitForFunction(() => {
+      const panel = document.querySelector('aside');
+      return panel?.inert && panel.getBoundingClientRect().right <= 0;
+    });
+    assert.ok(await menu.evaluate((el) => el === document.activeElement));
+    await menu.click();
+    await page.waitForFunction(() => {
+      const panel = document.querySelector('aside');
+      return panel && !panel.inert && panel.getBoundingClientRect().left === 0;
+    });
+    assert.ok(await close.evaluate((el) => el === document.activeElement));
+    await page.setViewportSize({ width: 1023, height: 844 });
+    await menu.waitFor();
+    assert.equal(await menu.getAttribute('aria-expanded'), 'false');
     await context.close();
   });
 });
+test(
+  'shared controls and headings use the desktop scale and readable secondary text',
+  options,
+  async () => {
+    await withFixture('busy', async (f) => {
+      const context = await browser.newContext({
+        viewport: { width: 1440, height: 900 },
+        locale: 'zh-CN',
+      });
+      try {
+        const { page, problems } = await open(context);
+        await page.goto(f.link());
+        const goal = page.getByLabel('用一句话描述目标');
+        // Both paints are neutral alpha grays. Composite the hint over the composer over white.
+        const contrast = await goal.evaluate((el) => {
+          function composite(color: string, background: number) {
+            const [gray, , , alpha = 1] = color.match(/[\d.]+/g)!.map(Number);
+            return Math.round(gray * alpha + background * (1 - alpha));
+          }
+          const lum = (gray: number) => ((gray / 255 + 0.055) / 1.055) ** 2.4;
+          const fill = composite(getComputedStyle(el.parentElement!).backgroundColor, 255);
+          const hint = composite(getComputedStyle(el, '::placeholder').color, fill);
+          return (lum(fill) + 0.05) / (lum(hint) + 0.05);
+        });
+        assert.ok(contrast >= 4.5, 'placeholder contrast ' + contrast);
+        const type = (el: Element) => {
+          const { fontSize, fontWeight } = getComputedStyle(el);
+          return [fontSize, fontWeight];
+        };
+        assert.deepEqual(await page.locator('main h1').evaluate(type), ['26px', '400']);
+        assert.deepEqual(await goal.evaluate(type), ['16px', '400']);
+        assert.deepEqual(
+          await goal.evaluate((el) => {
+            const form = el.closest('form')!;
+            return [form.offsetHeight, form.offsetWidth, getComputedStyle(form).backgroundColor];
+          }),
+          [52, 650, 'rgb(255, 255, 255)'],
+        );
+        const bell = page.getByRole('button', { name: '需要你处理的事项，2 项' });
+        assert.deepEqual(
+          await bell
+            .locator('span')
+            .evaluate((el) => [el.getBoundingClientRect().width, el.textContent]),
+          [6, ''],
+        );
+        assert.equal(await bell.getAttribute('title'), '需要你处理的事项，2 项');
+        assert.equal(
+          await page.getByRole('button', { name: '导入讨论' }).locator('svg').count(),
+          0,
+        );
+        assert.equal(
+          (await page.getByRole('button', { name: '开始听写' }).boundingBox())?.width,
+          36,
+        );
+        assert.equal((await page.locator('form canvas').boundingBox())?.width, 28);
+        const deck = page.getByRole('region', { name: '需要你' }).getByRole('article');
+        await deck.waitFor();
+        assert.deepEqual(await deck.locator('b').evaluate(type), ['14px', '500']);
+        assert.deepEqual(await deck.getByRole('button', { name: '稍后' }).evaluate(type), [
+          '14px',
+          '400',
+        ]);
+        assert.equal(await deck.evaluate((el) => getComputedStyle(el).boxShadow), 'none');
+        const badge = deck.locator('span:has(+ b)');
+        assert.deepEqual(await badge.evaluate(type), ['11px', '400']);
+        assert.equal(await badge.evaluate((el) => getComputedStyle(el, '::before').width), '5px');
+        const tones = await page.evaluate(() => {
+          const root = getComputedStyle(document.documentElement);
+          return Array.from(root)
+            .filter((name) => /^--(warn|danger)(-|$)/.test(name))
+            .map((name) => root.getPropertyValue(name).trim());
+        });
+        assert.ok(tones.length > 0);
+        for (const color of tones) {
+          const channels =
+            color.match(/^#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})(?:[a-f0-9]{2})?$/i) ??
+            color.match(/^rgba?\((\d+)[, ]+([0-9]+)[, ]+(\d+)/);
+          assert.ok(channels && channels[1] === channels[2] && channels[2] === channels[3], color);
+        }
+        await page.getByRole('button', { name: '导入讨论' }).click();
+        const dialog = page.getByRole('dialog', { name: '导入讨论' });
+        await dialog.getByRole('heading', { level: 2 }).waitFor();
+        assert.equal(await dialog.evaluate((el) => getComputedStyle(el).borderTopWidth), '0px');
+        await page.emulateMedia({ forcedColors: 'active' });
+        assert.equal(await dialog.evaluate((el) => getComputedStyle(el).borderTopWidth), '1px');
+        await page.keyboard.press('Escape');
+        await dialog.waitFor({ state: 'hidden' });
+        await page.getByRole('button', { name: /需要你处理的事项/ }).click();
+        const notice = page.getByRole('dialog');
+        await notice.waitFor();
+        assert.equal(await notice.evaluate((el) => getComputedStyle(el).borderTopWidth), '1px');
+        await page.emulateMedia({ forcedColors: 'none' });
+        assert.equal(await notice.evaluate((el) => getComputedStyle(el).borderTopWidth), '0px');
+        await page.goto(f.host.url + '/?view=settings');
+        const confirm = page.getByRole('button', { name: '确认检查集合' });
+        await confirm.waitFor();
+        assert.equal((await confirm.boundingBox())!.height, 32);
+        assert.deepEqual(await page.locator('main h1').evaluate(type), ['22px', '500']);
+        assert.deepEqual(await page.locator('main h2').first().evaluate(type), ['16px', '500']);
+        const warning = page.getByText(/这些命令来自仓库文件/);
+        const icon = await warning.evaluate(async (el) => {
+          const style = getComputedStyle(el, '::before');
+          const image = new Image();
+          image.src = style.maskImage.slice(5, -2);
+          await image.decode();
+          return [style.width, style.height, style.clipPath, el.getAnimations().length];
+        });
+        assert.deepEqual(icon, ['20px', '20px', 'none', 0]);
+        assert.deepEqual(
+          await warning.evaluate((el) => [
+            getComputedStyle(el).backgroundColor,
+            getComputedStyle(el, '::before').backgroundColor,
+          ]),
+          ['rgb(250, 250, 250)', 'rgb(169, 91, 4)'],
+        );
+        const draft = f.seed('p', '已准备的草稿', { status: 'DRAFT', phase: 'PLAN' });
+        await page.goto(f.host.url + '/?draft=' + draft.id);
+        const ready = page.getByText('草稿 · 可启动');
+        assert.deepEqual(
+          await ready.evaluate((el) => {
+            const mark = getComputedStyle(el, '::before');
+            return [mark.content.includes('✓'), mark.backgroundColor];
+          }),
+          [true, 'rgba(0, 0, 0, 0)'],
+        );
+        await page.goto(f.host.url + '/?onboarding=1');
+        const path = page.getByLabel('仓库路径', { exact: true });
+        assert.deepEqual(
+          await path.evaluate((el) => [
+            getComputedStyle(el).height,
+            getComputedStyle(el).borderRadius,
+          ]),
+          ['40px', '10px'],
+        );
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  },
+);
+test(
+  'touch layouts fit the viewport and keep controls usable in both languages',
+  options,
+  async () => {
+    await withFixture('busy', async (f) => {
+      const task = f.seed('p', '联调字幕批量导出', {
+        status: 'RUNNING',
+        phase: 'IMPLEMENT',
+        riskLevel: 'high',
+      });
+      const draft = f.seed('p', 'Review ' + 'long-path-'.repeat(10), {
+        status: 'DRAFT',
+        phase: 'PLAN',
+      });
+      const done = f.seed('p', '联调导出完成汇报', { status: 'DONE' });
+      const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        locale: 'zh-CN',
+      });
+      try {
+        const { page, problems } = await open(context);
+        const checkLayout = async () => {
+          await page.evaluate(() => document.fonts.ready.then(() => undefined));
+          assert.equal(await page.locator('main h1:visible').count(), 1);
+          assert.equal(
+            await page.evaluate(() => document.documentElement.scrollWidth),
+            page.viewportSize()!.width,
+          );
+          const small = await page
+            .locator(':is(button, summary, a[href]):visible')
+            .evaluateAll((controls) =>
+              controls
+                .filter((el) => el.getBoundingClientRect().height < 44)
+                .map((el) => el.textContent),
+            );
+          assert.deepEqual(small, []);
+        };
+        await page.goto(f.link());
+        await page.evaluate(() => {
+          Object.defineProperty(navigator, 'clipboard', { value: undefined });
+        });
+        await page.getByRole('button', { name: '导入讨论' }).click();
+        const discussion = page.getByRole('dialog', { name: '导入讨论' });
+        await discussion.getByRole('button', { name: '复制提示语' }).click();
+        await discussion.getByRole('alert').filter({ hasText: '手动复制' }).waitFor();
+        assert.equal(await discussion.getByText('已复制提示语').count(), 0);
+        await checkLayout();
+        await page.goto(f.host.url + '/?allTasks=1');
+        await page.getByLabel('搜索任务').waitFor();
+        await checkLayout();
+        await page.goto(f.host.url + '/?view=settings');
+        const tabs = page.getByRole('tab');
+        await tabs.first().focus();
+        await page.keyboard.press('End');
+        assert.equal(await tabs.last().getAttribute('aria-selected'), 'true');
+        assert.equal(await page.getByRole('link', { name: '管理 Agent 舰队' }).count(), 0);
+        assert.equal(await tabs.last().evaluate((el) => document.activeElement === el), true);
+        await page.keyboard.press('ArrowRight');
+        assert.equal(await tabs.first().getAttribute('aria-selected'), 'true');
+        await checkLayout();
+        await page.goto(f.host.url + '/?onboarding=1');
+        const path = page.getByLabel('仓库路径', { exact: true });
+        await path.waitFor();
+        assert.ok((await path.boundingBox())!.height >= 40);
+        await checkLayout();
+        for (const locale of ['zh-CN', 'en']) {
+          await page.evaluate((lang) => localStorage.setItem('baton.locale', lang), locale);
+          await page.goto(f.host.url + '/?report=' + done.id);
+          await page.getByRole('heading', { level: 1, name: '联调导出完成汇报' }).waitFor();
+          const evidence = page.getByRole('button', { name: /查看证据|View evidence/ });
+          const box = await evidence.boundingBox();
+          assert.ok(box && box.y >= 0 && box.y + box.height <= 844);
+          await page
+            .getByRole('heading', { level: 2, name: /交付保证度声明|Delivery assurance/ })
+            .waitFor();
+          await checkLayout();
+          await evidence.click();
+          const summary = page.getByTestId('report-l3').locator('summary');
+          assert.ok(
+            await summary.evaluate(
+              (el) => document.activeElement === el && el.closest('details')?.open,
+            ),
+          );
+          await page.goto(f.host.url + '/?running=' + task.id);
+          const pipe = page.getByRole('list', { name: /阶段进度条|Phase progress/ });
+          await pipe.waitFor();
+          assert.equal(await pipe.getByRole('listitem').count(), 6);
+          await checkLayout();
+          assert.ok(await pipe.evaluate((el) => el.scrollWidth <= el.clientWidth));
+          await page.goto(f.host.url + '/?draft=' + draft.id);
+          await page.getByTestId('draft-contract-card').waitFor();
+          await checkLayout();
+        }
+        await page.getByRole('button', { name: 'Edit manually' }).click();
+        const form = page.getByTestId('manual-edit-form');
+        await form.locator('textarea').focus();
+        await page.keyboard.press('Tab');
+        const save = form.getByRole('button', { name: 'Save contract fields' });
+        assert.ok(await save.evaluate((el) => el === document.activeElement));
+        const bar = await page.getByTestId('draft-action-bar').boundingBox();
+        assert.ok((await save.evaluate((el) => el.getBoundingClientRect().bottom)) <= bar!.y);
+        await page.goto(f.host.url + '/?view=settings');
+        await page.getByRole('tab', { name: 'Policy & Blind' }).click();
+        await page.getByTestId('policy-active-hash').waitFor();
+        await checkLayout();
+        await page.setViewportSize({ width: 320, height: 760 });
+        await checkLayout();
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  },
+);
+test(
+  'policy drawer contains focus, restores its trigger and respects forced colors',
+  options,
+  async () => {
+    await withFixture('busy', async (f) => {
+      const context = await browser.newContext({ locale: 'zh-CN', forcedColors: 'active' });
+      try {
+        const { page, problems } = await open(context);
+        await page.route('**/api', (route) =>
+          route.request().postDataJSON().method === 'policy_status'
+            ? route.fulfill({
+                json: {
+                  mismatch: true,
+                  baseBranch: 'main',
+                  trustedHash: 'old',
+                  currentHash: 'new',
+                },
+              })
+            : route.continue(),
+        );
+        await page.goto(f.link());
+        const trigger = page.getByRole('button', { name: '查看差异并确认' });
+        await trigger.press('Enter');
+        const drawer = page.getByRole('dialog', { name: /策略变更确认/ });
+        await drawer.waitFor();
+        const first = drawer.getByRole('button', { name: '关闭策略变更抽屉' });
+        assert.ok(await first.evaluate((el) => document.activeElement === el));
+        await page.keyboard.press('Shift+Tab');
+        assert.ok(
+          await drawer
+            .getByRole('button', { name: '取消' })
+            .evaluate((el) => document.activeElement === el),
+        );
+        await page.keyboard.press('Tab');
+        assert.ok(await first.evaluate((el) => document.activeElement === el));
+        await page.keyboard.press('Escape');
+        await drawer.waitFor({ state: 'hidden' });
+        assert.ok(await trigger.evaluate((el) => document.activeElement === el));
+        const goal = page.getByLabel('用一句话描述目标');
+        await goal.focus();
+        assert.equal(await goal.evaluate((el) => getComputedStyle(el).outlineStyle), 'solid');
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  },
+);
 test('with reduced motion requested, nothing keeps animating', options, async () => {
   await withFixture('busy', async (f) => {
     const context = await browser.newContext({ reducedMotion: 'reduce' });
@@ -533,12 +885,14 @@ test(
           .waitFor({ timeout: 10000 });
 
         // Open SettingsView
-        await page.getByRole('button', { name: '设置' }).click();
+        await page.getByRole('link', { name: '设置', exact: true }).click();
         await page.getByTestId('settings-view').waitFor();
 
-        // Checks tab: candidate source, resolved command, confirmed version v1
+        // The resolved script is identical here. Show it once, alongside the source.
         await page.getByText('来自 package.json').waitFor({ timeout: 10000 });
-        await page.getByText('→ node -e "process.exit(0)"').waitFor();
+        const command = 'node -e "process.exit(0)"';
+        await page.getByText(command, { exact: true }).waitFor();
+        assert.equal(await page.getByText(command).count(), 1);
         await page.getByText('v1', { exact: true }).waitFor();
 
         // Policy & Blind Checks tab (Task 37.2)
@@ -630,7 +984,12 @@ test(
         .getByRole('link', { name: '去处理' })
         .click();
       const card = page.getByRole('region', { name: '交付保证度声明' });
-      await card.getByText(/darwin .*seatbelt/).waitFor();
+      const platforms = card
+        .locator('details')
+        .filter({ has: page.locator('summary', { hasText: '检查执行平台' }) });
+      if ((await platforms.getAttribute('open')) === null)
+        await platforms.locator('summary').click();
+      await platforms.getByText(/darwin .*seatbelt/).waitFor();
       const sample = card
         .locator('details')
         .filter({ has: page.locator('summary', { hasText: '全绿抽检 · 人工深审' }) });

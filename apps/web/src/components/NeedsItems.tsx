@@ -1,3 +1,4 @@
+import m from '../styles/motion.module.css';
 import { cx } from '../cx';
 import { useI18n, type Locale } from '../i18n';
 import { needHref, needKindLabel } from '../model';
@@ -5,6 +6,7 @@ import type { NeedsYouItem } from '../types';
 import s from './NeedsItems.module.css';
 interface Props {
   items: NeedsYouItem[];
+  added: ReadonlySet<string>;
   currentProjectId: string;
   /** Opens an item; items of another project switch to it first (R23.8). */
   onOpen: (item: NeedsYouItem, href: string) => void;
@@ -21,7 +23,7 @@ const time = (at: number, locale: Locale) =>
       })
     : '';
 /** One row per "needs you" item, labelled with its project (R23.7). */
-export function NeedsItems({ items, currentProjectId, onOpen, times = true }: Props) {
+export function NeedsItems({ items, added, currentProjectId, onOpen, times = true }: Props) {
   const { locale, tr } = useI18n();
   return (
     <ul className={s.list}>
@@ -29,7 +31,10 @@ export function NeedsItems({ items, currentProjectId, onOpen, times = true }: Pr
         const href = needHref(item);
         const other = item.projectId !== currentProjectId;
         return (
-          <li key={item.projectId + ':' + item.itemId} className={s.item}>
+          <li
+            key={item.projectId + ':' + item.itemId}
+            className={added.has(item.itemId) ? m.arrival : undefined}
+          >
             <a
               className={s.row}
               href={href}

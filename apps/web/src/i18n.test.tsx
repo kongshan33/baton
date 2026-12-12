@@ -103,21 +103,22 @@ describe('i18n locale store and Settings language switcher', () => {
     renderApp();
 
     // Starts in Chinese
-    await waitFor(() => expect(screen.getByRole('button', { name: '设置' })).toBeInTheDocument());
-    await user.click(screen.getByRole('button', { name: '设置' }));
+    await waitFor(() => expect(screen.getByRole('link', { name: '设置' })).toBeInTheDocument());
+    await user.click(screen.getByRole('link', { name: '设置' }));
     await waitFor(() => expect(screen.getByRole('tab', { name: '全局设置' })).toBeInTheDocument());
     await user.click(screen.getByRole('tab', { name: '全局设置' }));
 
     // Switch to English
     await user.click(screen.getByRole('button', { name: 'English' }));
 
-    // Header and back button immediately reflect English
-    expect(screen.getByRole('button', { name: 'Settings' })).toBeInTheDocument();
+    // Navigation and settings immediately reflect English.
+    expect(screen.getByRole('link', { name: 'Settings' })).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Today' })).toBeInTheDocument();
-    expect(screen.getByText('Local Mode')).toBeInTheDocument();
+    expect(screen.queryByText('Local Mode')).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Manage Agent Fleet' })).not.toBeInTheDocument();
 
     // Return to Today view and verify English copy
-    await user.click(screen.getByRole('button', { name: '← Back' }));
+    await user.click(screen.getByRole('link', { name: 'Today' }));
     await waitFor(() =>
       expect(screen.getByRole('button', { name: 'Hand to Baton' })).toBeInTheDocument(),
     );

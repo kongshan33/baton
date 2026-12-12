@@ -45,6 +45,18 @@ describe('deriveRows', () => {
     expect(deriveRows(view([task({ status: 'WAITING_INPUT' })]))[0].dots[1]).toBe('need');
     expect(deriveRows(view([task({ status: 'PAUSED' })]))[0].dots[1]).toBe('');
   });
+  it('keeps the six-step QA marker and stops motion while an answer is required', () => {
+    const qa = task({ phase: 'AUTHOR_TESTS' });
+    expect(deriveRows(view([qa]))[0].dots).toEqual(['done', 'cur', '', '', '', '']);
+    const waiting = view([qa], [{ id: 'q', taskId: qa.id, question: '确认？' }]);
+    expect(deriveRows(waiting)[0].dots[1]).toBe('need');
+    expect(mood(0, waiting)).toBe('idle');
+    for (const status of ['QUEUED', 'RECOVERING', 'WAITING_INPUT', 'PAUSED', 'DONE'] as const) {
+      const data = view([task({ status })]);
+      expect(deriveRows(data)[0].dots).not.toContain('cur');
+      expect(mood(0, data)).toBe('idle');
+    }
+  });
   it('falls back to the raw phase and status names', () => {
     const [row] = deriveRows(view([task({ phase: 'X' as never, status: 'Y' as never })]));
     expect(row.description).toBe('X · Y');

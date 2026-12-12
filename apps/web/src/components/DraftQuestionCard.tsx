@@ -7,6 +7,7 @@ import type {
   InferredAnswer,
   OpenQuestion,
 } from '../types';
+import b from '../styles/button.module.css';
 import s from './DraftView.module.css';
 
 interface Props {
@@ -85,13 +86,13 @@ export function DraftQuestionCard({
               )}
           </p>
           <div className={s.barActs}>
-            <button type="button" className={cx(s.mini, s.miniOk)} onClick={onManualEdit}>
+            <button type="button" className={b.primaryCompact} onClick={onManualEdit}>
               {tr('手工填写契约', 'Fill contract manually')}
             </button>
             {onRetryAutoDraft && (
               <button
                 type="button"
-                className={cx(s.mini, s.miniNo)}
+                className={b.ghostCompact}
                 disabled={retrying}
                 onClick={onRetryAutoDraft}
               >
@@ -136,13 +137,13 @@ export function DraftQuestionCard({
             )}
           </p>
           <div className={s.barActs}>
-            <button type="button" className={cx(s.mini, s.miniOk)} onClick={onManualEdit}>
+            <button type="button" className={b.primaryCompact} onClick={onManualEdit}>
               {tr('手工填写契约', 'Fill contract manually')}
             </button>
             {onRetryAutoDraft && (
               <button
                 type="button"
-                className={cx(s.mini, s.miniNo)}
+                className={b.ghostCompact}
                 disabled={retrying}
                 onClick={onRetryAutoDraft}
               >
@@ -181,7 +182,7 @@ export function DraftQuestionCard({
           Boolean(progress.thinkingSummary)) && (
           <div className={s.invCard} data-testid="coordinator-progress">
             <div className={s.qhead}>
-              <span className={cx(s.kind, s.kindNeutral)}>
+              <span className={s.kindNeutral}>
                 {progress.status === 'running'
                   ? tr('协调者调查中', 'Coordinator inspecting')
                   : tr('协调者调查', 'Coordinator inspection')}
@@ -245,7 +246,10 @@ export function DraftQuestionCard({
               <button
                 key={opt.id || idx}
                 type="button"
-                className={cx(s.opt, question.fromDiscussion && opt.recommended && s.optFromd)}
+                className={cx(
+                  b.secondary,
+                  question.fromDiscussion && opt.recommended && s.optFromd,
+                )}
                 disabled={answering}
                 onClick={() => onAnswer(question.id, { optionId: opt.id, optionIndex: idx })}
               >
@@ -279,7 +283,7 @@ export function DraftQuestionCard({
                 </span>
                 <button
                   type="button"
-                  className={cx(s.mini, s.miniOk)}
+                  className={b.primaryCompact}
                   disabled={answering}
                   onClick={() =>
                     onAnswer(question.id, {
@@ -292,7 +296,7 @@ export function DraftQuestionCard({
                 </button>
                 <button
                   type="button"
-                  className={s.mini}
+                  className={b.secondaryCompact}
                   disabled={answering}
                   onClick={() => setDismissed(suggestionKey)}
                 >

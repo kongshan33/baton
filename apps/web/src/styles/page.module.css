@@ -1,0 +1,50 @@
+/* Page-level pieces shared by every console view. */
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 0 8px;
+  margin-inline-start: -8px;
+  border-radius: var(--radius-lg);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  text-decoration: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
+}
+.back:hover {
+  background: var(--gray-alpha-100);
+  color: var(--ink);
+}
+
+/* Baton speaking: a small mascot avatar next to a message bubble. */
+.intro {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 16px 0 24px;
+}
+.intro > [role='img'] {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin: 0;
+}
+.intro > [role='img'] svg {
+  width: 100%;
+  height: 100%;
+}
+.bubble {
+  align-self: center;
+  max-width: 640px;
+  padding: 10px 14px;
+  background: var(--gray-alpha-50);
+  border: 1px solid var(--line);
+  border-radius: 4px var(--radius-xl) var(--radius-xl) var(--radius-xl);
+  color: var(--ink);
+  font-size: var(--text-base);
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+}

@@ -5,25 +5,90 @@ body {
   margin: 0;
   background: var(--bg);
   color: var(--ink);
-  font:
-    13px/1.5 Inter,
-    'PingFang SC',
-    'Noto Sans SC',
-    system-ui,
-    sans-serif;
+  font: 400 0.875rem/1.4286 var(--font-ui);
   -webkit-font-smoothing: antialiased;
+  accent-color: var(--ink);
 }
-button {
+h1 {
+  font: 500 var(--text-xl) / 1.75rem var(--font-display);
+  letter-spacing: -0.15px;
+}
+/* Balanced wraps keep a heading from ending on a lone character. */
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+}
+/* Prevent user-agent bold defaults from overpowering headings and badges. */
+b,
+strong,
+th,
+summary {
+  font-weight: 500;
+}
+h2 {
+  font: 500 var(--text-lg) / 1.5rem var(--font-ui);
+}
+h3 {
+  font: 500 var(--text-base) / 1.25rem var(--font-ui);
+}
+::placeholder {
+  color: var(--ink-subtle);
+  opacity: 1;
+}
+button,
+input,
+textarea,
+select {
   font: inherit;
   color: inherit;
+}
+button {
   cursor: pointer;
   border: 0;
   background: none;
   padding: 0;
 }
+/* Invalid fields show a distinct edge everywhere; form.module.css repeats it for styled fields. */
+:is(input, textarea, select)[aria-invalid='true'] {
+  border-color: var(--danger);
+  border-bottom-style: dashed;
+}
+/* 2px gap + 1.5px ink ring. Outline, not box-shadow, so element shadows survive focus. */
 :focus-visible {
-  outline: 2px solid var(--info);
+  outline: 1.5px solid var(--ink);
   outline-offset: 2px;
+}
+@media (forced-colors: active) {
+  :focus-visible {
+    /* Forced colors remove the shadows used instead of outlines on text fields. */
+    outline: 2px solid Highlight !important;
+  }
+}
+@media (pointer: coarse) {
+  /* Also cover local compact buttons, segmented tabs and disclosure controls. */
+  button,
+  summary,
+  a[href] {
+    min-height: var(--touch-target) !important;
+    align-content: center;
+  }
+  :where(a[href]) {
+    display: inline-flex;
+    align-items: center;
+  }
+  button {
+    min-width: var(--touch-target);
+  }
+}
+.shadow-natural-xs {
+  box-shadow: var(--shadow-natural-xs);
+}
+.shadow-natural-sm {
+  box-shadow: var(--shadow-natural-sm);
+}
+.shadow-natural-md {
+  box-shadow: var(--shadow-natural-md);
 }
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -31,6 +96,7 @@ button {
   *::after {
     animation-duration: 0.001ms !important;
     animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
     transition-duration: 0.001ms !important;
   }
 }

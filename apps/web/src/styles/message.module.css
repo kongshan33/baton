@@ -1,17 +1,15 @@
-/* Live regions that stay in the DOM and collapse when empty. */
+/* Live regions that stay in the DOM and collapse when empty. Request failures use the danger callout. */
 .error {
-  overflow-wrap: anywhere;
+  composes: callout danger from './alert.module.css';
 }
-.error:not(:empty) {
-  color: var(--warn-ink);
-  background: var(--warn-bg);
-  padding: 10px;
-  border-radius: 8px;
+.warn {
+  composes: callout warn from './alert.module.css';
 }
 .result {
   color: var(--ok-ink);
 }
 .error:empty,
+.warn:empty,
 .result:empty {
   display: none;
 }

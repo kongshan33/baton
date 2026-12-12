@@ -20,9 +20,7 @@ export function PolicyBanner({ mismatch, baseBranch, trustedHash, currentHash, o
   const branch = baseBranch || 'base';
   return (
     <div className={s.banner} role="alert" aria-live="polite" data-testid="policy-banner">
-      <span className={s.icon} aria-hidden="true">
-        !
-      </span>
+      <span className={s.icon} aria-hidden="true" />
       <span className={s.text}>
         {isEn ? (
           <>

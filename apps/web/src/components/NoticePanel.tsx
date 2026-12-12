@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { useArrivals, needId } from '../hooks/useArrivals';
 import { useI18n } from '../i18n';
 import type { NeedsYouItem } from '../types';
 import { NeedsItems } from './NeedsItems';
@@ -39,6 +40,7 @@ export function NoticePanel({ data, currentProjectId, onOpen, onClose, anchor }:
     };
   }, [anchor]);
   const { items } = data;
+  const added = useArrivals(items, needId);
   return (
     <div ref={panel} className={s.panel} role="dialog" aria-labelledby="notice-title">
       <div className={s.head}>
@@ -53,27 +55,27 @@ export function NoticePanel({ data, currentProjectId, onOpen, onClose, anchor }:
       ) : items.length ? (
         <div className={s.body}>
           <p className={s.group}>{tr('需要你', 'Needs You')}</p>
-          <NeedsItems items={items} currentProjectId={currentProjectId} onOpen={onOpen} />
+          <NeedsItems
+            items={items}
+            added={added}
+            currentProjectId={currentProjectId}
+            onOpen={onOpen}
+          />
         </div>
       ) : (
         <p className={s.empty}>
           <span aria-hidden="true">✓ </span>
+          {tr('没有待处理的通知。', 'No notifications need attention.')}
+        </p>
+      )}
+      {!data.allProjects && (
+        <p className={s.foot}>
           {tr(
-            '没有需要你处理的事项。进行中的任务不会打扰你。',
-            'Nothing needs your attention. Running tasks will not interrupt you.',
+            '查看跨项目通知需全部项目权限。',
+            'Viewing all notifications requires access to every project.',
           )}
         </p>
       )}
-      <p className={s.foot}>
-        {tr('只列出需要你处理的事项', 'Only lists items requiring your attention')}
-        {data.allProjects
-          ? ''
-          : tr(
-              '；跨项目汇总需要本机全部项目的访问权限',
-              '; cross-project summary requires access to all local projects',
-            )}
-        {tr('。', '.')}
-      </p>
     </div>
   );
 }

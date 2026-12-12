@@ -1,0 +1,143 @@
+/*
+ * Selectors use :where() so component modules that compose these classes always override them,
+ * whatever order the bundler emits the stylesheets in.
+ *
+ * Shared feedback (visual-spec §6.12). Text and shape remain sufficient without color.
+ */
+
+/* Inline callout: 12px radius, 1px edge, gray fill, 20px glyph on the left. */
+:where(.callout) {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 14px 10px 42px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  background: var(--gray-alpha-50);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.25rem;
+  overflow-wrap: anywhere;
+  --callout-icon: var(--signal-info);
+}
+/* Cut-outs keep punctuation legible regardless of the local font or text zoom. */
+:where(.callout)::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  width: 20px;
+  height: 20px;
+  background-color: var(--callout-icon);
+  mask: var(--icon-info) center / contain no-repeat;
+}
+:where(.warn) {
+  border-color: var(--warn-line);
+  background: var(--warn-subtle);
+  color: var(--warn-ink);
+  --callout-icon: var(--signal-warning);
+}
+:where(.danger) {
+  border-color: var(--danger-line);
+  background: var(--danger-subtle);
+  color: var(--danger-ink);
+  --callout-icon: var(--signal-error);
+}
+:where(.warn)::before,
+.warningIcon {
+  mask-image: var(--icon-warning);
+}
+.warningIcon {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  background-color: var(--signal-warning);
+}
+:where(.danger)::before {
+  mask-image: var(--icon-danger);
+}
+/* Inside a callout, the text runs the full row and actions wrap below it. */
+:where(.calloutTitle) {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+
+/* Status badge: 20px pill, 11/16/400. */
+:where(.badge) {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 20px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  background: var(--fill);
+  color: var(--ink-2);
+  font-size: var(--text-2xs);
+  font-weight: 400;
+  line-height: 1rem;
+  white-space: nowrap;
+}
+:where(.badgeWarn) {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
+}
+:where(.badgeDanger) {
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+}
+:where(.badgeDone) {
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+:where(.badgeWarn)::before {
+  content: '';
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--signal-warning);
+}
+:where(.badgeDanger)::before,
+:where(.fieldError:not(:empty))::before {
+  content: '×' / '';
+  color: var(--signal-error);
+  font-size: var(--text-sm);
+}
+:where(.badgeDone)::before {
+  content: '✓' / '';
+  color: var(--signal-success);
+}
+:where(.fieldError)::before {
+  margin-inline-end: 4px;
+}
+
+/* Field-level error text under an input. */
+:where(.fieldError) {
+  margin: 4px 0 0;
+  color: var(--danger-ink);
+  font-size: var(--text-xs);
+  line-height: 1rem;
+}
+
+@media (forced-colors: active) {
+  :where(.callout) {
+    border-color: CanvasText;
+  }
+  :where(.badgeWarn)::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .warningIcon,
+  :where(.callout)::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}

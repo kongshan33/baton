@@ -1,0 +1,177 @@
+/*
+ * Shared motion (visual-spec §7). Selectors use :where() so composing modules keep control of layout.
+ * base.css turns every animation off under prefers-reduced-motion.
+ */
+
+/* Children rise 6px and fade in over 180ms, 30ms apart; from the 5th child on they share the last delay. */
+:where(.stagger) > * {
+  animation: enter var(--dur-base) var(--ease-drill) both;
+}
+:where(.stagger) > :nth-child(2) {
+  animation-delay: 30ms;
+}
+:where(.stagger) > :nth-child(3) {
+  animation-delay: 60ms;
+}
+:where(.stagger) > :nth-child(4) {
+  animation-delay: 90ms;
+}
+:where(.stagger) > :nth-child(n + 5) {
+  animation-delay: 120ms;
+}
+/* A single block that enters on its own. */
+:where(.enter) {
+  animation: enter var(--dur-base) var(--ease-drill) both;
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+/* Only a newly arrived item gets one brief, neutral fill. No outer glow. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(.attention) {
+    animation: highlight var(--dur-slow) var(--ease-standard);
+  }
+}
+
+/* Skeleton blocks: gray bars with a light sweep every loop while loading. */
+:where(.skeleton) {
+  display: grid;
+  gap: 12px;
+}
+:where(.bar) {
+  display: block;
+  height: 14px;
+  border-radius: var(--radius-sm);
+  background:
+    linear-gradient(90deg, transparent 0%, rgb(255 255 255 / 60%) 50%, transparent 100%) 0 0 / 200%
+      100% no-repeat,
+    var(--gray-alpha-100);
+  animation: sweep var(--dur-loop) linear infinite;
+}
+:where(.block) {
+  height: 72px;
+  border-radius: var(--radius-xl);
+}
+:where(.short) {
+  width: 40%;
+}
+:where(.mid) {
+  width: 70%;
+}
+@keyframes sweep {
+  from {
+    background-position:
+      150% 0,
+      0 0;
+  }
+  to {
+    background-position:
+      -50% 0,
+      0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.bar) {
+    animation: none;
+  }
+}
+/* Visually hidden, still read by assistive technology. */
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* The connector moves one dash per cycle. Vertical pipelines override its axis. */
+.flow {
+  --flow-direction: to right;
+  --flow-offset: 8px 0;
+  background-image: linear-gradient(var(--flow-direction), var(--ink) 50%, transparent 50%);
+  background-size: 8px 8px;
+}
+@keyframes flow {
+  to {
+    background-position: var(--flow-offset);
+  }
+}
+
+/* Live activity is indeterminate. The adjacent text carries the actual stage. */
+.activity {
+  position: relative;
+  height: 4px;
+  flex: none;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--line);
+}
+.activity::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to right, transparent 20%, var(--ink-2), transparent 80%);
+}
+@keyframes activity {
+  from {
+    transform: translateX(-80%);
+  }
+  to {
+    transform: translateX(80%);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .flow {
+    animation: flow var(--dur-step-flow) linear infinite;
+  }
+  .activity::after {
+    animation: activity var(--dur-loop) linear infinite;
+  }
+  /* Leave native disclosure intact where the browser cannot interpolate auto. */
+  @supports (interpolate-size: allow-keywords) and selector(details::details-content) {
+    .disclosure::details-content {
+      interpolate-size: allow-keywords;
+      block-size: 0;
+      opacity: 0;
+      overflow: clip;
+      transition:
+        block-size var(--dur-expand) var(--ease-drill),
+        opacity var(--dur-base) var(--ease-standard),
+        content-visibility var(--dur-expand) allow-discrete;
+    }
+    .disclosure[open]::details-content {
+      block-size: auto;
+      opacity: 1;
+    }
+  }
+}
+@media (forced-colors: active) {
+  .flow {
+    background: CanvasText;
+    animation: none;
+  }
+  .activity {
+    border: 1px solid CanvasText;
+  }
+  .activity::after {
+    inset-inline: 30%;
+    background: CanvasText;
+  }
+}
+
+.arrival {
+  animation:
+    enter var(--dur-base) var(--ease-drill),
+    highlight var(--dur-slow) var(--ease-standard);
+}
+@keyframes highlight {
+  from {
+    background-color: var(--gray-alpha-100);
+  }
+}

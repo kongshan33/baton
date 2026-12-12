@@ -6,7 +6,11 @@ import { useI18n } from '../i18n';
 import type { ProjectView } from '../types';
 import { Mascot } from './Mascot';
 import { ErrorLine } from './Message';
+import b from '../styles/button.module.css';
 import s from './MergeQueueView.module.css';
+import p from '../styles/page.module.css';
+import { PageHeader } from './PageHeader';
+import { Skeleton } from './Skeleton';
 
 export type MergeEntryState =
   | 'queued'
@@ -138,7 +142,6 @@ const STAGE_LABELS: readonly [string, string][] = [
   ['签名提交', 'Sign & commit'],
   ['推送', 'Push'],
 ];
-const STAGE_WIDTHS = [20, 48, 74, 94];
 
 function formatTrailers(t: MergeBatonTrailers): string {
   return [
@@ -275,22 +278,12 @@ export function MergeQueueView({
   const header = (
     <>
       {onBack && (
-        <button type="button" className={s.back} onClick={onBack}>
+        <button type="button" className={p.back} onClick={onBack}>
           {tr('← 今天', '← Today')}
         </button>
       )}
 
-      <div className={s.pageHead}>
-        <h1>{tr('合并队列', 'Merge queue')}</h1>
-        <p>
-          {tr('合并到 ', 'Merging into ')}
-          <span className={s.targetTag}>{targetBranch}</span>
-          {tr(
-            ' · 一次合并一个 · 只合并你加入的任务，不会自动合并',
-            ' · one at a time · only tasks you enqueue, never auto-merged',
-          )}
-        </p>
-      </div>
+      <PageHeader inTopBar title={tr('合并队列', 'Merge queue')} />
     </>
   );
 
@@ -301,7 +294,7 @@ export function MergeQueueView({
         {queueQuery.error ? (
           <ErrorLine text={queueQuery.error.message} />
         ) : (
-          <p role="status">{tr('正在加载合并队列…', 'Loading merge queue…')}</p>
+          <Skeleton label={tr('正在加载合并队列…', 'Loading merge queue…')} />
         )}
       </div>
     );
@@ -310,25 +303,14 @@ export function MergeQueueView({
   return (
     <div className={s.page} data-testid="merge-queue-view">
       {header}
-      <section className={s.intro}>
-        <Mascot mood={needsAttention ? 'need' : queue.length > 0 ? 'work' : 'idle'} />
-        <div className={s.bubble} aria-live="polite">
-          {needsAttention
-            ? tr(
-                '队列中有需要你处理的阻塞项，请查看下方高亮条目。',
-                'Some queued items need your attention. Check the highlighted entries below.',
-              )
-            : queue.length > 0
-              ? tr(
-                  `队列里有 ${queue.length} 个任务，按顺序重放、复核策略与门禁后合并。`,
-                  `${queue.length} ${queue.length === 1 ? 'task' : 'tasks'} in queue — rebased, policy-checked, and gate-verified in order.`,
-                )
-              : tr(
-                  '合并队列当前为空。任务通过门禁后，可在完成汇报中加入队列。',
-                  'Merge queue is empty. Enqueue tasks from their completion report after gates pass.',
-                )}
-        </div>
-      </section>
+      {needsAttention && (
+        <section className={p.intro}>
+          <Mascot mood="need" />
+          <div className={p.bubble} aria-live="polite">
+            {tr('有任务等待你处理。', 'Some tasks need your attention.')}
+          </div>
+        </section>
+      )}
 
       <ErrorLine text={queueQuery.error?.message} />
 
@@ -374,8 +356,8 @@ export function MergeQueueView({
         {queue.length === 0 ? (
           <li className={s.empty}>
             {tr(
-              '队列是空的。任务通过门禁后，在完成汇报里加入合并队列。',
-              'Queue is empty. Enqueue tasks from their completion report once gates pass.',
+              '队列是空的。可从任务汇报加入已通过门禁的任务。',
+              'The queue is empty. Add eligible tasks from their reports.',
             )}
           </li>
         ) : (
@@ -397,7 +379,7 @@ export function MergeQueueView({
                 key={entry.id}
                 id={'merge-' + entry.id}
                 tabIndex={-1}
-                className={cx(s.row, isActive && s.rowHead, isNeed && s.rowNeed)}
+                className={cx(s.row, idx === 0 && isActive && s.rowHead, isNeed && s.rowNeed)}
                 data-testid={`merge-entry-${entry.id}`}
                 data-state={entry.state}
               >
@@ -509,13 +491,19 @@ export function MergeQueueView({
                   {/* Active progress bar */}
                   {stageIdx >= 0 && (
                     <>
-                      <div className={s.bar}>
-                        <i className={s.barFill} style={{ width: `${STAGE_WIDTHS[stageIdx]}%` }} />
-                      </div>
+                      {idx === 0 && (
+                        <div
+                          className={s.bar}
+                          role="progressbar"
+                          aria-label={tr('合并进度', 'Merge progress')}
+                          aria-valuetext={tr(st.text, st.en)}
+                        />
+                      )}
                       <div className={s.stages}>
                         {STAGE_LABELS.map(([zhLbl, enLbl], i) => (
                           <span
                             key={zhLbl}
+                            aria-current={i === stageIdx ? 'step' : undefined}
                             className={cx(i < stageIdx && s.stageOk, i === stageIdx && s.stageOn)}
                           >
                             {i < stageIdx ? '✓ ' : ''}
@@ -599,7 +587,7 @@ export function MergeQueueView({
                       <div className={s.btnRow}>
                         <button
                           type="button"
-                          className={s.btn}
+                          className={b.primaryCompact}
                           disabled={isBusy}
                           onClick={() =>
                             void runEntryAction(
@@ -613,7 +601,7 @@ export function MergeQueueView({
                         </button>
                         <button
                           type="button"
-                          className={cx(s.btn, s.btnLine)}
+                          className={b.secondaryCompact}
                           disabled={isBusy}
                           onClick={() => {
                             setBranchEditorId(branchEditorId === entry.id ? null : entry.id);
@@ -643,7 +631,7 @@ export function MergeQueueView({
                       <div className={s.btnRow}>
                         <button
                           type="button"
-                          className={s.btn}
+                          className={b.primaryCompact}
                           disabled={isBusy}
                           onClick={() =>
                             void runEntryAction(
@@ -678,7 +666,7 @@ export function MergeQueueView({
                         <div className={s.btnRow}>
                           <button
                             type="button"
-                            className={s.btn}
+                            className={b.primaryCompact}
                             disabled={isBusy}
                             onClick={() => {
                               setMessageEditorId(entry.id);
@@ -701,7 +689,7 @@ export function MergeQueueView({
                           <div className={s.btnRow}>
                             <button
                               type="button"
-                              className={s.btn}
+                              className={b.primaryCompact}
                               disabled={isBusy || !messageDraft.trim()}
                               onClick={() =>
                                 void runEntryAction(
@@ -725,7 +713,7 @@ export function MergeQueueView({
                             </button>
                             <button
                               type="button"
-                              className={cx(s.btn, s.btnLine)}
+                              className={b.secondaryCompact}
                               onClick={() => setMessageEditorId(null)}
                             >
                               {tr('取消', 'Cancel')}
@@ -775,7 +763,7 @@ export function MergeQueueView({
                         value={branchInput}
                         onChange={(e) => setBranchInput(e.target.value)}
                       />
-                      <button type="submit" className={s.btn} disabled={isBusy}>
+                      <button type="submit" className={b.primaryCompact} disabled={isBusy}>
                         {tr('确认分支', 'Confirm branch')}
                       </button>
                     </form>
@@ -786,7 +774,7 @@ export function MergeQueueView({
                     <div className={s.btnRow}>
                       <button
                         type="button"
-                        className={cx(s.btn, s.btnLine)}
+                        className={b.secondaryCompact}
                         disabled={isBusy}
                         onClick={() => {
                           setBranchEditorId(entry.id);
@@ -821,7 +809,7 @@ export function MergeQueueView({
 
                 <button
                   type="button"
-                  className={s.mini}
+                  className={b.ghostCompact}
                   disabled={!canRemove || isBusy}
                   title={
                     !canRemove
@@ -955,7 +943,7 @@ export function MergeQueueView({
                       <div className={s.btnRow}>
                         <button
                           type="button"
-                          className={s.btn}
+                          className={b.primaryCompact}
                           disabled={isBusy}
                           onClick={() =>
                             void runEntryAction(
@@ -992,7 +980,7 @@ export function MergeQueueView({
                       <div className={s.btnRow}>
                         <button
                           type="button"
-                          className={s.btn}
+                          className={b.primaryCompact}
                           disabled={isBusy}
                           onClick={() =>
                             void runEntryAction(
@@ -1048,8 +1036,8 @@ export function MergeQueueView({
                       {m.overlappingLaterMerges && m.overlappingLaterMerges.length > 0 ? (
                         <p className={s.warnLine}>
                           {tr(
-                            `⚠ 之后合并的${m.overlappingLaterMerges.map((x) => `「${x.title}」`).join('、')}也改动了重叠文件，撤销任务将在生成候选前停下来由你决定。`,
-                            `⚠ Later ${m.overlappingLaterMerges.length === 1 ? 'merge' : 'merges'} ${m.overlappingLaterMerges.map((x) => `"${x.title}"`).join(', ')} also touched overlapping files. The revert task will pause for your decision before generating a candidate.`,
+                            `⚠︎ 之后合并的${m.overlappingLaterMerges.map((x) => `「${x.title}」`).join('、')}也改动了重叠文件，撤销任务将在生成候选前停下来由你决定。`,
+                            `⚠︎ Later ${m.overlappingLaterMerges.length === 1 ? 'merge' : 'merges'} ${m.overlappingLaterMerges.map((x) => `"${x.title}"`).join(', ')} also touched overlapping files. The revert task will pause for your decision before generating a candidate.`,
                           )}
                         </p>
                       ) : (
@@ -1069,7 +1057,7 @@ export function MergeQueueView({
                       <div className={s.btnRow}>
                         <button
                           type="button"
-                          className={cx(s.btn, s.btnRed)}
+                          className={b.dangerCompact}
                           disabled={isBusy}
                           onClick={() =>
                             void runEntryAction(
@@ -1090,7 +1078,7 @@ export function MergeQueueView({
                         </button>
                         <button
                           type="button"
-                          className={cx(s.btn, s.btnLine)}
+                          className={b.secondaryCompact}
                           onClick={() => setRevertConfirmId(null)}
                         >
                           {tr('不撤销', 'Cancel')}
@@ -1118,7 +1106,7 @@ export function MergeQueueView({
                 {canUndo && revertConfirmId !== m.id && (
                   <button
                     type="button"
-                    className={s.mini}
+                    className={b.ghostCompact}
                     disabled={isBusy}
                     onClick={() => setRevertConfirmId(m.id)}
                   >

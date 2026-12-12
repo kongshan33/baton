@@ -11,7 +11,7 @@
 }
 
 .label {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   flex: none;
 }
@@ -21,7 +21,7 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink);
   font-weight: 500;
   flex-wrap: wrap;
@@ -29,49 +29,32 @@
 
 .sub {
   font-weight: 400;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 
 .warn {
-  font-size: 11px;
-  font-weight: 500;
-  padding: 1px 7px;
-  border-radius: 99px;
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  composes: badge badgeWarn from '../styles/alert.module.css';
 }
 
 .lock {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   padding: 1px 7px;
-  border-radius: 99px;
+  border-radius: var(--radius-full);
   background: var(--fill);
   color: var(--ink-2);
 }
 
 .toggle {
+  composes: ghost compact from '../styles/button.module.css';
   margin-left: auto;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-2);
-  padding: 3px 10px;
-  border-radius: 99px;
-  text-decoration: underline;
-  text-decoration-color: var(--line-strong);
-  text-underline-offset: 3px;
-}
-
-.toggle:hover {
-  background: var(--fill);
-  color: var(--ink);
 }
 
 .panel {
   margin-top: 10px;
   padding: 14px;
-  border-radius: 12px;
-  background: #fafafa;
+  border-radius: var(--radius-xl);
+  background: var(--gray-alpha-50);
   border: 1px solid var(--line);
   display: grid;
   gap: 12px;
@@ -87,12 +70,12 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
 }
 
 .secHead small {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--neutral);
 }
 
@@ -103,14 +86,17 @@
 }
 
 .pill {
+  min-height: var(--control-compact);
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   gap: 6px;
   padding: 6px 11px;
-  border-radius: 10px;
+  border-radius: var(--radius-btn);
   border: 1px solid var(--line);
   background: var(--surface);
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink);
 }
 
@@ -131,7 +117,7 @@
 }
 
 .meta {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--ink-2);
 }
 
@@ -140,16 +126,11 @@
 }
 
 .tag {
-  font-size: 10px;
-  padding: 1px 6px;
-  border-radius: 99px;
-  background: var(--fill);
-  color: var(--ink-2);
+  composes: badge from '../styles/alert.module.css';
 }
 
 .tagWarn {
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  composes: badgeWarn from '../styles/alert.module.css';
 }
 
 .pillOn .tag {
@@ -164,7 +145,7 @@
 }
 
 .unver a {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--ink-2);
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -183,37 +164,22 @@
 }
 
 .custom input {
-  flex: 1;
-  min-width: 180px;
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 8px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  font:
-    12px ui-monospace,
-    Menlo,
-    monospace;
-  color: var(--ink);
+  flex: 1 1 180px;
+  font-family: var(--font-mono);
 }
 
 .err {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--danger-ink);
 }
 
 .notice {
-  margin: 0;
-  padding: 8px 10px;
-  border-radius: 10px;
-  background: var(--warn-bg);
-  color: var(--warn-ink);
-  font-size: 12px;
+  composes: callout warn from '../styles/alert.module.css';
 }
 
 .foot {
   margin: 0;
-  font-size: 11px;
-  color: var(--neutral);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
 }

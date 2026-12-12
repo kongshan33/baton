@@ -109,9 +109,9 @@ On first launch, follow the 4-step **Onboarding Wizard** in the browser to:
 3. Review detected commit rules and optional project knowledge.
 4. Confirm and open the Command Center.
 
-**Today** shows the current project’s action items. The bell uses the same list and includes other projects when your account has access to all projects. Open **Merge Queue** for queued changes, **Agent** in the header for the fleet, or **All tasks → Done** for completed reports.
+**Today** shows the current project’s action items. The bell uses the same list and includes other projects when your account has access to all projects. Open **Merge Queue** for queued changes, **Agent Fleet** in the sidebar for connected agents, or **All tasks → Done** for completed reports.
 
-On **Today**, select **Enter contract manually** to open a blank draft, or enter a goal and select **Hand to Baton** for a repository investigation. Save the contract fields, review the start conditions, then select **Confirm & Start**.
+On **Today**, select **+** to enter a contract manually, or enter a goal and select **Hand to Baton** for a repository investigation. The microphone fills in the goal using on-device speech recognition when supported. Review the text before submitting. Save the contract fields, review the start conditions, then select **Confirm & Start**.
 
 To add an ACP agent, open **Agent** in the top bar → **Add ACP Agent**, provide the launch command and environment variable names (never values), and run local connection & role certification.
 

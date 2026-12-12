@@ -76,10 +76,10 @@ describe('asking Baton', () => {
   });
 });
 describe('panels', () => {
-  it('opens the global fleet from the header', async () => {
+  it('opens the fleet from the sidebar', async () => {
     service = installService();
     renderApp();
-    await userEvent.setup().click(await screen.findByRole('button', { name: 'Agent' }));
+    await userEvent.setup().click(await screen.findByRole('link', { name: 'Agent 舰队' }));
     expect(await screen.findByRole('article', { name: 'codex' })).toHaveTextContent('0.169.0');
     expect(screen.getByRole('article', { name: 'claude' })).toHaveTextContent('2.1.90');
     expect(screen.getByRole('article', { name: 'other' })).toBeInTheDocument();
@@ -92,14 +92,14 @@ describe('panels', () => {
     });
     const user = userEvent.setup();
     renderApp();
-    await user.click(await screen.findByRole('button', { name: 'Agent' }));
+    await user.click(await screen.findByRole('link', { name: 'Agent 舰队' }));
     expect(await screen.findByText('读取 Agent 失败')).toBeInTheDocument();
   });
   it('shows the local identity and signs out', async () => {
     service = installService();
     const user = userEvent.setup();
     renderApp();
-    await user.click(await screen.findByRole('button', { name: '设置' }));
+    await user.click(await screen.findByRole('link', { name: '设置' }));
     await user.click(await screen.findByRole('tab', { name: '全局设置' }));
     const identityLine = await screen.findByText(/当前身份：/);
     expect(identityLine).toHaveTextContent('owner');
@@ -111,7 +111,7 @@ describe('panels', () => {
     service = installService();
     const user = userEvent.setup();
     renderApp();
-    await user.click(await screen.findByRole('button', { name: '设置' }));
+    await user.click(await screen.findByRole('link', { name: '设置' }));
     await user.click(await screen.findByRole('tab', { name: '全局设置' }));
     const original = fetch;
     vi.stubGlobal('fetch', async (path: string, init?: RequestInit) =>

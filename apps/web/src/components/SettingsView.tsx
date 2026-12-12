@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, logout } from '../api';
 import { cx } from '../cx';
 import { LOCALE_OPTIONS, tr as trStatic, useI18n, type Locale } from '../i18n';
 import type { AgentView, IdentityView, PolicyStatusView, ProjectView } from '../types';
-import { ErrorLine, ResultLine } from './Message';
+import { ErrorLine } from './Message';
+import { useToast } from './Toast';
+import b from '../styles/button.module.css';
+import f from '../styles/form.module.css';
 import s from './SettingsView.module.css';
+import t from '../styles/tabs.module.css';
+import { PageHeader } from './PageHeader';
+import { navigateTabs } from './navigateTabs';
 
 export type SettingsSection = 'checks' | 'deps' | 'policy' | 'git' | 'global';
 
@@ -264,36 +270,26 @@ const NOTIFICATION_CATEGORIES: {
   id: NotificationCategory;
   label: string;
   labelEn: string;
-  desc: string;
-  descEn: string;
 }[] = [
   {
     id: 'needs_you',
     label: '需要你',
     labelEn: 'Needs You',
-    desc: '等待人工裁决、答复或签收',
-    descEn: 'Waiting for human decision, answer, or sign-off',
   },
   {
     id: 'completed',
     label: '已完成',
     labelEn: 'Completed',
-    desc: '任务完成或合并成功',
-    descEn: 'Task completed or merged',
   },
   {
     id: 'failed',
     label: '失败',
     labelEn: 'Failed',
-    desc: '任务、合并或推送失败',
-    descEn: 'Task, merge, or push failed',
   },
   {
     id: 'info',
     label: '信息',
     labelEn: 'Info',
-    desc: '常规状态与提示',
-    descEn: 'General status and notices',
   },
 ];
 
@@ -397,11 +393,30 @@ export function SettingsView({
     setSection(initialSection);
   }, [initialSection]);
 
+  const tabs = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const strip = tabs.current;
+    const selected = strip?.querySelector('[aria-selected="true"]');
+    if (!strip || !selected) return;
+    // Keep just the tab strip in view without moving the document on resize.
+    const reveal = () => {
+      const track = strip.getBoundingClientRect();
+      const tab = selected.getBoundingClientRect();
+      if (tab.left < track.left) strip.scrollLeft += tab.left - track.left - 4;
+      else if (tab.right > track.right) strip.scrollLeft += tab.right - track.right + 4;
+    };
+    reveal();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [section, locale]);
+
   // --- Checks state ---
   const [checksData, setChecksData] = useState<ChecksGetResponse | null>(null);
   const [checksLoading, setChecksLoading] = useState(false);
   const [checksError, setChecksError] = useState<string | null>(null);
-  const [checksNotice, setChecksNotice] = useState<string | null>(null);
+  const { notify, toast } = useToast();
   const [checksBusy, setChecksBusy] = useState(false);
   const [selections, setSelections] = useState<Record<string, DraftSelection>>({});
 
@@ -409,7 +424,6 @@ export function SettingsView({
   const [depsData, setDepsData] = useState<DepsGetResponse | null>(null);
   const [depsLoading, setDepsLoading] = useState(false);
   const [depsError, setDepsError] = useState<string | null>(null);
-  const [depsNotice, setDepsNotice] = useState<string | null>(null);
   const [depsBusy, setDepsBusy] = useState(false);
   const [scriptsConfirmOpen, setScriptsConfirmOpen] = useState(false);
   const [scriptsAudited, setScriptsAudited] = useState(false);
@@ -418,14 +432,12 @@ export function SettingsView({
   const [policyData, setPolicyData] = useState<PolicyStatusView | null>(null);
   const [policyLoading, setPolicyLoading] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
-  const [policyNotice, setPolicyNotice] = useState<string | null>(null);
   const [policyBusy, setPolicyBusy] = useState(false);
   const [agents, setAgents] = useState<AgentView[]>([]);
 
   // --- Target Branch & Git state ---
   const [branchInput, setBranchInput] = useState(project.targetBranch ?? '');
   const [gitError, setGitError] = useState<string | null>(null);
-  const [gitNotice, setGitNotice] = useState<string | null>(null);
   const [gitBusy, setGitBusy] = useState(false);
   const [sameSource, setSameSource] = useState<ReviewSettingsView | null>(null);
   const [sameSourceConfirm, setSameSourceConfirm] = useState(false);
@@ -438,7 +450,6 @@ export function SettingsView({
   // --- Global state ---
   const [rules, setRules] = useState<NotificationRuleMatrix>(DEFAULT_NOTIFICATION_RULES);
   const [globalError, setGlobalError] = useState<string | null>(null);
-  const [globalNotice, setGlobalNotice] = useState<string | null>(null);
   const [globalBusy, setGlobalBusy] = useState(false);
   const [retentionDays, setRetentionDays] = useState<RetentionDaysMap | null>(null);
   const [retentionError, setRetentionError] = useState<string | null>(null);
@@ -660,10 +671,10 @@ export function SettingsView({
   async function handleDetectChecks() {
     setChecksBusy(true);
     setChecksError(null);
-    setChecksNotice(null);
+    notify(null);
     try {
       await api('checks_detect', { projectId: project.id });
-      setChecksNotice(tr('已完成重新探测', 'Redetection complete'));
+      notify(tr('已完成重新探测', 'Redetection complete'));
       await loadChecks();
       onChanged?.();
     } catch (e) {
@@ -677,15 +688,16 @@ export function SettingsView({
     if (!displayCandidates.length) return;
     setChecksBusy(true);
     setChecksError(null);
-    setChecksNotice(null);
+    notify(null);
     try {
       const items = displayCandidates.map((c) => ({ key: c.key }));
       await api('checks_trial', { projectId: project.id, items });
-      setChecksNotice(
+      notify(
         tr(
           '已启动试跑检查，完成后可刷新试跑结果。',
           'Check trial started. Refresh trial results once complete.',
         ),
+        'info',
       );
       await loadChecks();
       onChanged?.();
@@ -700,7 +712,7 @@ export function SettingsView({
     if (!checksData || confirmIssues.length) return;
     setChecksBusy(true);
     setChecksError(null);
-    setChecksNotice(null);
+    notify(null);
     try {
       const baseVersion = checksData.currentVersion ?? 0;
       const items = displayCandidates.map((c) => {
@@ -726,7 +738,7 @@ export function SettingsView({
         ...(checksData.openProposal ? { proposalId: checksData.openProposal.id } : {}),
         idempotencyKey: makeKey('checks-confirm'),
       });
-      setChecksNotice(tr('已确认检查集合', 'Check set confirmed'));
+      notify(tr('已确认检查集合', 'Check set confirmed'));
       await loadChecks();
       onChanged?.();
     } catch (e) {
@@ -758,13 +770,13 @@ export function SettingsView({
     if (!checksData?.openProposal) return;
     setChecksBusy(true);
     setChecksError(null);
-    setChecksNotice(null);
+    notify(null);
     try {
       await api('checks_proposal_dismiss', {
         projectId: project.id,
         proposalId: checksData.openProposal.id,
       });
-      setChecksNotice(tr('已忽略检查更新提议', 'Check update proposal dismissed'));
+      notify(tr('已忽略检查更新提议', 'Check update proposal dismissed'), 'neutral');
       await loadChecks();
       onChanged?.();
     } catch (e) {
@@ -778,7 +790,7 @@ export function SettingsView({
   async function handleBuildDeps(eco: DependencyEcosystem, hash?: string) {
     setDepsBusy(true);
     setDepsError(null);
-    setDepsNotice(null);
+    notify(null);
     try {
       await api('deps_cache_build', {
         projectId: project.id,
@@ -786,7 +798,7 @@ export function SettingsView({
         ...(hash ? { lockfileHash: hash } : {}),
         idempotencyKey: makeKey('deps-build'),
       });
-      setDepsNotice(tr(`已启动 ${eco} 依赖缓存构建`, `Started ${eco} dependency cache build`));
+      notify(tr(`已启动 ${eco} 依赖缓存构建`, `Started ${eco} dependency cache build`));
       await loadDeps();
       onChanged?.();
     } catch (e) {
@@ -799,15 +811,16 @@ export function SettingsView({
   async function handleSetScripts(allowed: boolean) {
     setDepsBusy(true);
     setDepsError(null);
-    setDepsNotice(null);
+    notify(null);
     try {
       await api('deps_scripts_set', { projectId: project.id, allowed });
       setScriptsConfirmOpen(false);
       setScriptsAudited(false);
-      setDepsNotice(
+      notify(
         allowed
           ? tr('已开启依赖安装脚本（高风险）', 'Dependency install scripts enabled (high risk)')
           : tr('已关闭依赖安装脚本', 'Dependency install scripts disabled'),
+        allowed ? 'warning' : 'success',
       );
       await loadDeps();
       onChanged?.();
@@ -823,13 +836,13 @@ export function SettingsView({
     if (!policyData?.currentHash) return;
     setPolicyBusy(true);
     setPolicyError(null);
-    setPolicyNotice(null);
+    notify(null);
     try {
       await api('policy_trust', {
         projectId: project.id,
         policyHash: policyData.currentHash,
       });
-      setPolicyNotice(tr('已信任并应用当前策略', 'Current policy trusted and applied'));
+      notify(tr('已信任并应用当前策略', 'Current policy trusted and applied'));
       await loadPolicy();
       onChanged?.();
     } catch (e) {
@@ -848,10 +861,10 @@ export function SettingsView({
     }
     setGitBusy(true);
     setGitError(null);
-    setGitNotice(null);
+    notify(null);
     try {
       await api('target_branch_set', { projectId: project.id, branch: trimmed });
-      setGitNotice(tr(`目标分支已更新为 ${trimmed}`, `Target branch updated to ${trimmed}`));
+      notify(tr(`目标分支已更新为 ${trimmed}`, `Target branch updated to ${trimmed}`));
       await loadGit();
       onChanged?.();
     } catch (e) {
@@ -864,7 +877,7 @@ export function SettingsView({
   async function handleSetSameSource(allowed: boolean) {
     setGitBusy(true);
     setGitError(null);
-    setGitNotice(null);
+    notify(null);
     try {
       await api('review_settings_set', {
         scope: 'project',
@@ -872,7 +885,7 @@ export function SettingsView({
         allowed,
       });
       setSameSourceConfirm(false);
-      setGitNotice(
+      notify(
         allowed
           ? tr('已开启项目级同源审查', 'Project same-source review enabled')
           : tr('已关闭项目级同源审查', 'Project same-source review disabled'),
@@ -892,7 +905,7 @@ export function SettingsView({
   }) {
     setGitBusy(true);
     setGitError(null);
-    setGitNotice(null);
+    notify(null);
     try {
       const updated = await api<{ requireSigning?: boolean; pushAfterMerge?: boolean }>(
         'git_settings_set',
@@ -902,7 +915,7 @@ export function SettingsView({
       else if (patch.requireSigning !== undefined) setRequireSigning(patch.requireSigning);
       if (typeof updated?.pushAfterMerge === 'boolean') setPushAfterMerge(updated.pushAfterMerge);
       else if (patch.pushAfterMerge !== undefined) setPushAfterMerge(patch.pushAfterMerge);
-      setGitNotice(tr('Git 交付设置已更新', 'Git delivery settings updated'));
+      notify(tr('Git 交付设置已更新', 'Git delivery settings updated'));
       onChanged?.();
     } catch (e) {
       setGitError(errorText(e));
@@ -914,7 +927,7 @@ export function SettingsView({
   async function handlePreviewRemove() {
     setGitBusy(true);
     setGitError(null);
-    setGitNotice(null);
+    notify(null);
     try {
       const preview = await api<ProjectRemovePreviewView>('project_remove_preview', {
         projectId: project.id,
@@ -931,7 +944,7 @@ export function SettingsView({
     if (!removePreview) return;
     setGitBusy(true);
     setGitError(null);
-    setGitNotice(null);
+    notify(null);
     try {
       await api('project_remove', {
         projectId: project.id,
@@ -939,7 +952,7 @@ export function SettingsView({
         idempotencyKey: makeKey('project-remove'),
       });
       setRemovePreview(null);
-      setGitNotice(tr('已移除项目', 'Project removed'));
+      notify(tr('已移除项目', 'Project removed'));
       onChanged?.();
       onBack();
     } catch (e) {
@@ -957,7 +970,7 @@ export function SettingsView({
   ) {
     if (category === 'needs_you' && channel === 'in_app') return;
     setGlobalError(null);
-    setGlobalNotice(null);
+    notify(null);
     const prev = rules;
     setRules({
       ...rules,
@@ -974,7 +987,7 @@ export function SettingsView({
           needs_you: { ...updated.needs_you, in_app: true },
         });
       }
-      setGlobalNotice(tr('通知规则已保存', 'Notification rules saved'));
+      notify(tr('通知规则已保存', 'Notification rules saved'));
     } catch (e) {
       setRules(prev);
       setGlobalError(errorText(e));
@@ -986,12 +999,12 @@ export function SettingsView({
     const days = value === 'never' ? null : Number(value);
     setSavingRetention(true);
     setGlobalError(null);
-    setGlobalNotice(null);
+    notify(null);
     const prev = retentionDays;
     setRetentionDays({ ...retentionDays, [category]: days });
     try {
       await api('retention_set', { category, days });
-      setGlobalNotice(tr('保留期限已更新', 'Retention period updated'));
+      notify(tr('保留期限已更新', 'Retention period updated'));
     } catch (e) {
       setRetentionDays(prev);
       setGlobalError(errorText(e));
@@ -1003,10 +1016,10 @@ export function SettingsView({
   async function handleLogout() {
     setGlobalBusy(true);
     setGlobalError(null);
-    setGlobalNotice(null);
+    notify(null);
     try {
       await logout();
-      setGlobalNotice(tr('已退出工作台', 'Signed out'));
+      notify(tr('已退出工作台', 'Signed out'));
       onChanged?.();
     } catch (e) {
       setGlobalError(errorText(e));
@@ -1018,14 +1031,14 @@ export function SettingsView({
   async function handleCredentialReset() {
     setGlobalBusy(true);
     setGlobalError(null);
-    setGlobalNotice(null);
+    notify(null);
     try {
       const res = await api<{ id: string; generation: number; storage: string }>(
         'credential_reset',
         {},
       );
       setCredResetConfirm(false);
-      setGlobalNotice(
+      notify(
         tr(
           `本地访问凭据已重置（第 ${res?.generation ?? 1} 代），旧会话与未兑换链接已失效`,
           `Local access credentials reset (generation ${res?.generation ?? 1}); previous sessions and unused login links are now invalid`,
@@ -1081,38 +1094,24 @@ export function SettingsView({
 
   return (
     <div className={s.wrap} data-testid="settings-view">
-      <div className={s.topBar}>
-        <button type="button" className={s.back} onClick={onBack}>
-          {tr('← 返回', '← Back')}
-        </button>
-      </div>
+      {toast}
+      <PageHeader inTopBar title={`${tr('设置', 'Settings')} · ${project.name}`} />
 
-      <div className={s.header}>
-        <h1 className={s.title}>
-          {tr('设置', 'Settings')} · {project.name}
-        </h1>
-        <p className={s.subtitle}>
-          {isEn ? (
-            <>
-              Settings marked <span className={s.highRisk}>High Risk</span> can only be changed from
-              the Command Center or local CLI
-            </>
-          ) : (
-            <>
-              标 <span className={s.highRisk}>高风险</span> 的设置仅限指挥台或本机 CLI 修改
-            </>
-          )}
-        </p>
-      </div>
-
-      <div className={s.tabs} role="tablist" aria-label={tr('设置分组', 'Settings sections')}>
+      <div
+        ref={tabs}
+        className={t.segmentedTabs}
+        role="tablist"
+        onKeyDown={navigateTabs}
+        aria-label={tr('设置分组', 'Settings sections')}
+      >
         {SECTIONS.map((tab) => (
           <button
             key={tab.id}
             type="button"
             role="tab"
+            tabIndex={section === tab.id ? 0 : -1}
+            aria-controls="settings-panel"
             aria-selected={section === tab.id}
-            className={cx(s.tab, section === tab.id && s.tabActive)}
             onClick={() => setSection(tab.id)}
           >
             {isEn ? tab.labelEn : tab.label}
@@ -1125,10 +1124,10 @@ export function SettingsView({
         <section
           className={s.section}
           role="tabpanel"
+          id="settings-panel"
           aria-label={tr('检查与提议', 'Checks & Proposals')}
         >
           <ErrorLine text={checksError} />
-          {checksNotice && <ResultLine text={checksNotice} />}
 
           <div className={cx(s.card, checksData?.currentVersion === null && s.cardWarn)}>
             <div className={s.cardHead}>
@@ -1141,17 +1140,11 @@ export function SettingsView({
                     <span className={cx(s.tag, s.tagWarn)}>{tr('未确认', 'Unconfirmed')}</span>
                   )}
                 </h2>
-                <p className={s.cardDesc}>
-                  {tr(
-                    '门禁检查以项目脚本为主、技术栈默认为辅，每条检查须经你确认后生效。',
-                    'Gate checks are detected from project scripts with stack defaults as fallback. Each check takes effect only after your confirmation.',
-                  )}
-                </p>
               </div>
               <div className={s.actions}>
                 <button
                   type="button"
-                  className={cx(s.btn, s.btnLine)}
+                  className={b.secondaryCompact}
                   disabled={checksBusy || checksLoading}
                   onClick={() => void handleDetectChecks()}
                 >
@@ -1159,7 +1152,7 @@ export function SettingsView({
                 </button>
                 <button
                   type="button"
-                  className={cx(s.btn, s.btnLine)}
+                  className={b.secondaryCompact}
                   disabled={checksBusy || checksLoading || displayCandidates.length === 0}
                   onClick={() => void handleTrialChecks()}
                 >
@@ -1167,7 +1160,7 @@ export function SettingsView({
                 </button>
                 <button
                   type="button"
-                  className={cx(s.btn, s.btnLine)}
+                  className={b.secondaryCompact}
                   disabled={checksBusy || checksLoading}
                   onClick={() => void loadChecks()}
                 >
@@ -1175,7 +1168,7 @@ export function SettingsView({
                 </button>
                 <button
                   type="button"
-                  className={s.btn}
+                  className={b.primaryCompact}
                   disabled={
                     checksBusy ||
                     checksLoading ||
@@ -1278,7 +1271,7 @@ export function SettingsView({
                 <div className={s.actions}>
                   <button
                     type="button"
-                    className={cx(s.btn, s.btnLine)}
+                    className={b.secondaryCompact}
                     disabled={checksBusy}
                     onClick={() => void handleDismissProposal()}
                   >
@@ -1292,10 +1285,7 @@ export function SettingsView({
               <p className={s.statusText}>{tr('正在读取检查配置…', 'Loading check settings…')}</p>
             ) : displayCandidates.length === 0 ? (
               <p className={s.statusText}>
-                {tr(
-                  '暂未探测到候选检查项，点击「重新探测」扫描仓库清单。',
-                  'No candidate checks detected yet. Click "Redetect" to scan repository manifests.',
-                )}
+                {tr('未找到检查项，可重新探测。', 'No checks found. Try detecting again.')}
               </p>
             ) : (
               displayCandidates.map((item) => {
@@ -1313,7 +1303,9 @@ export function SettingsView({
                           </span>
                           <code className={s.code}>{item.command}</code>
                         </div>
-                        <span className={s.resolvedCmd}>→ {item.resolvedCommand}</span>
+                        {item.resolvedCommand && item.resolvedCommand !== item.command && (
+                          <span className={s.resolvedCmd}>→ {item.resolvedCommand}</span>
+                        )}
                         <div className={s.badges}>
                           <span className={s.tag}>
                             {(isEn ? SOURCE_LABEL_EN : SOURCE_LABEL)[item.source] ?? item.source}
@@ -1388,7 +1380,7 @@ export function SettingsView({
                         <div className={s.actions}>
                           <button
                             type="button"
-                            className={s.btn}
+                            className={b.primaryCompact}
                             disabled={!canKnownFailure}
                             onClick={() =>
                               setSelections((prev) => ({
@@ -1408,7 +1400,7 @@ export function SettingsView({
                           </button>
                           <button
                             type="button"
-                            className={cx(s.btn, s.btnLine)}
+                            className={b.secondaryCompact}
                             onClick={() =>
                               setSelections((prev) => ({
                                 ...prev,
@@ -1427,7 +1419,7 @@ export function SettingsView({
                           </button>
                           <button
                             type="button"
-                            className={cx(s.btn, s.btnLine)}
+                            className={b.secondaryCompact}
                             onClick={() =>
                               setSelections((prev) => ({
                                 ...prev,
@@ -1458,10 +1450,10 @@ export function SettingsView({
         <section
           className={s.section}
           role="tabpanel"
+          id="settings-panel"
           aria-label={tr('依赖缓存', 'Dependency Cache')}
         >
           <ErrorLine text={depsError} />
-          {depsNotice && <ResultLine text={depsNotice} />}
 
           <div className={s.card}>
             <div className={s.cardHead}>
@@ -1472,14 +1464,14 @@ export function SettingsView({
                 </h2>
                 <p className={s.cardDesc}>
                   {tr(
-                    '依赖缓存构建是唯一联网步骤；检查与试跑在断网沙箱内只读挂载该缓存。',
-                    'Building the dependency cache is the only networked step; checks and trials mount this cache read-only inside an offline sandbox.',
+                    '仅构建缓存时联网。检查与试跑离线读取缓存。',
+                    'Only cache builds go online. Checks and trials use the cache read-only and offline.',
                   )}
                 </p>
               </div>
               <button
                 type="button"
-                className={cx(s.btn, s.btnLine)}
+                className={b.secondaryCompact}
                 disabled={depsBusy || depsLoading}
                 onClick={() => void loadDeps()}
               >
@@ -1551,7 +1543,7 @@ export function SettingsView({
                         </div>
                         <button
                           type="button"
-                          className={s.btn}
+                          className={b.primaryCompact}
                           disabled={depsBusy || state === 'building'}
                           onClick={() => void handleBuildDeps(lf.ecosystem, lf.hash)}
                         >
@@ -1599,7 +1591,7 @@ export function SettingsView({
                       </div>
                       <button
                         type="button"
-                        className={cx(s.btn, s.btnLine)}
+                        className={b.secondaryCompact}
                         disabled={depsBusy || c.state === 'building'}
                         onClick={() => void handleBuildDeps(c.ecosystem, c.lockfileHash)}
                       >
@@ -1637,7 +1629,7 @@ export function SettingsView({
                 role="switch"
                 aria-checked={Boolean(depsData?.allowDependencyScripts)}
                 aria-label={tr('允许依赖安装脚本', 'Allow dependency install scripts')}
-                className={cx(s.btn, depsData?.allowDependencyScripts ? s.btnDanger : s.btnLine)}
+                className={b.secondaryCompact}
                 disabled={depsBusy || !depsData}
                 onClick={() => {
                   if (depsData?.allowDependencyScripts) {
@@ -1688,7 +1680,7 @@ export function SettingsView({
                 <div className={s.actions}>
                   <button
                     type="button"
-                    className={cx(s.btn, s.btnDanger)}
+                    className={b.dangerCompact}
                     disabled={!scriptsAudited || depsBusy}
                     onClick={() => void handleSetScripts(true)}
                   >
@@ -1696,7 +1688,7 @@ export function SettingsView({
                   </button>
                   <button
                     type="button"
-                    className={cx(s.btn, s.btnLine)}
+                    className={b.secondaryCompact}
                     disabled={depsBusy}
                     onClick={() => {
                       setScriptsConfirmOpen(false);
@@ -1717,10 +1709,10 @@ export function SettingsView({
         <section
           className={s.section}
           role="tabpanel"
+          id="settings-panel"
           aria-label={tr('策略与盲测', 'Policy & Blind Checks')}
         >
           <ErrorLine text={policyError} />
-          {policyNotice && <ResultLine text={policyNotice} />}
 
           <div className={s.card}>
             <div className={s.cardHead}>
@@ -1759,7 +1751,7 @@ export function SettingsView({
               {policyData?.mismatch && policyData.currentHash && (
                 <button
                   type="button"
-                  className={s.btn}
+                  className={b.primaryCompact}
                   disabled={policyBusy}
                   onClick={() => void handleTrustPolicy()}
                 >
@@ -1964,10 +1956,10 @@ export function SettingsView({
         <section
           className={s.section}
           role="tabpanel"
+          id="settings-panel"
           aria-label={tr('目标分支与 Git', 'Target Branch & Git')}
         >
           <ErrorLine text={gitError} />
-          {gitNotice && <ResultLine text={gitNotice} />}
 
           <div className={s.card}>
             <div className={cx(s.item, s.itemFirst)}>
@@ -2007,7 +1999,7 @@ export function SettingsView({
                 />
                 <button
                   type="button"
-                  className={s.btn}
+                  className={b.primaryCompact}
                   disabled={gitBusy}
                   onClick={() => void handleSetBranch()}
                 >
@@ -2024,14 +2016,14 @@ export function SettingsView({
                 </div>
                 <div className={s.itemMeta}>
                   {tr(
-                    '默认关闭：缺少独立异构审查者时任务暂停等你决定；开启后同源审查会记为偏差，不计入独立审查指标。',
-                    'Off by default: tasks pause for your decision when no independent heterogeneous reviewer is available. When enabled, same-source reviews are marked as deviations and excluded from independence metrics.',
+                    '关闭时，缺少独立审查者会暂停任务。开启后，同源审查记为偏差，不计入独立审查。',
+                    'When off, tasks pause if no independent reviewer is available. Same-source reviews count as deviations and are excluded from independence metrics.',
                   )}
                 </div>
               </div>
               <button
                 type="button"
-                className={cx(s.btn, sameSource?.allowed ? s.btnDanger : s.btnLine)}
+                className={b.secondaryCompact}
                 disabled={gitBusy}
                 onClick={() => {
                   if (sameSource?.allowed) {
@@ -2058,7 +2050,7 @@ export function SettingsView({
                 <div className={s.actions}>
                   <button
                     type="button"
-                    className={cx(s.btn, s.btnDanger)}
+                    className={b.dangerCompact}
                     disabled={gitBusy}
                     onClick={() => void handleSetSameSource(true)}
                   >
@@ -2066,7 +2058,7 @@ export function SettingsView({
                   </button>
                   <button
                     type="button"
-                    className={cx(s.btn, s.btnLine)}
+                    className={b.secondaryCompact}
                     onClick={() => setSameSourceConfirm(false)}
                   >
                     {tr('取消', 'Cancel')}
@@ -2103,7 +2095,7 @@ export function SettingsView({
                 {gitSetup && (
                   <button
                     type="button"
-                    className={cx(s.btn, s.btnLine)}
+                    className={b.secondaryCompact}
                     disabled={gitBusy}
                     onClick={() =>
                       void handleUpdateGitSettings({ requireSigning: !requireSigning })
@@ -2140,7 +2132,7 @@ export function SettingsView({
               {gitSetup && (
                 <button
                   type="button"
-                  className={cx(s.btn, s.btnLine)}
+                  className={b.secondaryCompact}
                   disabled={gitBusy}
                   onClick={() => void handleUpdateGitSettings({ pushAfterMerge: !pushAfterMerge })}
                 >
@@ -2205,7 +2197,7 @@ export function SettingsView({
               </div>
               <button
                 type="button"
-                className={cx(s.btn, s.btnDangerLine)}
+                className={cx(b.dangerText, b.compact)}
                 disabled={gitBusy}
                 onClick={() => void handlePreviewRemove()}
               >
@@ -2251,7 +2243,7 @@ export function SettingsView({
                 <div className={s.actions}>
                   <button
                     type="button"
-                    className={cx(s.btn, s.btnDanger)}
+                    className={b.dangerCompact}
                     disabled={
                       gitBusy ||
                       removePreview.nonTerminalTasks > 0 ||
@@ -2263,7 +2255,7 @@ export function SettingsView({
                   </button>
                   <button
                     type="button"
-                    className={cx(s.btn, s.btnLine)}
+                    className={b.secondaryCompact}
                     disabled={gitBusy}
                     onClick={() => setRemovePreview(null)}
                   >
@@ -2281,25 +2273,16 @@ export function SettingsView({
         <section
           className={s.section}
           role="tabpanel"
+          id="settings-panel"
           aria-label={tr('全局设置', 'Global Settings')}
         >
-          <a href={'/?' + new URLSearchParams({ project: project.id, view: 'agents' })}>
-            {tr('管理 Agent 舰队', 'Manage Agent Fleet')}
-          </a>
           <ErrorLine text={globalError} />
-          {globalNotice && <ResultLine text={globalNotice} />}
 
           <div className={s.card} data-testid="language-settings-card">
             <div className={cx(s.item, s.itemFirst)}>
               <div className={s.itemInfo}>
                 <div className={s.itemTitle}>
                   {tr('界面语言 / Language', 'Language / 界面语言')}
-                </div>
-                <div className={s.itemMeta}>
-                  {tr(
-                    '切换工作台的显示语言，立即生效并保存在本机浏览器中。',
-                    'Switch the Command Center display language. Takes effect immediately and is saved in this browser.',
-                  )}
                 </div>
               </div>
               <div
@@ -2312,10 +2295,10 @@ export function SettingsView({
                     key={opt.value}
                     type="button"
                     aria-pressed={locale === opt.value}
-                    className={cx(s.btn, locale === opt.value ? undefined : s.btnLine)}
+                    className={locale === opt.value ? b.primaryCompact : b.secondaryCompact}
                     onClick={() => {
                       setLocale(opt.value);
-                      setGlobalNotice(
+                      notify(
                         opt.value === 'en' ? 'Language switched to English' : '已切换为简体中文',
                       );
                     }}
@@ -2331,12 +2314,6 @@ export function SettingsView({
             <div className={s.cardHead}>
               <div>
                 <h2 className={s.cardTitle}>{tr('通知矩阵', 'Notification Matrix')}</h2>
-                <p className={s.cardDesc}>
-                  {tr(
-                    '“需要你”类通知的应用内渠道始终保持开启，确保关键人工裁决不会被静默忽略。',
-                    'In-app notifications for "Needs You" always stay on so critical human decisions are never silently missed.',
-                  )}
-                </p>
               </div>
             </div>
 
@@ -2357,7 +2334,6 @@ export function SettingsView({
                   <tr key={cat.id}>
                     <td>
                       <div className={s.itemTitle}>{isEn ? cat.labelEn : cat.label}</div>
-                      <div className={s.itemMeta}>{isEn ? cat.descEn : cat.desc}</div>
                     </td>
                     {NOTIFICATION_CHANNELS.map((ch) => {
                       const locked = cat.id === 'needs_you' && ch.id === 'in_app';
@@ -2369,10 +2345,14 @@ export function SettingsView({
                             aria-label={`${isEn ? cat.labelEn : cat.label} · ${isEn ? ch.labelEn : ch.label}`}
                             checked={checked}
                             disabled={locked}
+                            aria-description={locked ? tr('始终开启', 'Always on') : undefined}
                             onChange={(e) =>
                               void handleToggleNotification(cat.id, ch.id, e.target.checked)
                             }
                           />
+                          {locked && (
+                            <span className={s.locked}>{tr('始终开启', 'Always on')}</span>
+                          )}
                         </td>
                       );
                     })}
@@ -2390,8 +2370,8 @@ export function SettingsView({
                 </h2>
                 <p className={s.cardDesc}>
                   {tr(
-                    '按数据类别配置保留天数；原仓库文件、Agent 自身会话历史与外部备份不受自动清理影响。',
-                    'Configure retention days per data category; repository files, native agent histories, and external backups are never auto-purged.',
+                    '自动清理不涉及仓库文件、Agent 会话和外部备份。',
+                    'Auto-cleanup leaves repository files, agent histories and external backups intact.',
                   )}
                 </p>
               </div>
@@ -2406,10 +2386,9 @@ export function SettingsView({
                 <div className={cx(s.item, s.itemFirst)}>
                   <div className={s.itemInfo}>
                     <div className={s.itemTitle}>{tr('对话记录', 'Conversations')}</div>
-                    <div className={s.itemMeta}>{tr('默认 90 天', 'Default 90 days')}</div>
                   </div>
                   <select
-                    className={s.select}
+                    className={f.control}
                     aria-label={tr('对话记录保留天数', 'Conversation retention days')}
                     disabled={savingRetention}
                     value={retentionDays.conversation ?? 'never'}
@@ -2422,10 +2401,9 @@ export function SettingsView({
                 <div className={s.item}>
                   <div className={s.itemInfo}>
                     <div className={s.itemTitle}>{tr('运行日志', 'Run Logs')}</div>
-                    <div className={s.itemMeta}>{tr('默认 30 天', 'Default 30 days')}</div>
                   </div>
                   <select
-                    className={s.select}
+                    className={f.control}
                     aria-label={tr('运行日志保留天数', 'Run log retention days')}
                     disabled={savingRetention}
                     value={retentionDays.log ?? 'never'}
@@ -2440,13 +2418,13 @@ export function SettingsView({
                     <div className={s.itemTitle}>{tr('任务证据', 'Task Evidence')}</div>
                     <div className={s.itemMeta}>
                       {tr(
-                        '默认 180 天，过期清除后不用于新门禁判定',
-                        'Default 180 days; purged evidence is excluded from future gate evaluations',
+                        '过期清除的证据不能用于新门禁',
+                        'Purged evidence cannot be used for new gate checks.',
                       )}
                     </div>
                   </div>
                   <select
-                    className={s.select}
+                    className={f.control}
                     aria-label={tr('任务证据保留天数', 'Task evidence retention days')}
                     disabled={savingRetention}
                     value={retentionDays.evidence ?? 'never'}
@@ -2461,8 +2439,8 @@ export function SettingsView({
                     <div className={s.itemTitle}>{tr('知识条目', 'Knowledge Entries')}</div>
                     <div className={s.itemMeta}>
                       {tr(
-                        '默认不过期，按有效期与依赖失效管理',
-                        'Never expires by default; managed by validity and dependency invalidation',
+                        '依赖或有效期变化可使条目失效',
+                        'Entries can expire when dependencies or validity change.',
                       )}
                     </div>
                   </div>
@@ -2476,15 +2454,9 @@ export function SettingsView({
                 <div className={s.item}>
                   <div className={s.itemInfo}>
                     <div className={s.itemTitle}>{tr('数据库备份', 'Database Backups')}</div>
-                    <div className={s.itemMeta}>
-                      {tr(
-                        '决定已删除内容在备份中的最长保留期限',
-                        'Controls the maximum time deleted data can remain in backups',
-                      )}
-                    </div>
                   </div>
                   <select
-                    className={s.select}
+                    className={f.control}
                     aria-label={tr('数据库备份保留天数', 'Database backup retention days')}
                     disabled={savingRetention}
                     value={retentionDays.backup ?? 'never'}
@@ -2525,7 +2497,7 @@ export function SettingsView({
               <div className={s.actions}>
                 <button
                   type="button"
-                  className={cx(s.btn, s.btnLine)}
+                  className={b.secondaryCompact}
                   disabled={globalBusy}
                   onClick={() => setCredResetConfirm(true)}
                 >
@@ -2533,7 +2505,7 @@ export function SettingsView({
                 </button>
                 <button
                   type="button"
-                  className={cx(s.btn, s.btnDangerLine)}
+                  className={cx(b.dangerText, b.compact)}
                   disabled={globalBusy}
                   onClick={() => void handleLogout()}
                 >
@@ -2558,7 +2530,7 @@ export function SettingsView({
                 <div className={s.actions}>
                   <button
                     type="button"
-                    className={cx(s.btn, s.btnDanger)}
+                    className={b.dangerCompact}
                     disabled={globalBusy}
                     onClick={() => void handleCredentialReset()}
                   >
@@ -2566,7 +2538,7 @@ export function SettingsView({
                   </button>
                   <button
                     type="button"
-                    className={cx(s.btn, s.btnLine)}
+                    className={b.secondaryCompact}
                     disabled={globalBusy}
                     onClick={() => setCredResetConfirm(false)}
                   >

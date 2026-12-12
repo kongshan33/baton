@@ -9,7 +9,7 @@ Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库
 - 继续主线或只收到“执行 41.2”“执行 41.2.4”这类编号时，先在仓库根运行 `node tools/task-41.mjs`（默认当前阶段）或在末尾加指定编号。主线语境的“第 N 步”对应 41.N，明确点名历史计划的按该计划。读取决策 0027、`docs/internals/architecture.md`「总体架构」及主规格对应条目。先复述本轮目标、涉及节点、禁止改变的条件、要验证的反例，再核对当前代码和证据。
 - 点名子项时只处理该子项及必要依赖。点名整阶段时按分步说明完成各项。已签收的先核实证据，前置未过时说明依赖、继续可独立推进的范围，不能代签或跳过。用户明确的新任务优先。
 - 实现前读取 `docs/internals/specs/coordinator-command-center/` 中相关的 `requirements.md`、`design.md`、`tasks.md` 条目，以及对应源码、测试和阶段报告。不要求每次读取全部规格与历史报告。
-- 产品规则见 `docs/internals/product-spec.md`，架构见 `docs/internals/architecture.md`，阶段依赖见 `docs/internals/roadmap.md`。UI 工作还需查阅 `docs/internals/design-system.md` 与 `docs/prototypes/v2/`。
+- 产品规则见 `docs/internals/product-spec.md`，架构见 `docs/internals/architecture.md`，阶段依赖见 `docs/internals/roadmap.md`。UI 工作还需查阅 `docs/internals/design-system.md`（交互与行为）、`docs/internals/visual-spec.md`（视觉令牌与组件外观）与 `docs/prototypes/v2/`。
 - `docs/history/design-v0.6.md` 是 v0.6 历史基线，不再作为当前实现依据或更新对象。文档统一放在 `docs/`（见 `docs/README.md`）。
 
 ## 事实与实现边界

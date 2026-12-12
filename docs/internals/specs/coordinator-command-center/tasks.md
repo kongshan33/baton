@@ -1041,7 +1041,7 @@
 - [ ] 29. Command_Center 界面（`apps/web/`，React + TypeScript + CSS Modules，SSE，参照 `docs/prototypes/v2/`；技术栈见决策 0016，「今天」页已迁移）
   - [x] 29.1 实现页面骨架与公共组件
     - 2026-11-27 完成并通过 `apps/web/src/Shell.test.tsx`、`web-e2e.test.ts` 与 `work/p0/web-shots-wave1/` 中性灰视觉截图检查。
-    - `apps/web/src/` 公共组件：同一页面内的任务、Agent 舰队、需要你、合并队列、汇报五个区域；顶栏三项导航（今天、Agent、设置）、项目切换器（进行中数与“需要你”数、“添加项目”、上次项目）、当日交付与介入计数（SSE，5 秒内更新）；`actionButton(idle | pending | ok | failed)`（pending 禁用、30 秒超时置 failed 并保留输入、不可用时显示原因）；SSE `Last-Event-ID` 续传、410 时拉完整快照并提示“已重新同步”；`prefers-reduced-motion` 停用循环动画；通知铃铛与“需要你”跨项目汇总并在打开时切换项目；只对 Gate 已提交 DONE 的任务显示“完成”
+    - `apps/web/src/` 公共组件：同一页面内的任务、Agent 舰队、需要你、合并队列、汇报五个区域；响应式侧栏导航（今天、合并队列、全部任务、Agent 舰队、设置）、项目切换器（进行中数与“需要你”数、“添加项目”、上次项目）、当日交付与介入计数（SSE，5 秒内更新）；`actionButton(idle | pending | ok | failed)`（pending 禁用、30 秒超时置 failed 并保留输入、不可用时显示原因）；SSE `Last-Event-ID` 续传、410 时拉完整快照并提示“已重新同步”；`prefers-reduced-motion` 停用循环动画；通知铃铛与“需要你”跨项目汇总并在打开时切换项目；只对 Gate 已提交 DONE 的任务显示“完成”
     - 参照 `docs/prototypes/v2/01-today.html`
     - _Requirements: R1.9, R11.3, R13.1, R13.4, R13.5, R13.6, R13.7, R13.8, R13.9, R13.10, R23.1, R23.7, R23.8, R23.11_
   - [x] 29.2 实现任务形成视图

@@ -1,0 +1,45 @@
+/* Title block and actions share a row; actions wrap under the title when the row is narrower than both. */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px 24px;
+  margin: 8px 0 24px;
+}
+.main {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.title {
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.sub {
+  margin: 4px 0 0;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  line-height: 1.25rem;
+  text-wrap: pretty;
+}
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+.acts {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+}
+.toolbar {
+  composes: acts;
+  justify-content: flex-end;
+  margin-bottom: 16px;
+}

@@ -140,7 +140,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 - **进行中的 Git 操作**：工作目录中尚未完成的 merge、rebase、cherry-pick 或 revert。
 - **工作目录阻塞条件**：某个工作目录存在未提交改动、路径冲突文件或进行中的 Git 操作三者中的任一项。
 - **MergeEntry**：合并队列中的一条记录，状态包括 queued、rebasing、verifying（在重放后的 Candidate 上重跑必需检查）、conflict、waiting_clean_worktree（等待工作目录干净）、merging、signing_wait（等待签名解锁，见 Requirement 25）、message_wait（等待编辑提交说明：压缩提交或 Merge_Queue 重放阶段的 commit-msg 钩子失败或超时时进入，见 Requirement 25 第 5 条）、pushing（压缩提交已创建并签名、正在推送到远程，见 Requirement 25）、merged、failed、reverted。状态为 merged 的条目可带 push_failed 标记，表示本地目标分支已合并、推送到远程失败（显示为“已合并 · 推送失败”）。
-- **项目切换器**：顶栏中显示当前项目名的控件，列出每个已添加项目及其进行中任务数与“需要你”事项数，并提供“添加项目”入口（见 Requirement 23）。
+- **项目切换器**：侧栏顶部显示当前项目名的控件，列出每个已添加项目及其进行中任务数与“需要你”事项数，并提供“添加项目”入口（见 Requirement 23）。
 - **导入向导**：首次打开或添加项目时显示的流程，依次为选择仓库、项目设置、Agent、导入知识（可选）四步；重启后可继续，慢步骤在后台运行（见 Requirement 24）。
 - **系统文件夹选择框**：Baton_Service 应 Command_Center 会话的请求在本机打开的操作系统原生文件夹选择对话框（macOS 上为系统标准的文件夹对话框），用于在导入向导第 1 步选择仓库；所选路径由 Baton_Service 取得，浏览器不访问文件系统（见 Requirement 24 第 20 至 24 条）。
 - **最近的 Git 仓库**：用户同意后，Baton_Service 在本机常用目录中有界扫描（深度、用时与目录数均有上限）得到的 Git 仓库列表，按最近活动时间排序，只读取 Git 元数据，只在当前导入向导会话内保留，不发送给 Agent（见 Requirement 24 第 25 至 35 条）。
@@ -272,7 +272,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 
 #### Acceptance Criteria
 
-1. THE Command_Center SHALL 在“今天”页提供三个形成草稿的入口：一句话交给 Baton（指令框）、从 Agent 推送（第 7a、7c 条，Baton 中无需操作）、从 Baton 拉取（指令框下的“导入讨论”，第 7、7b 条）；三个入口都只创建 DRAFT，草稿页不提供导入入口。WHEN 用户提交一句话目标，THE Contract_Builder SHALL 创建状态为 DRAFT 的任务，并由 Coordinator 按 Requirement 26 的运行方式、预算与服务端校验（协调者调查）起草目标、范围、验收条件三个必需字段，以及零个或多个 OpenQuestion 与 Assumption；Coordinator 不可用时按 Requirement 26 第 25 条处理。
+1. THE Command_Center SHALL 在“今天”页提供三个形成草稿的入口：一句话交给 Baton（指令框）、从 Agent 推送（第 7a、7c 条，Baton 中无需操作）、从 Baton 拉取（指令框右侧的“导入讨论”，第 7、7b 条）；三个入口都只创建 DRAFT，草稿页不提供导入入口。WHEN 用户提交一句话目标，THE Contract_Builder SHALL 创建状态为 DRAFT 的任务，并由 Coordinator 按 Requirement 26 的运行方式、预算与服务端校验（协调者调查）起草目标、范围、验收条件三个必需字段，以及零个或多个 OpenQuestion 与 Assumption；Coordinator 不可用时按 Requirement 26 第 25 条处理。
 1a. 用户可从同一指令框选择手工填写，目标允许暂时留空。手工草稿直接展开契约表单，保存后仍须通过第 5 条的启动检查。用户可停止自动调查并保留草稿，或丢弃整张草稿。
 2. THE Contract_Builder SHALL 为契约的每个字段标注且仅标注一种来源：协调者整理、导入的讨论、用户确认或默认假设；非阻断性问题 SHALL 记录为来源为默认假设的 Assumption，在契约卡中显示，允许用户修改，且不阻止启动。
 3. WHILE 任务处于 DRAFT，且必需字段有缺失、存在 open 状态的阻断性问题或尚未生成授权快照，THE Baton_Service SHALL 保持该任务无执行权、不为其创建任务 worktree、不启动执行 Agent，不产生会被交付的写入，也不改动主工作目录。Requirement 30 的讨论会话及其临时工作区不属于执行：其中的写入 SHALL NOT 成为 Candidate、进入合并或作为 Gate 证据（2026-11-22 修订，决策 0018）。
@@ -396,7 +396,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 
 1. WHEN 用户完成一次人工介入（回答问题、人工验收、按默认启动、处理阻塞、确认契约修改、确认任务组（见 Requirement 27）或回滚到检查点（见 Requirement 28）），THE Baton_Service SHALL 在记录该操作结果的同一 SQLite 事务内写入一条人工介入事件。事件包含 task_id、类型（上述七类之一）、发生时间（精确到秒）、关联阶段与触发原因。触发原因须引用对应的 OpenQuestion、Decision、Gate 结果或阻塞事件 ID。只读查看、页面刷新和展开汇报卡均不写入人工介入事件。
 2. WHEN 任务进入 DONE 或 FAILED，THE Baton_Service SHALL 计算并持久化该任务的四项度量：人工介入次数，即该任务的人工介入事件条数，没有事件时记为 0；总耗时，即从任务创建到进入终态的秒数；修复轮数，取值 0 到 2；改派次数，即因改派新建的 Attempt 数。
-3. WHEN 任务进入 DONE，或系统写入一条人工介入事件，THE Command_Center SHALL 在 5 秒内、不刷新页面的情况下更新顶栏的两个计数。当日交付数是本机本地时区当天 00:00:00 至 23:59:59 内进入 DONE 的任务数；人工介入数是同一时段内写入的人工介入事件数。
+3. WHEN 任务进入 DONE，或系统写入一条人工介入事件，THE Command_Center SHALL 在 5 秒内、不刷新页面的情况下更新侧栏底部的两个计数。当日交付数是本机本地时区当天 00:00:00 至 23:59:59 内进入 DONE 的任务数；人工介入数是同一时段内写入的人工介入事件数。
 4. IF 某项用量、额度或耗时度量无法从 harness 输出或持久化事实中取得可核验的值，THEN THE Baton_Service SHALL 将该项记录为 unknown，不以 0 或估算值代替，并在汇总统计中把它从求和与平均中排除，单独计入 unknown 项数。同时，THE Command_Center SHALL 在对应位置显示“未知”。
 5. WHEN 调用方请求导出统计，并提供 project_id、开始时间与结束时间（两端包含，跨度不超过 366 天），THE Baton_Service SHALL 返回该项目在此时间范围内的以下数据：进入终态的任务数，人工介入总次数和每个 DONE 任务的平均次数，总耗时的总和与中位数，成功率（DONE 数 ÷ DONE 与 FAILED 数之和，分母为 0 时记为 unknown），以及按 failure_kind 分组的 FAILED 任务数。项目逃逸缺陷率按合并时间选取交付，分子为涉及已观测 CI 失败、撤销或紧急修复的不同交付数，空分母时返回 unknown。
    - 项目转发器定期报告已产生的连续事件序号上界。缺号和心跳超时可见，补投按项目去重；未归因信号保留，匹配后同一原交付只创建一个修复草稿。
@@ -437,7 +437,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 5. WHEN 页面关闭后重新打开，或页面与 Baton_Service 的连接中断后恢复，THE Command_Center SHALL 从最后确认的事件游标起补齐期间的全部事件，每个事件 ID 只显示一次，补齐后显示的任务状态与 Baton_Service 当前事实一致。
 6. THE Command_Center SHALL 为每个会写入的控件提供处理中、成功、失败三种状态，在处理中状态下禁止重复提交；控件不可用时，在控件旁显示不可用原因（如任务状态不允许、前置条件未满足或缺少权限）。
 7. WHERE 操作系统开启减少动态效果设置，THE Command_Center SHALL 停用全部循环动画（含状态脉冲与旋转加载指示），并改用静态指示。
-8. THE Command_Center SHALL 提供「今天」与「合并队列」两项二级导航，Agent 舰队从顶栏进入，历史汇报从「全部任务」进入。首页牌堆与铃铛共用待办列表，牌堆仅显示当前项目，并支持将事项稍后处理。旧的 agents、needs 与 report 链接在同一标签页打开对应位置。
+8. THE Command_Center SHALL 在侧栏「工作区」提供今天、合并队列与全部任务，在「平台」提供 Agent 舰队与设置，历史汇报从「全部任务」进入。首页牌堆与铃铛共用待办列表，牌堆仅显示当前项目，并支持将事项稍后处理。旧的 agents、needs 与 report 链接在同一标签页打开对应位置。
 9. IF 事件游标已超出事件保留范围，或补齐请求失败，THEN THE Command_Center SHALL 重新加载 Baton_Service 的当前完整快照，并显示一条提示，说明已重新同步、期间的部分事件明细不可补齐；在重新同步完成前，不将旧状态作为当前状态显示。
 10. IF 写入请求返回失败，或超过 30 秒没有返回结果，THEN THE Command_Center SHALL 将该控件置为失败状态并显示失败原因，保留用户已输入的内容，并以 Baton_Service 返回的事实作为控件和任务的显示状态，不显示为成功。
 
@@ -650,7 +650,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 5. WHEN 用户打开一个非终态任务，THE Command_Center SHALL 显示该任务的进行中视图（DRAFT 任务显示任务形成视图）。
 6. WHEN 用户打开一个已结束的任务，THE Command_Center SHALL 显示该任务的汇报卡（Requirement 8）；没有汇报卡的任务（例如 CANCELLED 任务，Requirement 8 第 1 条不为其生成汇报卡）显示任务终态与终止原因。
 7. THE Command_Center SHALL 在今天页提供“全部任务”链接，并在合并队列提供“更早的合并”链接；WHEN 用户打开“更早的合并”，THE Command_Center SHALL 以“已合并”筛选打开任务列表。
-8. THE Command_Center SHALL 保持顶栏导航为三项（今天、Agent、设置），不为任务列表增加顶栏入口。
+8. THE Command_Center SHALL 在桌面侧栏和窄屏导航抽屉提供同一组页面入口，并保留从任务行进入详情的路径。
 9. THE Command_Center SHALL 将任务列表设为只读，不提供批量操作。
 10. IF 任务的证据已按 Requirement 16 的保留期限清除，THEN THE Command_Center SHALL 在该任务行与汇报中显示“证据已过期清除”，且不显示已清除证据的旧内容或旧链接。
 
@@ -662,7 +662,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 
 #### Acceptance Criteria
 
-1. THE Command_Center SHALL 将顶栏的项目名显示为项目切换器；WHEN 用户打开项目切换器，THE Command_Center SHALL 按添加时间列出每个已添加的项目及其进行中任务数与“需要你”事项数（两者含义同 Requirement 22 第 3 条），并在列表末尾提供“添加项目”入口，打开 Requirement 24 的导入向导。项目切换器不是顶栏导航项，Requirement 22 第 8 条的三项顶栏导航保持不变。
+1. THE Command_Center SHALL 在侧栏顶部提供项目切换器；WHEN 用户打开项目切换器，THE Command_Center SHALL 按添加时间列出每个已添加的项目及其进行中任务数与“需要你”事项数（两者含义同 Requirement 22 第 3 条），并在列表末尾提供“添加项目”入口，打开 Requirement 24 的导入向导。切换项目继续遵循 Requirement 23 第 8 条。
 2. THE Command_Center SHALL 只显示当前项目的数据于以下视图：今天页、任务（任务形成视图与进行中视图）、合并队列、全部任务列表（Requirement 22）与项目设置。项目设置包含必需检查（Requirement 20）、合并目标分支、依赖缓存、同源审查设置（Requirement 2 第 15 条）与 Git 设置（推送远程、提交身份、签名要求与“合并后自动推送”，见 Requirement 25）。
 3. THE Command_Center SHALL 将 Agent 舰队（Integration 及其认证）、通知（Requirement 14）、本地访问（Requirement 15）与数据保留期限（Requirement 16）作为全局设置，在任何项目下显示相同内容。
 4. THE Router SHALL 让全部项目共用 Integration 的并发槽位：Requirement 9 第 1 条中的空闲槽位之和按全部项目计算，项目 max_parallel 按每个项目单独应用；WHEN 多个项目都有可获得执行权的 QUEUED 任务，THE Router SHALL 按排队顺序键跨项目先后分配空闲槽位。

@@ -103,6 +103,24 @@ function makeChecksResponse(overrides: Partial<ChecksGetResponse> = {}): ChecksG
 }
 
 describe('SettingsView (Tasks 29.7 & 37.2)', () => {
+  it('shows a resolved check only when it adds information', async () => {
+    const data = makeChecksResponse();
+    const check = data.openProposal!.detection.candidates[1];
+    check.resolvedCommand = check.command;
+    installService({ checks_get: () => data });
+    render(
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="checks"
+        onBack={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText('→ tsc -p tsconfig.json')).toBeInTheDocument();
+    expect(screen.queryByText('→ npm run lint')).not.toBeInTheDocument();
+    expect(screen.getByText(CHECK_PRIVILEGE_NOTICE)).toBeInTheDocument();
+  });
+
   it('requires an explicit choice when a failed trial has no usable failure IDs', async () => {
     const data = makeChecksResponse();
     const trial = data.trials.find((item) => item.item_key === 'npm:lint')!;
@@ -521,6 +539,8 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     const needsYouInApp = (await screen.findByLabelText('需要你 · 应用内')) as HTMLInputElement;
     expect(needsYouInApp.checked).toBe(true);
     expect(needsYouInApp).toBeDisabled();
+    expect(needsYouInApp).toHaveAccessibleDescription('始终开启');
+    expect(screen.getByTestId('language-settings-card')).not.toHaveTextContent('切换工作台');
 
     const completedDesktop = screen.getByLabelText('已完成 · 桌面通知') as HTMLInputElement;
     expect(completedDesktop.checked).toBe(false);

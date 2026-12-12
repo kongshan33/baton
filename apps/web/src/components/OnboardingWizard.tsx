@@ -13,7 +13,9 @@ import {
   type CheckSource,
   type CheckUse,
 } from './SettingsView';
+import { Mascot } from './Mascot';
 import s from './OnboardingWizard.module.css';
+import p from '../styles/page.module.css';
 
 export const MAIN_WORKTREE_NOTICE =
   'Agent 只在 Baton 为任务创建的独立 worktree 中工作，不在主工作目录中运行 Agent，也不改动主工作目录中的未提交改动、未跟踪文件、被忽略文件与进行中的 Git 操作；目标分支在主工作目录中检出时，合并只在该工作目录无阻塞条件时更新它。';
@@ -1040,16 +1042,14 @@ export function OnboardingWizard({
       data-testid="onboarding-wizard"
     >
       <div className={s.topBar}>
-        <div className={s.intro}>
-          <div className={s.mascot} aria-hidden="true">
-            B
-          </div>
-          <div className={s.bubble} aria-live="polite">
+        <div className={p.intro}>
+          <Mascot mood="idle" />
+          <div className={p.bubble} aria-live="polite">
             {bubbleText}
           </div>
         </div>
         {onClose && (
-          <button type="button" className={b.ghost} onClick={onClose}>
+          <button type="button" className={p.back} onClick={onClose}>
             {tr('返回', 'Back')}
           </button>
         )}
@@ -1112,7 +1112,7 @@ export function OnboardingWizard({
       {/* STEP 1: 选仓库 */}
       {activeStep === 0 && (
         <section className={s.card} aria-label={tr('第 1 步：选仓库', 'Step 1: Select Repository')}>
-          <h2>{tr('选一个 Git 仓库', 'Select a Git repository')}</h2>
+          <h1>{tr('选一个 Git 仓库', 'Select a Git repository')}</h1>
           <p className={s.lead}>
             {tr(
               'Baton 不会改你的主工作目录，每个任务都在独立的工作区里做。',
@@ -1194,7 +1194,7 @@ export function OnboardingWizard({
                         </span>
                         <button
                           type="button"
-                          className={s.compactBtn}
+                          className={b.secondaryCompact}
                           onClick={() => void handleRescan()}
                         >
                           {tr('重新扫描', 'Rescan')}
@@ -1283,7 +1283,7 @@ export function OnboardingWizard({
                   <div className={s.pickerRow}>
                     <button
                       type="button"
-                      className={s.outlineBtn}
+                      className={b.secondary}
                       disabled={pickerBusy || addRepoAction.state === 'pending'}
                       onClick={() => void handlePickFolder()}
                     >
@@ -1332,7 +1332,7 @@ export function OnboardingWizard({
                   {existingProjectId && (
                     <button
                       type="button"
-                      className={s.compactBtn}
+                      className={b.secondaryCompact}
                       onClick={() => onSelectProject(existingProjectId)}
                     >
                       {tr('切换到已有项目', 'Switch to existing project')}
@@ -1350,7 +1350,7 @@ export function OnboardingWizard({
       {/* STEP 2: 项目设置 */}
       {activeStep === 1 && (
         <section className={s.card} aria-label={tr('第 2 步：项目设置', 'Step 2: Project Setup')}>
-          <h2>{tr('项目设置', 'Project setup')}</h2>
+          <h1>{tr('项目设置', 'Project setup')}</h1>
           <p className={s.lead}>
             {tr(
               '都按仓库的现有配置填好了。没问题就确认一次，剩下的在后台准备。',
@@ -1645,7 +1645,7 @@ export function OnboardingWizard({
       {/* STEP 3: Agent */}
       {activeStep === 2 && (
         <section className={s.card} aria-label={tr('第 3 步：Agent', 'Step 3: Agents')}>
-          <h2>{tr('Agent', 'Agents')}</h2>
+          <h1>{tr('Agent', 'Agents')}</h1>
           <p className={s.lead}>
             {tr(
               '检查本机已安装的编码 Agent。登录由工具自己管理，Baton 不碰凭据。',
@@ -1727,12 +1727,12 @@ export function OnboardingWizard({
                       <span className={s.badges}>
                         <span className={cx(s.tag, agent.developer ? s.tagOk : s.tagWarn)}>
                           {agent.developer
-                            ? tr('✓ 开发 · 已验证（沿用）', '✓ Dev · Verified (reused)')
+                            ? tr('开发 · 已验证（沿用）', 'Dev · Verified (reused)')
                             : tr('开发 · 待认证', 'Dev · Uncertified')}
                         </span>
                         <span className={cx(s.tag, agent.reviewer ? s.tagOk : undefined)}>
                           {agent.reviewer
-                            ? tr('✓ 审查 · 已验证（沿用）', '✓ Review · Verified (reused)')
+                            ? tr('审查 · 已验证（沿用）', 'Review · Verified (reused)')
                             : tr('审查 · 待认证', 'Review · Uncertified')}
                         </span>
                       </span>
@@ -1751,7 +1751,7 @@ export function OnboardingWizard({
                 {!hasVerifiedDev && onOpenAgents && (
                   <>
                     {' '}
-                    <button type="button" className={s.compactBtn} onClick={onOpenAgents}>
+                    <button type="button" className={b.secondaryCompact} onClick={onOpenAgents}>
                       {tr('前往 Agent 页', 'Open Agents page')}
                     </button>
                   </>
@@ -1796,7 +1796,7 @@ export function OnboardingWizard({
       {/* STEP 4: 知识 */}
       {activeStep === 3 && (
         <section className={s.card} aria-label={tr('第 4 步：知识', 'Step 4: Knowledge')}>
-          <h2>{tr('项目知识（可选）', 'Project knowledge (optional)')}</h2>
+          <h1>{tr('项目知识（可选）', 'Project knowledge (optional)')}</h1>
           <p className={s.lead}>
             {tr(
               '导入的文档导入后先标为待验证 / proposed，在你验证之前不会进入 Agent 的上下文。',
@@ -1927,7 +1927,7 @@ export function OnboardingWizard({
           <div className={s.readyMark} aria-hidden="true">
             ✓
           </div>
-          <h2>{tr(`${projectName || '项目'} 准备好了`, `${projectName || 'Project'} is ready`)}</h2>
+          <h1>{tr(`${projectName || '项目'} 准备好了`, `${projectName || 'Project'} is ready`)}</h1>
           <p className={s.lead}>
             {tr(
               '接下来只要一句话交代目标。合并、签名、推送都由 Baton 来，需要你决定时再叫你。',
@@ -1945,7 +1945,7 @@ export function OnboardingWizard({
                   {' '}
                   <button
                     type="button"
-                    className={s.compactBtn}
+                    className={b.secondaryCompact}
                     onClick={() => onOpenSettings(projectId)}
                   >
                     {tr('前往设置', 'Open Settings')}
@@ -2033,7 +2033,7 @@ export function OnboardingWizard({
                   {canRetry && (
                     <button
                       type="button"
-                      className={s.compactBtn}
+                      className={b.secondaryCompact}
                       disabled={retryingJobId === job.id}
                       onClick={() => void handleRetryJob(job)}
                     >

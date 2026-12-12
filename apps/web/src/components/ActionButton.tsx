@@ -17,7 +17,7 @@ interface Props extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'
   timedOut?: boolean;
   /** When set, the control cannot be used; the reason is shown beside it instead of hiding it. */
   unavailable?: string | null;
-  variant?: 'primary' | 'ghost';
+  variant?: 'primary' | 'secondary' | 'ghost';
 }
 /**
  * `actionButton(idle | pending | ok | failed, reason?)` from design 14: pending disables the button,
@@ -57,7 +57,7 @@ export function ActionButton({
     <span className={s.wrap}>
       <button
         {...rest}
-        className={cx(variant === 'primary' ? b.primary : b.ghost, failed && s.failed, className)}
+        className={cx(b[variant], failed && s.failed, className)}
         disabled={disabled || state === 'pending' || !!unavailable}
         aria-busy={state === 'pending' || undefined}
         data-state={state}

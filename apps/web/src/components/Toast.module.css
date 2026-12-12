@@ -1,0 +1,26 @@
+.panel {
+  position: fixed;
+  inset: auto 0 max(24px, env(safe-area-inset-bottom)) 0;
+  margin: 0 auto;
+  z-index: 60;
+  padding-inline-end: 8px;
+}
+.panel button {
+  flex: 0 0 28px;
+  height: 28px;
+  border-radius: 50%;
+  color: inherit;
+  font-size: 18px;
+  line-height: 1;
+}
+.panel button:hover {
+  background: rgb(255 255 255 / 12%);
+}
+.panel button:focus-visible {
+  outline-color: currentColor;
+}
+@media (pointer: coarse) {
+  .panel button {
+    flex-basis: var(--touch-target);
+  }
+}

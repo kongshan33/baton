@@ -32,7 +32,7 @@ afterEach(() => {
 const waitForHome = () => screen.findByRole('heading', { name: /今天交给 Baton 什么/ });
 
 describe('home navigation (R13.8)', () => {
-  it('switches between today and the queue, and opens Agents from the header', async () => {
+  it('switches between today and the queue, and opens Agents from the persistent sidebar', async () => {
     const pushSpy = vi.spyOn(history, 'pushState').mockImplementation((_s, _t, url) => {
       const str = String(url ?? '');
       const q = str.includes('?') ? str.slice(str.indexOf('?')) : '';
@@ -64,11 +64,12 @@ describe('home navigation (R13.8)', () => {
     expect((await screen.findByText(/今天交付/)).textContent).toContain('3');
     const nav = screen.getByRole('navigation', { name: '工作区域' });
 
-    expect(
-      within(nav)
-        .getAllByRole('link')
-        .map((link) => link.textContent),
-    ).toEqual(['今天', '合并队列 (1)']);
+    expect(within(nav).getAllByRole('link')).toHaveLength(3);
+    expect(within(nav).getByRole('link', { name: '全部任务' })).toHaveAttribute(
+      'href',
+      '/?allTasks=1',
+    );
+    expect(within(nav).getByRole('link', { name: '今天' })).toHaveAttribute('aria-current', 'page');
     await user.click(within(nav).getByRole('link', { name: '合并队列 (1)' }));
     expect(screen.getByRole('heading', { name: '合并队列' })).toBeInTheDocument();
     const queueView = screen.getByTestId('merge-queue-view');
@@ -80,11 +81,16 @@ describe('home navigation (R13.8)', () => {
     expect(within(queueView).queryByRole('status')).toBeNull();
     await user.click(within(nav).getByRole('link', { name: '今天' }));
     await waitForHome();
-    await user.click(screen.getByRole('button', { name: 'Agent' }));
+    await user.click(screen.getByRole('link', { name: 'Agent 舰队' }));
     expect(screen.getByRole('heading', { name: 'Agent 舰队' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Agent' })).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByRole('link', { name: 'Agent 舰队' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
     await user.click(
-      within(screen.getByRole('navigation', { name: '页面' })).getByRole('link', { name: '今天' }),
+      within(screen.getByRole('navigation', { name: '工作区域' })).getByRole('link', {
+        name: '今天',
+      }),
     );
     await waitForHome();
     expect(reload).not.toHaveBeenCalled();
@@ -400,7 +406,7 @@ describe('cross-project NoticePanel and ProjectSwitcher (R23.1, R23.7, R23.8)', 
     expect(assign).not.toHaveBeenCalled();
 
     // Go back home and open dependency_cache_proposal -> SettingsView (deps tab)
-    await user.click(screen.getByRole('button', { name: /← 返回/ }));
+    await user.click(screen.getByRole('link', { name: '今天' }));
     await openCard('构建依赖缓存', 2);
     expect(
       await screen.findByRole('tab', { name: '依赖缓存', selected: true }),

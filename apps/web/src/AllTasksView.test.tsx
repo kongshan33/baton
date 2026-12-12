@@ -271,7 +271,8 @@ describe('AllTasksView (Task 29.8, R22)', () => {
 
     // Strictly read-only, no batch actions.
     expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
-    expect(screen.getByText(/这里只看不改/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: '全部任务 · Baton' })).toBeInTheDocument();
+    expect(screen.queryByText(/这里只看不改/)).not.toBeInTheDocument();
   });
 
   it('routes DRAFT to Draft view, non-terminal to Running view, and terminal to Report view', async () => {
@@ -343,7 +344,7 @@ describe('AllTasksView (Task 29.8, R22)', () => {
     const entry = await screen.findByRole('link', { name: '全部任务 →' });
     await user.click(entry);
 
-    expect(await screen.findByRole('heading', { name: '全部任务' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '全部任务 · Libitu' })).toBeInTheDocument();
     expect(await screen.findByText('列表里的历史任务')).toBeInTheDocument();
     pushSpy.mockRestore();
   });

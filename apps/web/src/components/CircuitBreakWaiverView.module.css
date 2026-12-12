@@ -7,9 +7,8 @@
 .card {
   background: var(--surface);
   border: 1px solid var(--warn-line);
-  border-radius: 16px;
-  padding: 16px 18px;
-  box-shadow: 0 8px 24px rgba(180, 83, 9, 0.08);
+  border-radius: var(--radius-card);
+  padding: 16px 20px;
 }
 
 .cardHeader {
@@ -20,42 +19,32 @@
 }
 
 .kindTag {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 9px;
-  border-radius: 99px;
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  composes: badge badgeWarn from '../styles/alert.module.css';
 }
 
 .dangerTag {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 9px;
-  border-radius: 99px;
-  background: var(--danger-bg);
-  color: var(--danger-ink);
+  composes: badge badgeDanger from '../styles/alert.module.css';
 }
 
 .okTag {
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--text-2xs);
+  font-weight: 400;
   padding: 2px 9px;
-  border-radius: 99px;
+  border-radius: var(--radius-full);
   background: var(--ok-bg);
   color: var(--ok-ink);
 }
 
 .title {
   margin: 0;
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--text-base);
+  font-weight: 500;
   color: var(--ink);
 }
 
 .desc {
   margin: 8px 0 12px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 
@@ -63,7 +52,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
   margin-bottom: 12px;
 }
@@ -76,16 +65,12 @@
   color: var(--ink);
   background: var(--fill);
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .riskNote {
+  composes: callout warn from '../styles/alert.module.css';
   margin: 0 0 12px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--warn-bg);
-  color: var(--warn-ink);
-  font-size: 12px;
 }
 
 .choices {
@@ -101,8 +86,8 @@
   flex-wrap: wrap;
   padding: 10px 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg);
+  border-radius: var(--radius-xl);
+  background: var(--gray-alpha-50);
 }
 
 .choiceInfo {
@@ -114,14 +99,14 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-weight: 600;
-  font-size: 13px;
+  font-weight: 500;
+  font-size: var(--text-sm);
   color: var(--ink);
 }
 
 .choiceSub {
   margin: 2px 0 0;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 
@@ -133,43 +118,18 @@
 }
 
 .input {
-  height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--ink);
-  font:
-    12px ui-monospace,
-    Menlo,
-    monospace;
-  min-width: 200px;
+  composes: control from '../styles/form.module.css';
+  font-family: var(--font-mono);
 }
 
 .textInput {
-  height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 12px;
-  flex: 1;
-  min-width: 200px;
+  composes: control from '../styles/form.module.css';
+  flex: 1 1 200px;
 }
 
 .confirmBox {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  composes: callout danger from '../styles/alert.module.css';
   margin-top: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  background: var(--danger-bg);
-  color: var(--danger-ink);
-  font-size: 12px;
 }
 
 .confirmBox span {
@@ -177,27 +137,12 @@
   min-width: 180px;
 }
 
-.dangerBtn {
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 99px;
-  background: var(--danger-ink);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.dangerBtn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .sbomList {
   list-style: none;
   margin: 0 0 12px;
   padding: 0;
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--radius-btn);
   overflow: hidden;
   font:
     12px/1.6 ui-monospace,
@@ -218,7 +163,7 @@
 }
 
 .sbomAdd {
-  background: #f0f0f0;
+  background: var(--gray-alpha-100);
   color: var(--ink);
 }
 
@@ -233,7 +178,7 @@
 }
 
 .sbomMark {
-  font-weight: 700;
+  font-weight: 500;
   width: 14px;
   flex: none;
 }
@@ -241,7 +186,7 @@
 .sbomLicense {
   margin-left: auto;
   color: var(--ink-2);
-  font-size: 11px;
+  font-size: var(--text-2xs);
 }
 
 .escalateList {
@@ -252,8 +197,8 @@
 .hunkBox {
   padding: 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--bg);
+  border-radius: var(--radius-xl);
+  background: var(--gray-alpha-50);
   display: grid;
   gap: 8px;
 }
@@ -263,7 +208,7 @@
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .hunkMeta code {
@@ -275,7 +220,7 @@
   background: var(--surface);
   border: 1px solid var(--line);
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .hunkActions {
@@ -288,16 +233,16 @@
 .resultNote {
   margin: 10px 0 0;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-btn);
   background: var(--ok-bg);
   color: var(--ok-ink);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .empty {
   padding: 16px;
   border: 1px dashed var(--line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }

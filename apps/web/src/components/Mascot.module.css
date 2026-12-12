@@ -10,21 +10,102 @@
 }
 .happy {
   opacity: 0;
-  transition: opacity 0.15s;
+  transition: opacity var(--dur-fast);
 }
 .tip {
-  fill: var(--ok);
-  transition: fill 0.3s;
-}
-.mascot[data-mood='work'] .tip {
-  fill: var(--info);
-  animation: tip 1.6s ease-in-out infinite;
+  fill: var(--gray-75);
+  transition:
+    fill var(--dur-slow),
+    opacity var(--dur-fast);
 }
 .mascot[data-mood='need'] .tip {
-  fill: var(--warn);
+  fill: var(--mascot-attention);
+}
+.mascot[data-mood='work'] .tip {
+  fill: var(--surface);
+}
+.orbit {
+  transform-origin: 36px 38px;
+  fill: var(--gray-400);
+  animation: orbit 2.6s linear infinite;
+}
+.orbit + .body .tip {
+  animation: tip var(--dur-loop) ease-in-out infinite;
+}
+@keyframes orbit {
+  to {
+    transform: rotate(360deg);
+  }
 }
 @keyframes tip {
   50% {
     opacity: 0.35;
+  }
+}
+.mascot svg {
+  overflow: visible;
+  pointer-events: none;
+}
+.eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: opacity var(--dur-fast);
+}
+.gaze {
+  transition: transform var(--dur-base) ease-out;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .mascot[data-reaction] .eyes,
+  .mascot[data-reaction] .tip {
+    opacity: 0;
+  }
+  .mascot[data-reaction] .happy {
+    opacity: 1;
+  }
+  .mascot[data-reaction] .body {
+    animation: hop 650ms ease-in-out;
+  }
+  .burst rect {
+    transform-box: fill-box;
+    transform-origin: center;
+    fill: var(--ink);
+    animation: scatter 900ms ease-out both;
+  }
+  .burst g:nth-child(2n) rect {
+    fill: var(--gray-400);
+    --distance: -26px;
+  }
+  .burst g:nth-child(3n) rect {
+    fill: #ee8042;
+    --distance: -37px;
+  }
+}
+@keyframes hop {
+  16% {
+    transform: scale(1.09, 0.88);
+  }
+  43% {
+    transform: translateY(-17%) scale(0.94, 1.07);
+  }
+  70% {
+    transform: scale(1.06, 0.94);
+  }
+  86% {
+    transform: translateY(-3%);
+  }
+}
+@keyframes scatter {
+  0%,
+  12% {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+  22%,
+  56% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translateY(var(--distance, -45px)) rotate(155deg) scale(0.65);
   }
 }

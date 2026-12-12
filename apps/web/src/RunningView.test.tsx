@@ -574,6 +574,15 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
     expect(gate).toHaveTextContent(question);
   });
 
+  it('keeps the QA phase current even before the test-authoring details arrive', async () => {
+    renderRunning(makeDetail({ task: makeTask({ phase: 'AUTHOR_TESTS', status: 'RUNNING' }) }));
+    const pipe = await screen.findByRole('list', { name: '阶段进度条' });
+    expect(pipe.querySelectorAll('[role="listitem"]')).toHaveLength(6);
+    const current = pipe.querySelector('[aria-current="step"]');
+    expect(current).toHaveAttribute('data-phase', 'AUTHOR_TESTS');
+    expect(current).toHaveTextContent('先红测试');
+  });
+
   it('renders v0.8 AUTHOR_TESTS phase bar, Gate 1/2/3 live badges, and distinguishes environment ERROR from candidate FAIL', async () => {
     renderRunning(
       makeDetail({

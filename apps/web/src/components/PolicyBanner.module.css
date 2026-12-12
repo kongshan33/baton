@@ -1,32 +1,21 @@
 .banner {
-  position: sticky;
-  top: 56px;
   z-index: 4;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
+  gap: 8px 10px;
   flex-wrap: wrap;
   min-height: 36px;
-  padding: 6px 16px;
-  background: var(--warn-bg);
+  padding: 4px 16px;
+  background: var(--warn-subtle);
   border-bottom: 1px solid var(--warn-line);
-  color: var(--warn-bar-ink);
-  font-size: 12px;
-  line-height: 1.4;
+  color: var(--warn-ink);
+  font-size: var(--text-sm);
+  line-height: 1.25rem;
 }
 
 .icon {
-  flex: none;
-  display: inline-grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--warn);
-  color: #fff;
-  font-size: 11px;
-  font-weight: 700;
+  composes: warningIcon from '../styles/alert.module.css';
 }
 
 .text {
@@ -34,28 +23,27 @@
 }
 
 .hash {
-  font-family: ui-monospace, Menlo, monospace;
-  font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 6px;
-  background: rgba(180, 83, 9, 0.12);
-  color: var(--warn-bar-ink);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--warn-bg);
+  color: var(--warn-ink);
 }
 
 .action {
   height: 28px;
-  padding: 0 12px;
-  border-radius: 99px;
+  padding: 0 10px;
+  border-radius: var(--radius-lg);
   background: var(--surface);
   border: 1px solid var(--warn-line);
-  color: var(--warn-bar-ink);
-  font-size: 12px;
-  font-weight: 600;
-  transition: background 0.15s;
+  color: var(--warn-ink);
+  font-size: var(--text-sm);
+  font-weight: 400;
+  transition: border-color var(--dur-fast) var(--ease-standard);
 }
 
 .action:hover {
-  background: #fff;
   border-color: var(--warn);
 }
 

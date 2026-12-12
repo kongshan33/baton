@@ -799,6 +799,8 @@ stateDiagram-v2
 | 摘要 | Coordinator 文本放入 `summary` 字段并标注“摘要”；与事实冲突的数字以事实为准 |
 | 偏差 | 改派、偏离用户指定的开发工具或模型（`RoutingDecision.deviatedFromUserChoice = true`，标签含原指定与实际接替者）、`repairRounds > 0`、范围扩大、冲突预警、预算用量 >70%、同源审查、契约修改（修订等待过停写确认，标签含新旧 spec_version、等待时长与结果，见 7.1）、L0/L1 缺失项 |
 
+指挥台在任务标题下依次显示 L0、当前可用操作及不可用原因、L1。DONE 的交付保证度声明在主卡下方直接展示，先列本次交付的核查结果，再单列项目累计指标。L0 文案不授予合并资格。操作仍由任务状态、验收要求与入队资格决定。展示与展开规则见 [汇报卡展开规则](../../design-system.md#汇报卡展开规则v2-起)。
+
 ### 10. 范围重叠与调度（R9）、Mission（R17）[新增，P6-c、P6-d]
 
 ```ts
@@ -904,7 +906,7 @@ MergeEntry 状态机沿用 architecture.md，增加 verifying、waiting_clean_wo
 | 写入 | `Interventions.record(tx, { taskId, kind: 'answer' \| 'acceptance' \| 'start_defaults' \| 'unblock' \| 'contract_revision', phase, causeRef, idempotencyKey })`，在操作所在事务内调用；`idempotency_key UNIQUE` 保证重复提交只计 1 次。五个 kind 对应 R11.1 的回答问题、人工验收、按默认启动、处理阻塞与确认契约修改 |
 | 调用点 | `Core.answer`、`Workflow.approve`、`tasks_draft_start(mode=defaults)`、`contract_revision_confirm`（kind=contract_revision，causeRef 为修订 ID，R19.14）、处理 WAITING_INPUT 的动作（拒绝扩大范围、重试、补认证、修订超时后的“重试”与“取消修改”，均为 unblock）。创建、编辑修订与确认前取消不写介入事件 |
 | 终态度量 | `Core.change` 进入 DONE/FAILED 的事务内写 `task_metrics{interventions, total_seconds, repair_rounds, reassignments}`；interventions 取事件条数 |
-| 顶栏计数 | 本地时区当日 DONE 数与介入事件数，经 SSE 推送 |
+| 侧栏底部计数 | 本地时区当日 DONE 数与介入事件数，经 SSE 推送 |
 | 导出（R11.5～11.6） | `stats_export{projectId, from, to}`：两端包含、跨度 ≤366 天、ISO 8601；参数无效时整体拒绝；unknown 度量从求和与平均中排除并单列 |
 
 ### 13. MCP_Gateway（R12）
@@ -922,7 +924,17 @@ MergeEntry 状态机沿用 architecture.md，增加 verifying、waiting_clean_wo
 
 ### 14. Command_Center、Notifier、本地访问（R13～R15）[新增，P6-a、P6-e]
 
-**Command_Center**：`apps/web/` 下的 React 19 + TypeScript 单页应用（Vite 构建到 `apps/web/dist`，样式为 CSS Modules 加令牌变量，服务端状态用 TanStack Query，事件仍是 SSE；决策 0016，2026-11-21）。「今天」页（原型 01）已迁移，旧工作台页面（`apps/server/src/web/`，`/workspace`）在其余视图迁完前保留。构建产物只含静态文件，服务运行时仍零第三方依赖，CSP 不变。首页二级导航为今天与合并队列，Agent 使用顶栏入口。旧的 `?view=needs` 聚焦当前项目的待办牌堆，`?view=report` 打开全部任务的已完成筛选，`?view=agents` 打开舰队。每个写控件使用一个 `actionButton(state: idle | pending | ok | failed, reason?)` 组件，pending 时禁用，30 秒超时置 failed 并保留输入。重连时用 `Last-Event-ID`；游标超出保留范围时服务端返回 `410`，前端拉取完整快照并提示“已重新同步”。`prefers-reduced-motion` 时停用循环动画（沿用 design-system.md 的动效规范）。
+**Command_Center**：`apps/web/` 下的 React 19 + TypeScript 单页应用（Vite 构建到 `apps/web/dist`，样式为 CSS Modules 加令牌变量，服务端状态用 TanStack Query，事件仍是 SSE；决策 0016，2026-11-21）。「今天」页（原型 01）已迁移，旧工作台页面（`apps/server/src/web/`，`/workspace`）在其余视图迁完前保留。构建产物只含静态文件，服务运行时仍零第三方依赖，CSP 不变。桌面工作区由 256px 固定侧栏、50px 顶栏和自适应主画布组成。侧栏顶部切换项目，工作区组提供今天、合并队列、全部任务，平台组提供 Agent 和设置。小于 1024px 时顶栏菜单打开同一导航的模态抽屉，关闭后恢复键盘焦点。旧的 `?view=needs` 聚焦当前项目的待办牌堆，`?view=report` 打开全部任务的已完成筛选，`?view=agents` 打开舰队。每个写控件使用一个 `actionButton(state: idle | pending | ok | failed, reason?)` 组件，pending 时禁用，30 秒超时置 failed 并保留输入。重连时用 `Last-Event-ID`；游标超出保留范围时服务端返回 `410`，前端拉取完整快照并提示“已重新同步”。`prefers-reduced-motion` 时停用循环动画（沿用 design-system.md 的动效规范）。
+
+指挥台保持中性底色和正文，只有前置图标、状态点和铃铛角标使用少量语义色。提醒、失败、危险操作和成功保留各自语义，危险确认仍说明后果并要求明确操作。Toast 沿用独立的状态色。排印与警示外观见 [视觉规范](../../visual-spec.md)，反馈行为见 [设计系统](../../design-system.md)。
+
+窄屏导航从左侧滑入，关闭时原路滑出。桌面侧栏也能收起和展开。正常连接时顶栏只保留页面标题、导航入口和通知，连接异常仍有明确提示。全局设置不重复提供舰队入口。
+
+舰队按运行状态、已验证角色与需处理事项提供概览。筛选只作用于列表，已打开的详情抽屉按同一 Agent 的最新数据刷新。角色认证、登录指引、版本与指纹、重试和移除确认保留在详情中。只读用户可以查看认证结果，写入仍按服务端权限和各角色资格控制。
+
+“今天”的指令框把手工填写、讨论导入、本机听写和提交草稿放在同一行。听写需用户主动触发，浏览器不支持本机识别时提示使用系统输入法，不回退到云端。识别结果仅写入输入框，提交仍须用户操作。铃铛以圆点提示有待办，按钮名称保留数量。提示框与紧凑徽章每次只显示一种状态图形。界面省去重复标题、操作说明和已由控件表达的默认值，保留权限限制、操作后果、阻塞原因和下一步。Baton 用品牌方块、竖眼和角上的状态点表达状态，成功反馈中双眼变为品牌对勾。表情和一次性反馈只作辅助，提交成功进入草稿，确认启动后才显示启动反馈。
+
+指挥台动效只反映已知状态。运行中的步骤、忙碌的 Agent 和正在执行的合并队首可持续运动，只有阶段信息时不推算百分比。待办按完整快照的事项标识比较，区分新增、稍后和移出列表。首次读取和重同步建立基准，不重复提示。系统要求减少动态效果时直接显示结果。详见 [动效规范](../../design-system.md#6-动效规范)。
 
 **Notifier**：
 
@@ -1348,6 +1360,8 @@ Command_Center 的设置页“检查”分区与添加项目流程使用同一�
 
 ### 17. 全部任务列表（R22）[新增，P6-i]
 
+「统计与导出 CSV」放在任务列表及加载更多操作之后，默认收起。切换统计周期只影响本项目的统计与导出。
+
 **现状 [部分，P4]：** `tasks_list`（apps/server/src/server/app.ts）返回项目的全部任务文档，没有搜索、筛选、分页与分组。P6 保留方法名，改为分页查询，P4 Web 随之改用新返回形状：
 
 ```ts
@@ -1382,7 +1396,7 @@ interface TaskListRow {
 
 **证据已清除（R22.10）：** 任务的任一 CheckRun、Review 或 Candidate 带 `purgedAt` 时 `evidencePurged = true`，行与汇报卡显示“证据已过期清除”。Report_Builder 不为已清除的证据生成 L3 引用，也不返回旧链接或正文。
 
-**入口（R22.5～22.8）：** 今天页提供“全部任务”链接，合并队列提供“更早的合并”链接（以 `statusFilter = merged` 打开列表）。打开非终态任务进入进行中视图，DRAFT 任务进入任务形成视图；打开已结束任务显示汇报卡，没有汇报卡时显示终态与终止原因。顶栏保持今天、Agent、设置三项。
+**入口（R22.5～22.8）：** 今天页提供“全部任务”链接，合并队列提供“更早的合并”链接（以 `statusFilter = merged` 打开列表）。打开非终态任务进入进行中视图，DRAFT 任务进入任务形成视图；打开已结束任务显示汇报卡，没有汇报卡时显示终态与终止原因。全部任务也可从侧栏直接打开。
 
 ### 18. 多项目与切换（R23）[新增，P6-j]
 

@@ -2,6 +2,7 @@ import { tr, type Locale } from './i18n';
 import type { NeedsYouItem, Phase, ProjectView, Status, TodayTask, TodayView } from './types';
 export const phases: Record<string, string> = {
   PLAN: '整理契约',
+  AUTHOR_TESTS: '先红测试',
   IMPLEMENT: '开发',
   REPAIR: '修复',
   VERIFY: '运行检查',
@@ -10,6 +11,7 @@ export const phases: Record<string, string> = {
 };
 const phasesEn: Record<string, string> = {
   PLAN: 'Drafting contract',
+  AUTHOR_TESTS: 'Red tests',
   IMPLEMENT: 'Implementing',
   REPAIR: 'Repairing',
   VERIFY: 'Running checks',
@@ -48,7 +50,7 @@ export interface Row {
   minutes: number;
   /** True when an open question is attached to the task (drawn in the warning colour). */
   warn: boolean;
-  /** Dot state for each of the five steps; `lines[i]` is true when the line before dot i is done. */
+  /** Dot state for each displayed step; `lines[i]` is true when the line before dot i is done. */
   dots: Dot[];
   lines: boolean[];
 }
@@ -56,7 +58,9 @@ export function deriveRows(data: TodayView, locale?: Locale): Row[] {
   return data.tasks.map((task) => {
     const requests = data.requests.filter((r) => r.taskId === task.id);
     const question = requests[0]?.question ?? null;
-    const step = steps.indexOf(task.phase === 'REPAIR' ? 'IMPLEMENT' : task.phase);
+    const phases: Phase[] =
+      task.phase === 'AUTHOR_TESTS' ? ['PLAN', 'AUTHOR_TESTS', ...steps.slice(1)] : steps;
+    const step = phases.indexOf(task.phase === 'REPAIR' ? 'IMPLEMENT' : task.phase);
     const waiting = requests.length > 0 || task.status === 'WAITING_INPUT';
     return {
       task,
@@ -66,7 +70,7 @@ export function deriveRows(data: TodayView, locale?: Locale): Row[] {
       description: [phaseLabel(task.phase, locale), stateLabel(task.status, locale), question]
         .filter(Boolean)
         .join(' · '),
-      dots: steps.map((_, i) =>
+      dots: phases.map((_, i) =>
         i < step
           ? 'done'
           : i !== step
@@ -77,15 +81,18 @@ export function deriveRows(data: TodayView, locale?: Locale): Row[] {
                 ? 'cur'
                 : '',
       ),
-      lines: steps.map((_, i) => i <= step),
+      lines: phases.map((_, i) => i <= step),
     };
   });
 }
 export type Mood = 'need' | 'work' | 'idle';
-const working: Status[] = ['RUNNING', 'QUEUED', 'RECOVERING'];
 export function mood(needCount: number, data: TodayView): Mood {
   if (needCount) return 'need';
-  return data.tasks.some((t) => working.includes(t.status)) ? 'work' : 'idle';
+  return data.tasks.some(
+    (t) => t.status === 'RUNNING' && !data.requests.some((r) => r.taskId === t.id),
+  )
+    ? 'work'
+    : 'idle';
 }
 export const moodLabel: Record<Mood, string> = { need: '需要你', work: '正在推进', idle: '空闲' };
 const moodLabelEn: Record<Mood, string> = { need: 'Needs you', work: 'Working', idle: 'Idle' };

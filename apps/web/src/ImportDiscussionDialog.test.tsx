@@ -1,0 +1,56 @@
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import { ImportDiscussionDialog } from './components/ImportDiscussionDialog';
+
+function openDialog() {
+  const user = userEvent.setup();
+  render(<ImportDiscussionDialog open projectId="p" onClose={vi.fn()} onImported={vi.fn()} />);
+  return user;
+}
+
+it('reports copy success only after a completed write and offers manual copying on rejection', async () => {
+  const user = openDialog();
+  let finish!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  const write = vi
+    .spyOn(navigator.clipboard, 'writeText')
+    .mockReturnValueOnce(pending)
+    .mockRejectedValueOnce(new Error('denied'));
+  const prompt = screen.getByText(/请调用 baton_propose_task/);
+  const button = screen.getByRole('button', { name: '复制提示语' });
+  await user.click(button);
+  expect(write).toHaveBeenCalledWith(prompt.textContent);
+  expect(button).toBeDisabled();
+  expect(button).toHaveTextContent('复制中');
+  finish();
+  expect(await screen.findByRole('button', { name: '已复制提示语' })).toBeEnabled();
+  await user.click(button);
+  expect(await screen.findByRole('alert')).toHaveTextContent('手动复制');
+  expect(button).toHaveTextContent('复制提示语');
+  expect(button).not.toHaveTextContent('已复制');
+  prompt.focus();
+  expect(window.getSelection()?.toString()).toBe(prompt.textContent);
+  write.mockRestore();
+});
+
+it('keeps one tab stop and moves selection with arrows, Home and End', async () => {
+  const user = openDialog();
+  const [push, paste] = screen.getAllByRole('tab');
+  push.focus();
+  await user.keyboard('{ArrowLeft}');
+  expect(paste).toHaveFocus();
+  expect(paste).toHaveAttribute('aria-selected', 'true');
+  expect(push.tabIndex).toBe(-1);
+  expect(screen.getByRole('tabpanel')).toHaveAccessibleName('粘贴');
+  await user.keyboard('{Home}');
+  expect(push).toHaveFocus();
+  await user.keyboard('{End}');
+  expect(paste).toHaveFocus();
+  await user.keyboard('{ArrowRight}');
+  expect(push).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: '复制提示语' })).toHaveFocus();
+});

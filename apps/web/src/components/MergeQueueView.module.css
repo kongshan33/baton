@@ -1,97 +1,18 @@
 .page {
-  max-width: 720px;
+  max-width: none;
   margin: 0 auto;
   padding: 8px 0 72px;
 }
 
-.back {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--ink-2);
-  font-size: 12px;
-  padding: 4px 10px;
-  margin-left: -10px;
-  border-radius: 99px;
-}
-
-.back:hover {
-  background: var(--fill);
-  color: var(--ink);
-}
-
-.pageHead {
-  display: flex;
-  align-items: flex-end;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-top: 10px;
-}
-
-.pageHead h1 {
-  font-size: 20px;
-  font-weight: 600;
-  margin: 0;
-}
-
-.pageHead p {
-  flex: 1;
-  margin: 0;
-  color: var(--ink-2);
-  font-size: 12px;
-}
-
-.targetTag {
-  font:
-    12px ui-monospace,
-    Menlo,
-    monospace;
-  padding: 2px 8px;
-  border-radius: 99px;
-  background: var(--fill);
-  color: var(--ink);
-}
-
-.intro {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 14px 0 18px;
-}
-
-.bubble {
-  position: relative;
-  padding: 10px 14px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  max-width: 560px;
-  font-size: 13px;
-  color: var(--ink);
-}
-
 /* Mission sequential prompt & enqueue rejections */
 .missionBanner {
+  composes: callout from '../styles/alert.module.css';
   margin: 12px 0;
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  font-size: 13px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
 }
 
 .rejectBanner {
+  composes: callout warn from '../styles/alert.module.css';
   margin: 12px 0;
-  padding: 12px 16px;
-  border-radius: 14px;
-  background: var(--warn-bg);
-  border: 1px solid var(--warn-line);
-  color: var(--warn-ink);
-  font-size: 12px;
 }
 
 .rejectList {
@@ -105,50 +26,54 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  margin: 24px 0 10px;
+  margin: 32px 0 12px;
+  font-size: var(--text-base);
+  line-height: 1.25rem;
+  font-weight: 500;
 }
 
 .countPill {
   min-width: 20px;
   height: 20px;
   padding: 0 6px;
-  border-radius: 99px;
-  background: var(--fill);
+  border-radius: var(--radius-full);
+  background: var(--gray-alpha-100);
   color: var(--ink-2);
-  font-size: 12px;
-  text-align: center;
+  font-size: var(--text-2xs);
+  font-weight: 400;
   line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 .olderLink {
   margin-left: auto;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  color: var(--ink-2);
   text-decoration: none;
 }
 
 .olderLink:hover {
-  text-decoration: underline;
+  color: var(--ink);
 }
 
 /* Queue & Merged Lists */
 .list {
+  composes: stagger from '../styles/motion.module.css';
   list-style: none;
   margin: 0;
   padding: 0;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   overflow: hidden;
 }
 
 .empty {
-  padding: 18px;
+  padding: 20px;
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: var(--text-base);
 }
 
 .row {
@@ -164,11 +89,11 @@
 }
 
 .rowHead {
-  background: linear-gradient(180deg, #f7f7f7, #fff);
+  background: var(--gray-alpha-50);
 }
 
 .rowNeed {
-  background: #fffbf4;
+  background: color-mix(in srgb, var(--warn-bg) 35%, var(--surface));
 }
 
 .pos {
@@ -180,8 +105,8 @@
   color: var(--ink-2);
   display: grid;
   place-items: center;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
 }
 
 .rowHead .pos {
@@ -207,7 +132,7 @@
 }
 
 .titleBtn {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink);
   text-align: left;
 }
@@ -217,13 +142,7 @@
 }
 
 .chip {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 9px;
-  border-radius: 99px;
-  background: var(--fill);
-  color: var(--ink-2);
-  white-space: nowrap;
+  composes: badge from '../styles/alert.module.css';
 }
 
 .chipInfo {
@@ -232,24 +151,21 @@
 }
 
 .chipOk {
-  background: var(--ok-bg);
-  color: var(--ok-ink);
+  composes: badgeDone from '../styles/alert.module.css';
 }
 
 .chipWarn {
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  composes: badgeWarn from '../styles/alert.module.css';
 }
 
 .chipBad {
-  background: var(--danger-bg);
-  color: var(--danger-ink);
+  composes: badgeDanger from '../styles/alert.module.css';
 }
 
 .sub {
   margin-top: 4px;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
 
 .sub code,
@@ -263,33 +179,21 @@
 
 /* Progress bar */
 .bar {
-  position: relative;
-  height: 4px;
+  composes: activity from '../styles/motion.module.css';
   margin-top: 10px;
-  border-radius: 4px;
-  background: var(--fill);
-  overflow: hidden;
-}
-
-.barFill {
-  display: block;
-  height: 100%;
-  border-radius: 4px;
-  background: var(--ink);
-  transition: width 0.4s ease;
 }
 
 .stages {
   display: flex;
   gap: 14px;
   margin-top: 6px;
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--neutral);
 }
 
 .stageOn {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .stageOk {
@@ -298,23 +202,20 @@
 
 /* Action & detail boxes */
 .box {
+  composes: callout warn from '../styles/alert.module.css';
   margin-top: 12px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--surface);
-  border: 1px solid var(--warn-line);
-  font-size: 12px;
+  display: block;
 }
 
 .boxPlain {
   border-color: var(--line);
-  background: var(--fill);
+  background: var(--gray-alpha-50);
+  color: var(--ink);
+  --callout-icon: var(--gray-500);
 }
 
 .boxDanger {
-  border-color: var(--danger);
-  background: var(--danger-bg);
-  color: var(--danger-ink);
+  composes: danger from '../styles/alert.module.css';
 }
 
 .box p {
@@ -338,95 +239,20 @@
   margin-top: 10px;
 }
 
-.btn {
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 99px;
-  background: var(--ink);
-  color: #fff;
-  font-weight: 600;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.btn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.btnLine {
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--line-strong);
-}
-
-.btnRed {
-  background: var(--danger-ink);
-  color: #fff;
-}
-
-.mini {
-  flex: none;
-  align-self: flex-start;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: 99px;
-  color: var(--ink-2);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.mini:hover:not(:disabled) {
-  background: var(--fill);
-  color: var(--ink);
-}
-
-.mini:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .branchForm {
-  display: flex;
-  gap: 8px;
+  composes: composer from '../styles/form.module.css';
   margin-top: 8px;
-  padding: 4px 4px 4px 12px;
-  border-radius: 99px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
 }
 
 .branchForm input {
-  flex: 1;
-  min-width: 0;
-  border: 0;
-  outline: 0;
-  font:
-    12px ui-monospace,
-    Menlo,
-    monospace;
-  background: transparent;
+  font-family: var(--font-mono);
 }
 
 .msgTextarea {
+  composes: control from '../styles/form.module.css';
   width: 100%;
   margin-top: 8px;
-  padding: 10px 12px;
-  border-radius: 10px;
-  border: 1px solid var(--line-strong);
-  background: #fafafa;
-  font:
-    12px/1.6 ui-monospace,
-    Menlo,
-    monospace;
-  color: var(--ink);
-  resize: vertical;
-}
-
-.msgTextarea:focus {
-  border-color: var(--ink);
-  background: var(--surface);
-  outline: none;
+  font-family: var(--font-mono);
 }
 
 /* v0.8 Policy re-check & Trailers */
@@ -442,25 +268,26 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 
 .trailerDetails {
+  composes: disclosure from '../styles/motion.module.css';
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .trailerDetails summary {
   cursor: pointer;
   color: var(--ink-2);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .trailerPre {
   margin: 6px 0 0;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-btn);
   background: var(--code-bg);
   color: var(--code-ink);
   font:
@@ -473,18 +300,16 @@
 
 .feedback {
   margin-top: 8px;
-  font-size: 12px;
+  font-size: var(--text-sm);
   color: var(--ok-ink);
 }
 
 .errInline {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--danger-ink);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .barFill {
-    transition-duration: 0.001ms !important;
-  }
+.boxPlain::before {
+  content: 'i' / '';
 }

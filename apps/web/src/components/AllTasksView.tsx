@@ -5,7 +5,10 @@ import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import type { Status } from '../types';
 import { TaskStats } from './TaskStats';
 import { ErrorLine } from './Message';
+import b from '../styles/button.module.css';
 import s from './AllTasksView.module.css';
+import { PageHeader } from './PageHeader';
+import { Skeleton } from './Skeleton';
 
 export type TaskStatusFilter =
   | 'all'
@@ -40,7 +43,6 @@ export interface AllTasksViewProps {
   projectId: string;
   projectName?: string;
   initialFilter?: TaskStatusFilter;
-  onBack?: () => void;
   onOpenDraft: (taskId: string) => void;
   onOpenRunning: (taskId: string) => void;
   onOpenReport: (taskId: string) => void;
@@ -103,13 +105,11 @@ function statusBadge(
   if (row.status === 'FAILED')
     return { label: trStatic('失败', 'Failed', locale), tone: s.statusFailed };
   if (row.status === 'CANCELLED')
-    return { label: trStatic('已取消', 'Cancelled', locale), tone: '' };
-  if (row.status === 'DRAFT')
-    return { label: trStatic('草稿', 'Draft', locale), tone: s.statusNeed };
+    return { label: trStatic('已取消', 'Cancelled', locale), tone: s.statusFailed };
+  if (row.status === 'DRAFT') return { label: trStatic('草稿', 'Draft', locale), tone: '' };
   if (row.status === 'WAITING_INPUT')
     return { label: trStatic('需要你', 'Needs You', locale), tone: s.statusNeed };
-  if (row.status === 'PAUSED')
-    return { label: trStatic('已暂停', 'Paused', locale), tone: s.statusNeed };
+  if (row.status === 'PAUSED') return { label: trStatic('已暂停', 'Paused', locale), tone: '' };
   if (row.status === 'QUEUED')
     return { label: trStatic('排队中', 'Queued', locale), tone: s.statusRun };
   return { label: trStatic('进行中', 'In Progress', locale), tone: s.statusRun };
@@ -138,7 +138,6 @@ export function AllTasksView({
   projectId,
   projectName,
   initialFilter = 'all',
-  onBack,
   onOpenDraft,
   onOpenRunning,
   onOpenReport,
@@ -229,35 +228,18 @@ export function AllTasksView({
 
   return (
     <section className={s.root} aria-label={tr('全部任务', 'All Tasks')}>
-      {onBack && (
-        <button type="button" className={s.back} onClick={onBack}>
-          {tr('← 今天', '← Today')}
-        </button>
-      )}
-      <div className={s.head}>
-        <h1>{tr('全部任务', 'All Tasks')}</h1>
-        <p className={s.sub}>
-          {projectName
-            ? tr(
-                `项目 ${projectName} 的所有任务，包括已经结束的。这里只看不改。`,
-                `All tasks in ${projectName}, including finished ones. Read-only view.`,
-              )
-            : tr(
-                '当前项目的所有任务，包括已经结束的。这里只看不改。',
-                'All tasks in the current project, including finished ones. Read-only view.',
-              )}
-        </p>
-      </div>
-
-      <TaskStats projectId={projectId} />
+      <PageHeader
+        inTopBar
+        title={[tr('全部任务', 'All Tasks'), projectName].filter(Boolean).join(' · ')}
+      />
 
       <label className={s.search}>
         <svg
-          width="16"
-          height="16"
+          width="18"
+          height="18"
           viewBox="0 0 24 24"
           fill="none"
-          stroke="#9E9E9E"
+          stroke="currentColor"
           strokeWidth="2"
           strokeLinecap="round"
           aria-hidden="true"
@@ -270,10 +252,7 @@ export function AllTasksView({
           autoComplete="off"
           value={inputQuery}
           onChange={(e) => setInputQuery(e.target.value)}
-          placeholder={tr(
-            '搜标题或契约内容，例如 登录、导出、src/auth',
-            'Search title or contract content, e.g. login, export, src/auth',
-          )}
+          placeholder={tr('搜索标题或契约', 'Search titles or contracts')}
           aria-label={tr('搜索任务', 'Search tasks')}
         />
       </label>
@@ -283,7 +262,7 @@ export function AllTasksView({
           <button
             key={f.id}
             type="button"
-            className={s.chip}
+            className={b.filter}
             aria-pressed={filter === f.id}
             onClick={() => setFilter(f.id)}
           >
@@ -296,7 +275,7 @@ export function AllTasksView({
 
       <div aria-live="polite">
         {loading && !rows.length ? (
-          <div className={s.empty}>{tr('正在加载任务…', 'Loading tasks…')}</div>
+          <Skeleton rows={4} label={tr('正在加载任务…', 'Loading tasks…')} />
         ) : !rows.length ? (
           <div className={s.empty}>{tr('没有符合条件的任务。', 'No matching tasks.')}</div>
         ) : (
@@ -350,6 +329,7 @@ export function AllTasksView({
           {loadingMore ? tr('正在加载…', 'Loading…') : tr('加载更早的任务', 'Load older tasks')}
         </button>
       )}
+      <TaskStats projectId={projectId} />
     </section>
   );
 }

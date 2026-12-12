@@ -1,73 +1,53 @@
 .wrap {
-  max-width: 720px;
+  max-width: none;
   margin: 0 auto;
   padding: 8px 0 48px;
 }
 
-.back {
-  display: inline-block;
-  color: var(--ink-2);
-  font-size: 12px;
-  padding: 4px 10px;
-  margin-left: -10px;
-  border-radius: 99px;
+.reaction {
+  position: fixed;
+  z-index: 3;
+  bottom: 20px;
+  right: 20px;
+  pointer-events: none;
+  animation: acknowledge 920ms ease-out both;
 }
-
-.back:hover {
-  background: var(--fill);
-  color: var(--ink);
-}
-
-.head {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-  margin-top: 12px;
-}
-
-.headMain {
-  flex: 1;
-  min-width: 0;
-}
-
-.title {
+.reaction > div {
+  width: 48px;
+  height: 48px;
   margin: 0;
-  font-size: 20px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-  color: var(--ink);
 }
-
-.tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-  align-items: center;
+.reaction svg {
+  width: 100%;
+  height: 100%;
+}
+@keyframes acknowledge {
+  0%,
+  100% {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  12%,
+  76% {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .tag {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 2px 10px;
-  border-radius: 99px;
-  background: var(--info-bg);
-  color: var(--ink);
+  composes: badge from '../styles/alert.module.css';
 }
 
 .tagOk {
-  background: var(--ok-bg);
-  color: var(--ok-ink);
+  composes: badgeDone from '../styles/alert.module.css';
 }
 
 .tagWarn {
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  composes: badgeWarn from '../styles/alert.module.css';
 }
 
 .tagDanger {
-  background: var(--danger-bg);
-  color: var(--danger-ink);
+  composes: badgeDanger from '../styles/alert.module.css';
 }
 
 .tagGray {
@@ -75,74 +55,23 @@
   color: var(--ink-2);
 }
 
-.acts {
-  display: flex;
-  gap: 6px;
-  flex: none;
-  flex-wrap: wrap;
-}
-
-.ghostSm {
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 99px;
-  color: var(--ink-2);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-.ghostSm:hover:not(:disabled) {
-  background: var(--fill);
-  color: var(--ink);
-}
-
-.ghostSm:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
-.dangerText {
-  color: var(--danger-ink);
-}
-
 .banner {
-  margin-top: 14px;
-  padding: 12px 16px;
-  border-radius: 14px;
-  border: 1px solid var(--line-strong);
-  background: var(--fill);
-  color: var(--ink);
-  font-size: 13px;
-  display: flex;
-  align-items: center;
+  composes: callout from '../styles/alert.module.css';
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
+  margin-top: 14px;
 }
 
 .bannerWarn {
-  border-color: var(--warn-line);
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  composes: warn from '../styles/alert.module.css';
 }
 
 .bannerDanger {
-  border-color: var(--danger);
-  background: var(--danger-bg);
-  color: var(--danger-ink);
+  composes: danger from '../styles/alert.module.css';
 }
 
 .confirmBox {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
+  composes: callout danger from '../styles/alert.module.css';
   margin-top: 12px;
-  padding: 12px 14px;
-  border-radius: 12px;
-  background: var(--danger-bg);
-  color: var(--danger-ink);
-  font-size: 12px;
 }
 
 .confirmBox span {
@@ -150,26 +79,11 @@
   min-width: 200px;
 }
 
-.dangerBtn {
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 99px;
-  background: var(--danger-ink);
-  color: #fff;
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.dangerBtn:disabled {
-  opacity: 0.4;
-  cursor: default;
-}
-
 .card {
   margin-top: 16px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   padding: 18px 20px;
 }
 
@@ -177,9 +91,8 @@
   margin-top: 16px;
   background: var(--surface);
   border: 1px solid var(--warn-line);
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   padding: 16px 18px;
-  box-shadow: 0 8px 24px rgba(180, 83, 9, 0.08);
 }
 
 .needHead {
@@ -192,7 +105,7 @@
 .needCard p {
   margin: 8px 0 12px;
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .needBtns {
@@ -205,7 +118,7 @@
 .needQuestion {
   margin: 8px 0 12px;
   color: var(--ink-2);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 1.5;
   white-space: pre-line;
 }
@@ -217,31 +130,6 @@
   margin-bottom: 10px;
 }
 
-.optionBtn {
-  height: 36px;
-  padding: 0 14px;
-  border-radius: 99px;
-  border: 1px solid var(--line-strong);
-  background: var(--surface);
-  color: var(--ink);
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background 0.15s,
-    border-color 0.15s;
-}
-
-.optionBtn:hover:not(:disabled) {
-  background: var(--fill);
-  border-color: var(--ink);
-}
-
-.optionBtn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
 .replyForm {
   display: flex;
   gap: 8px;
@@ -251,21 +139,8 @@
 }
 
 .replyInput {
-  flex: 1;
-  min-width: 200px;
-  height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--line-strong);
-  border-radius: 99px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 13px;
-}
-
-.replyInput:focus {
-  outline: 2px solid var(--ink);
-  outline-offset: 1px;
+  composes: control from '../styles/form.module.css';
+  flex: 1 1 200px;
 }
 
 .pipe {
@@ -287,13 +162,13 @@
 }
 
 .stepName {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--ink-2);
 }
 
 .stepSub {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   color: var(--neutral);
   min-height: 16px;
 }
@@ -310,13 +185,17 @@
   position: relative;
   width: 28px;
   height: 28px;
+  transition:
+    color var(--dur-slow) var(--ease-standard),
+    background-color var(--dur-slow) var(--ease-standard),
+    border-color var(--dur-slow) var(--ease-standard);
   border-radius: 50%;
   border: 2px solid var(--line-strong);
   background: var(--surface);
   display: grid;
   place-items: center;
-  font-size: 12px;
-  font-weight: 700;
+  font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--ink-2);
 }
 
@@ -332,10 +211,32 @@
   color: var(--ink);
 }
 
+.stepRunning .dot {
+  border-color: var(--line-strong);
+}
+.stepRunning .dot::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border: 2px solid transparent;
+  border-top-color: currentColor;
+  border-right-color: currentColor;
+  border-radius: inherit;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .stepRunning .dot::after {
+    animation: rotateStep var(--dur-step-spin) linear infinite;
+  }
+}
+@keyframes rotateStep {
+  to {
+    transform: rotate(1turn);
+  }
+}
 .stepNeed .dot {
-  border-color: var(--warn);
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--surface);
 }
 
 .stepLine {
@@ -343,11 +244,54 @@
   min-width: 16px;
   height: 2px;
   margin-top: 13px;
-  background: var(--line-strong);
+  background-color: var(--line-strong);
+  transition: background-color var(--dur-slow) var(--ease-standard);
 }
 
+.stepFlow {
+  composes: flow from '../styles/motion.module.css';
+}
 .stepLineDone {
   background: var(--ok);
+}
+
+/* The inspector can leave the pipeline less space than the viewport suggests. */
+.primary {
+  container: task-column / inline-size;
+}
+@container task-column (width < 640px) {
+  .step {
+    min-width: 0;
+    flex: 1;
+    overflow-wrap: anywhere;
+  }
+  .stepLine {
+    flex: 0 0 8px;
+    min-width: 0;
+  }
+}
+/* Keep longer translations and the additional QA step legible without panning. */
+@container task-column (width < 530px) {
+  .pipe:is(:lang(en), :has([data-phase='AUTHOR_TESTS'])) {
+    flex-direction: column;
+    padding-bottom: 0;
+  }
+  .pipe:is(:lang(en), :has([data-phase='AUTHOR_TESTS'])) .step {
+    width: 100%;
+    flex: none;
+    flex-direction: row;
+    gap: 10px;
+    text-align: start;
+  }
+  .dot {
+    flex: none;
+  }
+  .pipe:is(:lang(en), :has([data-phase='AUTHOR_TESTS'])) .stepLine {
+    width: 2px;
+    margin: 0 13px;
+    --flow-direction: to bottom;
+    --flow-offset: 0 8px;
+  }
 }
 
 .gateStrip {
@@ -358,72 +302,66 @@
 
 .sectionLabel {
   margin: 0 0 10px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--ink-2);
+  font-size: var(--text-base);
+  line-height: 1.25rem;
 }
 
 .gateGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(185px, 1fr));
-  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .gateItem {
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  padding: 10px 12px;
-  background: var(--bg);
   display: grid;
-  gap: 4px;
-}
-
-.gateItemErr {
-  border-color: var(--warn-line);
-  background: var(--warn-bg);
-}
-
-.gateItemFail {
-  border-color: var(--danger);
-  background: var(--danger-bg);
+  gap: 2px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
 }
 
 .gateTop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  font-size: 12px;
-  font-weight: 600;
+  gap: 8px;
+  font-size: var(--text-sm);
+  line-height: 1.25rem;
+  font-weight: 500;
 }
 
 .gateMeta {
-  font-size: 11px;
+  font-size: var(--text-xs);
+  line-height: 1rem;
   color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 
 .more {
   margin-top: 12px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   padding: 14px 20px;
 }
 
 .moreSummary {
   cursor: pointer;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 600;
-  font-size: 14px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-weight: 500;
+  font-size: var(--text-base);
   color: var(--ink);
 }
 
 .moreSummary span {
+  min-width: 0;
   font-weight: 400;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
 }
 
 .dl {
@@ -436,12 +374,12 @@
   display: grid;
   grid-template-columns: 92px 1fr;
   gap: 12px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .dlRow dt {
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .dlRow dd {
@@ -457,13 +395,13 @@
     monospace;
   background: var(--fill);
   padding: 1px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .subNote {
   display: block;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--text-sm);
   margin-top: 3px;
 }
 
@@ -475,14 +413,14 @@
 
 .routeCard {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   padding: 10px 12px;
-  background: var(--bg);
+  background: var(--gray-alpha-50);
 }
 
 .routeCardDeviated {
   border-color: var(--warn-line);
-  background: var(--warn-bg);
+  background: var(--warn-subtle);
 }
 
 .routeHead {
@@ -490,7 +428,7 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .distinctionGrid {
@@ -502,14 +440,14 @@
 
 .distinctionBox {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   padding: 10px 12px;
-  background: var(--bg);
-  font-size: 12px;
+  background: var(--gray-alpha-50);
+  font-size: var(--text-xs);
 }
 
 .distinctionTitle {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink);
   margin-bottom: 4px;
 }
@@ -527,16 +465,16 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 10px;
+  border-radius: var(--radius-btn);
   border: 1px solid var(--line);
-  background: var(--bg);
-  font-size: 12px;
+  background: var(--gray-alpha-50);
+  font-size: var(--text-xs);
   flex-wrap: wrap;
 }
 
 .cpRowMissing {
   border-color: var(--warn-line);
-  background: var(--warn-bg);
+  background: var(--warn-subtle);
 }
 
 .cpBtn {
@@ -565,7 +503,7 @@
 .diffPre {
   margin: 10px 0 0;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-btn);
   background: var(--code-bg);
   color: var(--code-ink);
   font:
@@ -579,7 +517,7 @@
 .revPanel {
   margin-top: 14px;
   padding: 16px 18px;
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   border: 1px solid var(--line-strong);
   background: var(--surface);
   display: grid;
@@ -589,42 +527,22 @@
 .field {
   display: grid;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--ink-2);
-}
-
-.input,
-.textarea {
-  padding: 8px 10px;
-  border: 1px solid var(--line-strong);
-  border-radius: 10px;
-  background: var(--surface);
-  color: var(--ink);
-  font: inherit;
-  font-size: 13px;
-}
-
-.textarea {
-  min-height: 68px;
-  resize: vertical;
 }
 
 .previewBox {
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   padding: 12px;
-  background: var(--bg);
+  background: var(--gray-alpha-50);
   display: grid;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .voidNotice {
-  padding: 8px 10px;
-  border-radius: 8px;
-  background: var(--warn-bg);
-  color: var(--warn-ink);
-  font-size: 12px;
+  composes: callout warn from '../styles/alert.module.css';
 }
 
 .stats {
@@ -633,7 +551,7 @@
   flex-wrap: wrap;
   margin-top: 16px;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 
 .stats b {
@@ -656,7 +574,7 @@
     Menlo,
     monospace;
   padding: 2px 8px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: var(--fill);
   color: var(--ink);
 }
@@ -667,7 +585,7 @@
   list-style: none;
   display: grid;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .acList li {
@@ -687,9 +605,9 @@
 .modelPicker {
   margin-top: 10px;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   border: 1px solid var(--line);
-  background: var(--bg);
+  background: var(--gray-alpha-50);
   display: grid;
   gap: 10px;
 }
@@ -704,7 +622,7 @@
 .doneCard {
   margin-top: 16px;
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   background: var(--ok-bg);
   color: var(--ok-ink);
   display: flex;
@@ -712,14 +630,86 @@
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 
 .statusMsg {
   margin-top: 10px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-btn);
   background: var(--ok-bg);
   color: var(--ok-ink);
-  font-size: 12px;
+  font-size: var(--text-xs);
+}
+
+/* Wide-screen two-column detail layout (ElevenLabs Inspector pattern) */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  align-items: start;
+  margin-top: 24px;
+}
+.primary,
+.aside {
+  display: grid;
+  /* A single shrinkable track, so wide children (pipeline, paths) scroll instead of widening the page. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+  align-content: start;
+}
+@container workspace (min-width: 1100px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) 380px;
+    gap: 28px;
+  }
+  .aside {
+    position: sticky;
+    top: calc(var(--header-height) + 20px);
+    max-height: calc(100vh - var(--header-height) - 40px);
+    overflow-y: auto;
+    padding-left: 24px;
+    border-left: 1px solid var(--line);
+  }
+}
+/* In the inspector, sections are separated by hairlines instead of boxed cards, at every width. */
+.aside {
+  gap: 0;
+}
+.aside > :is(details, section, div) {
+  padding: 16px 0;
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+.aside > :first-child {
+  padding-top: 0;
+}
+.aside > :last-child {
+  border-bottom: 0;
+}
+@container workspace (max-width: 1099.98px) {
+  /* Stacked under the main column: a top hairline separates the inspector from it. */
+  .aside {
+    border-top: 1px solid var(--line);
+    padding-top: 16px;
+  }
+}
+.primary > *,
+.aside > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+.gateItem:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+.gateItemErr .gateMeta {
+  color: var(--warn-ink);
+}
+.gateItemFail .gateMeta {
+  color: var(--danger-ink);
 }

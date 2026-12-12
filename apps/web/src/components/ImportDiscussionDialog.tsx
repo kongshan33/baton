@@ -6,6 +6,7 @@ import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
 import { ActionButton } from './ActionButton';
+import { navigateTabs } from './navigateTabs';
 import d from './Dialog.module.css';
 import s from './ImportDiscussionDialog.module.css';
 
@@ -27,7 +28,7 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
   const dialog = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<Tab>('push');
   const [pasteText, setPasteText] = useState('');
-  const [copied, setCopied] = useState(false);
+  const copy = useAction((text: string) => navigator.clipboard.writeText(text));
 
   const importPaste = useAction(async (text: string) => {
     const res = await api<{ taskId?: string; id?: string }>('draft_import', {
@@ -44,12 +45,12 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
     if (!el) return;
     if (open && !el.open) {
       el.showModal();
-      setCopied(false);
+      copy.reset();
       importPaste.reset();
     } else if (!open && el.open) {
       el.close();
     }
-  }, [open, importPaste]);
+  }, [open, importPaste.reset, copy.reset]);
 
   const pushPrompt = tr(
     '请调用 baton_propose_task 把我们刚讨论的方案提交成 Baton 草稿，包含目标、修改范围、验收条件、已否决方案与未决问题。',
@@ -73,12 +74,19 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
         )}
       </p>
 
-      <div className={s.tabs} role="tablist" aria-label={tr('导入方式', 'Import method')}>
+      <div
+        className={s.tabs}
+        role="tablist"
+        onKeyDown={navigateTabs}
+        aria-label={tr('导入方式', 'Import method')}
+      >
         <button
           type="button"
           role="tab"
+          id="import-push"
+          aria-controls="import-panel"
+          tabIndex={tab === 'push' ? 0 : -1}
           aria-selected={tab === 'push'}
-          className={cx(s.tab, tab === 'push' && s.tabActive)}
           onClick={() => setTab('push')}
         >
           {tr('在 Agent 里推送', 'Push from Agent')}
@@ -86,8 +94,10 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
         <button
           type="button"
           role="tab"
+          id="import-paste"
+          aria-controls="import-panel"
+          tabIndex={tab === 'paste' ? 0 : -1}
           aria-selected={tab === 'paste'}
-          className={cx(s.tab, tab === 'paste' && s.tabActive)}
           onClick={() => setTab('paste')}
         >
           {tr('粘贴', 'Paste')}
@@ -95,7 +105,7 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
       </div>
 
       {tab === 'push' && (
-        <div>
+        <div role="tabpanel" id="import-panel" aria-labelledby="import-push">
           <p className={s.sub}>
             {tr(
               '在正在对话的 Claude Code 或 Codex 中复制下面提示语，通过 MCP 工具 ',
@@ -104,19 +114,28 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
             <code>baton_propose_task</code>
             {tr(' 推送草稿：', ':')}
           </p>
-          <div className={s.promptBox}>{pushPrompt}</div>
+          <div
+            className={s.promptBox}
+            tabIndex={copy.state === 'failed' ? 0 : undefined}
+            onFocus={(event) => window.getSelection()?.selectAllChildren(event.currentTarget)}
+          >
+            {pushPrompt}
+          </div>
           <div className={s.actions}>
-            <button
+            <ActionButton
               type="button"
-              className={b.primary}
-              onClick={() => {
-                void navigator.clipboard?.writeText(pushPrompt);
-                setCopied(true);
-              }}
+              state={copy.state}
+              error={tr(
+                '自动复制失败，请选中上方提示语手动复制。',
+                'Copy failed. Select the prompt above and copy it manually.',
+              )}
+              pendingLabel={tr('复制中…', 'Copying…')}
+              okLabel={tr('已复制提示语', 'Prompt copied')}
+              onClick={() => void copy.run(pushPrompt)}
             >
-              {copied ? tr('已复制提示语', 'Prompt copied') : tr('复制提示语', 'Copy prompt')}
-            </button>
-            <button type="button" className={b.ghost} onClick={onClose}>
+              {tr('复制提示语', 'Copy prompt')}
+            </ActionButton>
+            <button type="button" className={b.secondary} onClick={onClose}>
               {tr('关闭', 'Close')}
             </button>
           </div>
@@ -124,7 +143,7 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
       )}
 
       {tab === 'paste' && (
-        <div>
+        <div role="tabpanel" id="import-panel" aria-labelledby="import-paste">
           <label className={f.field}>
             {tr('讨论内容', 'Discussion content')}
             <textarea
@@ -149,7 +168,7 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
             >
               {tr('整理成契约', 'Organize into Contract')}
             </ActionButton>
-            <button type="button" className={b.ghost} onClick={onClose}>
+            <button type="button" className={b.secondary} onClick={onClose}>
               {tr('取消', 'Cancel')}
             </button>
           </div>

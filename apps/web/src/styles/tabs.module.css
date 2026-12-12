@@ -1,0 +1,70 @@
+/*
+ * Segmented tabs switch views inside a container; underline tabs switch panels.
+ * The track hugs its content and scrolls on narrow screens instead of wrapping.
+ */
+.segmentedTabs,
+.underlineTabs {
+  display: flex;
+  align-items: stretch;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.segmentedTabs {
+  width: max-content;
+  gap: 2px;
+  padding: 4px;
+  border-radius: var(--radius-btn);
+  background: var(--gray-75);
+}
+.segmentedTabs > [role='tab'],
+.underlineTabs > [role='tab'] {
+  flex: none;
+  font: 500 0.875rem/1.25rem var(--font-ui);
+  color: var(--ink-2);
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-standard);
+}
+.segmentedTabs > [role='tab'] {
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: 7px;
+  transition:
+    color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard);
+}
+.segmentedTabs > [role='tab']:hover,
+.underlineTabs > [role='tab']:hover {
+  color: var(--ink);
+}
+.segmentedTabs > [aria-selected='true'] {
+  color: var(--ink);
+  background: var(--surface);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 1px 2px rgb(0 0 0 / 6%);
+}
+.underlineTabs {
+  gap: 20px;
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.underlineTabs > [role='tab'] {
+  min-height: 44px;
+  padding: 0;
+  border-bottom: 1.5px solid transparent;
+}
+.underlineTabs > [aria-selected='true'] {
+  color: var(--ink);
+  border-bottom-color: var(--gray-alpha-800);
+}
+.segmentedTabs > [role='tab']:focus-visible,
+.underlineTabs > [role='tab']:focus-visible {
+  outline-offset: -2px;
+}
+@media (forced-colors: active) {
+  .segmentedTabs > [aria-selected='true'],
+  .underlineTabs > [aria-selected='true'] {
+    border-bottom: 2px solid Highlight;
+  }
+}

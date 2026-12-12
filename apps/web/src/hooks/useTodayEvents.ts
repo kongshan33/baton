@@ -45,7 +45,7 @@ export function useTodayEvents(
   const connection = useMemo<Connection>(() => {
     switch (connectionKind) {
       case 'connected':
-        return { text: tr('后台运行中', 'Running in background'), connected: true };
+        return { text: '', connected: true };
       case 'reconnecting':
         return { text: tr('连接恢复中…', 'Reconnecting…'), connected: false };
       case 'offline':
