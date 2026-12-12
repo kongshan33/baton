@@ -212,7 +212,7 @@ function parse(stdout: string, tapPath?: string): OfflineCheckResult {
   }
 }
 
-/** Synchronous variant for the workflow tick; blocks for at most `timeoutMs` + 15 s. */
+/** Synchronous variant for detached execution and standalone checks; blocks for at most `timeoutMs` + 15 s. */
 export function runOfflineCheck(o: OfflineCheckOptions): OfflineCheckResult {
   const p = prepare(o);
   if ('failureClass' in p) return p;

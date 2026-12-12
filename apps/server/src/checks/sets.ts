@@ -316,11 +316,13 @@ export class CheckSets {
       const p = this.project(projectId);
       if (typeof branch !== 'string' || !validBranch(p.repo, branch))
         throw new CheckSetError(400, 'invalid_target_branch');
-      const { count } = this.store.db
+      const owners = this.store.operationOwners(projectId);
+      const count = this.store.db
         .prepare(
-          `SELECT count(*) AS count FROM merge_entries WHERE project_id=? AND state IN ('queued','rebasing','verifying','merging','waiting_clean_worktree','signing_wait','message_wait','pushing')`,
+          `SELECT id, (state IN ('queued','rebasing','verifying','merging','waiting_clean_worktree','signing_wait','message_wait','pushing') OR push_status='pushing') AS busy FROM merge_entries WHERE project_id=?`,
         )
-        .get(projectId) as { count: number };
+        .all(projectId)
+        .filter((row) => row.busy || owners.has('merge:' + row.id)).length;
       if (count) throw new CheckSetError(409, 'active_merge_entries', { count });
       if (p.branch !== branch) {
         this.store.sql('UPDATE projects SET target_branch=? WHERE id=?', branch, projectId);

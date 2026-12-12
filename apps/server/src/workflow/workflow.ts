@@ -9,6 +9,13 @@ import { assessAcceptanceQuality } from './acceptance-quality.js';
 import { readAcceptanceRuns } from '../store/acceptance-runs.js';
 import { assessRisk } from '../gate/risk.js';
 import { randomUUID } from 'node:crypto';
+import {
+  pendingDuration,
+  AwaitingOperation,
+  operationTurn,
+  operationDuration,
+  activeOperation,
+} from '../core/operations.js';
 import { Core } from '../core/core.js';
 import { tr } from '../domain/i18n.js';
 import { GateRejected } from '../core/gate.js';
@@ -37,10 +44,10 @@ import { rmSync } from 'node:fs';
 import { contractTestEvidence } from '../domain/contract-test-evidence.js';
 import { runGate3BlindCheck } from '../gate/gate3.js';
 import { acceptancePairs } from '../domain/acceptance-pair.js';
-import { boundChecks, checkOptions, runPasses } from './bound-checks.js';
+import { boundVersion, boundChecks, checkOptions, runPasses } from './bound-checks.js';
 import { Reviews } from './reviews.js';
 import { askRouting, blockRouting, launchPlanned } from './dispatch.js';
-import { Scheduler } from './scheduler.js';
+import { Scheduler, type PlannedDispatch } from './scheduler.js';
 import { previewRouting, routingTask } from './routing-facts.js';
 import { effectiveSameSourceSetting } from './review-settings.js';
 import {
@@ -178,6 +185,15 @@ function sameCheckFailure(base: CheckRun, candidate: CheckRun) {
 
 const MAX_GATE_EVALUATIONS = 3;
 class GateStale extends Error {}
+interface StageContext {
+  taskId: string;
+  t: Task;
+  p: Pipeline;
+  core: Core;
+  driver: RunDriver;
+  planned?: PlannedDispatch;
+  integration: string;
+}
 export class Workflow {
   constructor(
     readonly store: Store,
@@ -185,6 +201,8 @@ export class Workflow {
     readonly artifacts: string,
     readonly now: () => number = Date.now,
     readonly auditDraw?: () => number,
+    readonly background = false,
+    readonly revisionStopped?: Core['onRevisionStopConfirmed'],
   ) {}
   get(id: string) {
     const p = this.store.get<Pipeline>('pipelines', id);
@@ -540,7 +558,7 @@ export class Workflow {
         diff,
         seed,
         (original, qualitySeed, mutation) => {
-          const left = budget - (this.now() - started),
+          const left = budget - (this.now() - started) - pendingDuration(this.store),
             definition = definitions.get(original.id);
           if (!definition || left <= 0) return undefined;
           try {
@@ -555,7 +573,8 @@ export class Workflow {
                 overlay: original.candidateId === p.baselineCandidateId ? overlay : undefined,
               },
             );
-          } catch {
+          } catch (e) {
+            if (e instanceof AwaitingOperation) throw e;
             return undefined;
           }
         },
@@ -583,7 +602,7 @@ export class Workflow {
           budgetMs: budget,
         },
       ]);
-      core.charge(task.id, Math.max(0, this.now() - started));
+      core.charge(task.id, operationDuration(this.store, Math.max(0, this.now() - started)));
       if (terminal.has(core.task(task.id).status)) return false;
       if (quality.status === 'PASS') return true;
       summary = quality.summary;
@@ -629,7 +648,9 @@ export class Workflow {
       const remaining = () =>
         Math.max(
           0,
-          Math.min(task.phaseMs, task.maxMs - core.task(task.id).spentMs) - (this.now() - started),
+          Math.min(task.phaseMs, task.maxMs - core.task(task.id).spentMs) -
+            (this.now() - started) -
+            pendingDuration(this.store),
         );
       const outcome = runGate3BlindCheck({
         ctx: {
@@ -658,7 +679,7 @@ export class Workflow {
           );
         },
       });
-      core.charge(task.id, Math.max(0, this.now() - started));
+      core.charge(task.id, operationDuration(this.store, Math.max(0, this.now() - started)));
       if (terminal.has(core.task(task.id).status)) return false;
       if (outcome.draft.status === 'FAIL') {
         this.repair(core, p, outcome.developerHandoffSummary ?? `gate3.blind:${ref.id}`);
@@ -951,846 +972,880 @@ export class Workflow {
             ? (p.qaAuthor ?? p.developer)
             : p.developer;
     const driver = this.drivers(integration),
-      core = new Core(this.store, driver, this.now);
+      core = new Core(this.store, driver, this.now, this.revisionStopped);
     try {
       driver.ensureSupervisors?.();
       core.recover();
-      let t = core.task(taskId);
-      if (terminal.has(t.status)) {
-        core.step();
-        return t;
+      const t = core.task(taskId);
+      const ctx: StageContext = { taskId, t, p, core, driver, planned, integration };
+      const settled = this.prepareStage(ctx, initial, scheduler);
+      if (settled) return settled;
+      const check = (advance: () => Task) =>
+        this.background
+          ? operationTurn(
+              this.store,
+              { taskId, resource: 'workspace:' + t.workspace },
+              advance,
+              () => core.task(taskId),
+              p.stage === 'check',
+            )
+          : advance();
+      switch (p.stage) {
+        case 'author_tests':
+          return p.qaRunId ? check(() => this.authorTests(ctx)) : this.authorTests(ctx);
+        case 'develop':
+          return !p.runId && p.baselineIds.length < p.checks.length
+            ? check(() => this.develop(ctx))
+            : this.develop(ctx);
+        case 'check':
+          return check(() => this.verify(ctx));
+        case 'review':
+          return this.review(ctx);
+        case 'finalize':
+          return this.finishStage(ctx);
+        case 'done':
+          return t;
       }
+    } finally {
+      driver.close();
+    }
+  }
+  private prepareStage(
+    { taskId, t, p, core, driver, planned }: StageContext,
+    initial: Task,
+    scheduler: Scheduler,
+  ): Task | undefined {
+    const op = activeOperation(this.store, 'task:' + taskId);
+    if (op && (op.state !== 'pending' || t.stopRequested)) return t;
+    if (terminal.has(t.status)) {
+      core.step();
+      return t;
+    }
+    if (
+      t.activeRun &&
+      p.stage === 'develop' &&
+      (!t.stopRequested || t.stopRequested === 'reassign')
+    ) {
+      const j = driver.job(t.activeRun);
       if (
-        t.activeRun &&
-        p.stage === 'develop' &&
-        (!t.stopRequested || t.stopRequested === 'reassign')
-      ) {
-        const j = driver.job(t.activeRun);
-        if (
-          !t.pendingReassign &&
-          j?.specVersion === t.specVersion &&
-          j.success === false &&
-          (j.failureKind === 'quota' || j.failureKind === 'auth')
-        )
-          core.requestReassign(taskId, j.failureKind);
-        if (core.task(taskId).pendingReassign) return this.reassign(core, driver, p);
-      }
-      if (t.activeRun) {
-        // A reviewer session may be waiting for us: judge its report and queue any correction.
-        if (p.stage === 'review' && p.runId && p.series && p.series.runId === p.runId)
-          new Reviews(core, driver, this.artifacts).advance(p, true, (q) => this.put(q));
-        core.step();
+        !t.pendingReassign &&
+        j?.specVersion === t.specVersion &&
+        j.success === false &&
+        (j.failureKind === 'quota' || j.failureKind === 'auth')
+      )
+        core.requestReassign(taskId, j.failureKind);
+      if (core.task(taskId).pendingReassign) return this.reassign(core, driver, p);
+    }
+    if (t.activeRun) {
+      // A reviewer session may be waiting for us: judge its report and queue any correction.
+      if (p.stage === 'review' && p.runId && p.series && p.series.runId === p.runId)
+        new Reviews(core, driver, this.artifacts).advance(p, true, (q) => this.put(q));
+      core.step();
+      return core.task(taskId);
+    }
+    if (['WAITING_INPUT', 'PAUSED'].includes(t.status)) return t;
+    if (t.pendingReassign && !p.handoff && p.stage === 'develop')
+      return this.reassign(core, driver, p);
+    if (t.status === 'QUEUED' && (!planned || t.version !== initial.version)) {
+      blockRouting(core, t, scheduler);
+      return core.task(taskId);
+    }
+    if (
+      t.specVersion !== p.specVersion ||
+      t.inputSeq !== p.inputSeq ||
+      (p.checkSetVersion != null && boundVersion(this.store, t.id) !== p.checkSetVersion) ||
+      core.facts(taskId).currentPolicy?.version !== p.policyVersion
+    ) {
+      core.ask(
+        taskId,
+        'Workflow contract, inputs or policy changed; reconcile and restart validation with the current specification.',
+        'blocker',
+      );
+      return core.task(taskId);
+    }
+    if (!p.runId && p.candidateId && ['check', 'review', 'finalize'].includes(p.stage)) {
+      const frozen = this.store.get<Candidate>('candidates', p.candidateId);
+      if (frozen && (!frozen.risk || p.changeAuditVersion !== 2)) {
+        core.reassessFrozenCandidate(taskId, frozen.id);
         return core.task(taskId);
       }
-      if (['WAITING_INPUT', 'PAUSED'].includes(t.status)) return t;
-      if (t.pendingReassign && !p.handoff && p.stage === 'develop')
-        return this.reassign(core, driver, p);
-      if (t.status === 'QUEUED' && (!planned || t.version !== initial.version)) {
-        blockRouting(core, t, scheduler);
+    }
+  }
+  private authorTests({ taskId, t, p, core, driver, planned, integration }: StageContext): Task {
+    const pre = validateAuthorTestsPreconditions({
+      riskLevel: t.riskLevel,
+      authorTestsEnabled: t.authorTestsEnabled,
+      interfaceSignatures: t.interfaceSignatures,
+      blindChecks: t.blindChecks,
+    });
+    if (!pre.ok) {
+      core.ask(taskId, pre.message, 'blocker');
+      return core.task(taskId);
+    }
+    const acceptanceTestPaths = p.acceptanceTestPaths?.length
+      ? p.acceptanceTestPaths
+      : resolveTaskAcceptanceTestPaths(this.store, t);
+    if (!p.qaRunId) {
+      if (!planned) return t;
+      const chosenQa = planned.integrationId;
+      driver.context = buildQaAuthorContext(t, acceptanceTestPaths);
+      driver.execution = { workspace: t.workspace, role: 'qa_author', acceptanceTestPaths };
+      const launched = launchPlanned(core, t, p, planned, (runId) => {
+        p.qaAuthor = chosenQa;
+        p.qaRunId = runId;
+        p.runId = p.qaRunId;
+        p.acceptanceTestPaths = acceptanceTestPaths;
+        this.put(p);
+      });
+      if (launched) core.step();
+      return core.task(taskId);
+    }
+    const j = driver.job(p.qaRunId);
+    const quiescentConfirmed =
+      driver.inspect(p.qaRunId) === 'stopped' && Boolean(j?.success) && !j?.cancelled;
+    if (!quiescentConfirmed) {
+      this.failure(core, p, j?.error ?? 'QA_Author execution failed or stop unconfirmed');
+      return core.task(taskId);
+    }
+    let changedPaths: string[] = [];
+    try {
+      const statusOut = git(t.workspace, ['status', '--porcelain', '-uall']);
+      changedPaths = statusOut
+        .split(/\r?\n/)
+        .filter((line) => line.length >= 4)
+        .map((line) => line.slice(3).trim())
+        .filter(Boolean);
+    } catch {
+      changedPaths = [];
+    }
+    const ws = new Workspaces(core, this.artifacts);
+    const qaCandidate =
+      (p.qaCheck?.runId === p.qaRunId &&
+        this.store.get<Candidate>('candidates', p.qaCheck.candidateId)) ||
+      ws.freeze(taskId, true);
+    p.qaCheck = { runId: p.qaRunId, candidateId: qaCandidate.id };
+    this.put(p);
+    const redCheckDef = p.authorTestsCheck ?? p.checks[0];
+    const started = this.now();
+    const redCheck = ws.check(
+      qaCandidate.id,
+      redCheckDef.argv,
+      Math.min(redCheckDef.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
+      checkOptions(this.store, p, redCheckDef),
+    );
+    core.charge(taskId, operationDuration(this.store, Math.max(0, this.now() - started)));
+    if (terminal.has(core.task(taskId).status)) return core.task(taskId);
+    if (redCheck.failureClass === 'infra') return this.waitForInfra(core, p, redCheck);
+
+    const verified = verifyAndLockAuthorTests({
+      task: t,
+      workspace: t.workspace,
+      qaIntegrationId: p.qaAuthor ?? integration,
+      qaRunId: p.qaRunId,
+      acceptanceTestPaths,
+      changedPaths,
+      quiescentConfirmed,
+      redTestRun: {
+        argv: redCheckDef.argv,
+        exitCode: redCheck.exitCode,
+        stdout: redCheck.stdout,
+        stderr: redCheck.stderr,
+      },
+      now: this.now(),
+    });
+    if (!verified.ok) {
+      this.store.tx(() => {
+        if (verified.evidence) {
+          const latest = core.task(taskId);
+          latest.redTestEvidence = verified.evidence;
+          this.store.put('tasks', latest.id, latest);
+          p.redTestEvidence = verified.evidence;
+        }
+        p.qaRunId = null;
+        p.runId = null;
+        this.put(p);
+      });
+      core.ask(taskId, verified.message, 'blocker');
+      return core.task(taskId);
+    }
+    this.store.tx(() => {
+      const latest = core.task(taskId);
+      latest.authorTestsLock = verified.lock;
+      latest.redTestEvidence = verified.evidence;
+      this.store.put('tasks', latest.id, latest);
+      p.authorTestsLock = verified.lock;
+      p.redTestEvidence = verified.evidence;
+      p.qaRunId = null;
+      p.runId = null;
+      p.stage = 'develop';
+      this.put(p);
+      core.advance(taskId, 'IMPLEMENT');
+    });
+    core.note(taskId, 'author_tests.locked', {
+      specVersion: t.specVersion,
+      qaIntegrationId: verified.lock.qaIntegrationId,
+      acceptanceTestPaths: verified.lock.acceptanceTestPaths,
+      lockedFiles: verified.lock.lockedFiles.map((f) => f.path),
+      redEvidenceId: verified.evidence.id,
+    });
+    return core.task(taskId);
+  }
+  private develop({ taskId, t, p, core, driver, planned }: StageContext): Task {
+    const pending =
+      p.pendingGateCandidateId && this.store.get<Candidate>('candidates', p.pendingGateCandidateId);
+    if (
+      pending &&
+      pending.specVersion === t.specVersion &&
+      pending.inputSeq === t.inputSeq &&
+      pending.policyVersion === p.policyVersion
+    ) {
+      this.beginChecks(core, p, pending);
+      return core.task(taskId);
+    }
+    if (!p.runId) {
+      if (!planned) return t;
+      if (p.baselineIds.length < p.checks.length) {
+        const ws = new Workspaces(core, this.artifacts);
+        if (!p.baselineCandidateId) {
+          const baseline = ws.freeze(taskId, true, {
+            base: p.validationBase,
+            committedOnly: true,
+          });
+          this.store.tx(() => {
+            p.validationBase = baseline.base;
+            p.baselineCandidateId = baseline.id;
+            this.put(p);
+          });
+        }
+        const definition = p.checks[p.baselineIds.length],
+          start = this.now();
+        const check = ws.check(
+          p.baselineCandidateId!,
+          definition.argv,
+          Math.min(definition.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
+          checkOptions(this.store, p, definition),
+        );
+        core.charge(taskId, operationDuration(this.store, Math.max(0, this.now() - start)));
+        if (terminal.has(core.task(taskId).status)) return core.task(taskId);
+        if (check.failureClass === 'infra') return this.waitForInfra(core, p, check);
+        if (check.error) {
+          this.failure(core, p, 'baseline infrastructure: ' + check.error);
+          return core.task(taskId);
+        }
+        this.store.tx(() => {
+          p.baselineIds.push(check.id);
+          this.put(p);
+        });
         return core.task(taskId);
       }
+      const context = new Contexts(core)
+        .assemble({ projectId: t.projectId, taskId, role: 'developer' })
+        .pages.join('');
+      const problems = new Reviews(core, driver, this.artifacts).findings(taskId);
+      driver.context = JSON.stringify({
+        context,
+        objectiveProblems: problems,
+        repair:
+          t.phase === 'REPAIR'
+            ? 'Fix blocking issues only; retain every acceptance condition. Do not expand scope for style suggestions.'
+            : null,
+        advisoryExperiences: new Experiences(core).retrieve(
+          taskId,
+          new Registry(this.store).get(planned.integrationId).fingerprint,
+        ),
+        // After a reassignment the new executor gets the structured handoff, not the old session.
+        handoff: p.handoff ? { header: p.handoff.header, content: p.handoff.content } : null,
+      });
+      driver.execution = {
+        workspace: t.workspace,
+        role: 'developer',
+        lockedPaths: t.authorTestsLock?.acceptanceTestPaths,
+      };
+      const launched = launchPlanned(core, t, p, planned, (runId, decision) => {
+        if (t.pendingReassign) {
+          const pending = t.pendingReassign;
+          (p.developerHistory ??= []).push({
+            integrationId: pending.failedIntegrationId,
+            runId: pending.runId,
+            failureKind: pending.failureKind,
+            replacedBy: planned.integrationId,
+            at: this.now(),
+          });
+        }
+        p.developer = planned.integrationId;
+        p.runId = runId;
+        if (p.handoff) {
+          const a = this.store.get<Attempt>('attempts', p.runId!)!;
+          this.store.put('attempts', a.runId, {
+            ...a,
+            routing: {
+              ...decision,
+              decision: 'reassign',
+              from: p.developerHistory?.at(-1)?.integrationId,
+            },
+            launchReason: 'reassign',
+          });
+          p.handoff = null;
+        }
+        this.put(p);
+      });
+      if (launched) core.step();
+      return core.task(taskId);
+    }
+    const j = driver.job(p.runId);
+    if (!j?.success || j.cancelled || driver.inspect(p.runId) !== 'stopped') {
+      this.failure(core, p, j?.error ?? 'developer execution failed');
+      return core.task(taskId);
+    }
+    const base =
+      p.validationBase ??
+      this.store.get<Candidate>('candidates', p.baselineCandidateId ?? '')?.base;
+    if (!base) throw new Conflict('missing validation base');
+    this.beginChecks(core, p, new Workspaces(core, this.artifacts).freeze(taskId, false, { base }));
+
+    return core.task(taskId);
+  }
+  private verify({ taskId, t, p, core }: StageContext): Task {
+    const ws = new Workspaces(core, this.artifacts);
+    if (p.checkIds.length < p.checks.length) {
+      const definition = p.checks[p.checkIds.length];
+      const started = this.now();
+      const check = ws.check(
+        p.candidateId!,
+        definition.argv,
+        Math.min(definition.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
+        checkOptions(this.store, p, definition, p.candidateId!),
+      );
+      core.charge(taskId, operationDuration(this.store, Math.max(0, this.now() - started)));
+      if (terminal.has(core.task(taskId).status)) return core.task(taskId);
+      if (check.failureClass === 'infra') return this.waitForInfra(core, p, check);
+      // For version-bound items a nonzero exit is judged by `checkVerdict` at the gate
+      // (known failures); only a run whose supervisor itself failed is infrastructure.
       if (
-        t.specVersion !== p.specVersion ||
-        t.inputSeq !== p.inputSeq ||
-        core.facts(taskId).currentPolicy?.version !== p.policyVersion
+        check.error &&
+        !(p.checkSetVersion != null && ['timeout', 'output_limit'].includes(check.error))
       ) {
+        this.failure(core, p, 'checker infrastructure: ' + check.error);
+        return core.task(taskId);
+      }
+      this.store.tx(() => {
+        p.checkIds.push(check.id);
+        this.put(p);
+      });
+      return core.task(taskId);
+    }
+    const checks = p.checkIds.map((id) => this.store.get<CheckRun>('checks', id)!);
+    this.store.tx(() => {
+      for (const check of checks) {
+        const id = taskId + ':check:' + check.definitionHash;
+        const old = this.store.get<Finding>('findings', id);
+        if (!runPasses(p, check))
+          this.store.put(
+            'findings',
+            id,
+            old
+              ? { ...old, status: 'open', resolvedCandidate: null, resolvedEvidence: null }
+              : ({
+                  id,
+                  taskId,
+                  origin: 'check',
+                  severity: 'high',
+                  path: '.',
+                  line: 1,
+                  trigger: JSON.stringify(check.argv),
+                  impact: check.itemKey
+                    ? 'Required check ' + check.itemKey + ' failed'
+                    : 'Required independent check failed',
+                  validation: 'Rerun this same trusted check on a new candidate',
+                  status: 'open',
+                  sourceCandidate: check.candidateId,
+                  sourceEvidence: check.id,
+                  resolvedCandidate: null,
+                  resolvedEvidence: null,
+                } satisfies Finding),
+          );
+        else if (old)
+          this.store.put('findings', id, {
+            ...old,
+            status: 'resolved',
+            resolvedCandidate: check.candidateId,
+            resolvedEvidence: check.id,
+          });
+      }
+      this.put(p);
+    });
+    // Append Gate 3 evidence records for each CheckRun to the task's SHA-256 chain.
+    const candForGate3 = this.store.get<Candidate>('candidates', p.candidateId!);
+    if (!candForGate3) throw new Conflict('missing frozen candidate');
+    const projRow = this.store.db
+      .prepare('SELECT repo_path, target_branch FROM projects WHERE id=?')
+      .get(t.projectId) as { repo_path: string | null; target_branch: string | null } | undefined;
+    const basePol = loadBaseAntiSabotagePolicy(
+      projRow?.repo_path || t.workspace,
+      candForGate3.base,
+    );
+    const base = this.store.get<Candidate>('candidates', p.baselineCandidateId ?? '');
+    const baseline = p.baselineIds.map((id) => this.store.get<CheckRun>('checks', id));
+    const reproduced = new Map<string, string>();
+    if (
+      base?.purpose === 'baseline' &&
+      base.base === candForGate3.base &&
+      base.tree === git(t.workspace, ['rev-parse', candForGate3.base + '^{tree}']) &&
+      base.specVersion === t.specVersion
+    ) {
+      for (const check of checks) {
+        const match = baseline.find(
+          (b) => b?.candidateId === base.id && sameCheckFailure(b, check),
+        );
+        if (match) reproduced.set(check.id, match.id);
+      }
+    }
+    const declared =
+      t.acceptanceItems?.flatMap((ac) =>
+        ac.verify.kind === 'acceptance_test' ? (ac.verify.oracleFiles ?? []) : [],
+      ) ?? [];
+    const overlay = addedOracleFiles(t.workspace, candForGate3.base, candForGate3.tree, declared);
+    if (base && overlay.length) {
+      if (
+        p.acceptanceReplay?.candidateId !== candForGate3.id ||
+        p.acceptanceReplay.specVersion !== t.specVersion
+      )
+        p.acceptanceReplay = {
+          candidateId: candForGate3.id,
+          specVersion: t.specVersion,
+          checkRunIds: [],
+        };
+      if (p.acceptanceReplay.checkRunIds.length < p.checks.length) {
+        const definition = p.checks[p.acceptanceReplay.checkRunIds.length],
+          started = this.now();
+        try {
+          const run = ws.check(
+            base.id,
+            definition.argv,
+            Math.min(definition.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
+            { ...checkOptions(this.store, p, definition, base.id), overlay },
+          );
+          core.charge(taskId, operationDuration(this.store, Math.max(0, this.now() - started)));
+          if (terminal.has(core.task(taskId).status)) return core.task(taskId);
+          if (run.failureClass === 'infra') return this.waitForInfra(core, p, run);
+          p.acceptanceReplay.checkRunIds.push(run.id);
+          this.put(p);
+        } catch (e) {
+          if (e instanceof AwaitingOperation) throw e;
+          core.ask(
+            taskId,
+            'Cannot replay the declared acceptance files on the frozen base: ' +
+              (e as Error).message,
+            'blocker',
+          );
+        }
+        return core.task(taskId);
+      }
+    }
+    const pairBaseIds = overlay.length ? (p.acceptanceReplay?.checkRunIds ?? []) : p.baselineIds;
+    const gate3Drafts: GateCheckResultDraft[] = checks.map((c, index) => ({
+      ...(t.acceptanceItems?.some((ac) => ac.verify.kind === 'acceptance_test')
+        ? {
+            acceptancePairs: acceptancePairs(
+              t.acceptanceItems,
+              this.store.get<CheckRun>('checks', pairBaseIds[index]),
+              c,
+            ),
+          }
+        : {}),
+      taskId,
+      attemptId: candForGate3.writerRunId ?? 'unknown',
+      candidateId: candForGate3.id,
+      candidateTreeHash: candForGate3.tree,
+      specVersion: t.specVersion,
+      policyHash: basePol.policyHash,
+      rulePackVersion: GATE_RULE_PACK_VERSION,
+      checkSetVersion: p.checkSetVersion ?? 0,
+      gateLevel: 'GATE_3_SANDBOX_TEST',
+      ruleId: `gate3.check:${c.itemKey ?? c.id}`,
+      status: c.failureClass === 'infra' ? 'ERROR' : runPasses(p, c) ? 'PASS' : 'FAIL',
+      blocking: !runPasses(p, c),
+      summary: runPasses(p, c)
+        ? `Check ${c.itemKey ?? c.id} passed`
+        : reproduced.has(c.id)
+          ? `Check ${c.itemKey ?? c.id} reproduced baseline failure (${reproduced.get(c.id)})`
+          : `Check ${c.itemKey ?? c.id} failed without matching baseline evidence`,
+      ...(c.exitCode !== null ? { exitCode: c.exitCode } : {}),
+      ...(c.passedTestTags?.length ? { passedTestTags: c.passedTestTags } : {}),
+      evidenceRef: `check:${c.id}`,
+      startedAt: new Date(c.startedAt).toISOString(),
+      durationMs: Math.max(0, this.now() - c.startedAt),
+      budgetMs: 600_000,
+    }));
+    appendGateCheckResults(this.store, taskId, gate3Drafts);
+    const failedChecks = checks.filter((c) => !runPasses(p, c));
+    if (failedChecks.length > 0) {
+      if (!this.qualityReady(core, p, t, candForGate3, basePol.policyHash, checks))
+        return core.task(taskId);
+      if (failedChecks.every((c) => reproduced.has(c.id))) {
         core.ask(
           taskId,
-          'Workflow contract, inputs or policy changed; reconcile and restart validation with the current specification.',
+          '候选与 base 上同一命令复现相同失败；交付已阻塞，请修复基线或修订检查。',
+          'blocker',
+          {
+            meta: {
+              candidateId: candForGate3.id,
+              baselineCandidateId: base!.id,
+              failedChecks: failedChecks.map((c) => c.id),
+              baselineChecks: p.baselineIds,
+            },
+          },
+        );
+        return core.task(taskId);
+      }
+      this.repair(
+        core,
+        p,
+        `checks:${failedChecks
+          .map((c) => c.itemKey ?? c.definitionHash)
+          .sort()
+          .join(',')}`,
+      );
+    } else {
+      if (
+        !this.contractChecksReady(
+          core,
+          p,
+          t,
+          candForGate3,
+          basePol.policyHash,
+          projRow?.repo_path || t.workspace,
+        )
+      )
+        return core.task(taskId);
+      if (!this.qualityReady(core, p, t, candForGate3, basePol.policyHash, checks))
+        return core.task(taskId);
+      this.store.tx(() => {
+        p.stage = 'review';
+        p.runId = null;
+        core.advance(taskId, 'REVIEW');
+        this.put(p);
+      });
+    }
+
+    return core.task(taskId);
+  }
+  private review({ taskId, t, p, core, driver, planned, integration }: StageContext): Task {
+    const reviews = new Reviews(core, driver, this.artifacts);
+    if (!p.runId) {
+      if (p.series && p.series.candidateId !== p.candidateId) p.series = null;
+      if (!planned) {
+        if (t.status === 'RUNNING') core.retry(taskId);
+        return core.task(taskId);
+      }
+      const reviewer = planned.integrationId;
+      const snapshot = reviews.prepare(p.candidateId!);
+      try {
+        driver.context = reviews.packet(p.candidateId!, p.series?.relaunch ?? undefined);
+        const existingSeries = p.series;
+        const reviewKind = existingSeries?.reviewKind ?? planned.decision.reviewKind;
+        driver.execution = {
+          workspace: snapshot.workspace,
+          role: 'reviewer',
+          reviewOutputSchema:
+            reviewKind === 'independent'
+              ? reviews.nativeOutputSchema(reviewer, p.candidateId!)
+              : undefined,
+        };
+        const launched = launchPlanned(core, t, p, planned, (runId, decision) => {
+          const liveEffective = effectiveSameSourceSetting(this.store, t.projectId, taskId);
+          const independenceLevel = decision.candidates.find(
+            (c) => c.id === reviewer,
+          )?.independenceLevel;
+          p.runId = runId;
+          p.reviewWorkspace = snapshot.workspace;
+          p.snapshotHash = snapshot.hash;
+          p.reviewRevision = reviews.revision(t.workspace);
+          const seriesId = existingSeries?.id ?? 'series:' + p.runId;
+          const sameSourceSettingAtStart = existingSeries
+            ? existingSeries.sameSourceSettingAtStart
+            : reviewKind === 'same_source'
+              ? liveEffective!.allowed
+              : undefined;
+          const sameSourceSettingRef = existingSeries
+            ? (existingSeries.sameSourceSettingRef ?? null)
+            : reviewKind === 'same_source'
+              ? (liveEffective?.ref ?? null)
+              : null;
+          const placeholderId = reviews.startPlaceholder({
+            runId: p.runId!,
+            previousPlaceholderId: existingSeries?.placeholderId,
+            candidateId: p.candidateId!,
+            snapshotHash: snapshot.hash,
+            integrationId: reviewer,
+            reviewKind,
+            sameSourceSettingAtStart,
+            sameSourceSettingRef,
+            seriesId,
+          });
+          p.series = existingSeries
+            ? {
+                ...existingSeries,
+                runId: p.runId,
+                runRounds: 0,
+                relaunch: null,
+                placeholderId,
+              }
+            : {
+                id: seriesId,
+                candidateId: p.candidateId!,
+                integrationId: reviewer,
+                runId: p.runId,
+                runRounds: 0,
+                rounds: 0,
+                corrections: 0,
+                nextPath: 'initial',
+                paths: [],
+                firstRoundValid: null,
+                outbox: null,
+                relaunch: null,
+                lastErrors: [],
+                final: false,
+                reviewKind,
+                independenceLevel,
+                ...(sameSourceSettingAtStart !== undefined
+                  ? { sameSourceSettingAtStart, sameSourceSettingRef }
+                  : {}),
+                placeholderId,
+              };
+          this.put(p);
+        });
+        if (launched) core.step();
+        return core.task(taskId);
+      } finally {
+        // Keep committed review evidence, including an interrupted post-commit launch.
+        if (this.get(taskId).reviewWorkspace !== snapshot.workspace)
+          rmSync(snapshot.workspace, { recursive: true, force: true });
+      }
+    }
+    p.series ??= {
+      id: 'series:' + p.runId,
+      candidateId: p.candidateId!,
+      integrationId: integration,
+      runId: p.runId,
+      runRounds: 0,
+      rounds: 0,
+      corrections: 0,
+      nextPath: 'initial',
+      paths: [],
+      firstRoundValid: null,
+      outbox: null,
+      relaunch: null,
+      lastErrors: [],
+      final: false,
+    };
+    const step = reviews.advance(p, false, (q) => this.put(q));
+    if (step.action === 'relaunch') {
+      this.store.tx(() => {
+        p.runId = null;
+        p.series!.runId = null;
+        this.put(p);
+        if (core.task(taskId).status !== 'QUEUED') core.retry(taskId);
+      });
+      return core.task(taskId);
+    }
+    if (step.action !== 'record') {
+      this.store.tx(() => reviews.clearPlaceholder(p.series?.placeholderId));
+      this.failure(core, p, driver.job(p.runId)?.error ?? 'review execution failed');
+      return core.task(taskId);
+    }
+    const series = p.series;
+    const r = reviews.record(
+      p.runId,
+      p.candidateId!,
+      p.reviewWorkspace!,
+      p.snapshotHash!,
+      series,
+      p.reviewRevision,
+    );
+    if (!r.valid && (r.readonlyViolation || series.lastErrors.length)) {
+      // Not an infrastructure problem: ask the user instead of spending the retry budget.
+      const question = r.readonlyViolation
+        ? `The reviewer ${r.integrationId} changed files in its read-only snapshot (${r.readonlyViolation.slice(0, 10).join(', ')}). Its review role needs re-certification before it can review again.`
+        : formatFailureQuestion(series.lastErrors, series.corrections, r.integrationId);
+      this.store.tx(() => {
+        p.runId = null;
+        p.series = null;
+        p.formatRetries[p.candidateId!] = 0;
+        this.put(p);
+        core.ask(taskId, question, 'blocker');
+      });
+      return core.task(taskId);
+    }
+    if (!r.valid || r.output?.verdict === 'inconclusive') {
+      this.failure(core, p, r.error ?? 'inconclusive review');
+      return core.task(taskId);
+    }
+    this.store.tx(() => {
+      p.reviewId = r.id;
+      p.runId = null;
+      p.series = null;
+      this.put(p);
+    });
+    if (p.changeAuditVersion && r.output?.verdict === 'pass') {
+      const inventory = listGateCheckResults(this.store, t.id, r.candidateId).findLast(
+        (g) =>
+          g.ruleId === 'gate1.change_inventory' &&
+          !g.invalidatedAt &&
+          g.specVersion === t.specVersion,
+      );
+      const trace = changeTrace(t, r, inventory);
+      if (trace.errors.length) {
+        core.ask(t.id, '改动归属待核查 · ' + trace.errors.slice(0, 10).join('; '), 'blocker', {
+          meta: {
+            candidateId: r.candidateId,
+            ruleId: 'change_trace',
+            gateLevel: 'GATE_1_BOUNDARY',
+          },
+        });
+        return core.task(t.id);
+      }
+    }
+    if (p.riskFloor === 'high' && r.output?.verdict === 'pass') {
+      const first = p.firstReviewId
+        ? this.store.get<Review>('reviews', p.firstReviewId)
+        : undefined;
+      const problem = first
+        ? pairFamilyProblem(first.model, r.model)
+        : !reviewFamily(r.model)
+          ? '首审缺少运行时模型族证据'
+          : null;
+      if (problem) {
+        const alternative = previewRouting(this.store, core.task(taskId), this.now()).chosen;
+        if (alternative && alternative !== r.integrationId) {
+          core.retry(taskId);
+          return core.task(taskId);
+        }
+        core.ask(taskId, problem + '；请更换审查者并复核当前候选。', 'blocker');
+        return core.task(taskId);
+      }
+    }
+    if (r.output!.verdict === 'changes_requested') {
+      const fp = `review:${r
+        .output!.findings.filter((f) => f.severity !== 'low')
+        .map((f) => f.id)
+        .sort()
+        .join(',')}`;
+      this.repair(core, p, fp);
+    } else if (p.riskFloor === 'high' && !p.firstReviewId) {
+      this.store.tx(() => {
+        p.firstReviewId = r.id;
+        this.put(p);
+        core.retry(taskId);
+      });
+    } else {
+      this.store.tx(() => {
+        p.stage = 'finalize';
+        core.advance(taskId, 'FINALIZE', false);
+        this.put(p);
+      });
+    }
+
+    return core.task(taskId);
+  }
+  private finishStage({ taskId, t, p, core, driver }: StageContext): Task {
+    if (p.pendingGateCandidateId === p.candidateId && p.candidateId) {
+      if (!this.runV08PreChecks(core, p, this.store.get<Candidate>('candidates', p.candidateId)!))
+        return core.task(taskId);
+      p.pendingGateCandidateId = null;
+      this.put(p);
+    }
+    if (
+      (p.humanRequired || p.riskFloor === 'high') &&
+      !this.store
+        .all<Approval>('approvals')
+        .some(
+          (a) =>
+            !a.ineligibleAt &&
+            a.taskId === taskId &&
+            a.candidateId === p.candidateId &&
+            a.specVersion === t.specVersion &&
+            a.inputSeq === t.inputSeq &&
+            a.policyVersion === p.policyVersion,
+        )
+    ) {
+      core.ask(taskId, 'Human acceptance required for candidate ' + p.candidateId, 'acceptance');
+      return core.task(taskId);
+    }
+    try {
+      this.finalize(core, driver, p);
+    } catch (err) {
+      if (!(err instanceof GateRejected)) throw err;
+      if (err.failures.some((f) => f.missing === 'expired_or_invalid_waiver')) {
+        const candidate = this.store.get<Candidate>('candidates', p.candidateId!)!;
+        this.runV08PreChecks(core, p, candidate);
+        return core.task(taskId);
+      }
+      if (err.failures.some((f) => f.missing === 'two_independent_reviews_required')) {
+        core.ask(
+          taskId,
+          '高危候选的两份独立审查未同时满足当前认证和契约要求。请核对审查者并重新验证。',
           'blocker',
         );
         return core.task(taskId);
       }
-      if (!p.runId && p.candidateId && ['check', 'review', 'finalize'].includes(p.stage)) {
-        const frozen = this.store.get<Candidate>('candidates', p.candidateId);
-        if (frozen && (!frozen.risk || p.changeAuditVersion !== 2)) {
-          core.reassessFrozenCandidate(taskId, frozen.id);
-          return core.task(taskId);
-        }
+      const attribution = err.failures.find((f) => f.condition === 'v08_gate:change_trace');
+      if (attribution) {
+        core.ask(t.id, '改动归属缺少当前审查回执 · ' + attribution.missing, 'blocker', {
+          meta: { candidateId: p.candidateId, gateLevel: 'GATE_1_BOUNDARY' },
+        });
+        return core.task(t.id);
       }
-      if (p.stage === 'author_tests') {
-        const pre = validateAuthorTestsPreconditions({
-          riskLevel: t.riskLevel,
-          authorTestsEnabled: t.authorTestsEnabled,
-          interfaceSignatures: t.interfaceSignatures,
-          blindChecks: t.blindChecks,
-        });
-        if (!pre.ok) {
-          core.ask(taskId, pre.message, 'blocker');
-          return core.task(taskId);
-        }
-        const acceptanceTestPaths = p.acceptanceTestPaths?.length
-          ? p.acceptanceTestPaths
-          : resolveTaskAcceptanceTestPaths(this.store, t);
-        if (!p.qaRunId) {
-          if (!planned) return t;
-          const chosenQa = planned.integrationId;
-          driver.context = buildQaAuthorContext(t, acceptanceTestPaths);
-          driver.execution = { workspace: t.workspace, role: 'qa_author', acceptanceTestPaths };
-          const launched = launchPlanned(core, t, p, planned, (runId) => {
-            p.qaAuthor = chosenQa;
-            p.qaRunId = runId;
-            p.runId = p.qaRunId;
-            p.acceptanceTestPaths = acceptanceTestPaths;
-            this.put(p);
-          });
-          if (launched) core.step();
-          return core.task(taskId);
-        }
-        const j = driver.job(p.qaRunId);
-        const quiescentConfirmed =
-          driver.inspect(p.qaRunId) === 'stopped' && Boolean(j?.success) && !j?.cancelled;
-        if (!quiescentConfirmed) {
-          this.failure(core, p, j?.error ?? 'QA_Author execution failed or stop unconfirmed');
-          return core.task(taskId);
-        }
-        let changedPaths: string[] = [];
-        try {
-          const statusOut = git(t.workspace, ['status', '--porcelain', '-uall']);
-          changedPaths = statusOut
-            .split(/\r?\n/)
-            .filter((line) => line.length >= 4)
-            .map((line) => line.slice(3).trim())
-            .filter(Boolean);
-        } catch {
-          changedPaths = [];
-        }
-        const ws = new Workspaces(core, this.artifacts);
-        const qaCandidate = ws.freeze(taskId, true);
-        const redCheckDef = p.authorTestsCheck ?? p.checks[0];
-        const started = this.now();
-        const redCheck = ws.check(
-          qaCandidate.id,
-          redCheckDef.argv,
-          Math.min(redCheckDef.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
-          checkOptions(this.store, p, redCheckDef),
-        );
-        core.charge(taskId, Math.max(0, this.now() - started));
-        if (terminal.has(core.task(taskId).status)) return core.task(taskId);
-        if (redCheck.failureClass === 'infra') return this.waitForInfra(core, p, redCheck);
-
-        const verified = verifyAndLockAuthorTests({
-          task: t,
-          workspace: t.workspace,
-          qaIntegrationId: p.qaAuthor ?? integration,
-          qaRunId: p.qaRunId,
-          acceptanceTestPaths,
-          changedPaths,
-          quiescentConfirmed,
-          redTestRun: {
-            argv: redCheckDef.argv,
-            exitCode: redCheck.exitCode,
-            stdout: redCheck.stdout,
-            stderr: redCheck.stderr,
-          },
-          now: this.now(),
-        });
-        if (!verified.ok) {
-          this.store.tx(() => {
-            if (verified.evidence) {
-              const latest = core.task(taskId);
-              latest.redTestEvidence = verified.evidence;
-              this.store.put('tasks', latest.id, latest);
-              p.redTestEvidence = verified.evidence;
-            }
-            p.qaRunId = null;
-            p.runId = null;
-            this.put(p);
-          });
-          core.ask(taskId, verified.message, 'blocker');
-          return core.task(taskId);
-        }
-        this.store.tx(() => {
-          const latest = core.task(taskId);
-          latest.authorTestsLock = verified.lock;
-          latest.redTestEvidence = verified.evidence;
-          this.store.put('tasks', latest.id, latest);
-          p.authorTestsLock = verified.lock;
-          p.redTestEvidence = verified.evidence;
-          p.qaRunId = null;
-          p.runId = null;
-          p.stage = 'develop';
-          this.put(p);
-          core.advance(taskId, 'IMPLEMENT');
-        });
-        core.note(taskId, 'author_tests.locked', {
-          specVersion: t.specVersion,
-          qaIntegrationId: verified.lock.qaIntegrationId,
-          acceptanceTestPaths: verified.lock.acceptanceTestPaths,
-          lockedFiles: verified.lock.lockedFiles.map((f) => f.path),
-          redEvidenceId: verified.evidence.id,
-        });
-        return core.task(taskId);
-      } else if (p.stage === 'develop') {
-        const pending =
-          p.pendingGateCandidateId &&
-          this.store.get<Candidate>('candidates', p.pendingGateCandidateId);
-        if (
-          pending &&
-          pending.specVersion === t.specVersion &&
-          pending.inputSeq === t.inputSeq &&
-          pending.policyVersion === p.policyVersion
-        ) {
-          this.beginChecks(core, p, pending);
-          return core.task(taskId);
-        }
-        if (!p.runId) {
-          if (!planned) return t;
-          if (p.baselineIds.length < p.checks.length) {
-            const ws = new Workspaces(core, this.artifacts);
-            if (!p.baselineCandidateId) {
-              const baseline = ws.freeze(taskId, true, {
-                base: p.validationBase,
-                committedOnly: true,
-              });
-              this.store.tx(() => {
-                p.validationBase = baseline.base;
-                p.baselineCandidateId = baseline.id;
-                this.put(p);
-              });
-            }
-            const definition = p.checks[p.baselineIds.length],
-              start = this.now();
-            const check = ws.check(
-              p.baselineCandidateId!,
-              definition.argv,
-              Math.min(definition.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
-              checkOptions(this.store, p, definition),
-            );
-            core.charge(taskId, Math.max(0, this.now() - start));
-            if (terminal.has(core.task(taskId).status)) return core.task(taskId);
-            if (check.failureClass === 'infra') return this.waitForInfra(core, p, check);
-            if (check.error) {
-              this.failure(core, p, 'baseline infrastructure: ' + check.error);
-              return core.task(taskId);
-            }
-            this.store.tx(() => {
-              p.baselineIds.push(check.id);
-              this.put(p);
-            });
-            return core.task(taskId);
-          }
-          const context = new Contexts(core)
-            .assemble({ projectId: t.projectId, taskId, role: 'developer' })
-            .pages.join('');
-          const problems = new Reviews(core, driver, this.artifacts).findings(taskId);
-          driver.context = JSON.stringify({
-            context,
-            objectiveProblems: problems,
-            repair:
-              t.phase === 'REPAIR'
-                ? 'Fix blocking issues only; retain every acceptance condition. Do not expand scope for style suggestions.'
-                : null,
-            advisoryExperiences: new Experiences(core).retrieve(
-              taskId,
-              new Registry(this.store).get(planned.integrationId).fingerprint,
-            ),
-            // After a reassignment the new executor gets the structured handoff, not the old session.
-            handoff: p.handoff ? { header: p.handoff.header, content: p.handoff.content } : null,
-          });
-          driver.execution = {
-            workspace: t.workspace,
-            role: 'developer',
-            lockedPaths: t.authorTestsLock?.acceptanceTestPaths,
-          };
-          const launched = launchPlanned(core, t, p, planned, (runId, decision) => {
-            if (t.pendingReassign) {
-              const pending = t.pendingReassign;
-              (p.developerHistory ??= []).push({
-                integrationId: pending.failedIntegrationId,
-                runId: pending.runId,
-                failureKind: pending.failureKind,
-                replacedBy: planned.integrationId,
-                at: this.now(),
-              });
-            }
-            p.developer = planned.integrationId;
-            p.runId = runId;
-            if (p.handoff) {
-              const a = this.store.get<Attempt>('attempts', p.runId!)!;
-              this.store.put('attempts', a.runId, {
-                ...a,
-                routing: {
-                  ...decision,
-                  decision: 'reassign',
-                  from: p.developerHistory?.at(-1)?.integrationId,
-                },
-                launchReason: 'reassign',
-              });
-              p.handoff = null;
-            }
-            this.put(p);
-          });
-          if (launched) core.step();
-          return core.task(taskId);
-        }
-        const j = driver.job(p.runId);
-        if (!j?.success || j.cancelled || driver.inspect(p.runId) !== 'stopped') {
-          this.failure(core, p, j?.error ?? 'developer execution failed');
-          return core.task(taskId);
-        }
-        const base =
-          p.validationBase ??
-          this.store.get<Candidate>('candidates', p.baselineCandidateId ?? '')?.base;
-        if (!base) throw new Conflict('missing validation base');
-        this.beginChecks(
-          core,
-          p,
-          new Workspaces(core, this.artifacts).freeze(taskId, false, { base }),
-        );
-      } else if (p.stage === 'check') {
-        const ws = new Workspaces(core, this.artifacts);
-        if (p.checkIds.length < p.checks.length) {
-          const definition = p.checks[p.checkIds.length];
-          const started = this.now();
-          const check = ws.check(
-            p.candidateId!,
-            definition.argv,
-            Math.min(definition.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
-            checkOptions(this.store, p, definition, p.candidateId!),
-          );
-          core.charge(taskId, Math.max(0, this.now() - started));
-          if (terminal.has(core.task(taskId).status)) return core.task(taskId);
-          if (check.failureClass === 'infra') return this.waitForInfra(core, p, check);
-          // For version-bound items a nonzero exit is judged by `checkVerdict` at the gate
-          // (known failures); only a run whose supervisor itself failed is infrastructure.
-          if (
-            check.error &&
-            !(p.checkSetVersion != null && ['timeout', 'output_limit'].includes(check.error))
-          ) {
-            this.failure(core, p, 'checker infrastructure: ' + check.error);
-            return core.task(taskId);
-          }
-          this.store.tx(() => {
-            p.checkIds.push(check.id);
-            this.put(p);
-          });
-          return core.task(taskId);
-        }
-        const checks = p.checkIds.map((id) => this.store.get<CheckRun>('checks', id)!);
-        this.store.tx(() => {
-          for (const check of checks) {
-            const id = taskId + ':check:' + check.definitionHash;
-            const old = this.store.get<Finding>('findings', id);
-            if (!runPasses(p, check))
-              this.store.put(
-                'findings',
-                id,
-                old
-                  ? { ...old, status: 'open', resolvedCandidate: null, resolvedEvidence: null }
-                  : ({
-                      id,
-                      taskId,
-                      origin: 'check',
-                      severity: 'high',
-                      path: '.',
-                      line: 1,
-                      trigger: JSON.stringify(check.argv),
-                      impact: check.itemKey
-                        ? 'Required check ' + check.itemKey + ' failed'
-                        : 'Required independent check failed',
-                      validation: 'Rerun this same trusted check on a new candidate',
-                      status: 'open',
-                      sourceCandidate: check.candidateId,
-                      sourceEvidence: check.id,
-                      resolvedCandidate: null,
-                      resolvedEvidence: null,
-                    } satisfies Finding),
-              );
-            else if (old)
-              this.store.put('findings', id, {
-                ...old,
-                status: 'resolved',
-                resolvedCandidate: check.candidateId,
-                resolvedEvidence: check.id,
-              });
-          }
-          this.put(p);
-        });
-        // Append Gate 3 evidence records for each CheckRun to the task's SHA-256 chain.
-        const candForGate3 = this.store.get<Candidate>('candidates', p.candidateId!);
-        if (!candForGate3) throw new Conflict('missing frozen candidate');
-        const projRow = this.store.db
-          .prepare('SELECT repo_path, target_branch FROM projects WHERE id=?')
-          .get(t.projectId) as
-          | { repo_path: string | null; target_branch: string | null }
-          | undefined;
-        const basePol = loadBaseAntiSabotagePolicy(
-          projRow?.repo_path || t.workspace,
-          candForGate3.base,
-        );
-        const base = this.store.get<Candidate>('candidates', p.baselineCandidateId ?? '');
-        const baseline = p.baselineIds.map((id) => this.store.get<CheckRun>('checks', id));
-        const reproduced = new Map<string, string>();
-        if (
-          base?.purpose === 'baseline' &&
-          base.base === candForGate3.base &&
-          base.tree === git(t.workspace, ['rev-parse', candForGate3.base + '^{tree}']) &&
-          base.specVersion === t.specVersion
-        ) {
-          for (const check of checks) {
-            const match = baseline.find(
-              (b) => b?.candidateId === base.id && sameCheckFailure(b, check),
-            );
-            if (match) reproduced.set(check.id, match.id);
-          }
-        }
-        const declared =
-          t.acceptanceItems?.flatMap((ac) =>
-            ac.verify.kind === 'acceptance_test' ? (ac.verify.oracleFiles ?? []) : [],
-          ) ?? [];
-        const overlay = addedOracleFiles(
-          t.workspace,
-          candForGate3.base,
-          candForGate3.tree,
-          declared,
-        );
-        if (base && overlay.length) {
-          if (
-            p.acceptanceReplay?.candidateId !== candForGate3.id ||
-            p.acceptanceReplay.specVersion !== t.specVersion
-          )
-            p.acceptanceReplay = {
-              candidateId: candForGate3.id,
-              specVersion: t.specVersion,
-              checkRunIds: [],
-            };
-          if (p.acceptanceReplay.checkRunIds.length < p.checks.length) {
-            const definition = p.checks[p.acceptanceReplay.checkRunIds.length],
-              started = this.now();
-            try {
-              const run = ws.check(
-                base.id,
-                definition.argv,
-                Math.min(definition.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
-                { ...checkOptions(this.store, p, definition, base.id), overlay },
-              );
-              core.charge(taskId, Math.max(0, this.now() - started));
-              if (terminal.has(core.task(taskId).status)) return core.task(taskId);
-              if (run.failureClass === 'infra') return this.waitForInfra(core, p, run);
-              p.acceptanceReplay.checkRunIds.push(run.id);
-              this.put(p);
-            } catch (e) {
-              core.ask(
-                taskId,
-                'Cannot replay the declared acceptance files on the frozen base: ' +
-                  (e as Error).message,
-                'blocker',
-              );
-            }
-            return core.task(taskId);
-          }
-        }
-        const pairBaseIds = overlay.length
-          ? (p.acceptanceReplay?.checkRunIds ?? [])
-          : p.baselineIds;
-        const gate3Drafts: GateCheckResultDraft[] = checks.map((c, index) => ({
-          ...(t.acceptanceItems?.some((ac) => ac.verify.kind === 'acceptance_test')
-            ? {
-                acceptancePairs: acceptancePairs(
-                  t.acceptanceItems,
-                  this.store.get<CheckRun>('checks', pairBaseIds[index]),
-                  c,
-                ),
-              }
-            : {}),
-          taskId,
-          attemptId: candForGate3.writerRunId ?? 'unknown',
-          candidateId: candForGate3.id,
-          candidateTreeHash: candForGate3.tree,
-          specVersion: t.specVersion,
-          policyHash: basePol.policyHash,
-          rulePackVersion: GATE_RULE_PACK_VERSION,
-          checkSetVersion: p.checkSetVersion ?? 0,
-          gateLevel: 'GATE_3_SANDBOX_TEST',
-          ruleId: `gate3.check:${c.itemKey ?? c.id}`,
-          status: c.failureClass === 'infra' ? 'ERROR' : runPasses(p, c) ? 'PASS' : 'FAIL',
-          blocking: !runPasses(p, c),
-          summary: runPasses(p, c)
-            ? `Check ${c.itemKey ?? c.id} passed`
-            : reproduced.has(c.id)
-              ? `Check ${c.itemKey ?? c.id} reproduced baseline failure (${reproduced.get(c.id)})`
-              : `Check ${c.itemKey ?? c.id} failed without matching baseline evidence`,
-          ...(c.exitCode !== null ? { exitCode: c.exitCode } : {}),
-          ...(c.passedTestTags?.length ? { passedTestTags: c.passedTestTags } : {}),
-          evidenceRef: `check:${c.id}`,
-          startedAt: new Date(c.startedAt).toISOString(),
-          durationMs: Math.max(0, this.now() - c.startedAt),
-          budgetMs: 600_000,
-        }));
-        appendGateCheckResults(this.store, taskId, gate3Drafts);
-        const failedChecks = checks.filter((c) => !runPasses(p, c));
-        if (failedChecks.length > 0) {
-          if (!this.qualityReady(core, p, t, candForGate3, basePol.policyHash, checks))
-            return core.task(taskId);
-          if (failedChecks.every((c) => reproduced.has(c.id))) {
-            core.ask(
-              taskId,
-              '候选与 base 上同一命令复现相同失败；交付已阻塞，请修复基线或修订检查。',
-              'blocker',
-              {
-                meta: {
-                  candidateId: candForGate3.id,
-                  baselineCandidateId: base!.id,
-                  failedChecks: failedChecks.map((c) => c.id),
-                  baselineChecks: p.baselineIds,
-                },
-              },
-            );
-            return core.task(taskId);
-          }
-          this.repair(
-            core,
-            p,
-            `checks:${failedChecks
-              .map((c) => c.itemKey ?? c.definitionHash)
-              .sort()
-              .join(',')}`,
-          );
-        } else {
-          if (
-            !this.contractChecksReady(
-              core,
-              p,
-              t,
-              candForGate3,
-              basePol.policyHash,
-              projRow?.repo_path || t.workspace,
-            )
-          )
-            return core.task(taskId);
-          if (!this.qualityReady(core, p, t, candForGate3, basePol.policyHash, checks))
-            return core.task(taskId);
-          this.store.tx(() => {
-            p.stage = 'review';
-            p.runId = null;
-            core.advance(taskId, 'REVIEW');
-            this.put(p);
-          });
-        }
-      } else if (p.stage === 'review') {
-        const reviews = new Reviews(core, driver, this.artifacts);
-        if (!p.runId) {
-          if (p.series && p.series.candidateId !== p.candidateId) p.series = null;
-          if (!planned) {
-            if (t.status === 'RUNNING') core.retry(taskId);
-            return core.task(taskId);
-          }
-          const reviewer = planned.integrationId;
-          const snapshot = reviews.prepare(p.candidateId!);
-          try {
-            driver.context = reviews.packet(p.candidateId!, p.series?.relaunch ?? undefined);
-            const existingSeries = p.series;
-            const reviewKind = existingSeries?.reviewKind ?? planned.decision.reviewKind;
-            driver.execution = {
-              workspace: snapshot.workspace,
-              role: 'reviewer',
-              reviewOutputSchema:
-                reviewKind === 'independent'
-                  ? reviews.nativeOutputSchema(reviewer, p.candidateId!)
-                  : undefined,
-            };
-            const launched = launchPlanned(core, t, p, planned, (runId, decision) => {
-              const liveEffective = effectiveSameSourceSetting(this.store, t.projectId, taskId);
-              const independenceLevel = decision.candidates.find(
-                (c) => c.id === reviewer,
-              )?.independenceLevel;
-              p.runId = runId;
-              p.reviewWorkspace = snapshot.workspace;
-              p.snapshotHash = snapshot.hash;
-              p.reviewRevision = reviews.revision(t.workspace);
-              const seriesId = existingSeries?.id ?? 'series:' + p.runId;
-              const sameSourceSettingAtStart = existingSeries
-                ? existingSeries.sameSourceSettingAtStart
-                : reviewKind === 'same_source'
-                  ? liveEffective!.allowed
-                  : undefined;
-              const sameSourceSettingRef = existingSeries
-                ? (existingSeries.sameSourceSettingRef ?? null)
-                : reviewKind === 'same_source'
-                  ? (liveEffective?.ref ?? null)
-                  : null;
-              const placeholderId = reviews.startPlaceholder({
-                runId: p.runId!,
-                previousPlaceholderId: existingSeries?.placeholderId,
-                candidateId: p.candidateId!,
-                snapshotHash: snapshot.hash,
-                integrationId: reviewer,
-                reviewKind,
-                sameSourceSettingAtStart,
-                sameSourceSettingRef,
-                seriesId,
-              });
-              p.series = existingSeries
-                ? {
-                    ...existingSeries,
-                    runId: p.runId,
-                    runRounds: 0,
-                    relaunch: null,
-                    placeholderId,
-                  }
-                : {
-                    id: seriesId,
-                    candidateId: p.candidateId!,
-                    integrationId: reviewer,
-                    runId: p.runId,
-                    runRounds: 0,
-                    rounds: 0,
-                    corrections: 0,
-                    nextPath: 'initial',
-                    paths: [],
-                    firstRoundValid: null,
-                    outbox: null,
-                    relaunch: null,
-                    lastErrors: [],
-                    final: false,
-                    reviewKind,
-                    independenceLevel,
-                    ...(sameSourceSettingAtStart !== undefined
-                      ? { sameSourceSettingAtStart, sameSourceSettingRef }
-                      : {}),
-                    placeholderId,
-                  };
-              this.put(p);
-            });
-            if (launched) core.step();
-            return core.task(taskId);
-          } finally {
-            // Keep committed review evidence, including an interrupted post-commit launch.
-            if (this.get(taskId).reviewWorkspace !== snapshot.workspace)
-              rmSync(snapshot.workspace, { recursive: true, force: true });
-          }
-        }
-        p.series ??= {
-          id: 'series:' + p.runId,
-          candidateId: p.candidateId!,
-          integrationId: integration,
-          runId: p.runId,
-          runRounds: 0,
-          rounds: 0,
-          corrections: 0,
-          nextPath: 'initial',
-          paths: [],
-          firstRoundValid: null,
-          outbox: null,
-          relaunch: null,
-          lastErrors: [],
-          final: false,
-        };
-        const step = reviews.advance(p, false, (q) => this.put(q));
-        if (step.action === 'relaunch') {
-          this.store.tx(() => {
-            p.runId = null;
-            p.series!.runId = null;
-            this.put(p);
-            if (core.task(taskId).status !== 'QUEUED') core.retry(taskId);
-          });
-          return core.task(taskId);
-        }
-        if (step.action !== 'record') {
-          this.store.tx(() => reviews.clearPlaceholder(p.series?.placeholderId));
-          this.failure(core, p, driver.job(p.runId)?.error ?? 'review execution failed');
-          return core.task(taskId);
-        }
-        const series = p.series;
-        const r = reviews.record(
-          p.runId,
-          p.candidateId!,
-          p.reviewWorkspace!,
-          p.snapshotHash!,
-          series,
-          p.reviewRevision,
-        );
-        if (!r.valid && (r.readonlyViolation || series.lastErrors.length)) {
-          // Not an infrastructure problem: ask the user instead of spending the retry budget.
-          const question = r.readonlyViolation
-            ? `The reviewer ${r.integrationId} changed files in its read-only snapshot (${r.readonlyViolation.slice(0, 10).join(', ')}). Its review role needs re-certification before it can review again.`
-            : formatFailureQuestion(series.lastErrors, series.corrections, r.integrationId);
-          this.store.tx(() => {
-            p.runId = null;
-            p.series = null;
-            p.formatRetries[p.candidateId!] = 0;
-            this.put(p);
-            core.ask(taskId, question, 'blocker');
-          });
-          return core.task(taskId);
-        }
-        if (!r.valid || r.output?.verdict === 'inconclusive') {
-          this.failure(core, p, r.error ?? 'inconclusive review');
-          return core.task(taskId);
-        }
-        this.store.tx(() => {
-          p.reviewId = r.id;
-          p.runId = null;
-          p.series = null;
-          this.put(p);
-        });
-        if (p.changeAuditVersion && r.output?.verdict === 'pass') {
-          const inventory = listGateCheckResults(this.store, t.id, r.candidateId).findLast(
-            (g) =>
-              g.ruleId === 'gate1.change_inventory' &&
-              !g.invalidatedAt &&
-              g.specVersion === t.specVersion,
-          );
-          const trace = changeTrace(t, r, inventory);
-          if (trace.errors.length) {
-            core.ask(t.id, '改动归属待核查 · ' + trace.errors.slice(0, 10).join('; '), 'blocker', {
-              meta: {
-                candidateId: r.candidateId,
-                ruleId: 'change_trace',
-                gateLevel: 'GATE_1_BOUNDARY',
-              },
-            });
-            return core.task(t.id);
-          }
-        }
-        if (p.riskFloor === 'high' && r.output?.verdict === 'pass') {
-          const first = p.firstReviewId
-            ? this.store.get<Review>('reviews', p.firstReviewId)
-            : undefined;
-          const problem = first
-            ? pairFamilyProblem(first.model, r.model)
-            : !reviewFamily(r.model)
-              ? '首审缺少运行时模型族证据'
-              : null;
-          if (problem) {
-            const alternative = previewRouting(this.store, core.task(taskId), this.now()).chosen;
-            if (alternative && alternative !== r.integrationId) {
-              core.retry(taskId);
-              return core.task(taskId);
-            }
-            core.ask(taskId, problem + '；请更换审查者并复核当前候选。', 'blocker');
-            return core.task(taskId);
-          }
-        }
-        if (r.output!.verdict === 'changes_requested') {
-          const fp = `review:${r
-            .output!.findings.filter((f) => f.severity !== 'low')
-            .map((f) => f.id)
-            .sort()
-            .join(',')}`;
-          this.repair(core, p, fp);
-        } else if (p.riskFloor === 'high' && !p.firstReviewId) {
-          this.store.tx(() => {
-            p.firstReviewId = r.id;
-            this.put(p);
-            core.retry(taskId);
-          });
-        } else {
-          this.store.tx(() => {
-            p.stage = 'finalize';
-            core.advance(taskId, 'FINALIZE', false);
-            this.put(p);
-          });
-        }
-      } else if (p.stage === 'finalize') {
-        if (p.pendingGateCandidateId === p.candidateId && p.candidateId) {
-          if (
-            !this.runV08PreChecks(core, p, this.store.get<Candidate>('candidates', p.candidateId)!)
-          )
-            return core.task(taskId);
-          p.pendingGateCandidateId = null;
-          this.put(p);
-        }
-        if (
-          (p.humanRequired || p.riskFloor === 'high') &&
-          !this.store
-            .all<Approval>('approvals')
-            .some(
-              (a) =>
-                !a.ineligibleAt &&
-                a.taskId === taskId &&
-                a.candidateId === p.candidateId &&
-                a.specVersion === t.specVersion &&
-                a.inputSeq === t.inputSeq &&
-                a.policyVersion === p.policyVersion,
-            )
-        ) {
-          core.ask(
-            taskId,
-            'Human acceptance required for candidate ' + p.candidateId,
-            'acceptance',
-          );
-          return core.task(taskId);
-        }
-        try {
-          this.finalize(core, driver, p);
-        } catch (err) {
-          if (!(err instanceof GateRejected)) throw err;
-          if (err.failures.some((f) => f.missing === 'expired_or_invalid_waiver')) {
-            const candidate = this.store.get<Candidate>('candidates', p.candidateId!)!;
-            this.runV08PreChecks(core, p, candidate);
-            return core.task(taskId);
-          }
-          if (err.failures.some((f) => f.missing === 'two_independent_reviews_required')) {
-            core.ask(
-              taskId,
-              '高危候选的两份独立审查未同时满足当前认证和契约要求。请核对审查者并重新验证。',
-              'blocker',
-            );
-            return core.task(taskId);
-          }
-          const attribution = err.failures.find((f) => f.condition === 'v08_gate:change_trace');
-          if (attribution) {
-            core.ask(t.id, '改动归属缺少当前审查回执 · ' + attribution.missing, 'blocker', {
-              meta: { candidateId: p.candidateId, gateLevel: 'GATE_1_BOUNDARY' },
-            });
-            return core.task(t.id);
-          }
-          if (
-            err.failures.some((f) =>
-              [
-                'v08_gate:gate1.compatibility',
-                'v08_gate:gate1.supply_chain',
-                'v08_gate:gate1.review_size',
-              ].includes(f.condition),
-            )
-          ) {
-            this.runV08PreChecks(core, p, this.store.get<Candidate>('candidates', p.candidateId!)!);
-            return core.task(t.id);
-          }
-          if (err.failures.some((f) => f.condition === 'v08_gate:gate3.acceptance_quality')) {
-            core.ask(
-              t.id,
-              tr(
-                '缺少当前候选的有效高危复跑与变异回执',
-                'Missing current high-risk stability and mutation evidence',
-              ),
-              'blocker',
-              { meta: { gateLevel: 'GATE_3_SANDBOX_TEST', candidateId: p.candidateId } },
-            );
-            return core.task(t.id);
-          }
-          const missing = err.failures.flatMap((f) => {
-            if (f.condition.startsWith('v08_blind:'))
-              return [{ condition: f.condition, label: f.condition.slice('v08_blind:'.length) }];
-            if (f.missing?.startsWith('acceptance_pair:'))
-              return [
-                {
-                  condition: f.condition,
-                  label: f.condition.slice('v08_acceptance:'.length),
-                  missing: f.missing,
-                },
-              ];
-            if (f.missing?.startsWith('missing_acceptance_test:'))
-              return [
-                {
-                  condition: f.condition,
-                  label: `${f.condition.slice('v08_acceptance:'.length)} (${f.missing.slice('missing_acceptance_test:'.length)})`,
-                },
-              ];
-            return [];
-          });
-          if (!missing.length) throw err;
-          core.ask(t.id, missingTestMessage(missing), 'blocker', {
-            meta: { gateLevel: 'GATE_3_SANDBOX_TEST', candidateId: p.candidateId },
-          });
-        }
+      if (
+        err.failures.some((f) =>
+          [
+            'v08_gate:gate1.compatibility',
+            'v08_gate:gate1.supply_chain',
+            'v08_gate:gate1.review_size',
+          ].includes(f.condition),
+        )
+      ) {
+        this.runV08PreChecks(core, p, this.store.get<Candidate>('candidates', p.candidateId!)!);
+        return core.task(t.id);
       }
-      return core.task(taskId);
-    } finally {
-      driver.close();
+      if (err.failures.some((f) => f.condition === 'v08_gate:gate3.acceptance_quality')) {
+        core.ask(
+          t.id,
+          tr(
+            '缺少当前候选的有效高危复跑与变异回执',
+            'Missing current high-risk stability and mutation evidence',
+          ),
+          'blocker',
+          { meta: { gateLevel: 'GATE_3_SANDBOX_TEST', candidateId: p.candidateId } },
+        );
+        return core.task(t.id);
+      }
+      const missing = err.failures.flatMap((f) => {
+        if (f.condition.startsWith('v08_blind:'))
+          return [{ condition: f.condition, label: f.condition.slice('v08_blind:'.length) }];
+        if (f.missing?.startsWith('acceptance_pair:'))
+          return [
+            {
+              condition: f.condition,
+              label: f.condition.slice('v08_acceptance:'.length),
+              missing: f.missing,
+            },
+          ];
+        if (f.missing?.startsWith('missing_acceptance_test:'))
+          return [
+            {
+              condition: f.condition,
+              label: `${f.condition.slice('v08_acceptance:'.length)} (${f.missing.slice('missing_acceptance_test:'.length)})`,
+            },
+          ];
+        return [];
+      });
+      if (!missing.length) throw err;
+      core.ask(t.id, missingTestMessage(missing), 'blocker', {
+        meta: { gateLevel: 'GATE_3_SANDBOX_TEST', candidateId: p.candidateId },
+      });
     }
+    return core.task(taskId);
   }
   private executorOptions(taskId: string, role: 'developer' | 'fixer'): ExecutorOption[] {
     const pending = this.store.get<Task>('tasks', taskId)?.pendingReassign;
@@ -2014,6 +2069,7 @@ export class Workflow {
       if (
         t.specVersion !== p.specVersion ||
         t.inputSeq !== p.inputSeq ||
+        (p.checkSetVersion != null && boundVersion(this.store, t.id) !== p.checkSetVersion) ||
         core.facts(taskId).currentPolicy?.version !== p.policyVersion
       )
         throw new Conflict('changed contract requires a new linked task in P3');

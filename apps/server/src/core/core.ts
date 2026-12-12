@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { activeOperation, stopOperation, taskBinding } from './operations.js';
 import { Store } from '../store/store.js';
 import { MAX_REASSIGNMENTS, STOP_CONFIRM_TIMEOUT_MS } from '../store/migrations.js';
 import {
@@ -486,7 +487,13 @@ export class Core {
   ) {
     this.store.tx(() => {
       let t = this.task(id);
-      if (t.status !== 'QUEUED' || t.activeRun) throw new Conflict('task is not launchable');
+      if (
+        t.status !== 'QUEUED' ||
+        t.activeRun ||
+        t.stopRequested ||
+        activeOperation(this.store, 'task:' + id)
+      )
+        throw new Conflict('task is not launchable');
       if (!this.allowed(t, 'launch') || !this.allowed(t, 'deliver')) {
         this.hold(t, 'policy', 'Execution needs current authorization');
         return;
@@ -507,7 +514,15 @@ export class Core {
         this.fail(t, 'attempt or time budget exhausted');
         return;
       }
-      if (this.store.db.prepare('SELECT run_id FROM ownership WHERE workspace=?').get(t.workspace))
+      if (
+        (this.store.hasOperations &&
+          this.store.db
+            .prepare(
+              "SELECT 1 FROM operations WHERE resource=? AND state IN ('running','pending','unknown')",
+            )
+            .get('workspace:' + t.workspace)) ||
+        this.store.db.prepare('SELECT run_id FROM ownership WHERE workspace=?').get(t.workspace)
+      )
         throw new Conflict('workspace still owned; lease expiry is not stop evidence');
       // Complete a switch only after every authorization, budget and workspace check passed.
       if (routing && t.pendingReassign) {
@@ -548,6 +563,7 @@ export class Core {
       );
       this.change(t, 'RUNNING', 'attempt.allocated', { runId });
       this.effect(t, 'launch', `launch:${runId}`, {
+        binding: taskBinding(this.store, t),
         workspace: t.workspace,
         goal: t.goal,
         scope: t.scope,
@@ -752,7 +768,7 @@ export class Core {
           ...inv,
         });
       }
-      if (t.activeRun) this.stop(t, 'revision');
+      if (t.activeRun || activeOperation(this.store, 'task:' + id)) this.stop(t, 'revision');
     });
   }
   /** Requests stop confirmation for a confirmed contract revision (R19.6, DD-12). */
@@ -770,10 +786,15 @@ export class Core {
         if (launch?.status === 'pending') this.stopped(t);
         else if (!reuseExistingStop)
           this.effect(t, 'cancel', `cancel:${t.activeRun}`, { reason: 'contract_revision' });
-      } else {
+      } else if (!stopOperation(this.store, 'task:' + id, 'contract_revision')) {
         this.stopped(t);
       }
     });
+  }
+  confirmCheckStop(id: string) {
+    const t = this.task(id);
+    if (t.stopRequested && !t.activeRun && !activeOperation(this.store, 'task:' + id))
+      this.stopped(t);
   }
   private stop(t: Task, reason: NonNullable<Task['stopRequested']> | 'contract_revision') {
     const currentStop = t.stopRequested as string | null;
@@ -790,7 +811,7 @@ export class Core {
       const launch = this.store.get<Effect>('effects', `launch:${t.activeRun}`);
       if (launch?.status === 'pending') this.stopped(t);
       else if (!reusing) this.effect(t, 'cancel', `cancel:${t.activeRun}`, { reason });
-    } else this.stopped(t);
+    } else if (!stopOperation(this.store, 'task:' + t.id, reason)) this.stopped(t);
   }
   private stopped(t: Task, observation: 'completed' | 'recovered_stop' = 'completed') {
     const runId = t.activeRun;
@@ -1014,6 +1035,14 @@ export class Core {
             this.store.put('effects', e.key, e);
             continue;
           }
+          if (
+            e.kind === 'launch' &&
+            e.payload.binding &&
+            JSON.stringify(taskBinding(this.store, t)) !== JSON.stringify(e.payload.binding)
+          ) {
+            this.hold(t, 'policy', 'Launch inputs changed before claim');
+            continue;
+          }
           if (!this.allowed(t, e.kind as 'launch' | 'deliver')) {
             this.hold(t, 'policy', 'Execution needs current authorization');
             continue;
@@ -1135,6 +1164,14 @@ export class Core {
       }
       if (e.kind !== 'notify' && e.runId !== t.activeRun) return this.ignore(e, 'stale_run');
       if (
+        e.kind === 'launch' &&
+        e.payload.binding &&
+        JSON.stringify(taskBinding(this.store, t)) !== JSON.stringify(e.payload.binding)
+      ) {
+        this.unknown(e, 'launch binding changed');
+        return false;
+      }
+      if (
         e.kind !== 'notify' &&
         (t.version !== e.expectedVersion || t.specVersion !== e.specVersion) &&
         e.kind !== 'cancel'
@@ -1190,8 +1227,8 @@ export class Core {
         const now = this.now();
         this.store.sql(
           `UPDATE contract_revisions
-           SET stop_path='recovery', stop_status='requested', stop_requested_at=?, updated_at=?
-           WHERE state='applying'`,
+           SET stop_path='recovery', stop_requested_at=coalesce(stop_requested_at,?), updated_at=?
+           WHERE state='applying' AND stop_status='requested' AND stop_path IS NOT 'recovery'`,
           now,
           now,
         );

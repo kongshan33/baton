@@ -81,6 +81,17 @@ export class Store {
     const r = this.db.prepare(`SELECT doc FROM ${this.table(table)} WHERE id=?`).get(id);
     return r ? (JSON.parse(String(r.doc)) as T) : undefined;
   }
+  /** A delivered entry can still own its target during a push retry or local sync. */
+  operationOwners(projectId: string) {
+    if (!this.hasOperations) return new Set<string>();
+    const rows = this.db
+      .prepare(
+        `SELECT o.owner FROM operations o JOIN tasks t ON o.task_id=t.id
+       WHERE o.state IN ('pending','running','unknown') AND json_extract(t.doc,'$.projectId')=?`,
+      )
+      .all(projectId);
+    return new Set(rows.map((r) => String(r.owner)));
+  }
   all<T>(table: string): T[] {
     return this.db
       .prepare(`SELECT doc FROM ${this.table(table)} ORDER BY rowid`)

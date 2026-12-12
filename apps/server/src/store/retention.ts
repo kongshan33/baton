@@ -428,7 +428,10 @@ export function runPurge(
       .filter((t) => t.projectId === j.projectId)
       .map((t) => t.id),
   );
-  if (store.all<Task>('tasks').some((t) => tasks.has(t.id) && t.activeRun))
+  if (
+    store.operationOwners(j.projectId).size ||
+    store.all<Task>('tasks').some((t) => tasks.has(t.id) && t.activeRun)
+  )
     throw new Conflict('stop confirmation required before purge');
   const memoryDir = resolve(directory, 'memory');
   for (const part of PARTS) {

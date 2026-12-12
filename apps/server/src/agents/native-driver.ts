@@ -5,6 +5,7 @@ import { basename, dirname, resolve } from 'node:path';
 import {
   NotApplied,
   type Driver,
+  type Task,
   type Effect,
   type Query,
   type Receipt,
@@ -29,6 +30,7 @@ export interface Job {
   state: 'queued' | 'starting' | 'running' | 'closing' | 'stopped' | 'unknown';
   sessionId?: string;
   launchReceipt?: Receipt;
+  launch?: { key: string; generation: number; binding?: unknown };
   success?: boolean;
   cancelled?: boolean;
   cancelStopReason?: string;
@@ -133,13 +135,22 @@ export class NativeDriver implements Driver {
     for (const row of this.db.prepare('SELECT id,doc FROM jobs').all()) {
       const job = JSON.parse(String(row.doc)) as Job;
       if (job.state !== 'queued') continue;
-      if (!this.canLaunch(job.config)) {
+      const task = this.registrations?.get<Task>('tasks', job.taskId);
+      const revoked = !!(
+        task &&
+        job.launch?.binding &&
+        (task.stopRequested || task.activeRun !== job.runId || task.specVersion !== job.specVersion)
+      );
+      if (revoked || !this.canLaunch(job.config)) {
         this.db.prepare('UPDATE jobs SET doc=? WHERE id=? AND doc=?').run(
           JSON.stringify({
             ...job,
             state: 'stopped',
             success: false,
-            error: 'integration changed before supervisor start',
+            error: revoked
+              ? 'launch revoked before supervisor start'
+              : 'integration changed before supervisor start',
+            ...(revoked ? { cancelled: true } : {}),
             cleanup: { quiescent: true, tracked: [], remaining: [], errors: [] },
           }),
           row.id,
@@ -171,6 +182,7 @@ export class NativeDriver implements Driver {
         const role = execution?.role ?? 'developer';
         const job: Job = {
           runId: e.runId!,
+          launch: { key: e.key, generation: e.generation, binding: e.payload.binding },
           taskId: e.taskId,
           specVersion: e.specVersion,
           config,
@@ -295,6 +307,16 @@ export class NativeDriver implements Driver {
         : { status: 'not_applied' };
     const job = this.job(e.runId!);
     if (!job) return { status: 'unknown' };
+    if (
+      e.kind === 'launch' &&
+      (job.taskId !== e.taskId ||
+        job.specVersion !== e.specVersion ||
+        (job.launch &&
+          (job.launch.key !== e.key ||
+            job.launch.generation !== e.generation ||
+            JSON.stringify(job.launch.binding) !== JSON.stringify(e.payload.binding))))
+    )
+      return { status: 'unknown' };
     if (e.kind === 'launch')
       return job.launchReceipt
         ? { status: 'found', receipt: job.launchReceipt }

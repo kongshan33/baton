@@ -109,6 +109,7 @@ export function runCommitHooks(input: {
   message: string;
   timeoutMs?: number;
   reusePreCommitKey?: string | null;
+  control?: { controlDir: string; jobId: string };
 }): CommitHookRunResult {
   const hooksPath = resolveHooksPath(input.repoPath);
   const fingerprint = computeHookFingerprint(hooksPath);
@@ -159,6 +160,7 @@ export function runCommitHooks(input: {
   const msgFile = join(temp, 'COMMIT_MSG');
   writeFileSync(msgFile, input.message, 'utf8');
 
+  let removable = true;
   try {
     const addWt = runGit(
       ['-C', input.repoPath, 'worktree', 'add', '--detach', wt, input.parent],
@@ -177,7 +179,14 @@ export function runCommitHooks(input: {
     const runHook = (name: 'pre-commit' | 'commit-msg', args: string[] = []) => {
       const logDir = join(stageDir, name);
       mkdirSync(logDir);
+      const control = input.control && {
+        ...input.control,
+        controlDir: join(input.control.controlDir, name),
+      };
+      if (control) mkdirSync(control.controlDir, { mode: 0o700 });
+      removable = false;
       const r = runOfflineCheck({
+        control,
         stateDir: stageDir,
         cwd: wt,
         temp,
@@ -186,6 +195,8 @@ export function runCommitHooks(input: {
         extraWritable: [wt, meta.stdout.trim()],
         timeoutMs: input.timeoutMs ?? 300000,
       });
+      if (!r.cleanup?.quiescent) throw new Error('hook process cleanup unconfirmed');
+      removable = true;
       return {
         stdout: r.stdout,
         stderr: r.error ?? r.stderr,
@@ -294,7 +305,9 @@ export function runCommitHooks(input: {
       preCommitKey,
     };
   } finally {
-    runGit(['-C', input.repoPath, 'worktree', 'remove', '--force', wt], 15_000);
-    rmSync(stageDir, { recursive: true, force: true });
+    if (removable) {
+      runGit(['-C', input.repoPath, 'worktree', 'remove', '--force', wt], 15_000);
+      rmSync(stageDir, { recursive: true, force: true });
+    }
   }
 }

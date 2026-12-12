@@ -950,6 +950,7 @@ export interface Pipeline {
   qaAuthor?: string | null;
   /** Active or completed QA_Author run id. */
   qaRunId?: string | null;
+  qaCheck?: { runId: string; candidateId: string };
   /** Project acceptanceTestPaths resolved from base .baton/policy.json (R35.2). */
   acceptanceTestPaths?: string[];
   /** Command used to run authored acceptance tests in offline sandbox for initial-red check. */

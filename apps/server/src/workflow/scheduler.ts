@@ -363,6 +363,13 @@ export class Scheduler {
         .map((r) => [String(r.task_id), String(r.workspace)]),
     );
 
+    if (this.store.hasOperations)
+      for (const r of this.store.db
+        .prepare(
+          "SELECT task_id,json_extract(doc,'$.binding.workspace') AS workspace FROM operations WHERE owner LIKE 'task:%' AND state IN ('running','unknown')",
+        )
+        .all())
+        ownershipTasks.set(String(r.task_id), String(r.workspace));
     const runningTasks: SchedulerHolderTask[] = [];
     const queuedTasks: SchedulerQueuedTask[] = [];
 

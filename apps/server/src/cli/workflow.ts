@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Store } from '../store/store.js';
+import { enableOperations, reconcileOperations } from '../core/operations.js';
 import { Core } from '../core/core.js';
 import { Registry } from '../agents/registry.js';
 import { NativeDriver } from '../agents/native-driver.js';
@@ -26,18 +27,41 @@ try {
       undefined,
       db,
     );
-  const flow = new Workflow(db, factory, resolve(directory, 'artifacts'));
+  enableOperations(db, new URL('../workflow/operation-worker.js', import.meta.url));
+  const flow = new Workflow(
+    db,
+    factory,
+    resolve(directory, 'artifacts'),
+    Date.now,
+    undefined,
+    true,
+  );
+  function tick(id: string) {
+    reconcileOperations(
+      db,
+      (i) => {
+        const d = factory(flow.get(i.taskId).developer);
+        try {
+          new Core(db, d).confirmCheckStop(i.taskId);
+        } finally {
+          d.close();
+        }
+      },
+      id,
+    );
+    return flow.tick(id);
+  }
   let result: unknown;
   if (command === 'configure')
     result = flow.configure(taskId, JSON.parse(readFileSync(args[0], 'utf8')));
-  else if (command === 'tick') result = flow.tick(taskId);
+  else if (command === 'tick') result = tick(taskId);
   else if (command === 'run') {
     const seconds = Number(args[0] ?? 600);
     if (!Number.isFinite(seconds) || seconds < 1 || seconds > 3600)
       throw new Error('watch duration must be 1..3600 seconds');
     const deadline = Date.now() + seconds * 1000;
     do {
-      const task = flow.tick(taskId);
+      const task = tick(taskId);
       if (
         !task.activeRun &&
         ['DONE', 'FAILED', 'CANCELLED', 'WAITING_INPUT', 'PAUSED'].includes(task.status)

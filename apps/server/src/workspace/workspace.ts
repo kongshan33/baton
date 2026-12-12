@@ -46,7 +46,15 @@ import {
   type OracleOverlay,
 } from './acceptance-oracle.js';
 import type { AcceptanceObservation, LineMutation } from '../domain/types.js';
-import { prepareCheckDeps } from './check-deps.js';
+import { perform, activeOperation } from '../core/operations.js';
+import {
+  mountCheckDeps,
+  prepareCheckDeps,
+  readCaches,
+  recordMissing,
+  type MissingMount,
+  type DependencyCacheRow,
+} from './check-deps.js';
 
 export interface CheckOptions {
   /** R20 items (task 16.22): report format for failure extraction and the 8 MiB limit. */
@@ -237,194 +245,274 @@ export class CandidateChecks {
     const c = this.store.get<Candidate>('candidates', candidateId);
     if (!c || !argv.length || argv.some((v) => typeof v !== 'string' || v.includes('\0')))
       throw new Conflict('invalid check');
-    if (hash(readFileSync(c.archive)) !== c.sha256)
-      throw new Conflict('candidate artifact modified');
-    const id = randomUUID();
-    const startedAt = Date.now();
-    const stage = mkdtempSync(join(this.artifacts, 'check-'));
-    let canRemove = true;
-    try {
-      const cwd = join(stage, 'snapshot');
-      const temp = join(stage, 'tmp');
-      const runLogs = join(stage, 'logs');
-      mkdirSync(cwd);
-      mkdirSync(temp);
-      mkdirSync(runLogs, { mode: 0o700 });
-      const untar = spawnSync('tar', ['-xf', c.archive, '-C', cwd], { timeout: 10_000 });
-      if (untar.status !== 0) throw new Conflict('candidate extraction failed');
-      if (options.overlay?.length)
-        installOracleFiles(
-          this.store.get<Task>('tasks', c.taskId)!.workspace,
-          cwd,
-          options.overlay,
-        );
-      const mutation = options.mutation;
-      if (mutation) {
-        const root = realpathSync(cwd),
-          path = resolve(root, mutation.file);
-        if (
-          !path.startsWith(root + '/') ||
-          realpathSync(path) !== path ||
-          !lstatSync(path).isFile() ||
-          lstatSync(path).nlink !== 1
-        )
-          throw new Conflict('mutation target is not a regular snapshot file');
-        const lines = readFileSync(path, 'utf8').split('\n');
-        const original = lines[mutation.line - 1];
-        if (original === undefined || original.replace(/\r$/, '') !== mutation.before)
-          throw new Conflict('mutation line mismatch');
-        lines[mutation.line - 1] = mutation.after + (original.endsWith('\r') ? '\r' : '');
-        writeFileSync(path, lines.join('\n'));
-      }
-      const preexistingJunit = options.junitPath && existsSync(resolve(cwd, options.junitPath));
-      const stateDir = dirname(this.artifacts);
-      let observed: OfflineCheckResult;
-      let lockfileHash: string | null = null;
-      const deps = (options.prepareDeps ?? prepareCheckDeps)(
-        this.store,
-        c.projectId,
-        cwd,
-        'candidate:' + c.id,
-        id,
-      );
-      if (!deps.ok) {
-        lockfileHash = deps.lockfileHash ?? null;
-        observed = {
-          failureClass: 'infra',
-          infraReason: deps.reason,
-          exitCode: null,
-          error: deps.reason,
-          stdout: '',
-          stderr: '',
-          cleanup: { quiescent: true },
-        };
-      } else if (!executableAvailable(argv[0], deps.env.PATH ?? process.env.PATH ?? '')) {
-        observed = {
-          failureClass: 'infra',
-          infraReason: 'checker_executable_missing',
-          exitCode: null,
-          error: 'checker_executable_missing',
-          stdout: '',
-          stderr: '',
-          cleanup: { quiescent: true },
-        };
-      } else {
-        canRemove = false;
-        observed = runOfflineCheck({
-          stateDir,
-          cwd,
-          temp,
-          logDir: runLogs,
-          extraWritable: [cwd],
-          argv,
-          timeoutMs: timeout,
-          env: options.qualitySeed
-            ? {
-                ...deps.env,
-                BATON_TEST_SEED: options.qualitySeed,
-                PYTHONHASHSEED: options.qualitySeed,
-              }
-            : deps.env,
-          reportFormat: options.reportFormat,
-          maxOutputBytes: options.reportFormat ? R20_OUTPUT_LIMIT : LEGACY_OUTPUT_LIMIT,
-          selftest: options.selftest,
-        });
-        canRemove = observed.cleanup?.quiescent === true;
-      }
-      const format = options.reportFormat;
-      const fallbackFormat = options.acceptanceTagsFromReport ? 'stdout' : 'none';
-      const report = readCheckReport(
-        format && format !== 'none' ? format : fallbackFormat,
-        observed,
-        { cwd, temp, junitPath: options.junitPath },
-      );
-      const extraction =
-        format && observed.failureClass !== 'infra' && options.extract
-          ? options.extract(format, report, realpathSync(cwd))
-          : null;
-      const passed =
-        observed.failureClass !== 'infra' &&
-        observed.exitCode === 0 &&
-        !observed.error &&
-        observed.cleanup?.quiescent === true;
-      const acceptanceObservation =
-        options.acceptance &&
-        deps.ok &&
-        !preexistingJunit &&
-        !observed.error &&
-        !observed.failureClass &&
-        observed.exitCode != null &&
-        observed.cleanup?.quiescent &&
-        format !== 'pytest' &&
-        format !== 'eslint' &&
-        format !== 'ruff'
-          ? {
-              tests: options.acceptance.observe(format ?? 'none', report, observed.exitCode),
-              oracleHash: oracleInputs(
-                this.store.get<Task>('tasks', c.taskId)!.workspace,
-                c.tree,
-                argv,
-                options.acceptance.oracleFiles,
-                options.overlay,
-              ),
-              environmentHash: acceptanceEnvironment(cwd, argv, deps.env, deps.readOnly),
-            }
-          : undefined;
-      const result: CheckRun = {
-        ...(observed.failureClass !== 'infra' && observed.exitCode !== null
-          ? {
-              platform: {
-                os: process.platform,
-                arch: process.arch,
-                release: release(),
-                runner: 'seatbelt' as const,
-              },
-            }
-          : {}),
-        ...(acceptanceObservation ? { acceptanceObservation } : {}),
-        id,
-        taskId: c.taskId,
+    const task = this.store.get<Task>('tasks', c.taskId)!;
+    const tags = (task.acceptanceItems ?? []).flatMap((a) =>
+      a.verify.kind === 'acceptance_test' ? [a.verify.testTag] : [],
+    );
+    const input: CheckInput = {
+      c,
+      argv,
+      timeout,
+      options,
+      blind,
+      artifacts: this.artifacts,
+      workspace: task.workspace,
+      tags,
+      extract: !!options.extract,
+      selftest: options.selftest?.(),
+      caches: readCaches(this.store, c.projectId),
+      stateDir: dirname(this.store.path),
+    };
+    const { run, missing } = perform(
+      this.store,
+      'check',
+      input,
+      () => ({
+        run: executeCheck(input, (cwd, id) =>
+          (options.prepareDeps ?? prepareCheckDeps)(
+            this.store,
+            c.projectId,
+            cwd,
+            'candidate:' + c.id,
+            id,
+          ),
+        ),
+        missing: [] as MissingMount[],
+      }),
+      {
         candidateId,
-        definitionHash: hash(JSON.stringify(argv)),
-        argv,
-        exitCode: observed.exitCode,
-        passed,
-        error: observed.error,
-        stdout: observed.stdout,
-        stderr: observed.stderr,
-        cleanup: observed.cleanup,
-        startedAt,
-        failureClass: observed.failureClass,
-        infraReason: observed.infraReason,
-        lockfileHash,
-        itemKey: options.itemKey ?? null,
-        checkSetVersion: options.checkSetVersion ?? null,
-        extraction,
-        ...(options.acceptanceTagsFromReport && !preexistingJunit && passed
-          ? { passedTestTags: options.acceptanceTagsFromReport(format ?? 'none', report) }
-          : {}),
-        ...(options.manifestDrift !== undefined ? { manifestDrift: options.manifestDrift } : {}),
-      };
-      if (blind) return result;
-      const logs = resolve(this.artifacts, 'logs');
-      mkdirSync(logs, { recursive: true, mode: 0o700 });
-      result.logs = {};
-      for (const [name, path] of [
-        ['stdout', observed.stdoutPath],
-        ['stderr', observed.stderrPath],
-      ])
-        if (path && existsSync(path)) {
-          const target = resolve(logs, result.id + '.' + name);
-          copyFileSync(path, target);
-          const bytes = readFileSync(target);
-          result.logs[name!] = { path: target, sha256: hash(bytes), bytes: bytes.length };
-        }
-      this.store.tx(() => this.store.put('checks', result.id, result));
-      return result;
-    } finally {
-      // The dependency mount is a symlink; rmSync removes the link, never the cache behind it.
-      if (canRemove) rmSync(stage, { recursive: true, force: true });
+        recordCheck: !blind,
+        timeoutMs: timeout,
+        key: [candidateId, argv, options, blind],
+      },
+    );
+    if (missing.length)
+      recordMissing(this.store, c.projectId, run.id, 'candidate:' + c.id, missing, {});
+    if (!blind) this.store.tx(() => this.store.put('checks', run.id, run));
+    return run;
+  }
+}
+
+export interface CheckInput {
+  c: Candidate;
+  argv: string[];
+  timeout: number;
+  options: CheckOptions;
+  blind: boolean;
+  artifacts: string;
+  selftest?: { ok: boolean; detail?: string };
+  workspace: string;
+  tags: string[];
+  extract: boolean;
+  caches: DependencyCacheRow[];
+  stateDir: string;
+}
+
+export function executeIsolatedCheck(
+  input: CheckInput,
+  control: { jobId: string; controlDir: string },
+) {
+  const missing: MissingMount[] = [];
+  if (input.selftest && !input.selftest.ok) input.options.selftest = () => input.selftest!;
+  const run = executeCheck(
+    input,
+    (cwd) =>
+      mountCheckDeps(cwd, input.stateDir, input.c.projectId, input.caches, (rows) =>
+        missing.push(...rows),
+      ),
+    control,
+  );
+  if (input.blind) {
+    run.argv = [];
+    run.stdout = '';
+    run.stderr = '';
+  }
+  return { run, missing };
+}
+
+function executeCheck(
+  input: CheckInput,
+  prepare: (cwd: string, id: string) => ReturnType<typeof prepareCheckDeps>,
+  control?: { jobId: string; controlDir: string },
+): CheckRun {
+  const { c, argv, timeout, options, blind, workspace, artifacts } = input;
+  const candidateId = c.id;
+  if (hash(readFileSync(c.archive)) !== c.sha256) throw new Conflict('candidate artifact modified');
+  const id = control?.jobId ?? randomUUID();
+  const startedAt = Date.now();
+  const stage = mkdtempSync(join(artifacts, 'check-'));
+  let canRemove = true;
+  try {
+    const cwd = join(stage, 'snapshot');
+    const temp = join(stage, 'tmp');
+    const runLogs = join(stage, 'logs');
+    mkdirSync(cwd);
+    mkdirSync(temp);
+    mkdirSync(runLogs, { mode: 0o700 });
+    const untar = spawnSync('tar', ['-xf', c.archive, '-C', cwd], { timeout: 10_000 });
+    if (untar.status !== 0) throw new Conflict('candidate extraction failed');
+    if (options.overlay?.length) installOracleFiles(workspace, cwd, options.overlay);
+    const mutation = options.mutation;
+    if (mutation) {
+      const root = realpathSync(cwd),
+        path = resolve(root, mutation.file);
+      if (
+        !path.startsWith(root + '/') ||
+        realpathSync(path) !== path ||
+        !lstatSync(path).isFile() ||
+        lstatSync(path).nlink !== 1
+      )
+        throw new Conflict('mutation target is not a regular snapshot file');
+      const lines = readFileSync(path, 'utf8').split('\n');
+      const original = lines[mutation.line - 1];
+      if (original === undefined || original.replace(/\r$/, '') !== mutation.before)
+        throw new Conflict('mutation line mismatch');
+      lines[mutation.line - 1] = mutation.after + (original.endsWith('\r') ? '\r' : '');
+      writeFileSync(path, lines.join('\n'));
     }
+    const preexistingJunit = options.junitPath && existsSync(resolve(cwd, options.junitPath));
+    const stateDir = dirname(artifacts);
+    let observed: OfflineCheckResult;
+    let lockfileHash: string | null = null;
+    const deps = prepare(cwd, id);
+    if (!deps.ok) {
+      lockfileHash = deps.lockfileHash ?? null;
+      observed = {
+        failureClass: 'infra',
+        infraReason: deps.reason,
+        exitCode: null,
+        error: deps.reason,
+        stdout: '',
+        stderr: '',
+        cleanup: { quiescent: true },
+      };
+    } else if (!executableAvailable(argv[0], deps.env.PATH ?? process.env.PATH ?? '')) {
+      observed = {
+        failureClass: 'infra',
+        infraReason: 'checker_executable_missing',
+        exitCode: null,
+        error: 'checker_executable_missing',
+        stdout: '',
+        stderr: '',
+        cleanup: { quiescent: true },
+      };
+    } else {
+      canRemove = false;
+      observed = runOfflineCheck({
+        control,
+        stateDir,
+        cwd,
+        temp,
+        logDir: runLogs,
+        extraWritable: [cwd],
+        argv,
+        timeoutMs: timeout,
+        env: options.qualitySeed
+          ? {
+              ...deps.env,
+              BATON_TEST_SEED: options.qualitySeed,
+              PYTHONHASHSEED: options.qualitySeed,
+            }
+          : deps.env,
+        reportFormat: options.reportFormat,
+        maxOutputBytes: options.reportFormat ? R20_OUTPUT_LIMIT : LEGACY_OUTPUT_LIMIT,
+        selftest: options.selftest,
+      });
+      canRemove = observed.cleanup?.quiescent === true;
+    }
+    const format = options.reportFormat;
+    const fallbackFormat = options.acceptanceTagsFromReport ? 'stdout' : 'none';
+    const report = readCheckReport(
+      format && format !== 'none' ? format : fallbackFormat,
+      observed,
+      { cwd, temp, junitPath: options.junitPath },
+    );
+    const extraction =
+      format && observed.failureClass !== 'infra' && options.extract
+        ? options.extract(format, report, realpathSync(cwd))
+        : null;
+    const passed =
+      observed.failureClass !== 'infra' &&
+      observed.exitCode === 0 &&
+      !observed.error &&
+      observed.cleanup?.quiescent === true;
+    const acceptanceObservation =
+      options.acceptance &&
+      deps.ok &&
+      !preexistingJunit &&
+      !observed.error &&
+      !observed.failureClass &&
+      observed.exitCode != null &&
+      observed.cleanup?.quiescent &&
+      format !== 'pytest' &&
+      format !== 'eslint' &&
+      format !== 'ruff'
+        ? {
+            tests: options.acceptance.observe(format ?? 'none', report, observed.exitCode),
+            oracleHash: oracleInputs(
+              workspace,
+              c.tree,
+              argv,
+              options.acceptance.oracleFiles,
+              options.overlay,
+            ),
+            environmentHash: acceptanceEnvironment(cwd, argv, deps.env, deps.readOnly),
+          }
+        : undefined;
+    const result: CheckRun = {
+      ...(observed.failureClass !== 'infra' && observed.exitCode !== null
+        ? {
+            platform: {
+              os: process.platform,
+              arch: process.arch,
+              release: release(),
+              runner: 'seatbelt' as const,
+            },
+          }
+        : {}),
+      ...(acceptanceObservation ? { acceptanceObservation } : {}),
+      id,
+      taskId: c.taskId,
+      candidateId,
+      definitionHash: hash(JSON.stringify(argv)),
+      argv,
+      exitCode: observed.exitCode,
+      passed,
+      error: observed.error,
+      stdout: observed.stdout,
+      stderr: observed.stderr,
+      cleanup: observed.cleanup,
+      startedAt,
+      failureClass: observed.failureClass,
+      infraReason: observed.infraReason,
+      lockfileHash,
+      itemKey: options.itemKey ?? null,
+      checkSetVersion: options.checkSetVersion ?? null,
+      extraction,
+      ...(options.acceptanceTagsFromReport && !preexistingJunit && passed
+        ? { passedTestTags: options.acceptanceTagsFromReport(format ?? 'none', report) }
+        : {}),
+      ...(options.manifestDrift !== undefined ? { manifestDrift: options.manifestDrift } : {}),
+    };
+    if (blind) return result;
+    const logs = resolve(artifacts, 'logs');
+    mkdirSync(logs, { recursive: true, mode: 0o700 });
+    result.logs = {};
+    for (const [name, path] of [
+      ['stdout', observed.stdoutPath],
+      ['stderr', observed.stderrPath],
+    ])
+      if (path && existsSync(path)) {
+        const target = resolve(logs, result.id + '.' + name);
+        copyFileSync(path, target);
+        const bytes = readFileSync(target);
+        result.logs[name!] = { path: target, sha256: hash(bytes), bytes: bytes.length };
+      }
+
+    return result;
+  } finally {
+    // The dependency mount is a symlink; rmSync removes the link, never the cache behind it.
+    if (canRemove) rmSync(stage, { recursive: true, force: true });
   }
 }
 
@@ -441,7 +529,11 @@ export class Workspaces extends CandidateChecks {
     return realpathSync(destination);
   }
   private stopped(t: Task) {
-    if (t.activeRun || this.core.facts(t.id).ownership.length)
+    if (
+      t.activeRun ||
+      activeOperation(this.store, 'task:' + t.id) ||
+      this.core.facts(t.id).ownership.length
+    )
       throw new Conflict('active writer prevents candidate freeze');
     const attempts = this.core.facts(t.id).attempts;
     if (

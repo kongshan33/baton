@@ -1,3 +1,4 @@
+import { perform, pendingDuration } from '../core/operations.js';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -209,11 +210,9 @@ export function sourceProblems(
 }
 
 function snapshot(store: Store, repo: string, task: Task, base: string, tree: string): Candidate {
-  const root = artifacts(store);
-  mkdirSync(root, { recursive: true, mode: 0o700 });
-  const archive = join(mkdtempSync(join(root, 'replay-')), 'candidate.tar');
-  git(repo, ['archive', '--format=tar', '-o', archive, tree]);
-  chmodSync(archive, 0o400);
+  const input = { repo, tree, root: artifacts(store) };
+  const { archive, sha256 } = perform(store, 'replay', input, () => archiveReplay(input));
+  if (hash(readFileSync(archive)) !== sha256) throw new Error('replay archive changed');
   return {
     id: randomUUID(),
     taskId: task.id,
@@ -223,9 +222,16 @@ function snapshot(store: Store, repo: string, task: Task, base: string, tree: st
     base,
     tree,
     archive,
-    sha256: hash(readFileSync(archive)),
+    sha256,
     createdAt: Date.now(),
   };
+}
+export function archiveReplay({ root, repo, tree }: { root: string; repo: string; tree: string }) {
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const archive = join(mkdtempSync(join(root, 'replay-')), 'candidate.tar');
+  git(repo, ['archive', '--format=tar', '-o', archive, tree]);
+  chmodSync(archive, 0o400);
+  return { archive, sha256: hash(readFileSync(archive)) };
 }
 
 export function saveReplay(
@@ -330,11 +336,19 @@ export function runReplayChecks(
     tests.flatMap((t) => t.oracleFiles ?? []),
   );
   const base = needsBase
-    ? {
+    ? (store
+        .all<Candidate>('candidates')
+        .find(
+          (b) =>
+            b.mergeEntryId === entry.id &&
+            b.purpose === 'baseline' &&
+            b.base === c.base &&
+            b.specVersion === task.specVersion,
+        ) ?? {
         ...snapshot(store, repo, task, c.base, git(repo, ['rev-parse', c.base + '^{tree}'])),
         purpose: 'baseline' as const,
         mergeEntryId: entry.id,
-      }
+      })
     : null;
   if (base) store.put('candidates', base.id, base);
   const check = (id: string) =>
@@ -422,6 +436,7 @@ export function runReplayChecks(
     if (risk.tier === 'high') {
       const seed = String(parseInt(hash(c.tree + task.specVersion).slice(0, 8), 16));
       const started = Date.now();
+      const prior = pendingDuration(store);
       const quality = assessAcceptanceQuality(
         baseline,
         runs,
@@ -438,7 +453,7 @@ export function runReplayChecks(
         seed,
         (r, qualitySeed, mutation) => {
           const d = bound.checks.find((d) => d.id === r.itemKey);
-          const left = task.phaseMs - (Date.now() - started);
+          const left = task.phaseMs - (Date.now() - started) - (pendingDuration(store) - prior);
           if (!d || left <= 0) return;
           return ws.probe(r.candidateId, d.argv, Math.min(d.timeoutMs, left), {
             ...checkOptions(store, p, d, r.candidateId),

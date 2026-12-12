@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { activeOperation, stopOperation } from '../core/operations.js';
 import { invalidateSpecBoundMcArtifacts } from '../core/core.js';
 import { hash } from '../domain/hash.js';
 import { tr } from '../domain/i18n.js';
@@ -269,6 +270,7 @@ export function revisionPlan(
     }
     return { kind: 'apply_now' };
   }
+  if (unconfirmedRunIds.length) return { kind: 'request_stop', reuseExistingStop: false };
   // QUEUED or PAUSED
   return { kind: 'apply_now' };
 }
@@ -393,6 +395,8 @@ export function previewDigest(preview: RevisionPreview): string {
 /** Returns all run IDs for `taskId` that still own the workspace or have a non-stopped Attempt. */
 export function unconfirmedRuns(store: Store, taskId: string): string[] {
   const runs = new Set<string>();
+  const op = activeOperation(store, 'task:' + taskId);
+  if (op) runs.add(op.id);
   const ownershipRows = store.db
     .prepare('SELECT run_id FROM ownership WHERE task_id=?')
     .all(taskId) as { run_id: string }[];
@@ -1095,6 +1099,7 @@ export class Revisions {
     task.version++;
     this.store.put('tasks', task.id, task);
     writeTaskEvent(this.store, task, 'stop.requested', { reason: 'contract_revision' });
+    if (stopOperation(this.store, 'task:' + task.id, 'contract_revision')) return;
     if (!reuseExistingStop && task.activeRun) {
       const policy = this.store.get<Policy>('policies', task.projectId);
       const key = `cancel:${task.activeRun}`;
@@ -1305,6 +1310,10 @@ export class Revisions {
 
       const policy = this.store.get<Policy>('policies', task.projectId);
       for (const runId of remaining) {
+        if (activeOperation(this.store, 'task:' + task.id)?.id === runId) {
+          stopOperation(this.store, 'task:' + task.id, 'contract_revision');
+          continue;
+        }
         const key = `cancel:${runId}:retry:${now}`;
         const effect: Effect = {
           key,

@@ -875,14 +875,20 @@ export class ProjectBusyError extends Conflict {
 }
 
 export function countProjectBusy(store: Store, projectId: string) {
+  const owners = store.operationOwners(projectId);
   const nonTerminalTasks = store
     .all<Task>('tasks')
-    .filter((t) => t.projectId === projectId && !terminal.has(t.status)).length;
+    .filter(
+      (t) => t.projectId === projectId && (!terminal.has(t.status) || owners.has('task:' + t.id)),
+    ).length;
   const mergeRows = store.db
-    .prepare('SELECT state, push_status FROM merge_entries WHERE project_id = ?')
-    .all(projectId) as { state: string; push_status: string | null }[];
-  const activeMergeEntries = mergeRows.filter((m) =>
-    isActiveMergeEntry({ state: m.state, pushStatus: m.push_status }),
+    .prepare('SELECT id,state, push_status FROM merge_entries WHERE project_id = ?')
+    .all(projectId) as { id: string; state: string; push_status: string | null }[];
+  const activeMergeEntries = mergeRows.filter(
+    (m) =>
+      owners.has('merge:' + m.id) ||
+      m.push_status === 'pushing' ||
+      isActiveMergeEntry({ state: m.state, pushStatus: m.push_status }),
   ).length;
   return { nonTerminalTasks, activeMergeEntries };
 }

@@ -3,7 +3,13 @@ import { randomUUID } from 'node:crypto';
 import { Conflict, type Task } from '../domain/types.js';
 import type { Store } from '../store/store.js';
 import { recordIntervention } from '../store/interventions.js';
-import { runCommitHooks, type HookFingerprintEntry } from './hooks.js';
+import { perform } from '../core/operations.js';
+import {
+  computeHookFingerprint,
+  resolveHooksPath,
+  runCommitHooks,
+  type HookFingerprintEntry,
+} from './hooks.js';
 
 export interface MessageWaitRecord {
   stage: 'freeze' | 'replay' | 'squash';
@@ -125,7 +131,7 @@ export function resolveCommitMessageWait(
       return { ok: false, status: 409, error: 'task is not waiting for commit message edit' };
     }
     const wait = t.commitMessageWait;
-    const hookRes = runCommitHooks({
+    const hookRes = checkMessage(store, {
       repoPath: input.repoPath,
       parent: wait.parent,
       tree: wait.tree,
@@ -212,7 +218,7 @@ export function resolveCommitMessageWait(
     return { ok: false, status: 409, error: 'merge entry is not in message_wait' };
   }
   const wait = JSON.parse(row.message_wait) as MessageWaitRecord;
-  const hookRes = runCommitHooks({
+  const hookRes = checkMessage(store, {
     repoPath: input.repoPath,
     parent: wait.parent,
     tree: wait.tree,
@@ -271,4 +277,9 @@ export function resolveCommitMessageWait(
     );
   });
   return { ok: true, stage: row.message_wait_stage, nextState };
+}
+
+function checkMessage(store: Store, job: Parameters<typeof runCommitHooks>[0]) {
+  const fingerprint = computeHookFingerprint(resolveHooksPath(job.repoPath));
+  return perform(store, 'hooks', { ...job, fingerprint }, () => runCommitHooks(job));
 }

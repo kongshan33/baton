@@ -38,6 +38,12 @@ import { spawnSync } from 'node:child_process';
 import { Store } from '../store/store.js';
 import { listGateCheckResults } from '../store/v08.js';
 import { taskExecution } from '../core/execution-view.js';
+import {
+  enableOperations,
+  outstanding,
+  intentOf,
+  reconcileOperations,
+} from '../core/operations.js';
 import { Core } from '../core/core.js';
 import {
   Conflict,
@@ -165,7 +171,7 @@ import {
   tickProjectMergeQueue,
 } from '../workflow/merge.js';
 import { prepareTaskRework } from '../workflow/rework.js';
-import { resolveCommitMessageWait } from '../git/message-wait.js';
+import { MessageEdits } from './message-edits.js';
 import { checkpointRollback, diffCheckpoints, listCheckpoints } from '../workspace/checkpoints.js';
 import { Scheduler } from '../workflow/scheduler.js';
 import { routeBlock } from '../workflow/router.js';
@@ -336,6 +342,7 @@ const AUTO_NOTIFY_EVENT_KINDS = new Set([
 export class App {
   readonly investigations: DraftInvestigations;
   readonly flow: Workflow;
+  private readonly edits: MessageEdits;
   readonly contracts: ContractBuilder;
   readonly revisions: Revisions;
   readonly memories: MemoryAdmin;
@@ -366,6 +373,8 @@ export class App {
     readonly drivers: DriverFactory,
     options: AppOptions = {},
   ) {
+    this.edits = new MessageEdits(store, () => this.collectReceipts());
+    enableOperations(store, new URL('../workflow/operation-worker.js', import.meta.url));
     this.investigations = new DraftInvestigations(store, directory);
     this.recentSessions = options.recentSessions ?? new RecentSessions();
     this.folderPicker = options.folderPicker ?? new FolderPicker(killGroup, redact);
@@ -385,6 +394,8 @@ export class App {
       resolve(directory, 'artifacts'),
       options.workflowClock,
       options.auditDraw,
+      true,
+      this.revisionStopped,
     );
     this.contracts = new ContractBuilder(store, resolve(directory, 'artifacts'));
     this.revisions = new Revisions(store);
@@ -488,6 +499,11 @@ export class App {
   activeExecutions() {
     return [
       ...this.activeTaskExecutions(),
+      ...outstanding(this.store).map((row) => ({
+        id: row.owner,
+        projectId: intentOf(row).projectId,
+        runId: row.id,
+      })),
       ...this.investigations.activeExecutions(),
       ...this.integrations
         .activeJobs()
@@ -520,6 +536,10 @@ export class App {
           reason: error instanceof Error ? error.message : 'cancel failed',
         });
       }
+    for (const row of outstanding(this.store)) {
+      const i = intentOf(row);
+      if (!i.entryId) this.withCore(i.projectId, (c) => c.cancel(i.taskId));
+    }
     this.investigations.cancelAll();
     this.integrations.cancelAll();
     this.wizard.cancelAll();
@@ -542,28 +562,31 @@ export class App {
         .length,
     };
   }
+  private readonly revisionStopped: NonNullable<Core['onRevisionStopConfirmed']> = (
+    t,
+    revId,
+    path,
+  ) => {
+    const rev = this.revisions.openForTask(t.id);
+    if (rev) {
+      applyRevision(
+        this.store,
+        revId,
+        {
+          by: rev.confirmedBy ?? 'user',
+          via: rev.confirmedVia ?? 'command_center',
+        },
+        path,
+        Date.now(),
+      );
+    }
+  };
   withCore<T>(projectId: string, fn: (c: Core) => T) {
     const project = this.store.get<Project>('projects', projectId);
     if (!project) throw new ApiError(404, 'project missing');
     const d = this.drivers(project.workflow.developer);
     try {
-      return fn(
-        new Core(this.store, d, Date.now, (t, revId, path) => {
-          const rev = this.revisions.openForTask(t.id);
-          if (rev) {
-            applyRevision(
-              this.store,
-              revId,
-              {
-                by: rev.confirmedBy ?? 'user',
-                via: rev.confirmedVia ?? 'command_center',
-              },
-              path,
-              Date.now(),
-            );
-          }
-        }),
-      );
+      return fn(new Core(this.store, d, Date.now, this.revisionStopped));
     } finally {
       d.close();
     }
@@ -1768,14 +1791,12 @@ export class App {
         } else {
           throw new ApiError(400, 'taskId or entryId is required');
         }
-        const res = resolveCommitMessageWait(this.store, {
+        return this.edits.submit({
           ref,
           repoPath,
           text: msgText,
           idempotencyKey,
         });
-        if (!res.ok) throw new ApiError(res.status, res.error, undefined, { output: res.output });
-        return res;
       },
       checkpoint_list: ({ principal: p }, a) => {
         const taskId = text(a.taskId, 'taskId', 200);
@@ -3462,7 +3483,15 @@ export class App {
     ]);
     await this.trials.drain();
   }
+  private collectReceipts() {
+    reconcileOperations(this.store, (intent, actor) => {
+      if (intent.entryId) cancelMergeEntry(this.store, { entryId: intent.entryId, actor });
+      else this.withCore(intent.projectId, (c) => c.confirmCheckStop(intent.taskId));
+    });
+  }
   tick() {
+    this.collectReceipts();
+    if (!this.draining) this.edits.resume();
     this.investigations.tick(this.draining);
     if (!this.draining) {
       if (!this.watching && Date.now() >= this.nextManifestCheck) {

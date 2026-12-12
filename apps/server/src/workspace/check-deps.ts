@@ -248,7 +248,7 @@ export function readDependencyFiles(
   return { files };
 }
 
-function readCaches(store: Store, projectId: string): DependencyCacheRow[] {
+export function readCaches(store: Store, projectId: string): DependencyCacheRow[] {
   return (
     store.db
       .prepare(
@@ -282,7 +282,24 @@ export function prepareCheckDeps(
   runId: string,
   options: PrepareCheckDepsOptions = {},
 ): PrepareCheckDepsResult {
-  const stateDir = options.stateDir ?? dirname(store.path);
+  return mountCheckDeps(
+    stageDir,
+    options.stateDir ?? dirname(store.path),
+    projectId,
+    readCaches(store, projectId),
+    (missing) => recordMissing(store, projectId, runId, sourceRef, missing, options),
+    options.basePath,
+  );
+}
+export type MissingMount = { ecosystem: DependencyEcosystem; lockfileHash: string };
+export function mountCheckDeps(
+  stageDir: string,
+  stateDir: string,
+  projectId: string,
+  caches: DependencyCacheRow[],
+  missing: (rows: MissingMount[]) => void,
+  basePath?: string,
+): PrepareCheckDepsResult {
   const read = readDependencyFiles(stageDir);
   if ('symlink' in read)
     return {
@@ -291,7 +308,7 @@ export function prepareCheckDeps(
       detail: `symlinked_manifest:${read.symlink}`,
     };
   const lockfiles = lockfileOf(read.files);
-  let resolution = resolveDependencyCache(read.files, lockfiles, readCaches(store, projectId));
+  let resolution = resolveDependencyCache(read.files, lockfiles, caches);
   if (resolution.kind === 'infra')
     return { ok: false, reason: resolution.reason, ecosystem: resolution.ecosystem };
   if (resolution.kind === 'none') return { ok: true, env: {}, readOnly: [] };
@@ -310,7 +327,7 @@ export function prepareCheckDeps(
     }
   }
   if (resolution.kind === 'missing') {
-    recordMissing(store, projectId, runId, sourceRef, resolution.missing, options);
+    missing(resolution.missing);
     const first = resolution.missing[0];
     return {
       ok: false,
@@ -346,7 +363,7 @@ export function prepareCheckDeps(
       env.PYTHONPATH = `${join(stageDir, 'src')}:${stageDir}`;
     }
   }
-  const base = options.basePath ?? process.env.PATH ?? '';
+  const base = basePath ?? process.env.PATH ?? '';
   env.PATH = [...pathPrefix, ...(base ? [base] : [])].join(':');
   return { ok: true, env, readOnly };
 }
@@ -440,7 +457,7 @@ function validMount(
   }
 }
 
-function recordMissing(
+export function recordMissing(
   store: Store,
   projectId: string,
   runId: string,

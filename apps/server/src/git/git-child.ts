@@ -15,6 +15,7 @@ export function runGitChild(args: string[], env: NodeJS.ProcessEnv, timeoutMs: n
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
+  if (r.status === 125 || r.status === null) throw new Error('git process cleanup unconfirmed');
   return {
     status: r.status === 124 ? null : r.status,
     stdout: r.stdout ?? '',
