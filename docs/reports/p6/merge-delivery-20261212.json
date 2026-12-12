@@ -1,0 +1,368 @@
+{
+  "asOf": "2026-12-12",
+  "stage": "41.1",
+  "base": "fbba994",
+  "workingTree": "uncommitted",
+  "environment": {
+    "macOS": "15.8.1",
+    "git": "2.39.5 (Apple Git-154)",
+    "node": "24.15.0",
+    "sqlite": "3.51.3",
+    "ssh": "OpenSSH_9.9p2",
+    "npm": "11.12.1",
+    "python": "3.12.0",
+    "psutil": "7.2.2"
+  },
+  "fixture": {
+    "entry": "App.dispatch / App.tick",
+    "agents": "scripted",
+    "git": "local file transport and temporary bare repositories",
+    "externalRemote": false,
+    "modelUsage": false
+  },
+  "baseline": "delivery-baseline-20261212.json",
+  "initialSSH": {
+    "task": "21.18",
+    "timestamp": "2026-12-12T11:11:27.124207+00:00",
+    "macOS": "15.8.1",
+    "git": "git version 2.39.5 (Apple Git-154)",
+    "node": "v24.15.0",
+    "deadlineSeconds": 180,
+    "gpg": "未运行，本机未安装 gpg",
+    "failure": "other",
+    "marker": "No private key found",
+    "exitCode": 1,
+    "lockedState": "signing_wait",
+    "reason": "other",
+    "quiescent": true,
+    "passed": false,
+    "prompted": false
+  },
+  "ssh": {
+    "task": "21.18",
+    "timestamp": "2026-12-12T12:53:37.456490+00:00",
+    "macOS": "15.8.1",
+    "git": "git version 2.39.5 (Apple Git-154)",
+    "node": "v24.15.0",
+    "deadlineSeconds": 180,
+    "gpg": "未运行，本机未安装 gpg",
+    "failure": "locked",
+    "marker": "No private key found",
+    "exitCode": 1,
+    "lockedState": "signing_wait",
+    "reason": "locked",
+    "signedState": "merged",
+    "firstPush": "hook_failed",
+    "transportTimeoutMs": 3000,
+    "sleepingHookChildReaped": true,
+    "sha": "ef4cfa5c8f15f9c5e5490f6aa2f839833658176b",
+    "parent": "0e7d3feb40f935aaa13d556bf4fa27125dc541c9",
+    "tree": "3d22e47f7c677dde18be20c18b302035f9febf48",
+    "signatureVerified": true,
+    "authorVerified": true,
+    "queuePrePushCalls": 2,
+    "hookSawSignedHead": true,
+    "unchangedDuringWait": true,
+    "remoteAfterRetry": "ef4cfa5c8f15f9c5e5490f6aa2f839833658176b",
+    "prompted": false,
+    "quiescent": true,
+    "passed": true
+  },
+  "readTreeRaw": {
+    "task": "25.7",
+    "timestamp": "2026-12-12T11:05:37.012789+00:00",
+    "macOS": "15.8.1",
+    "git": "git version 2.39.5 (Apple Git-154)",
+    "restored": true,
+    "realIndexUnchanged": true,
+    "reversible": true,
+    "unrelatedIgnoredPreserved": true,
+    "collidingIgnoredPreserved": false,
+    "deadlineSeconds": 20,
+    "quiescent": true
+  },
+  "readTreeAndGuard": {
+    "task": "25.7",
+    "timestamp": "2026-12-12T12:54:00.626874+00:00",
+    "macOS": "15.8.1",
+    "git": "git version 2.39.5 (Apple Git-154)",
+    "restored": true,
+    "realIndexUnchanged": true,
+    "reversible": true,
+    "unrelatedIgnoredPreserved": true,
+    "collidingIgnoredPreserved": false,
+    "guardedRollbackPreserved": true,
+    "developerTargetWriteDenied": true,
+    "controllerCAS": true,
+    "deadlineSeconds": 20,
+    "quiescent": true
+  },
+  "phaseCommand": "sh tools/test-delivery.sh --test-name-pattern=\"^41[.]1 \"",
+  "phase": {
+    "tests": 17,
+    "pass": 17,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0
+  },
+  "phaseCases": [
+    {
+      "case": "41.1 unchanged target merges the reviewed tree",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 replay must recheck the new candidate with limit 5",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 replay must recheck the new candidate with limit 7",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 automatic push with clean local history",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 automatic push with unpublished local history",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 a second target move invalidates verification, including across restart",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 replay binds all items of the current version and rejects an old receipt by ID",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 competing requests keep FIFO and both contracts on a queue conflict",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 conflict requires a new independently reviewed task and explicit enqueue",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 a crash before push cannot authorize a stale replay receipt",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 remote fast-forward cannot overwrite ignored files in a checked-out branch",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 remote advance during push replays before retry and keeps local unchanged until then",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 rejected push preserves the squash on retry, remote advanced = false",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 rejected push preserves the squash on retry, remote advanced = true",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 restart between local ref CAS and checkout preserves edits and finishes once",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 restart after remote success recovers the exact squash and pending local sync",
+      "observed": "pass"
+    },
+    {
+      "case": "41.1 replay commit-msg rejection waits for user edit and preserves the target",
+      "observed": "pass"
+    }
+  ],
+  "repositoryCheck": "passed",
+  "harness": {
+    "tests": 37,
+    "ok": true
+  },
+  "initialDefault": {
+    "tests": 555,
+    "pass": 543,
+    "fail": 12,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0
+  },
+  "initialFailures": [
+    "mobile fleet adds a missing ACP command and removes the failed setup",
+    "fleet certification through the native controller: quota",
+    "fleet certification through the native controller: infra",
+    "fleet certification through the native controller: auth",
+    "fleet certification through the native controller: independent_developer_required",
+    "fleet certification through the native controller: report_missing",
+    "fleet certification through the native controller: review_contract_invalid",
+    "fleet certification through the native controller: integration_changed",
+    "fleet button rediscovers an upgraded builtin through its original launcher",
+    "fleet certifies and retries only the QA author in its own HOME and requires observed scoped writes",
+    "Claude QA uses configured provider credentials in its isolated HOME and retries without login",
+    "Codex fleet QA certification gates an ordinary AUTHOR_TESTS run under its own native scope"
+  ],
+  "matchedFleetRerun": {
+    "tests": 2,
+    "pass": 2,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0
+  },
+  "defaultCommand": "npm test",
+  "vitest": [
+    "Test Files  18 passed (18)",
+    "Tests  154 passed (154)"
+  ],
+  "otherRuns": {
+    "secondDefault": {
+      "tests": 557,
+      "pass": 553,
+      "fail": 4,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "failures": [
+        "Property 94: hanging fake harness that ignores SIGTERM and spawns a grandchild is killed with ESRCH and falls back cleanly",
+        "P4 HTTP, CLI and MCP share state; authentication, SSE and background loop",
+        "legacy agent, needs and report links resolve within the project and through browser history",
+        "settings view shows newly imported project checks and policy & blind-check prerequisite gate with zero CSP violations"
+      ]
+    },
+    "serialProp94AndServer": {
+      "tests": 19,
+      "pass": 18,
+      "fail": 1,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "failures": [
+        "P4 external MCP protocol executes allowed tools and bounds timeouts"
+      ]
+    },
+    "vitestAfterServerFailure": [
+      "Test Files  9 failed | 9 passed (18)",
+      "Tests  22 failed | 132 passed (154)"
+    ],
+    "vitestOneWorker": [
+      "Test Files  2 failed | 16 passed (18)",
+      "Tests  2 failed | 152 passed (154)"
+    ],
+    "sourceCopyWithoutGitIndex": {
+      "tests": 557,
+      "pass": 555,
+      "fail": 2,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "failures": [
+        "Baton monorepo golden check detection matches expected candidates, excluded and skipped scripts",
+        "removing check/typecheck supplements stack defaults; removing test* emits no_test_check"
+      ]
+    },
+    "afterRestoringTrackedFileList": {
+      "tests": 2,
+      "pass": 2,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "failures": []
+    },
+    "thirdDefault": {
+      "tests": 557,
+      "pass": 556,
+      "fail": 1,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "failures": [
+        "a randomly selected normal delivery opens from Needs You and retains its human audit after reload"
+      ]
+    },
+    "collapsedPlatformDetails": {
+      "tests": 1,
+      "pass": 0,
+      "fail": 1,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "failures": [
+        "a randomly selected normal delivery opens from Needs You and retains its human audit after reload"
+      ]
+    },
+    "openedPlatformDetails": {
+      "tests": 1,
+      "pass": 1,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0,
+      "failures": []
+    }
+  },
+  "nextStageDiagnostic": {
+    "command": "node --test --test-name-pattern=\"^41[.]2 \" apps/server/build/tests/acceptance/trusted-delivery.test.js",
+    "includedIn41_1": false,
+    "tests": 1,
+    "pass": 0,
+    "fail": 1,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "failures": [
+      "41.2 reviewer disqualified after authorization surfaces an actionable block"
+    ],
+    "actual": "QUEUED",
+    "expected": "WAITING_INPUT"
+  },
+  "defaultResult": {
+    "tests": 557,
+    "pass": 557,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0,
+    "failures": []
+  },
+  "sourceSha256": {
+    "apps/server/src/core/gate.ts": "6db89087360d52c45c040589a677db4ffbf4301e55b4e140384d11a12caa0e24",
+    "apps/server/src/domain/types.ts": "d643554cdf863b448b9b1871eba90bb76f06b69d27f216b03fef6d05ee61ec88",
+    "apps/server/src/git/git-child.ts": "957620229d20205ff44c566be45ebcd1fb222d11e26e2d7c246e9142001bf803",
+    "apps/server/src/git/hooks.ts": "f2396b48ac16ad33528913cc8ea30946368dd400a5e646caeebe243293b290d3",
+    "apps/server/src/git/push.ts": "e5618d8bca458d12cc675ffc291066fa752fb5f68d61fc4a9926d8ee0f6fd074",
+    "apps/server/src/git/sign.ts": "6fa0ffdbe2acd76d7507b231ab22ddc816f50d6745cb0ceb71ac37986fdedfa6",
+    "apps/server/src/server/app.ts": "892df47fd452f865c6ff3871a6006d59cf497f96f23c67f6cceb286d82fe3f08",
+    "apps/server/src/server/permissions.ts": "00c5d08d33f648ab88e859be980f2845efe404c7331368c443e63160e8ef4652",
+    "apps/server/src/workflow/bound-checks.ts": "184a9d60200cfb6d1bd2af1beb8440a07d2a57c7a19848b1550ae1a4e1aa54aa",
+    "apps/server/src/workflow/merge.ts": "ff5d0fc5c6f6cc86f7004bb1f9c76441fc26ab30e929ec6eff06e1d599c45378",
+    "apps/server/src/workflow/merge-replay.ts": "11d6c53994fffcb934537affb40961ae1f70b556df2994660bbbb373edf3b1c0",
+    "apps/server/src/workflow/workflow.ts": "85ae9b5f71db3f8bb1390b01c1f1ce1bfb1ea0035c9ac324ad973d1984a5a346",
+    "apps/server/src/workspace/checkpoints.ts": "adc44475c9bb72a48b098a395ab569fb948772148c9cf5335e4de600257ec832",
+    "apps/server/src/workspace/collisions.ts": "a95309214a8bf859e2dc97dd092ebfd82ab3ccf2086de2116138cf7638566a0c",
+    "apps/server/src/workspace/workspace.ts": "2d4d2ef7f663bd9b64730163a90a79b10956993e2caf4d1cea09acca288dc505",
+    "apps/server/tests/acceptance/trusted-delivery.ts": "fc4bd20cddce5afa2e6ba075a3055adc6d0e225c623db4af44517a97aa1ed317",
+    "apps/server/tests/acceptance/trusted-delivery.test.ts": "9a7a2f514031ebd9ffef2292ad78feb97a1dcd11c36c184da58e59476ebe3051",
+    "apps/server/tests/unit/delivery-handoff.test.ts": "949461ea64adcee76189760bab5f929f0221ed240ac8e5ad877d09f0d9711b17",
+    "apps/server/tests/unit/prop-100.test.ts": "a0e05baf24e8812786d23f5c31f60012de263d12d92431dfd3a8bfd041d36ba6",
+    "apps/server/tests/unit/p0-merge-rework.test.ts": "50ad9782d7166cd482c7d54256f2d23440073bcef637e85b2cf8c2de17a5c282",
+    "apps/server/tests/unit/web-e2e.test.ts": "98fd66b507cb9c1f5e5d20effa666329699a8aa5025e0059726242a0dfcbc034",
+    "apps/server/tests/live/sign-push.ts": "1a774e68f15b7db464a2d8a8270000c62b6550ccc87be43df88c01765ee63d16",
+    "apps/server/tests/support/scenario.ts": "65bef419158409ba22ef36d6b6e4c701f168d7704579e241647025c9a7e62bb2",
+    "packages/harness/runtime/git_child.py": "41e7724d2e82a8b0f51bf6da8d6e4cb12b1eaf70e77fca339099c630eec8d946",
+    "packages/harness/lab/sign_push_probe.py": "2bae2ca3f20dea22df120db84f59ebcfe5b4bd4f9ec32e81ae562a3b5fa104ec",
+    "packages/harness/lab/readtree_probe.py": "90c9786595b0ce9a0a48dcfe0d2b378fed79b110ac0178c40821247ddbea0c13",
+    "tools/test-delivery.sh": "1e21e53072b9fb874906d111f298f899da361fd0941ab1af32e2cf9153ca699e"
+  },
+  "handoffAfterSignoff": {
+    "command": "node --test apps/server/build/tests/unit/delivery-handoff.test.js",
+    "tests": 19,
+    "pass": 19,
+    "fail": 0,
+    "cancelled": 0,
+    "skipped": 0,
+    "todo": 0
+  }
+}

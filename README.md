@@ -160,7 +160,8 @@ Baton is explicit about what it enforces and what it does not claim:
 
 - **No Stored Model Credentials**: Each harness manages its own authentication. Baton never stores model API keys, never copies credential files, and redacts sensitive output from logs and notifications.
 - **Worktrees Are Not Security Sandboxes**: Git worktrees isolate files and branches, not OS privileges. Baton does not defend against malicious code executing under your local user account.
-- **Fail-Closed Delivery**: Baton never auto-merges to remote branches, never force-pushes, never skips Git hooks, and refuses to freeze candidates or release worktrees until write quiescence is confirmed.
+- **Merging and pushing**. After DONE, enqueue the candidate in the console. If the target has advanced, Baton reruns all required checks on a new candidate. Conflict resolution requires independent review and another explicit enqueue. With automatic push enabled and a remote configured, enqueueing also authorizes a fast-forward push. If the local branch has unpublished commits outside the queue, Baton merges locally and reports `local_unpushed_commits`. Handle those commits separately before retrying the push.
+- **Write protection**. Baton never force-pushes or skips Git hooks. It waits for confirmation that writers have stopped before freezing a candidate or releasing a workspace.
 - **Verified vs. Live-Blocked Capabilities**: Automated test coverage, live harness certifications, and remaining live-environment boundaries (such as macOS Seatbelt sandbox certification and desktop notification drills) are tracked transparently in [PROJECT.md](PROJECT.md) and [`docs/reports/`](docs/reports/).
 
 For vulnerability reporting, see [SECURITY.md](SECURITY.md).

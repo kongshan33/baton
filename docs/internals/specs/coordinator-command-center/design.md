@@ -60,68 +60,78 @@
 
 ## Architecture
 
-### 模块与现有代码的对应
+### 任务 41 的控制边界
+
+[目标架构图](../../architecture.md#总体架构)中节点名对应下方各阶段的责任边界。[交付流程图](../../baton-delivery.svg)标出 01～09 九个环节。下图展示现有模块的协作与回执方向，依赖许可见[代码布局](../../architecture.md#代码布局)。[分步任务](tasks.md#41-可信交付收口)定义验收顺序。0022、0025 已收窄早期渠道设计，0027 确定收口目标。下文标明“目标”的部分须按阶段验证，不能由图推定已实现。
 
 ```mermaid
 flowchart TB
-  subgraph Entry[入口]
-    WEB[Command_Center<br/>apps/web/]:::ext
-    CLI[本机 CLI<br/>apps/server/src/cli/ui.ts]:::ext
-    MCPB[MCP bridge<br/>apps/server/src/cli/mcp.ts]:::ext
-    TG[Telegram 适配器]:::new
-  end
-  SRV[HTTP 服务 apps/server/src/server/server.ts]:::ext
-  PERM[Permissions<br/>单点高风险检查]:::new
-  APP[App.dispatch apps/server/src/server/app.ts]:::ext
-  subgraph Kernel[控制内核]
-    CORE[Core apps/server/src/core/core.ts]:::ext
-    STORE[Store apps/server/src/store/store.ts + migrations]:::ext
-  end
-  subgraph Domain[领域模块]
-    CB[Contract_Builder]:::new
-    RT[Router / Scheduler]:::new
-    REG[Capability_Registry apps/server/src/agents/registry.ts]:::ext
-    WF[Workflow apps/server/src/workflow/workflow.ts]:::ext
-    RO[Review_Orchestrator apps/server/src/workflow/reviews.ts]:::ext
-    GATE[Gate apps/server/src/core/gate.ts]:::ext
-    HB[Handoff_Builder apps/server/src/knowledge/context.ts]:::ext
-    MQ[Merge_Queue]:::new
-    MEM[Memory_Store apps/server/src/server/memory.ts]:::ext
-    RET[Retention]:::new
-    RB[Report_Builder]:::new
-    NT[Notifier]:::new
-    MET[Interventions / Stats]:::new
-    CHK[Check_Sets / Detector<br/>apps/server/src/checks]:::new
-    DEPS[依赖缓存与断网沙箱<br/>apps/server/src/checks/deps.ts、sandbox.ts]:::new
-    PRJ[项目注册表与导入向导<br/>apps/server/src/projects/projects.ts、apps/server/src/projects]:::new
-    GITW[提交、签名与推送<br/>apps/server/src/git]:::new
-  end
-  WEB --> SRV
-  CLI --> SRV
-  MCPB --> SRV
-  TG --> APP
-  SRV --> PERM --> APP
-  APP --> CB & RT & MQ & MEM & RET & MET & CHK
-  RT --> REG
-  RT --> WF
-  WF --> RO & GATE & HB
-  MQ --> GATE
-  GATE --> CHK
-  MQ --> CHK
-  CHK --> DEPS
-  APP --> PRJ
-  PRJ --> CHK & REG
-  WF --> GITW
-  MQ --> GITW
-  GITW --> DEPS
-  APP --> CORE --> STORE
-  RB --> STORE
-  NT --> CORE
-  classDef ext fill:#eef,stroke:#669
-  classDef new fill:#efe,stroke:#393
+  W["Web 用户"] -->|命令| A["HTTP / App.dispatch / 权限"]
+  M["MCP 有限身份"] --> A
+  OS["菜单栏与运维 CLI"] -->|服务发现与状态| S["本机服务生命周期"]
+  S --> T["App.tick / 恢复对账"]
+  A --> C["契约、授权快照与用户决定"]
+  C --> DB[("SQLite · 业务事实")]
+  DB -->|待推进任务| T
+  T --> Q["调度与路由"]
+  R["注册表、策略、额度与占用"] --> Q
+  Q -->|有资格且有容量| F["Workflow / Core"]
+  Q -.->|需人工处理的目标路径| N["待处理与原因"]
+  F --> E["持久化副作用与回执"]
+  E --> DB
+  E --> H["适配器 / Python 进程监管"]
+  H -->|执行与停写回执| F
+  H -->|被授权的修改| P["工作区、候选与证据文件"]
+  F --> G["绑定检查、独立审查、完成门禁"]
+  P --> G
+  G -->|有界修复| F
+  G -->|完成事实| DB
+  A -->|用户显式入队| J["合并队列与重放验证"]
+  T --> J
+  J -->|重新核验最终候选| P
+  J -->|通过后写入| X["本地 Git 与可选远端"]
+  X -->|写入结果与同步状态| DB
+  O["交付后信号"] -->|归因与去重| DB
+  DB --> V["查询投影 / SSE"]
+  N --> V
+  V --> W
 ```
 
-蓝色为扩展现有代码，绿色为新增模块。
+#### 目标架构的执行契约
+
+- **UI → API → CMD → CORE**　入口携带调用身份和作用域。API 校验权限，CMD 校验任务版本、幂等键和命令前置条件，CORE 接受或拒绝迁移。协调者只建议，用户在指挥台确认高风险动作。桌面运维与只读验签不经过任务派工。
+- **CORE → S / G / M → DB**　S 产出选择和排除理由，G 以绑定证据裁决完成或本次候选能否写入，M 管理独立的合并条目。任务状态和合并状态分别落账。CORE 还直接写入授权、修订、取消等业务事实。图中的箭头表示责任流向，源码依赖仍遵循分层测试。
+- **DB → Q → A / C / W**　Q 是可恢复的执行意图集合，可复用 Effects 和合并条目，不要求新建队列服务。与业务迁移在同一事务登记操作标识、任务或合并条目、目标版本和预期输入。提交事务后才能执行。A 负责受监管的 Agent 会话，C 负责隔离检查，W 负责 Git 变更。执行器不自行选择任务、签收候选或改写业务状态。
+- **A / C / W → R → CORE**　回执包含操作标识、执行尝试、绑定版本、结果与证据引用。R 比对运行归属、检查产物或实际 Git 引用，交给 CORE 在事务中去重并核验当前版本。重复回执不得重复推进，过期回执只留痕，证据不足保留资源待对账。观察到外部成功而业务尚未提交时补记结果，禁止盲目重做。
+- **DB → V → UI**　从持久化事实生成待办、交付与失败原因，SSE 通知客户端重新读取。V 不能发起隐式操作。用户新动作必须回到 API 重新授权。统计不改变任务及交付结论。
+
+#### 41.1 最终候选的写入权
+
+目标节点 **CORE / G / M → DB → Q → W → R → CORE**。对应交付流程 05～09，详见第 11、15、20、23、26 节。任务完成事实保留原候选和原证据。另由合并条目记录原候选、处理时的目标引用、重放候选、检查集合版本、压缩提交及远端与本地结果。重放不得借用旧候选的放行依据。处理过程中目标再变，废弃本轮写入资格并重算。冲突进入关联任务，须独立验收和显式入队。重启先核对实际引用、工作树和已记录的提交，再决定继续同步、重新验证或等待人工处理。远端已成功且本地待同步时不得重推。离线验签只证明其检查覆盖的事项。
+
+#### 41.2 调度与资格判定
+
+目标节点 **CORE → S → DB → Q → A → R → CORE**。对应交付流程 02～04，详见第 3～5、10、26 节。当前 `planSchedule` 把多类原因汇为 `no_slot_or_eligible`，`App.tick` 可能在工作流创建请求前跳过该任务。目标是从同一时点的角色证据、作者历史、策略、额度、项目与全局占用，算出同一判定。接单只预览，派工事务再核对。调度器分配容量，路由器选择合格角色，工作流负责状态迁移。没有合适角色与角色暂时忙碌必须能区分。R3.5～6 与 R9 对全忙的边界先在主规格明确，禁止单改一个分支。无合格独立审查者遵循 R34.2，保留候选、说明原因、不得自审。
+
+#### 41.3 慢操作与状态提交
+
+目标节点 **DB → Q → A / C / W → R → CORE**。对应交付流程 02～08，详见第 5～6、11、15 节。现有 `runOfflineCheckAsync` 可供评估，普通任务和重放仍须逐一追踪真实调用。目标是控制线程只登记意图、处理回执并提交业务状态。执行端运行长操作，不直接写业务表。任务、阶段、候选树、契约与检查版本、操作标识共同限定回执归属，合并另核目标引用。取消先记录意图，确认停写后才释放占用。重启区分未启动、仍运行、已结束未提交、归属不明，在未知状态保留资源。将过期或重复结果留作审计，拒绝其推动新一轮。先验证普通检查，再迁移重放，最后拆分阶段处理函数。
+
+#### 41.4 用户决策与只读投影
+
+目标节点 **DB → V → UI → API → CMD**。对应交付流程 02、05、08，详见第 4、9、14、16、25 节。由服务端从当前能力观测、阻塞请求、候选门禁和合并条目生成展示事实。指挥台、菜单栏和通知通过同一事项标识回到原任务。前端只展示原因及有效操作，点击时由服务端重读版本、身份和权限。共用监管指纹变化会影响所有依赖角色，单角色的失败按依赖项传播。不能为减少复验而删掉依赖。人作决定所需时间与决定正确性另行实测。
+
+#### 41.5 用户效果与证据归属
+
+目标节点 **DB → V**。对应交付流程 01、05、09，详见第 9、12、17、26 节 和 R11。任务事件、合并条目与交付后信号各有独立分母。已有介入事件只能证明发生了操作，无法单独推算主动耗时。日常对照需要另记人工投入、明确接受和未接受原因，保留任务、版本、项目、风险档与交付的对应关系。重试按原任务归组，重投按交付去重。观测缺失和负面结果分别保留。优先在脱敏报告中对照，若要新增产品采集，先明确权限、保存期与删除边界。
+
+#### 41.6 证据与范围决策
+
+目标节点 **全部节点的取舍**。对应交付流程 09 和演进目标，依据 0019、0025、0026、0027。输入是前五阶段的报告、未覆盖路径和对照分布。输出是带适用范围、可撤销条件和反证的决策建议。代码缺陷回到责任环节，样本缺口回到采样计划。决策记录不产生运行时授权，也不会改变保存在项目中的策略。若批准实施新能力，再分别更新需求、唯一技术设计、任务及对应产品与架构说明。
+
+### 模块与现有代码的对应
+
+下表保留最初设计时的差距和迁移意图。实际入口与阶段事实请对照[当前架构](../../architecture.md#总体架构)、[项目状态](../../../../PROJECT.md)及阶段报告。
 
 | 需求模块 | 现有代码 | 状态 | 本设计的改动 |
 | --- | --- | --- | --- |
@@ -201,13 +211,13 @@ flowchart TB
 | P6-i | R22 | 任务列表查询、FTS、状态筛选、分组与入口链接 | 示例与性质测试；界面人工检查 |
 | P6-j | R23 | 项目注册表与切换器、按项目与全局的数据划分、每项目 MCP 凭据、跨项目共享槽位调度、“需要你”汇总、上次项目、仓库可用性、移除项目 | Property 68～71；两个临时仓库项目的示例测试；切换器人工检查 |
 | P6-k | R24 | 导入向导状态机与 `baton add`、仓库校验、默认值与一次确认、后台作业与进度事件、Agent 发现与认证沿用、提交规则识别、知识导入；系统文件夹选择框（R24.20～24.24）与最近的 Git 仓库（R24.25～24.35） | Property 72、73、84～90；临时仓库的校验用例；在 `work/p0` 的隔离仓库上运行一次 `baton add` 并记录到 `docs/reports/p6/`；在 macOS 15.8.1 上实测选择框置前与 TCC 提示（[待实测]），记录到 `docs/reports/p6/` |
-| P6-l | R25 | 候选提交与“提交钩子”检查、commit-msg 失败的“编辑提交说明”与 message_wait、提交消息生成与编辑、压缩提交、签名与 signing_wait、获取与推送、push_failed 与重试推送、本地同步 | Property 74～83；本地 bare 远程的推送示例测试；临时 GNUPGHOME 与临时 ssh-agent 的签名示例；在 macOS 15.8.1 上实测签名不弹提示与 pre-push 钩子行为，记录到 `docs/reports/p6/`（[待实测]） |
+| P6-l | R25 | 候选提交与“提交钩子”检查、commit-msg 失败的“编辑提交说明”与 message_wait、提交消息生成与编辑、压缩提交、签名与 signing_wait、获取与推送、push_failed 与重试推送、本地同步 | Property 74～83；本地 bare 远程的推送示例测试；临时 GNUPGHOME 与临时 ssh-agent 的签名示例；在 macOS 15.8.1 上实测签名不弹提示与 pre-push 钩子行为（[SSH 与钩子实测](../../../reports/p6/merge-delivery-20261212.md)，OpenPGP 未运行） |
 | P6-m | R26、R6.1（起草）、R6.11（讨论中推断答复的确认） | 协调者调查的 Claude Code 与 Codex 调用、预算与进程组回收、进度事件与思考摘要显示、每轮上下文重建、输出 Schema 与服务端校验、字段更新规则与“建议改为…”、推断答复确认、Coordinator 角色认证与不可用回退、`coordinator_runs`（见 21） | Property 91～94；fake harness 的预算与回退示例测试；在 `work/p0` 隔离仓库上对 Claude Code 2.1.90 与 Codex 0.160.0 运行 `packages/harness/lab/coordinator_probe.py`，记录到 `docs/reports/p6/`（[待实测]，未通过的 harness 不启用 Coordinator 角色） |
 | P6-n（deferred） | R27、R11.1（确认任务组类型） | 方案文件只读导入与条目提取、`coordinator-mission.v1` 提议与 `checkMission`（覆盖、环、拓扑顺序映射到 R17 线性链、重叠建议、20 任务上限）、`mission_confirm` 原子创建、方案哈希复核与更新提议、方案级进度视图（见 22）；依赖 P6-d 与 P6-m | Property 95～98；本仓库 `docs/internals/specs/*/tasks.md` 与 `requirements.md` 的提取黄金测试；fake harness 的提议与确认示例测试 |
 | P7a | R31.1～31.15 | 菜单栏外壳、LaunchAgent 托管与自愈、单实例、版本协商、菜单与停止确认、开机自启、`/menubar/status`（见 25）；依赖 P6.1（R15 凭据、R23 汇总） | Property 109～112；本机 macOS 15 上的强制结束自愈、重新登录自启、关闭浏览器后继续推进演练，记录到 `docs/reports/p7/` |
 | P7b | R31.16～31.18 | 系统通知与回执；依赖 P6.3 的 Notifier（R14） | 本机系统通知的投递、点击打开与权限拒绝演练 |
 | P6-p | R30、R6.3（修订）、R26.29（修订） | 讨论会话：临时工作区、discussion 凭据与 MCP 工具、复用执行驱动的流式运行与停写、续接与重建、启动前停止门禁、主工作目录变化提示、对话视图、只读文件与差异预览、命令输出、记忆来源、编辑器与终端打开（见 24）；依赖 P6-a、P6-m | Property 105～108；`work/p0` 中 Claude Code 与 Codex 的讨论会话能力实测，记录到 `docs/reports/p6/` |
-| P6-o | R28、R11.1（回滚到检查点类型） | 回合检查点的创建与 `checkpoints` 表、逐回合与任选两点差异、`checkpoint_rollback`（停写确认、先存档、`read-tree -u --reset`、新 Attempt）、fetch 与推送的 refspec 限制、按 R16 与 R23.12 删除 ref（见 23）；依赖 P6-b 的停写确认与 P6-l 的推送 | Property 99～101；临时仓库与本地 bare 远程的示例测试；在本机 git 2.39.5 上核对临时 index 的 `read-tree -u --reset` 不触及被忽略文件（[待实测]） |
+| P6-o | R28、R11.1（回滚到检查点类型） | 回合检查点的创建与 `checkpoints` 表、逐回合与任选两点差异、`checkpoint_rollback`（停写确认、先存档、`read-tree -u --reset`、新 Attempt）、fetch 与推送的 refspec 限制、按 R16 与 R23.12 删除 ref（见 23）；依赖 P6-b 的停写确认与 P6-l 的推送 | Property 99～101；临时仓库与本地 bare 远程的示例测试；在本机 git 2.39.5 上核对临时 index 的 `read-tree -u --reset` 忽略文件保护（[实测](../../../reports/p6/merge-delivery-20261212.md)发现同名覆盖，须先检查路径冲突） |
 
 P5-e 的改派依赖 Router 的最小形态（只选执行者、不并行），放在 P5 是为满足 P5-01 的跨 harness 恢复；完整 RoutingDecision 字段在 P6-c 补齐。R1 已验证，P5 只补拒绝原因明细（R1.2）与重评估（R1.5）。
 
@@ -828,6 +838,10 @@ Mission：`mission_create`（本地）在一个事务内创建 Mission、写 `mi
 | revert（R18.4） | 程序在当前目标 revision 的临时 worktree 中执行 `git revert --no-commit <merged_revision>`，再按 20.1、20.2 创建 revert 提交；钩子改了文件时 `mechanical = false`；不启动任何 Agent Session |
 | 恢复对比（R18.2） | 对原 changed_files 中每个文件比较 `git show <pre_merge_base>:<path>` 与 revert 候选（两边都不存在也算一致）；并要求合并前通过的必需检查在 revert 候选上也通过 |
 | 后续重叠（R18.8） | 生成前查询之后 merged 且仍为 merged 的 MergeEntry 的 changed_files，与原任务求交集 |
+
+**重放与恢复（R10.3～11、R20.15）**　原任务的 DONE 与 Pipeline 保留在原候选上。重放候选单独保存原候选 ID、队列项、目标提交、树、提交对象与只读快照。进入 verifying 时绑定项目当前检查集合，在同一条证据链追加新候选的回执。进入 merging 后从存储重读并逐项核对回执、命令、候选、树、策略与版本，拒绝时记录证据 ID。目标再次前进时丢弃本轮写入计划，保留已有候选与回执。验证失败时关联修复草稿，基础设施未就绪时保持 verifying。
+
+冲突解决任务关联原队列项、原契约、冲突文件和目标版本。若目标由队列写入，带上对应任务的契约。解决任务走正常开发、检查与独立审查。仅当用户显式入队解决后的 DONE 候选时，原冲突项才由新条目接替。超出机械重放的改动同样需要独立审查。重试推送只允许推送已记录的 merged_revision，仍逐笔核对实际接收端缺少的提交。手动推进和后台调度共用项目的签名与推送配置。
 
 #### 即将写入的分支已被检出时的写入（R10.12～10.16，O-5、O-10 已决定）
 
@@ -1633,7 +1647,7 @@ stateDiagram-v2
 | 调用 | 签名要求开启时总是传 `-S`，有 `user.signingkey` 时传 `-S<key>`（20 节开头的核对：`commit-tree` 不读 `commit.gpgsign`）。`gpg.format` 支持 openpgp（默认）与 ssh；x509 首版按“未配置签名密钥”处理并注明格式不受支持 |
 | 不弹提示 | 新会话、无控制终端，stdin 为 /dev/null，去掉 `GPG_TTY` 与 `DISPLAY`。openpgp：`-c gpg.program=packages/harness/runtime/gpg-nopin.sh`，脚本执行用户原来的 `gpg.program`（默认 gpg）并追加 `--batch --no-tty --pinentry-mode error`；ssh：`SSH_ASKPASS_REQUIRE=never`，`user.signingkey` 为公钥时由 ssh-agent 签名。30 秒超时 |
 | 预检 | openpgp：`gpg-connect-agent 'KEYINFO --list' /bye` 中该密钥是否已缓存口令；ssh：`ssh-add -L` 是否含对应公钥。预检不通过时直接进入 signing_wait，不调用签名 |
-| 失败分类 | `classifySignFailure(format, exitCode, stderr)`：`locked`（口令未缓存、agent 中没有密钥、pinentry 被拒）；`key_missing`（没有可用的签名密钥，原因“未配置签名密钥”，R25.19）；`other`（附经 `redact()` 的 stderr 摘要）。三类都进入 signing_wait。所依据的 stderr 文本 [待实测] |
+| 失败分类 | `classifySignFailure(format, exitCode, stderr)`：`locked`（口令未缓存、agent 中没有密钥、pinentry 被拒）；`key_missing`（没有可用的签名密钥，原因“未配置签名密钥”，R25.19）；`other`（附经 `redact()` 的 stderr 摘要）。三类都进入 signing_wait。SSH agent 缺少对应私钥时实测包含 `No private key found`，见[实测记录](../../../reports/p6/merge-delivery-20261212.md)。OpenPGP 文本待实测 |
 | signing_wait（R25.17、25.18） | 进入时写 `merge.signing_wait`、“需要你”（MergeEntry、项目、密钥标识：openpgp 为 key ID，ssh 为公钥指纹）与 Notice。`App.tick` 每 `sign_retry_seconds`（默认 60，可配 10～3600）预检并重试；`merge_signing_retry`（identity=user，任意 via，只提前一次已排定的重试）立即重试。成功后先重新获取远程，远程已前进则按 R10.11 退回 rebasing，否则继续第 5 步；本地写入前照常执行 DD-11 与比较并交换 |
 | 校验 | 签名后 `git cat-file commit <sha>` 必须含 `gpgsig` 或 `gpgsig-sha256` 头，否则按签名失败处理；通过时 `signature_status = signed`。签名要求关闭时为 unsigned，合并队列与汇报卡显示“未签名”（R25.20） |
 | 不接触密钥 | 不读取私钥文件内容，不接收口令，不使用 `--passphrase*` 参数。`gpg.ssh.program` 指向自带确认界面的第三方程序时，Baton 无法阻止该界面，30 秒超时后按 locked 处理（[待实测]） |
@@ -1868,7 +1882,7 @@ ACP 回合结束（`session/prompt` 返回）与 Attempt 结束时，worker 调�
 | 终态或合并中 | 任务为 DONE、FAILED、CANCELLED，或有 queued、rebasing、verifying、merging、signing_wait、message_wait、pushing 的 MergeEntry 时返回 409 与原因，不做任何改动（R28.8） |
 | 停写确认 | worktree 有活动写入者或未取得停写确认（沿用第 4 节的 `Core.ack` 回执与 `driver.inspect`）时返回 409 `rollback_stop_required`，显示“等待停写确认”，worktree 不变（R28.7） |
 | 1. 先存档 | 以 kind = pre_rollback 调用 `checkpointCapture`；失败时整个回滚中止，因为没有这个检查点就无法撤销 |
-| 2. 恢复 | 临时 index 先 `git read-tree <pre_rollback tree>`，再 `git read-tree -u --reset <目标 tree>`：目标中的文件被写入，只在前者中的文件被删除，被忽略文件不在两树中因而不变；最后 `git read-tree HEAD` 刷新 worktree 自身的 index，HEAD 与分支不动 |
+| 2. 恢复 | 临时 index 先 `git read-tree <pre_rollback tree>`，列出当前被忽略文件，与将写入的路径逐项核对。同名、父子路径冲突或无法核实时，拒绝回滚，保留工作目录。通过后才执行 `git read-tree -u --reset <目标 tree>`，最后 `git read-tree HEAD` 刷新 worktree 自身的 index，HEAD 与分支不动。Git 2.39.5 可覆盖与旧树同名的忽略文件，不能仅依赖临时 index |
 | 2 失败 | 用同一方法恢复到 pre_rollback tree，写 `checkpoint.rollback_failed`，任务保持原状态 |
 | 3. 新 Attempt | 同一事务：清除当前 Candidate（R28.10）、创建新 Attempt（交接包引用目标检查点）、写 1 条类型为“回滚到检查点”的人工介入事件与 `checkpoint.rolled_back{ taskId, from, to }` |
 
@@ -3697,7 +3711,7 @@ harness 用 fake 启动器代替：按生成的脚本输出 stream-json 事件�
 | 本地目标分支有一个用户未推送的提交：本地合并、不推送，原因“本地目标分支有未推送的其他提交” | R25.22 |
 | 推送成功时主工作目录有未提交改动：merged，`local_sync = pending`；清理后 10 秒内本地快进 | R25.24、DD-11 |
 | 候选冻结：pre-commit 用 prettier 改格式，候选提交含格式化结果，汇报卡第 2 层列出该文件；pre-commit 退出 1，Gate 记 `check:commit_hooks`，修复轮次加 1 | R25.3、R25.4 |
-| 临时 GNUPGHOME 中带口令的测试密钥：口令未缓存时进入 signing_wait 且没有 pinentry 进程；`gpg-preset-passphrase` 预置后一个重试周期内签名并推送，提交含 gpgsig；临时 ssh-agent 在 `ssh-add` 前后得到同样结果 | R25.16～25.18（[待实测]） |
+| 临时 GNUPGHOME 中带口令的测试密钥：口令未缓存时进入 signing_wait 且没有 pinentry 进程；`gpg-preset-passphrase` 预置后一个重试周期内签名并推送，提交含 gpgsig；临时 ssh-agent 在 `ssh-add` 前后得到同样结果 | R25.16～25.18（[SSH 已实测](../../../reports/p6/merge-delivery-20261212.md)，本机无 GPG，OpenPGP 未运行） |
 | `commit.gpgsign = true` 而 `require_signing = 0`：仍要求签名并传 `-S` | R25.15 |
 | 临时仓库，commit-msg 钩子要求摘要以 `feat:` 开头，生成的消息不满足：候选冻结后没有候选提交与 CheckRun，fake driver 没有收到输入，修复轮次为 0，任务 WAITING_INPUT 并有“编辑提交说明”；先保存仍不满足的文本得到 400 与新输出，原消息不变；再保存满足的文本后候选提交的消息等于该文本，任务进入检查阶段 | R25.34～25.36 |
 | 同一钩子，入队后在压缩提交时失败：本地 bare 远程与本地目标分支都不变，MergeEntry 为 message_wait（squash）；编辑通过后压缩提交的消息逐字等于保存的文本，随后签名与推送；另一分支在等待期间让远程前进一个提交：推送被拒后退回 rebasing，重放后的消息保留编辑过的摘要行 | R25.5、R25.25 |

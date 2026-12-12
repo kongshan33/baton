@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1320 1128" width="1320" height="1128" role="img" lang="zh-CN" aria-labelledby="title desc">
+  <title id="title">Baton 总体目标架构</title>
+  <desc id="desc">入口命令经过权限校验到任务状态机。调度、验收与合并决策写入 SQLite。持久化队列驱动 Agent、检查和 Git 执行器，回执对账后回到任务状态机。任务、待办与交付报告从 SQLite 读取并返回界面。</desc>
+  <!-- Source: architecture.md / 总体架构. Each node and directed edge has a matching key. -->
+  <defs>
+    <marker id="blue" markerWidth="7" markerHeight="7" refX="9" refY="5" viewBox="0 0 10 10" orient="auto"><path fill="#466789" d="M0 0L10 5L0 10Z"/></marker>
+    <marker id="jade" markerWidth="7" markerHeight="7" refX="9" refY="5" viewBox="0 0 10 10" orient="auto"><path fill="#087869" d="M0 0L10 5L0 10Z"/></marker>
+    <marker id="purple" markerWidth="7" markerHeight="7" refX="9" refY="5" viewBox="0 0 10 10" orient="auto"><path fill="#7058a2" d="M0 0L10 5L0 10Z"/></marker>
+    <style>
+      text {font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;font-size:22px;font-weight:600;fill:#16344f}
+      .title {font-size:33px;font-weight:680}
+      .sub {font-size:17px;font-weight:450;fill:#476481}
+      .node {text-anchor:middle}
+      .key {font-size:15px;font-weight:650;fill:#3066a3}
+      .edge {fill:none;stroke:#466789;stroke-width:2.6;stroke-linejoin:round;marker-end:url(#blue)}
+      .jade {stroke:#087869;marker-end:url(#jade)}
+      .purple {stroke:#7058a2;marker-end:url(#purple)}
+      .active text {fill:#fff}
+      .active .key {fill:#c5e6ff}
+      .run text {fill:#06675d}
+      .read text {fill:#624595}
+    </style>
+  </defs>
+  <rect width="1320" height="1128" fill="#f6f9fc"/>
+  <text x="46" y="56" class="title">Baton    /    总体目标架构</text>
+  <text x="46" y="88" class="sub">任务 41   ·   程序负责决策，执行器返回证据，界面从事实读取结果。</text>
+  <text x="1274" y="57" text-anchor="end" class="sub">目标形态   /   实现进度见 TASK.md</text>
+  <path data-edge="UI-API" class="edge" d="M565 184V208"/>
+  <path data-edge="API-CMD" class="edge" d="M565 269V294"/>
+  <path data-edge="CMD-CORE" class="edge" d="M565 355V382"/>
+  <path data-edge="CORE-S" class="edge" d="M425 447V472H258V495"/>
+  <path data-edge="CORE-G" class="edge" d="M565 447V495"/>
+  <path data-edge="CORE-M" class="edge" d="M705 447V472H872V495"/>
+  <path data-edge="CORE-DB" class="edge" d="M806 416H1034V611H764V631"/>
+  <path data-edge="S-DB" class="edge" d="M258 562V587H431V617"/>
+  <path data-edge="G-DB" class="edge" d="M565 562V611"/>
+  <path data-edge="M-DB" class="edge" d="M872 562V587H699V617"/>
+  <path data-edge="DB-Q" class="edge jade" d="M565 692V734"/>
+  <path data-edge="Q-A" class="edge jade" d="M430 797V824H258V846"/>
+  <path data-edge="Q-C" class="edge jade" d="M565 797V846"/>
+  <path data-edge="Q-W" class="edge jade" d="M700 797V824H872V846"/>
+  <path data-edge="A-R" class="edge jade" d="M258 913V939H423V964"/>
+  <path data-edge="C-R" class="edge jade" d="M565 913V964"/>
+  <path data-edge="W-R" class="edge jade" d="M872 913V939H707V964"/>
+  <path data-edge="R-CORE" class="edge jade" d="M335 999H60V416H321"/>
+  <path data-edge="DB-V" class="edge purple" d="M785 665H1051"/>
+  <path data-edge="V-UI" class="edge purple" d="M1177 622V153H823"/>
+  <g data-node="UI" class="node read"><rect x="310" y="122" width="510" height="62" rx="13" fill="#f2edff" stroke="#b9a5e0" stroke-width="1.7"/><text class="key" x="341" y="158">UI</text><text x="578" y="161">Web 指挥台 · MCP · macOS</text></g>
+  <g data-node="API" class="node "><rect x="344" y="211" width="442" height="58" rx="13" fill="#ffffff" stroke="#a0bad6" stroke-width="1.7"/><text class="key" x="375" y="245">API</text><text x="578" y="248">应用接口与权限校验</text></g>
+  <g data-node="CMD" class="node "><rect x="344" y="297" width="442" height="58" rx="13" fill="#ffffff" stroke="#a0bad6" stroke-width="1.7"/><text class="key" x="375" y="331">CMD</text><text x="578" y="334">任务命令处理</text></g>
+  <g data-node="CORE" class="node active"><rect x="324" y="385" width="482" height="62" rx="13" fill="#193e60" stroke="#193e60" stroke-width="1.7"/><text class="key" x="355" y="421">CORE</text><text x="578" y="424">任务状态机</text></g>
+  <g data-node="S" class="node "><rect x="121" y="498" width="274" height="64" rx="13" fill="#ffffff" stroke="#a0bad6" stroke-width="1.7"/><text class="key" x="152" y="535">S</text><text x="271" y="538">统一调度与资格判断</text></g>
+  <g data-node="G" class="node "><rect x="428" y="498" width="274" height="64" rx="13" fill="#ffffff" stroke="#a0bad6" stroke-width="1.7"/><text class="key" x="459" y="535">G</text><text x="578" y="538">统一验收裁决</text></g>
+  <g data-node="M" class="node "><rect x="735" y="498" width="274" height="64" rx="13" fill="#ffffff" stroke="#a0bad6" stroke-width="1.7"/><text class="key" x="766" y="535">M</text><text x="885" y="538">合并状态机</text></g>
+  <g data-node="DB" class="node active"><path d="M345 631C345 608 785 608 785 631V675C785 698 345 698 345 675Z" fill="#193e60"/><path d="M345 631C345 649 785 649 785 631" stroke="#6288a7" fill="none"/><text class="key" x="376" y="670">DB</text><text x="578" y="672">SQLite 事实与证据</text></g>
+  <g data-node="Q" class="node run"><rect x="345" y="737" width="440" height="60" rx="13" fill="#e1f6ef" stroke="#79beb0" stroke-width="1.7"/><text class="key" x="376" y="772">Q</text><text x="578" y="775">持久化执行队列</text></g>
+  <g data-node="A" class="node run"><rect x="121" y="849" width="274" height="64" rx="13" fill="#e1f6ef" stroke="#79beb0" stroke-width="1.7"/><text class="key" x="152" y="886">A</text><text x="271" y="889">Agent 执行器</text></g>
+  <g data-node="C" class="node run"><rect x="428" y="849" width="274" height="64" rx="13" fill="#e1f6ef" stroke="#79beb0" stroke-width="1.7"/><text class="key" x="459" y="886">C</text><text x="578" y="889">检查执行器</text></g>
+  <g data-node="W" class="node run"><rect x="735" y="849" width="274" height="64" rx="13" fill="#e1f6ef" stroke="#79beb0" stroke-width="1.7"/><text class="key" x="766" y="886">W</text><text x="885" y="889">Git 操作执行器</text></g>
+  <g data-node="R" class="node run"><rect x="335" y="967" width="460" height="64" rx="13" fill="#e1f6ef" stroke="#79beb0" stroke-width="1.7"/><text class="key" x="366" y="1004">R</text><text x="578" y="1007">执行回执与恢复对账</text></g>
+  <g data-node="V" class="node read"><rect x="1054" y="622" width="245" height="84" rx="13" fill="#f2edff" stroke="#b9a5e0" stroke-width="1.7"/><text class="key" x="1177" y="649">V</text><text x="1177" y="682" style="font-size:19px">任务、待办与交付报告</text></g>
+  <text class="sub" x="77" y="725" style="fill:#087869">回执经对账后推进状态</text>
+  <text class="sub" x="867" y="401">直接记录任务事实</text>
+  <text class="sub" x="882" y="648" style="fill:#7058a2">只读投影</text>
+  <text class="sub" x="1189" y="351" style="fill:#7058a2">返回界面</text>
+  <path d="M46 1060H1274" stroke="#c8d5e1"/>
+  <text x="46" y="1097" class="sub">S  调度与阻塞  41.2</text>
+  <text x="323" y="1097" class="sub">G / M  交付与合并  41.1</text>
+  <text x="645" y="1097" class="sub">Q / A / C / W / R  执行与恢复  41.3</text>
+  <text x="1047" y="1097" class="sub">V  决策与效果  41.4–6</text>
+</svg>

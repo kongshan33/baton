@@ -6,6 +6,8 @@ Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库
 
 - 先检查 `git status --short`，保留已有的未提交修改；不要重置、清理或覆盖与当前任务无关的文件。
 - 先读 `PROJECT.md`（当前事实）、`TASK.md`（活跃任务）与 `docs/README.md`（文档职责），再按任务查阅 `DECISIONS.md` 与相关决策记录。
+- 继续主线或只收到“执行 41.2”“执行 41.2.4”这类编号时，先在仓库根运行 `node tools/task-41.mjs`（默认当前阶段）或在末尾加指定编号。主线语境的“第 N 步”对应 41.N，明确点名历史计划的按该计划。读取决策 0027、`docs/internals/architecture.md`「总体架构」及主规格对应条目。先复述本轮目标、涉及节点、禁止改变的条件、要验证的反例，再核对当前代码和证据。
+- 点名子项时只处理该子项及必要依赖。点名整阶段时按分步说明完成各项。已签收的先核实证据，前置未过时说明依赖、继续可独立推进的范围，不能代签或跳过。用户明确的新任务优先。
 - 实现前读取 `docs/internals/specs/coordinator-command-center/` 中相关的 `requirements.md`、`design.md`、`tasks.md` 条目，以及对应源码、测试和阶段报告。不要求每次读取全部规格与历史报告。
 - 产品规则见 `docs/internals/product-spec.md`，架构见 `docs/internals/architecture.md`，阶段依赖见 `docs/internals/roadmap.md`。UI 工作还需查阅 `docs/internals/design-system.md` 与 `docs/prototypes/v2/`。
 - `docs/history/design-v0.6.md` 是 v0.6 历史基线，不再作为当前实现依据或更新对象。文档统一放在 `docs/`（见 `docs/README.md`）。
@@ -36,6 +38,7 @@ Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库
 - P0 自动测试：`npm run test:harness`；环境准备见 `packages/harness/SETUP.md`。
 - 真实集成按相关阶段说明运行，记录版本、命令、结果和限制，与模拟测试分开。真实调用会产生模型用量，不把 live 脚本作为普通单测随手运行；P0 真实用例保持串行。
 - 交付时说明改动、验证结果及未验证项；测试失败或未运行须如实报告。
+- 主线每轮结束前更新 `TASK.md`，写明子项编号、已验证事实、阻塞与下一步。41.2 起在阶段报告里按子项编号列出证据。核对正常入口正反例、默认回归和真实验收，附报告后才能勾选和切换阶段。必需证据缺失时保留当前阶段。目标架构改变按决策 0027 留痕，同时核对 Mermaid、SVG 与相关测试，不通过放宽验收结项。
 
 ## 文档维护
 

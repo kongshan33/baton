@@ -3,6 +3,14 @@
 项目：Baton，本地优先的 coding agent 协调器。目标：让用户少操作、少操心地把开发任务交给
 多个 coding agent，并只在有证据时交付（定位见 [COMPETITIVE](docs/internals/competitive.md)）。
 
+## 当前目标
+
+[总架构与实际责任入口](docs/internals/architecture.md#总体架构) · [目标图](docs/internals/baton-target.svg) · [交付流程图](docs/internals/baton-delivery.svg)。目标图中的 Q 是持久化执行意图。三类执行器统一通过回执对账推进状态是 41.3 的验收目标。
+
+按[决策 0027](docs/decisions/0027-delivery-first.md)优先验证最终交付可信度与用户的人工成本。接续开发只从 [TASK.md](TASK.md) 确认当前阶段与下一步，验收见[任务 41](docs/internals/specs/coordinator-command-center/tasks.md#41-可信交付收口)。
+
+2026-12-12 [本机诊断](docs/reports/p6/delivery-baseline-20261212.json)发现四类缺口。[41.1 合并与推送](docs/reports/p6/merge-delivery-20261212.md)已通过新候选重验、冲突独立复审、推送范围核对和中断对账的 17 项入口验收，默认回归通过。本机隔离仓库已验证 SSH 签名、钩子、裸仓库推送和检出分支保护。OpenPGP 未运行。缺审查者静默排队和慢检查期间请求延迟仍待处理。历史验收只覆盖各自版本和实测路径。
+
 ## 已实现并验收
 
 范围均限本机 macOS 15.8.1、Node 24.15、固定版本 Claude Code 2.1.90、Codex 0.160.0、DSH 0.2.1-rc.5。
@@ -72,7 +80,7 @@ P5 收尾（2026-11-21，tasks.md 任务 1～9 implemented，模拟测试通过�
 - DSH `0.2.1-rc.5` 当前受上游 `-32603` 阻塞，本机 `.baton` 的 Claude 审查待上游代理恢复后补跑。
 - Step 3（P6.2 + v0.8 契约地基，2026-12-02 已实现并通过自动测试：Node v24.15.0 服务端 327/327、Web Vitest 64/64、Chrome 端到端 12/12）：已落地 v7 迁移与 `ContractV08`/`PolicySnapshot`/`GateCheckResult`/`TamperEvent`/`coordinator_sessions` 数据模型、全局 `~/.baton` 与仓库 `.baton/policy.json` 分离、`requireHighRisk` 业务高风险收窄至仅接受 `identity=user` + `channel=command_center`（保留 `/stop`、`/exchange` 给 CLI/菜单栏）、MCP 网关更新与 `baton_propose_task`、契约构建与开发模型选择、启动后先停写再应用的契约修订（`Core.revise` 旧顺序缺口已修复）、只读协调者起草与草稿讨论、本机会话拉取、Web 草稿形成页（含 v0.8 风险级别/不变量确认/AC 验证绑定/接口签名）与顶部策略变更横幅/Diff 确认抽屉。23.11 当前版本实测见[专项报告](docs/reports/p6/draft-investigations-20261211.md)。**未验证真实项**：23.16 本机会话格式实测、R6.15/R6.17 真实 harness 模型覆写探测均未运行。
 - Step 4 Batch 4A + 4B（v0.8 M-A / M-B 核心门禁、离线验签与 P6.3 路由/调度/范围/Mission，2026-12-03 已完成实现、Workflow/`Core.finish`/`App.tick`/`applyRevision` 端到端接线并通过自动测试：Node v24.15.0 服务端 356/356、Web Vitest 64/64、Harness 18/18）：已落地 `apps/server/src/gate/`（Gate 1/2/3 防雷引擎、失败分流、篡改恢复、hunk 绑定 Waiver 与 `waiver_issue`）、审查独立性 L0～L3 与 4 条红线 `file:line` 校验、二修换人与三不过熔断三出口（`circuit_break_extend/handoff/abandon`）、`base` `.baton/policy.json` 信任根、`collectGateFacts`/`evaluateGate` 验收追溯矩阵与 SHA-256 证据链、`apps/server/src/git/trailers.ts` 及无守护进程离线命令 `baton verify <commit>`、`domain/scope.ts` + `Workspaces.freeze` 越界检测与 `scope_violation_reject`、`routeFull` 与 `errors.py` `invalid_model` 分类、跨项目 `Scheduler` 与顺序 `Mission`（`mission_create`）。
-- Step 4 Batch 4C（tasks 20、21.1～21.17、36.3、25.1～25.6，2026-12-03 已实现并通过自动化测试；21.18 与 25.7 真实环境探测未运行）：已落地 `apps/server/src/git/`（程序 `commit-tree`、Conventional Commits 消息与往返编辑、`pre-commit`/`commit-msg` 钩子与 `message_wait`、`gpg-nopin.sh` 无提示签名、只快进推送）、`workflow/merge.ts`（只读预演、幂等入队、`checkedOutGate`、6 个 v0.8 Trailer 与 `baton verify` 联调、Mission 解锁、单独分支重定向、机械 revert）、`workspace/checkpoints.ts`（回合检查点、差异与可撤销回滚）及对应 RPC。
+- Step 4 Batch 4C（tasks 20、21.1～21.17、36.3、25.1～25.6，2026-12-03 已实现并通过自动化测试；21.18 与 25.7 的后续实测见[41.1 报告](docs/reports/p6/merge-delivery-20261212.md)）：已落地 `apps/server/src/git/`（程序 `commit-tree`、Conventional Commits 消息与往返编辑、`pre-commit`/`commit-msg` 钩子与 `message_wait`、`gpg-nopin.sh` 无提示签名、只快进推送）、`workflow/merge.ts`（只读预演、幂等入队、`checkedOutGate`、6 个 v0.8 Trailer 与 `baton verify` 联调、Mission 解锁、单独分支重定向、机械 revert）、`workspace/checkpoints.ts`（回合检查点、差异与可撤销回滚）及对应 RPC。
 - Step 4 Batch 4D（tasks 26.1～26.10、29.3～29.5、29.8、37.3 及 37.4 进行中/汇报/合并队列部分，2026-12-03 已实现并通过自动化测试）：已落地 `workflow/report.ts`（纯函数汇报卡 L0～L3 与 v0.8 追溯/红线/Trailer）、`server/notify.ts`（Notifier、默认通知矩阵、30s unknown、发送前抑制）、`server/task-list.ts`（只读 FTS5 trigram + LIKE 分页任务列表与 `Core.change` `statusChangedAt`）、`store/retention.ts` 动态保留提示 `retentionNotice`，以及 Web 指挥台 `RunningView`、`CircuitBreakWaiverView`、`ReportView`、`MergeQueueView`、`AllTasksView` 与 `Console.tsx` 壳层接入（`apps/web` Vitest 88/88 通过）。
 - Step 5（P7b 系统通知：tasks 34.1～34.2，2026-12-04 已实现并通过自动化测试：Node v24.15.0 服务端 + Chrome 端到端 397/397、Web Vitest 103/103、Swift `swift test` 11/11，以及 `work/p7/macos/Baton.app` 发布构建与 `codesign --verify --deep --strict` 校验）：已落地服务端 `GET /menubar/status`（ETag/304）、`GET /events?scope=service`（`service.status` 与 `notice.deliver`）、`POST /notices/:id/receipt`、通知正文脱敏与 30s 超时 `unknown`、`POST /exchange` 深链参数与 `/open` 跨项目切换重定向，以及 macOS 外壳 `UNUserNotificationCenter` 投递、回执回报、点击直达和“系统通知未开启 · 打开系统设置”提示。**未验证真实项**：34.3 本机桌面真实系统通知弹窗、点击直达、权限拒绝及未签名构建限制演练尚未运行。
 - P6.4 的 ACP 接入后端（6A，17.1～17.5）已实现。指挥台 RPC 支持添加、重试和移除，角色派单使用当前指纹下的认证结果。17.6 真实 ACP 探测已于 2026-12-06 在 `work/p0/` 采集：`agy acp`（CLI `1.5.23` / Server `1.5.25`）默认握手通过，但 6A `certifyAcp` 角色认证为 `未运行`；DSH `0.2.1-rc.5` 默认 `envNames: []` 因 Seatbelt 拒绝写入 `~/.dsh/profiles/acp/cordis.yml` 握手超时，显式隔离 `DSH_HOME` 后握手通过，角色认证因上游 `-32603` 与 Seatbelt 写入限制记为 `blocked`（见 [acp-live](docs/reports/p6/acp-live.md)）。
@@ -111,14 +119,14 @@ GitHub 专用演练仓库已验证 1 笔 Baton 队列合并与托管 CI 失败�
 
 [正常入口回归](apps/server/tests/unit/gate3-delivery.test.ts)使用隔离 Git 仓库、真实本机断网检查和模拟 Agent，覆盖两种阻断及恢复宿主定义后重新执行盲测。真实 harness 的盲测认证状态见 [39.1 实测报告](docs/reports/p0/mc-sandbox-certification.md)。
 
-## 当前目标
+## v0.8 原八步进度（历史）
 
 v0.8 规格与开发步骤已于 2026-12-02 完成重整（[requirements](docs/internals/specs/coordinator-command-center/requirements.md) R1～R35、[design](docs/internals/specs/coordinator-command-center/design.md) 第 1～26 节与 Property 1～123、[tasks](docs/internals/specs/coordinator-command-center/tasks.md) 任务 1～40，决策 [0022](docs/decisions/0022-cli-ops-and-verify-only.md)～[0024](docs/decisions/0024-v08-scope-focus-and-deferrals.md)）：
 - P6.1（Wave 1：任务 12～16、29.1）已完成实现、全量测试与 macOS 15.8.1 断网沙箱及依赖缓存实测；出口条目 P6-14、P6-30、P6-34、P6-35 通过，详见 [P6.1 报告](docs/reports/p6/report.md) 与 [证据索引](docs/reports/p6/evidence.json)。
 - Step 3（P6.2 + v0.8 契约地基：任务 35.1、18、23 非真实探测项、28.2～28.3、28.7、29.2、37.1、37.4 草稿部分）已完成实现与自动测试验证（Node v24.15.0 服务端 327/327、Web Vitest 64/64）；23.11 的 Codex 资格仍待验证；23.16 与 R6.15/R6.17 待后续在 `work/p0` 隔离仓库实测。
-- Step 4（Batch 4A～4D：tasks 19、20、21.1～21.17、25.1～25.6、26、29.3～29.5、29.8、35、36、37.3 及 37.4 进行中/汇报/合并队列部分）已完成实现与自动化测试验证（21.18 与 25.7 真实探测未运行）；Step 5（P7b：tasks 34.1～34.2）已完成实现、全量自动测试与 `Baton.app` 构建签名校验（34.3 本机桌面交互演练未运行）；Step 6（P6.4 6A～6F：tasks 17.1～17.5、22.1～22.16、29.6、29.7、29.9、29.11、37.2、37.4）已完成实现与全量自动化/Chrome E2E 验证（`test:server` 445/445、`test:web` 112/112；17.6 DSH 角色认证 `blocked` / `agy` 角色认证 `未运行`，22.17 桌面交互选择框置前与首次 TCC 拒绝 `未运行`）；Step 7（v0.8 M-C：tasks 39.2～39.4）已完成实现与自动化验证（39.1 已收口，agy QA、开发、修复的专属 PTY 与取消停写已从正常入口实测，生产能力未登记，盲测保持禁用）；Step 8（v0.8 M-D：task 40.1 与 40.2 脚本化 CP 评测）已完成实现与自动化验证（真实 Agent 对抗生成未运行，三项延后特性维持 `deferred`）。
+- Step 4（Batch 4A～4D：tasks 19、20、21.1～21.17、25.1～25.6、26、29.3～29.5、29.8、35、36、37.3 及 37.4 进行中/汇报/合并队列部分）已完成实现与自动化测试验证（21.18 已实测 SSH 与 pre-push，OpenPGP 未运行，25.7 已核对忽略文件覆盖反例与回滚拦截）；Step 5（P7b：tasks 34.1～34.2）已完成实现、全量自动测试与 `Baton.app` 构建签名校验（34.3 本机桌面交互演练未运行）；Step 6（P6.4 6A～6F：tasks 17.1～17.5、22.1～22.16、29.6、29.7、29.9、29.11、37.2、37.4）已完成实现与全量自动化/Chrome E2E 验证（`test:server` 445/445、`test:web` 112/112；17.6 DSH 角色认证 `blocked` / `agy` 角色认证 `未运行`，22.17 桌面交互选择框置前与首次 TCC 拒绝 `未运行`）；Step 7（v0.8 M-C：tasks 39.2～39.4）已完成实现与自动化验证（39.1 已收口，agy QA、开发、修复的专属 PTY 与取消停写已从正常入口实测，生产能力未登记，盲测保持禁用）；Step 8（v0.8 M-D：task 40.1 与 40.2 脚本化 CP 评测）已完成实现与自动化验证（真实 Agent 对抗生成未运行，三项延后特性维持 `deferred`）。
 - 范围收敛：取消业务 CLI 子命令（0022）；正式移出讨论会话（R30）、Telegram 通知/答复、本机会话文件解析、旧工作台残余与内置 DSH 支持（0025）；方案拆任务组（R27）保持延后（0024）。
-- 下一步开发顺序（详见 [roadmap](docs/internals/roadmap.md) 与 [TASK](TASK.md)）：**步骤 0（P5 收尾 + 补齐 Codex 与 Antigravity 只读审查认证）→ P7a（菜单栏常驻）→ P6.2（契约形成 + v0.8 数据模型）→ P6.3 + M-A/M-B（并行交付 + 防雷门禁 + 策略信任根 + `baton verify`）→ P7b（系统通知）→ P6.4（上手、Agent 舰队与策略设置）→ M-C（沙箱认证后启用先红与盲测）→ M-D（可选插件与评测集）**。
+- 原开发顺序（现行顺序详见 [roadmap](docs/internals/roadmap.md) 与 [TASK](TASK.md)）：**步骤 0（P5 收尾 + 补齐 Codex 与 Antigravity 只读审查认证）→ P7a（菜单栏常驻）→ P6.2（契约形成 + v0.8 数据模型）→ P6.3 + M-A/M-B（并行交付 + 防雷门禁 + 策略信任根 + `baton verify`）→ P7b（系统通知）→ P6.4（上手、Agent 舰队与策略设置）→ M-C（沙箱认证后启用先红与盲测）→ M-D（可选插件与评测集）**。
 
 ## 边界
 

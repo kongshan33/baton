@@ -1,41 +1,69 @@
 # Baton 系统架构（ARCHITECTURE）
 
-> 本文由 `DESIGN.md` v0.6 拆分而来，覆盖系统架构、模块职责、数据模型与数据流，并并入 v0.7 草案的架构增量。标注「v0.7 草案」的内容尚未实现。
-> 相关文档：[product-spec.md](product-spec.md)（需求、流程与行为）、[design-system.md](design-system.md)（视觉与交互规范）、[competitive.md](competitive.md)（竞品对照与差异化）、[技术设计](specs/coordinator-command-center/design.md)（v0.7 增量技术设计，规格 design.md）。
+> 新会话从本节和[执行断点](../../TASK.md)开始。按编号执行 `node tools/task-41.mjs 41.2` 可直接读取对应边界和步骤。节点责任与实现约束见[唯一技术设计](specs/coordinator-command-center/design.md#任务-41-的控制边界)，阶段验收见[任务 41](specs/coordinator-command-center/tasks.md#41-可信交付收口)。后文的 v0.7 草案保留历史背景，范围以决策 0022、0025、0027 为准。
 
 ## 总体架构
 
-采用 TypeScript、Node.js、SQLite 与本地 Web。任务控制服务独立于界面运行，SSE 推送事件，文件存储承载日志和候选产物。第一版不引入 Redis、微服务或消息中间件。
+**目标架构**　保留本地单服务，严格分开决策、外部执行和结果展示。[直接打开矢量图](baton-target.svg) · [查看交付流程](baton-delivery.svg) · [已实现与未验证项](../../PROJECT.md)
 
 ```mermaid
-flowchart TB
-  UI[Web 与 CLI] --> CORE[任务控制服务]
-  AI[协调 Agent] -->|结构化建议或 MCP 操作| CORE
-  CORE --> DB[SQLite 事实 输入 队列 知识索引]
-  CORE --> ENGINE[状态机与调度器]
-  CORE --> CTX[上下文组装器与记忆查询]
-  CTX --> DB
-  CTX --> STORE[差异 日志 验收证据]
-  CTX -->|角色上下文与交接包| DRIVER
-  ENGINE --> EFFECTS[持久化 Effects 与 Outbox]
-  EFFECTS --> DB
-  EFFECTS --> DRIVER
-  ENGINE --> REG[Agent 注册表]
-  REG --> DRIVER[原生与 ACP 适配器]
-  DRIVER --> RUN[受管理的 Agent 进程]
-  ENGINE --> WS[工作区与候选版本管理]
-  ENGINE --> CHECK[检查运行器]
-  ENGINE --> MCP[MCP 工具网关]
-  WS --> STORE
-  CHECK --> STORE
-  RUN --> STORE
+flowchart TD
+    UI["Web 指挥台 · MCP · macOS"] --> API["应用接口与权限校验"]
+    API --> CMD["任务命令处理"]
+    CMD --> CORE["任务状态机"]
+
+    CORE --> S["统一调度与资格判断"]
+    CORE --> G["统一验收裁决"]
+    CORE --> M["合并状态机"]
+
+    S --> DB[("SQLite 事实与证据")]
+    G --> DB
+    M --> DB
+    CORE --> DB
+
+    DB --> Q["持久化执行队列"]
+    Q --> A["Agent 执行器"]
+    Q --> C["检查执行器"]
+    Q --> W["Git 操作执行器"]
+
+    A --> R["执行回执与恢复对账"]
+    C --> R
+    W --> R
+    R --> CORE
+
+    DB --> V["任务、待办与交付报告"]
+    V --> UI
 ```
 
-协调 Agent 整理需求并建议角色分配；控制服务校验权限、状态、预算并执行。正常阶段流转由程序驱动，不让模型持续轮询。模型不能直接改数据库或自行标记任务完成。
+### 主线必须保留的边界
 
-协调分为接单路由与任务内规划两个角色。接单路由只确定任务归属、保留原始输入并处理明确的停止请求；技术分析与验收条件整理在 PLAN 阶段进行。可由同一模型承担两个角色，不要求两个常驻 Agent。长时间执行由运行器负责，协调 Agent 通过事件和短卡片获知结果。
+1. **UI → API → CMD → CORE**　Web、MCP 与 macOS 权限不同。只有经授权的用户在 Web 确认高风险操作。CLI 只做运维和离线校验。命令检查作用域与版本，状态机决定迁移。
+2. **CORE → S / G / M → DB**　控制内核单写 SQLite。统一判断能否派工、证据能否批准候选、能否写入目标，保留任务与合并两套状态。CORE 也直接记录命令决定。任务 DONE、用户接受、本地合并和推送成功分别判定。
+3. **DB → Q → A / C / W → R → CORE**　先持久化执行意图，再由 Agent、检查、Git 三类执行器做外部操作。回执必须经过对账和版本校验。停写未确认不冻结候选、不释放工作区。重启不盲重放，迟到结果不能批准新候选。
+4. **DB → V → UI**　任务、待办与报告取自事实，用户动作重新经过 API。模型自评、前端状态和统计都没有裁决权。缺少证据须显示未知或阻塞。
 
-借鉴 AO 的适配和反馈回派、Hermes 的持久化任务生命周期、Orka 的版本绑定验收门禁、OpenClaw 的后台任务与结果回传；实现保持 Baton 自己的任务契约。
+### 节点与代码的对应
+
+图中 Q 是逻辑上的持久化执行队列。现有代码分散使用 Effects、检查记录与合并条目，三类执行器还没有全部经过一致的异步回执路径。折线表示运行时协作，代码依赖方向见下节。
+
+| 节点 | 目前的责任入口 | 需要验证或收口的工作 |
+| --- | --- | --- |
+| UI、API | `apps/web/`、`apps/macos/`、`cli/mcp.ts`、`server/server.ts`、`server/permissions.ts` | 41.4 保持同一项目范围，明确可操作原因，权限在服务端复核 |
+| CMD、CORE | `server/app.ts` 的 `dispatch` 与 `tick`、`workflow/contract.ts`、`workflow/workflow.ts`、`core/core.ts` | 41.2～3 收敛分散判断，逐步分离慢操作，保留恢复语义 |
+| S | `projects/discover.ts`、`agents/registry.ts`、`workflow/scheduler.ts`、`workflow/router.ts` | 41.2 统一接单、派工与恢复的资格判定，区分无资格与暂时满载 |
+| G | `core/gate.ts`、`gate/`、`workflow/bound-checks.ts`、`workflow/reviews.ts` | 41.1、41.3 复用候选、验收与策略版本校验，拒绝过期证据 |
+| M | `workflow/merge.ts`、`workflow/merge-replay.ts` | 41.1 处理显式入队、目标前进、冲突、写前核对与本地同步 |
+| DB、Q | `store/store.ts`、`store/schema-v6.ts`、`core/core.ts`、合并条目与产物归档 | 41.3 业务状态与执行意图一致，跨进程执行可追溯，不增加第二个业务写者 |
+| A、C、W | `agents/native-driver.ts` 与 `packages/harness/`、`workspace/offline-check.ts`、`git/` | 41.3 先处理慢检查，再逐类验证派发、停止和恢复，保留 41.1 的 Git 保证 |
+| R | `Core.recover`、`Workflow.tick`、`processMergeEntry` | 41.1～3 按实际运行、操作标识、版本、外部引用对账，处理部分成功 |
+| V | `server/needs-you.ts`、`workflow/report.ts`、`workflow/metrics.ts`、`store/delivery-signals.ts` | 41.4～5 展示可信事实，另采集人工耗时、明确接受和交付后覆盖率 |
+| 全图 | [0027](../decisions/0027-delivery-first.md) 与 [P6 报告](../reports/p6/) | 41.6 用结果决定下一步，0026 仍是提案 |
+
+### 交付流程
+
+![从授权、派工、执行与验收到用户入队、重放、Git 操作和观测](baton-delivery.svg)
+
+服务端相对路径从 `apps/server/src/` 起算。实际调用与目标执行契约的差异见[技术设计](specs/coordinator-command-center/design.md#任务-41-的控制边界)。阶段结论以证据为准。
 
 ## 代码布局
 
@@ -48,15 +76,13 @@ flowchart TB
 | `core/` | 任务状态机（`Core`）与交付门禁（`evaluateGate` 纯函数及事实收集） | domain、store |
 | `agents/` | Integration 注册表、原生驱动、模拟驱动、运行驱动接口 | domain、store |
 | `workspace/` | worktree、候选冻结与归档、检查运行 | domain、store、core |
-| `checks/`（P6 计划） | 必需检查识别、失败标识、检查集合、断网沙箱与依赖缓存 | domain、store、core、workspace |
-| `git/`（P6 计划） | 提交、钩子、提交消息、签名与推送 | domain、store、core、workspace |
+| `checks/`、`git/` | 必需检查、依赖缓存与试跑，Git 提交、签名、钩子和推送 | domain、store、core、workspace |
+| `gate/` | 策略、风险、改动归属和确定性门禁 | domain、store、core、workspace、checks |
 | `knowledge/` | 上下文与交接包、项目知识、经验 | domain、store、core、agents、workspace |
-| `workflow/` | 开发、检查、审查、修复流水线与审查编排；P5、P6 计划加入路由、调度、契约、修订、合并队列、Mission、汇报与指标 | 以上各层 |
-| `coordinator/`（P6 计划） | 协调者起草、讨论与导入方案 | 以上各层 |
-| `projects/`（P6 计划） | 项目注册表、导入向导、仓库识别与最近仓库扫描 | 以上各层（不含 coordinator） |
-| `server/` | 本地 HTTP/SSE 服务、身份、服务发现与一次性登录、API 方法、记忆管理、API 客户端；P6 计划加入权限渠道、本机凭据、通知与 Telegram | 以上各层 |
-| `cli/` | 日常入口 `baton`（open、start、status、stop、logs、doctor、serve，决策 0015），开发入口 `fake`、`native`、`workflow`、`ui`、`serve`、`mcp` | 以上各层 |
-| `apps/server/src/web/` | 旧工作台页面（`/workspace`），原生 JS，不是 TypeScript 模块；其余视图迁到顶层 `apps/web/` 后删除 | — |
+| `workflow/` | 契约、调度、执行、检查、审查、修复、合并队列、报告和度量 | 以上各层 |
+| `coordinator/`、`projects/` | 分别管理草稿调查与项目导入、发现和注册 | 以上各层，彼此无依赖 |
+| `server/` | HTTP/SSE、身份、权限、命令入口、查询和通知 | 以上各层 |
+| `cli/` | 运维入口、离线校验、MCP 桥接与开发工具 | 以上各层 |
 
 仓库其他目录（npm workspaces，2026-11-22 起，决策 0017）：
 
@@ -65,10 +91,11 @@ flowchart TB
 | `apps/server/` | 包 `@baton/server`：`src/`（上表）、`tests/`、`tsconfig.json`（含测试，输出 `build/`）、`tsconfig.build.json`（只含 `src/`，输出 `dist/`） |
 | `apps/server/tests/` | `unit/`（`npm test` 运行，按被测模块命名，文件首行注明对应的 Property 或阶段验收编号）、`support/`（共享夹具与场景构造）、`fixtures/`（ACP、MCP 假服务与子进程宿主）、`live/`（调用真实 harness 的脚本，不在 `npm test` 中运行） |
 | `apps/web/` | 包 `@baton/web`：Web 指挥台，React 19 + TypeScript + CSS Modules（决策 0016）。「今天」页已迁移；只允许对 `apps/server/src/domain/types.ts` 与 `apps/server/src/server/types.ts` 做 `import type` |
-| `packages/harness/` | Python 监管代码（不是 npm 包）：共享模块、`runtime/`（运行时启动的 worker、检查与 MCP 调用）、`lab/`（P0 真实实验）、`tests/`、`requirements.txt`、`tools/`（DSH 的 npm 锁文件）。约束见 [packages/harness/README.md](../../packages/harness/README.md) |
+| `apps/macos/` | Swift 菜单栏与 LaunchAgent 托管，复用本机服务和 Web 界面 |
+| `packages/harness/` | Python 监管、运行时 worker、检查、隔离实测与测试。约束见 [packages/harness/README.md](../../packages/harness/README.md) |
 | `docs/` | 文档：`internals/`（产品、架构、设计系统、路线图、竞品）、`decisions/`、`reports/pN/`（阶段验收）、`prototypes/`、`history/`。职责见 [docs/README.md](../README.md) |
 
-构建产物：`npm run build` 先按 `apps/server/tsconfig.build.json` 编译 `apps/server/src/` 到 `apps/server/dist/`（`dist/cli/*.js` 为入口），再用 Vite 把 `apps/web/` 构建到 `apps/web/dist/`（带哈希的静态文件，无内联脚本与样式）。`npm test` 按 `apps/server/tsconfig.json` 编译 `src/` 与 `tests/` 到 `apps/server/build/`，先构建前端再运行，两者互不覆盖。运行时以仓库根（`package.json` 名为 `@baton/monorepo` 的目录）为工作目录，从 `apps/web/dist/` 与 `apps/server/src/web/`（旧页面）读取静态页面、从 `packages/harness/runtime/` 启动 Python，所以构建产物不能单独分发。
+构建产物：`npm run build` 先按 `apps/server/tsconfig.build.json` 编译 `apps/server/src/` 到 `apps/server/dist/`（`dist/cli/*.js` 为入口），再用 Vite 把 `apps/web/` 构建到 `apps/web/dist/`（带哈希的静态文件，无内联脚本与样式）。`npm test` 按 `apps/server/tsconfig.json` 编译 `src/` 与 `tests/` 到 `apps/server/build/`，先构建前端再运行，两者互不覆盖。运行时以仓库根（`package.json` 名为 `@baton/monorepo` 的目录）为工作目录，从 `apps/web/dist/` 读取静态页面、从 `packages/harness/runtime/` 启动 Python，所以构建产物不能单独分发。
 
 规格 design.md「代码布局」列出 P5、P6 计划新增的文件及其目录。
 
@@ -415,11 +442,16 @@ Task.status 本身不新增状态，DONE 仍表示候选验收通过。
 | 当前状态 | 触发与条件 | 下一状态 |
 | --- | --- | --- |
 | 无 | 用户把已 DONE 的候选加入队列 | queued |
-| queued | 位于队首且目标分支可写 | rebasing |
+| queued | 队首核对本地目标、远端目标与候选基准 | 目标已前进则重放，未前进则复核原候选后准备压缩提交 |
 | rebasing | 重放干净，生成新候选 | verifying |
 | rebasing | 出现冲突 | conflict，并创建关联的冲突解决 Task |
 | verifying | 必需检查通过；若重放涉及冲突解决或改动超出机械重放，还需独立审查通过 | merging |
-| verifying | 检查失败 | failed，创建修复 Task |
+| verifying | 必需检查失败或证据失效 | failed，关联修复草稿。基础设施故障仍在 verifying 等待恢复 |
+| conflict | 关联任务在冲突目标上完成检查与独立审查，用户重新入队 | 原条目转 cancelled，新条目按新位置排队 |
+| 准备压缩提交 | 提交说明被拒或签名不可用 | message_wait 或 signing_wait |
+| 准备写入 | 已持久化压缩提交及目标版本 | 允许推送时进入 pushing，仅本地写入时进入 merging |
+| pushing | 远端已前进，提交未被接收 | rebasing，废弃本次写入计划 |
+| pushing | 推送成功或发生非快进拒绝之外的错误 | merging，保留推送回执，按本地状态决定同步或等待 |
 | merging | 目标分支在主工作目录检出，且有未提交改动、路径冲突的未跟踪或被忽略文件、或进行中的 merge/rebase/cherry-pick/revert | waiting_clean_worktree，进入“需要你”；干净后重新核对 CAS 回到 merging；可改为合并到单独分支 |
 | merging | 目标分支更新并核对 | merged，同一事务记录 merged_revision 与合并前基准 |
 | merged | 对应 revert 任务的候选合并完成 | reverted，写入 reverted_by_task_id |
@@ -432,7 +464,8 @@ Task.status 本身不新增状态，DONE 仍表示候选验收通过。
 - scope_paths 重叠检查放在调度事务内，避免两个任务同时通过检查。
 - MergePreview 使用只读 git 操作（如 `git merge-tree`），不得改动任何分支或工作区。
 - MergeEntry 用 idempotency_key 保证重复入队只产生一条；合并前核对 target_revision_at_start 与当前主干。
-- 重放产生新的 Candidate，并通过 resulting_candidate_id 关联；旧 Candidate 的证据保留但不具备批准资格。
+- 重放产生新的 Candidate，`resulting_candidate_id` 指向重放结果，`replayOf` 指回原候选。原任务的 Pipeline 和 DONE 仍指向原候选。重放基准、检查版本、旧证据拒绝和写入恢复见[主设计 §11、§20.4](specs/coordinator-command-center/design.md)。
+- 远端接收后若检出分支暂时不能快进，仍记录 `merged` 与 `local_sync = pending`。恢复先核对原压缩提交是否已到达远端，再决定是否继续写入。
 - 汇报卡是派生视图，数据来自门禁结果、Candidate、Attempt、RoutingDecision 与 Event，不新增持久化实体。
 
 ### 已知风险与未决事项

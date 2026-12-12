@@ -17,6 +17,10 @@
 3. 源码目录职责与依赖方向见 [ARCHITECTURE「代码布局」](docs/internals/architecture.md#代码布局)。
 4. 较大的改动请先开 issue 讨论范围。
 
+## 按编号接续主线
+
+在仓库根运行 `node tools/task-41.mjs` 查看当前阶段，或指定 `node tools/task-41.mjs 41.2`、`node tools/task-41.mjs 41.2.4`。命令只读取[总体架构](docs/internals/architecture.md#总体架构)、主规格与交接，不调用 Agent 或启动服务。先对照任务的前置条件、边界和验证步骤。41.2 起，报告须逐项引用子任务号及实际证据。默认回归会核对图中节点和方向、编号入口、子项覆盖和阶段顺序。证据是否充分仍需审阅。
+
 ## 检查
 
 提交前运行：
@@ -26,6 +30,10 @@ npm run check   # 服务端与前端类型检查、Prettier 格式
 npm test        # 构建前端，运行服务端测试（apps/server/tests/unit）、浏览器端到端（需本机 Chrome，缺失时跳过）与 Vitest
 npm run dev:web # 监听 apps/web/ 变化并重新构建到 apps/web/dist，页面由 `baton` 服务提供
 ```
+
+开发[任务 41](docs/internals/specs/coordinator-command-center/tasks.md#41-可信交付收口) 时另运行 `sh tools/test-delivery.sh`。该命令编译并运行 `apps/server/tests/acceptance/` 中的待修复用例，失败会返回非零退出码。用例使用模拟 Agent、macOS、Git、`/usr/local/bin/python3` 与 `work/p0/` 下的临时仓库，推送只使用本地文件协议。编译产物单独放在 `work/p0/delivery-build/`。
+
+`npm test` 中的[交接检查](apps/server/tests/unit/delivery-handoff.test.ts)核对 `TASK.md` 标题中的阶段号与任务 41 首个未勾选项。每个完成项须在同一行链接 `docs/reports/p6/` 下写明阶段号的 Markdown 报告。41.1 和 41.2 一经勾选，对应验收用例会自动随默认回归运行。报告内容和真实验收仍需人工核对。
 
 改动 `packages/harness/` 的 Python 代码时另运行（venv 准备见 [packages/harness/SETUP.md](packages/harness/SETUP.md)）：
 

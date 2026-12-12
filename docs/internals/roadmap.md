@@ -4,6 +4,16 @@
 每个阶段的出口条目在 [PRODUCT_SPEC](product-spec.md)「MVP 验收清单」，详细任务在
 [tasks.md](specs/coordinator-command-center/tasks.md)。
 
+## 当前开发顺序
+
+先读[总体架构](architecture.md#总体架构)。[41.1](specs/coordinator-command-center/tasks.md#task-41-1)负责 G、M 的写入验证，[41.2](specs/coordinator-command-center/tasks.md#task-41-2)统一 S，[41.3](specs/coordinator-command-center/tasks.md#task-41-3)补齐 Q 到 A、C、W 再经 R 返回 CORE 的路径，[41.4](specs/coordinator-command-center/tasks.md#task-41-4)核对 V 与用户操作，[41.5](specs/coordinator-command-center/tasks.md#task-41-5)实测使用效果，[41.6](specs/coordinator-command-center/tasks.md#task-41-6)按全图复评投入。
+
+自 2026-12-12 按[决策 0027](../decisions/0027-delivery-first.md)执行。**41.1 合并与推送 → 41.2 调度与阻塞 → 41.3 响应与恢复 → 41.4 用户决策 → 41.5 日常对照 → 41.6 取舍复评**。验收条件和完成证据统一放在[任务 41](specs/coordinator-command-center/tasks.md#41-可信交付收口)，执行断点只更新 [TASK.md](../../TASK.md)。
+
+下表和 12 月 2 日、11 日的计划保留原阶段依赖与验收责任。先前已通过的演练和实现勾选不能消除新反例。可提前准备真实验收与采样，按版本分组，缺失证据保持未验证。阶段结论不能自动开启盲测、合并、发布或启动 v0.9。
+
+## 原阶段与依赖
+
 | 阶段 | 目标 | 依赖 | 完成证据 | 状态 |
 | --- | --- | --- | --- | --- |
 | P0 接口与能力证据 | 三工具固定版本的真实修改、取消、恢复与权限边界 | 无 | P0-01～04；[p0/](../reports/p0/report.md) | PASS |

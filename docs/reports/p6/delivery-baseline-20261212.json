@@ -1,0 +1,320 @@
+{
+  "asOf": "2026-12-12",
+  "gitHeadAtReview": "fbba994",
+  "scope": "Baton 工作区快照。使用模拟 Agent、本机服务、SQLite 和临时 Git 仓库。无真实模型和外部远端操作。",
+  "runtime": "v24.15.0",
+  "reproduction": "本文件保留评审当时的五组观测。sh tools/test-delivery.sh 覆盖前两组和第三组的授权后失去资格变体，新增重放成功对照。后两组仅为历史诊断。",
+  "acceptance": {
+    "command": "sh tools/test-delivery.sh",
+    "environment": "macOS, Node 24.15.0, scripted agents, work/p0 temporary Git repositories, file transport only",
+    "exitCode": 1,
+    "passed": 2,
+    "failed": 4,
+    "skipped": 0,
+    "results": [
+      [
+        "41.1 unchanged target",
+        "PASS",
+        "合并后的树与审查过的候选一致"
+      ],
+      [
+        "41.1 replay, CAP = 5",
+        "FAIL",
+        "组合后断言不通过，实际目标引用仍发生变化"
+      ],
+      [
+        "41.1 replay, CAP = 7",
+        "FAIL",
+        "队列记录合并成功，但缺少关联的新候选"
+      ],
+      [
+        "41.1 clean push",
+        "PASS",
+        "本地与临时接收端指向同一合并结果"
+      ],
+      [
+        "41.1 unpublished history",
+        "FAIL",
+        "含非队列提交时临时接收端仍被更新"
+      ],
+      [
+        "41.2 reviewer disqualified after authorization",
+        "FAIL",
+        "授权后撤销审查资格，审查排队 40 轮后仍为 QUEUED，期望 WAITING_INPUT"
+      ]
+    ],
+    "handoff": "交接检查 2/2 通过。独立临时副本模拟勾选 41.1、附带报告并切换到 41.2，运行默认交接测试文件并筛选 CAP = 5 用例，因目标引用改变而返回非零。未改动正式勾选。",
+    "limits": "这是修复前基线。未测试真实模型、生产推送、真人接受或长期效果。不能替代 41.1 全部验收。"
+  },
+  "cases": [
+    {
+      "topic": "主干前进后的重放",
+      "basis": "R10.4～5、R10.10、R20.15",
+      "expected": "重放得到的新树应重新执行必需检查。检查失败时保留目标分支。",
+      "description": "控制组未移动主干。实验组只修改另一个文件中的上限。候选与新主干各自通过，合并后断言失败。离线校验的检查范围见 offlineScope。",
+      "source": [
+        "apps/server/src/workflow/merge.ts:583",
+        "apps/server/src/workflow/merge.ts:644",
+        "apps/server/src/cli/verify.ts:108"
+      ],
+      "observed": [
+        {
+          "moved": false,
+          "rule": "from calc import multiply; from limits import CAP; assert multiply(2,3)<=CAP",
+          "baseCheck": "PASS",
+          "task": "DONE",
+          "candidateCheck": "PASS",
+          "targetCheck": "PASS",
+          "advanced": false,
+          "queue": {
+            "state": "merged",
+            "resulting_candidate_id": null,
+            "check_set_version": 1
+          },
+          "targetWritten": true,
+          "reviewedTree": "3d22e47f7c677dde18be20c18b302035f9febf48",
+          "finalTree": "3d22e47f7c677dde18be20c18b302035f9febf48",
+          "gatesBefore": 17,
+          "gatesAfter": 17,
+          "checksBefore": 2,
+          "checksAfter": 2,
+          "gatesBoundToCandidateTree": 17,
+          "gatesBoundToFinalTree": 17,
+          "finalCheck": "PASS",
+          "offlineVerify": true,
+          "offlineScope": [
+            "commit_exists",
+            "trailers_present",
+            "tree_hash_match",
+            "evidence_digest_format",
+            "base_policy_load",
+            "gate1_recompute"
+          ]
+        },
+        {
+          "moved": true,
+          "rule": "from calc import multiply; from limits import CAP; assert multiply(2,3)<=CAP",
+          "baseCheck": "PASS",
+          "task": "DONE",
+          "candidateCheck": "PASS",
+          "targetCheck": "PASS",
+          "advanced": true,
+          "queue": {
+            "state": "merged",
+            "resulting_candidate_id": null,
+            "check_set_version": 1
+          },
+          "targetWritten": true,
+          "reviewedTree": "3d22e47f7c677dde18be20c18b302035f9febf48",
+          "finalTree": "84d4f0a72afab547256f9e7e30fea19a5639b139",
+          "gatesBefore": 17,
+          "gatesAfter": 17,
+          "checksBefore": 2,
+          "checksAfter": 2,
+          "gatesBoundToCandidateTree": 17,
+          "gatesBoundToFinalTree": 0,
+          "finalCheck": "FAIL (assertion)",
+          "offlineVerify": true,
+          "offlineScope": [
+            "commit_exists",
+            "trailers_present",
+            "tree_hash_match",
+            "evidence_digest_format",
+            "base_policy_load",
+            "gate1_recompute"
+          ]
+        }
+      ]
+    },
+    {
+      "topic": "自动推送的提交归属",
+      "basis": "R25.22",
+      "expected": "本地存在未推送的非队列提交时，只允许本地合并。",
+      "description": "控制组与实验组只差一条本地模拟提交。两边均用临时裸仓库作接收端，Git 只允许本机文件传输。",
+      "source": [
+        "apps/server/src/workflow/merge.ts:559",
+        "apps/server/src/git/push.ts:75"
+      ],
+      "observed": [
+        {
+          "localTestOnly": true,
+          "userCommit": false,
+          "localAheadAtStart": false,
+          "remoteUpdated": true,
+          "unrelatedNoteReceived": false,
+          "queueResult": {
+            "state": "merged",
+            "push_status": "pushed",
+            "push_error": null
+          },
+          "userCommitReceived": false,
+          "task": "DONE",
+          "candidateCheck": "PASS",
+          "finalCheck": "PASS",
+          "targetTreeUnchangedSinceReview": true
+        },
+        {
+          "localTestOnly": true,
+          "userCommit": true,
+          "localAheadAtStart": true,
+          "remoteUpdated": true,
+          "unrelatedNoteReceived": true,
+          "queueResult": {
+            "state": "merged",
+            "push_status": "pushed",
+            "push_error": null
+          },
+          "userCommitReceived": true,
+          "task": "DONE",
+          "candidateCheck": "PASS",
+          "finalCheck": "PASS",
+          "targetTreeUnchangedSinceReview": true
+        }
+      ]
+    },
+    {
+      "topic": "缺少审查者时的调度",
+      "basis": "R34.2",
+      "expected": "找不到合格审查者时，任务应请求处理并出现在待办中。",
+      "description": "先通过服务的 App.tick 调度。对同一任务直接调用一次 Workflow.tick 作为定位问题的对照。",
+      "source": [
+        "apps/server/src/server/app.ts:3476",
+        "apps/server/src/server/app.ts:3576",
+        "apps/server/src/workflow/scheduler.ts:186",
+        "apps/server/src/workflow/workflow.ts:1627"
+      ],
+      "observed": {
+        "afterAuthorization": {
+          "developerEligible": true,
+          "reviewerEligible": false,
+          "status": "QUEUED",
+          "phase": "PLAN",
+          "pipeline": false,
+          "pendingRequests": 0,
+          "attempts": 0,
+          "taskOnNeedsList": false,
+          "recordedBlocks": [],
+          "routingDecisions": 0,
+          "checks": 0
+        },
+        "reviewWaitTicks": 39,
+        "afterAppTicks": {
+          "developerEligible": true,
+          "reviewerEligible": false,
+          "status": "QUEUED",
+          "phase": "REVIEW",
+          "pipeline": true,
+          "pendingRequests": 0,
+          "attempts": 1,
+          "taskOnNeedsList": false,
+          "recordedBlocks": [],
+          "routingDecisions": 0,
+          "checks": 2
+        },
+        "workflowAlone": true,
+        "afterOneDirectWorkflowTick": {
+          "developerEligible": true,
+          "reviewerEligible": false,
+          "status": "WAITING_INPUT",
+          "phase": "REVIEW",
+          "pipeline": true,
+          "pendingRequests": 1,
+          "attempts": 1,
+          "taskOnNeedsList": true,
+          "recordedBlocks": [],
+          "routingDecisions": 0,
+          "checks": 2
+        }
+      }
+    },
+    {
+      "topic": "资格变化时的调度",
+      "basis": "R34.2 及接单诊断",
+      "expected": "资格缺失和暂时满载应分别展示原因。",
+      "description": "授权后撤去模拟开发者的资格，推进六轮。恢复该资格，但仍没有审查者。",
+      "source": [
+        "apps/server/src/server/app.ts:573",
+        "apps/server/src/projects/discover.ts:128",
+        "apps/server/src/workflow/scheduler.ts:187"
+      ],
+      "observed": {
+        "afterAuthorization": {
+          "developerEligible": true,
+          "reviewerEligible": false,
+          "status": "QUEUED",
+          "phase": "PLAN",
+          "pipeline": false,
+          "pendingRequests": 0,
+          "attempts": 0,
+          "taskOnNeedsList": false,
+          "recordedBlocks": [],
+          "routingDecisions": 0,
+          "checks": 0
+        },
+        "firstSixTicksWithoutDeveloper": {
+          "developerEligible": false,
+          "reviewerEligible": false,
+          "status": "QUEUED",
+          "phase": "PLAN",
+          "pipeline": false,
+          "pendingRequests": 0,
+          "attempts": 0,
+          "taskOnNeedsList": false,
+          "recordedBlocks": [],
+          "routingDecisions": 0,
+          "checks": 0
+        },
+        "developerRestoredReviewerStillAbsent": {
+          "developerEligible": true,
+          "reviewerEligible": false,
+          "status": "QUEUED",
+          "phase": "REVIEW",
+          "pipeline": true,
+          "pendingRequests": 0,
+          "attempts": 1,
+          "taskOnNeedsList": false,
+          "recordedBlocks": [],
+          "routingDecisions": 0,
+          "checks": 2
+        }
+      }
+    },
+    {
+      "topic": "必需检查期间的服务响应",
+      "basis": "本次诊断",
+      "expected": "长检查期间仍可处理状态请求。",
+      "description": "单次本机测量。单个检查主动等待两秒。另一个进程访问同一服务的 /health。同期在跑仓库回归，数值不可当作日常性能基准。",
+      "source": [
+        "apps/server/src/server/server.ts:413",
+        "apps/server/src/workflow/workflow.ts:1392",
+        "apps/server/src/workspace/workspace.ts:418",
+        "apps/server/src/workspace/offline-check.ts:216"
+      ],
+      "observed": {
+        "mode": "one synthetic 2 s required candidate check, concurrent regression suite",
+        "tickDurationMs": 2506,
+        "checks": [
+          {
+            "exitCode": 0,
+            "passed": true
+          },
+          {
+            "exitCode": 0,
+            "passed": true
+          }
+        ],
+        "requestCount": 60,
+        "nonOverlappingMedianMs": 2,
+        "requestsDuringFirstTick": [
+          {
+            "start": 42,
+            "end": 2722,
+            "latencyMs": 2680,
+            "code": 200
+          }
+        ],
+        "offsets": "milliseconds relative to start of the check tick"
+      }
+    }
+  ]
+}

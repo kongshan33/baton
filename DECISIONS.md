@@ -28,6 +28,7 @@
 | [0024：v0.8 范围聚焦与延后](docs/decisions/0024-v08-scope-focus-and-deferrals.md) | accepted（由 0025 进一步收敛） | 优先补齐 Codex 与 Antigravity 认证，重排 M-A～M-D 里程碑；讨论会话与 Telegram 已由 0025 正式移出，方案拆任务组保持延后 |
 | [0025：首批范围瘦身](docs/decisions/0025-scope-trim-batch1.md) | accepted | 正式移出讨论会话（R30）、Telegram 通知/答复、本机会话文件解析、旧工作台残余与内置 DSH 支持；保留 Claude Code、Codex 与通用 ACP |
 | [0026：v0.9 架构与性能/冗余计算门禁边界](docs/decisions/0026-v09-architecture-and-performance-gates.md) | proposed（planned） | 确立“运行期测量发现、审查者解释分诊”原则，补充 preload 探针与观测覆盖率、审查轮拆分+覆盖回执、`advisory` 证据门槛与不可解决边界，归入 v0.9 分四期推进 |
+| [0027：先验证日常交付，再扩大编排能力](docs/decisions/0027-delivery-first.md) | accepted | 优先保证最终写入与派工可信，按真实任务的人工成本和交付质量决定后续投入，任务 41 分阶段验收 |
 
 新增记录使用 `docs/decisions/NNNN-short-title.md`，写明背景、选择、影响、验证与状态
 （proposed / accepted / superseded）。替代旧决策时保留原因并链接新记录；不把未决定的方案写成现状。

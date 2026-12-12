@@ -1,0 +1,134 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1156" viewBox="0 0 1440 1156" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">Baton 交付流程与任务 41 的改动边界</title>
+  <desc id="desc">四类本机入口共用控制内核。任务从左到右经过授权、调度、执行与独立验收。只有用户显式入队才进入第二行，从右向左核验最终候选、合并、按策略推送并观测结果。下方为事实归属和规划中的演进。</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10Z" fill="#436689"/></marker>
+    <marker id="teal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#047768"/></marker>
+    <style>
+      text {font-family:"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif; fill:#132f48}
+      .title {font-size:34px; font-weight:680}
+      .h {font-size:22px; font-weight:650}
+      .small {font-size:17px; fill:#415d73}
+      .caption {font-size:17px; font-weight:650; fill:#275c94}
+      .step {font-size:16px; font-weight:650; letter-spacing:.6px; fill:#275c94}
+      .accent {fill:#056e63}
+      .light {fill:#e9f4ff}
+      .muted {fill:#bed7ef}
+      .plan {fill:#895000}
+      .flow {fill:none; stroke:#436689; stroke-width:2.6; marker-end:url(#arrow)}
+      .return {fill:none; stroke:#047768; stroke-width:2.6; marker-end:url(#teal)}
+    </style>
+  </defs>
+  <rect width="1440" height="1156" fill="#f6f9fc"/>
+  <text x="42" y="60" class="title">Baton   /   交付流程与事实归属</text>
+  <text x="40" y="96" class="small">从用户授权到可验证的交付，任务状态、Git 写入与实际使用效果分别记录。</text>
+  <text x="1132" y="57" class="caption">任务 41     ·     控制与数据流</text>
+  <text x="1132" y="90" class="small">实线表示运行路径，虚框表示目标</text>
+  <rect x="40" y="124" width="322" height="88" rx="13" fill="#fff" stroke="#b7cadc" stroke-width="1.5"/>
+  <text x="59" y="159" class="h">Web 指挥台</text>
+  <text x="59" y="191" class="small">用户确认契约、策略和入队</text>
+  <path d="M201 212v32" class="flow"/>
+  <rect x="386" y="124" width="322" height="88" rx="13" fill="#fff" stroke="#b7cadc" stroke-width="1.5"/>
+  <text x="405" y="159" class="h">MCP 桥接</text>
+  <text x="405" y="191" class="small">按身份和项目授权查询、提议</text>
+  <path d="M547 212v32" class="flow"/>
+  <rect x="732" y="124" width="322" height="88" rx="13" fill="#fff" stroke="#b7cadc" stroke-width="1.5"/>
+  <text x="751" y="159" class="h">macOS 菜单栏</text>
+  <text x="751" y="191" class="small">托管服务、查看待办、打开 Web</text>
+  <path d="M893 212v32" class="flow"/>
+  <rect x="1078" y="124" width="322" height="88" rx="13" fill="#fff" stroke="#b7cadc" stroke-width="1.5"/>
+  <text x="1097" y="159" class="h">本机 CLI</text>
+  <text x="1097" y="191" class="small">运维与发现，verify 离线只读</text>
+  <path d="M1239 212v32" class="flow"/>
+  <rect x="40" y="248" width="1360" height="94" rx="13" fill="#153753" stroke="#153753" stroke-width="1.5"/>
+  <text x="61" y="286" class="h light">本机服务   ·   Node.js + TypeScript</text>
+  <text x="61" y="319" class="small muted">HTTP / SSE     ·     身份、渠道、项目权限</text>
+  <text x="520" y="286" class="h light">App.dispatch</text>
+  <text x="520" y="319" class="small muted">校验命令，高风险操作仅限用户经 Web 确认</text>
+  <text x="993" y="286" class="h light">App.tick</text>
+  <text x="993" y="319" class="small muted">推进任务、合并队列与恢复对账</text>
+  <path d="M164 342v33" class="flow"/>
+  <rect x="40" y="379" width="248" height="187" rx="13" fill="#fff" stroke="#aac5e3" stroke-width="1.5"/>
+  <text x="57" y="410" class="step">01   授权</text>
+  <text x="57" y="446" class="h">草稿与契约</text>
+  <text x="57" y="482" class="small">协调者提出建议</text>
+  <text x="57" y="511" class="small">用户确认范围、验收项</text>
+  <text x="57" y="540" class="small">绑定契约、检查与策略</text>
+  <path d="M288 467h27" class="flow"/>
+  <rect x="318" y="379" width="248" height="187" rx="13" fill="#fff" stroke="#aac5e3" stroke-width="1.5"/>
+  <text x="335" y="410" class="step">02   派工</text>
+  <text x="335" y="446" class="h">调度与路由</text>
+  <text x="335" y="482" class="small">项目并行度与范围冲突</text>
+  <text x="335" y="511" class="small">角色、额度与空闲槽位</text>
+  <text x="335" y="540" class="small">登记派工决策和副作用</text>
+  <path d="M566 467h27" class="flow"/>
+  <rect x="596" y="379" width="248" height="187" rx="13" fill="#fff" stroke="#aac5e3" stroke-width="1.5"/>
+  <text x="613" y="410" class="step">03   执行</text>
+  <text x="613" y="446" class="h">受监管的 Agent</text>
+  <text x="613" y="482" class="small">适配器与 Python 监管</text>
+  <text x="613" y="511" class="small">独立 worktree 内修改</text>
+  <text x="613" y="540" class="small">确认停写后冻结候选</text>
+  <path d="M844 467h27" class="flow"/>
+  <rect x="874" y="379" width="248" height="187" rx="13" fill="#fff" stroke="#aac5e3" stroke-width="1.5"/>
+  <text x="891" y="410" class="step">04   验收</text>
+  <text x="891" y="446" class="h">检查与独立审查</text>
+  <text x="891" y="482" class="small">核对候选、版本和回执</text>
+  <text x="891" y="511" class="small">必要时修复并重新验收</text>
+  <text x="891" y="540" class="small">由程序裁决是否通过</text>
+  <path d="M1122 467h27" class="flow"/>
+  <rect x="1152" y="379" width="248" height="187" rx="13" fill="#fff" stroke="#aac5e3" stroke-width="1.5"/>
+  <text x="1169" y="410" class="step">05   汇报</text>
+  <text x="1169" y="446" class="h">任务 DONE</text>
+  <text x="1169" y="482" class="small">展示证据、风险与缺口</text>
+  <text x="1169" y="511" class="small">用户决定接受或拒绝</text>
+  <text x="1169" y="540" class="small">尚未写入目标分支</text>
+  <path d="M1276 566v58" class="return"/>
+  <text x="42" y="602" class="small">派工或验收受阻时，保留已有证据。需要人处理的问题进入待办，解决后由服务复核。</text>
+  <text x="1076" y="602" class="caption accent">用户显式入队</text>
+  <rect x="40" y="628" width="316" height="151" rx="13" fill="#e8f7f3" stroke="#90cabc" stroke-width="1.5"/>
+  <text x="56" y="659" class="step accent">09   核对效果</text>
+  <text x="56" y="694" class="h accent">交付后观测</text>
+  <text x="56" y="729" class="small">CI 失败、撤销、紧急修复</text>
+  <text x="56" y="756" class="small">核对归因与观测覆盖率</text>
+  <rect x="388" y="628" width="316" height="151" rx="13" fill="#e8f7f3" stroke="#90cabc" stroke-width="1.5"/>
+  <text x="404" y="659" class="step accent">08   发布范围</text>
+  <text x="404" y="694" class="h accent">本地与远端分别确认</text>
+  <text x="404" y="729" class="small">保留用户提交，按策略只快进推送</text>
+  <text x="404" y="756" class="small">记录推送、同步与恢复结果</text>
+  <path d="M388 705h-29" class="return"/>
+  <rect x="736" y="628" width="316" height="151" rx="13" fill="#e8f7f3" stroke="#90cabc" stroke-width="1.5"/>
+  <text x="752" y="659" class="step accent">07   写入条件</text>
+  <text x="752" y="694" class="h accent">重放与证据复核</text>
+  <text x="752" y="729" class="small">目标前进时新建候选、重跑检查</text>
+  <text x="752" y="756" class="small">冲突需独立复审，写前再核对</text>
+  <path d="M736 705h-29" class="return"/>
+  <rect x="1084" y="628" width="316" height="151" rx="13" fill="#e8f7f3" stroke="#90cabc" stroke-width="1.5"/>
+  <text x="1100" y="659" class="step accent">06   排队</text>
+  <text x="1100" y="694" class="h accent">合并队列</text>
+  <text x="1100" y="729" class="small">仅当前候选，按项目排队</text>
+  <text x="1100" y="756" class="small">入队幂等，队首处理</text>
+  <path d="M1084 705h-29" class="return"/>
+  <text x="41" y="827" class="h">事实归属与恢复</text>
+  <text x="265" y="825" class="small">控制服务持有业务写入权，文件和外部回执通过标识与记录关联。</text>
+  <rect x="40" y="850" width="440" height="123" rx="13" fill="#fff" stroke="#b7cadc" stroke-width="1.5"/>
+  <text x="58" y="885" class="h">SQLite   /   控制事实</text>
+  <text x="58" y="920" class="small">任务、版本、授权、派工与队列</text>
+  <text x="58" y="948" class="small">Effects、Outbox 与回执用于重启对账</text>
+  <rect x="500" y="850" width="440" height="123" rx="13" fill="#fff" stroke="#b7cadc" stroke-width="1.5"/>
+  <text x="518" y="885" class="h">文件与 Git   /   交付内容</text>
+  <text x="518" y="920" class="small">候选树、差异、日志与检查产物</text>
+  <text x="518" y="948" class="small">写入前核对预期引用，禁止强制推送</text>
+  <rect x="960" y="850" width="440" height="123" rx="13" fill="#fff" stroke="#b7cadc" stroke-width="1.5"/>
+  <text x="978" y="885" class="h">Python 监管   /   进程事实</text>
+  <text x="978" y="920" class="small">进程归属、取消、退出与停写证明</text>
+  <text x="978" y="948" class="small">无法确认停写时，保留工作区和占用</text>
+  <rect x="40" y="997" width="1360" height="127" rx="13" fill="#fff8e9" stroke="#c7923d" stroke-width="1.5" stroke-dasharray="7 5"/>
+  <text x="60" y="1036" class="h plan">任务 41   /   演进目标</text>
+  <text x="360" y="1035" class="small plan">先保障可信交付，再减少用户投入。阶段是否通过，以任务清单和报告为准。</text>
+  <text x="60" y="1089" class="caption plan">41.1  合并重验</text>
+  <text x="287" y="1089" class="caption plan">41.2  统一派工</text>
+  <text x="514" y="1089" class="caption plan">41.3  异步与恢复</text>
+  <text x="741" y="1089" class="caption plan">41.4  人工决策</text>
+  <text x="968" y="1089" class="caption plan">41.5  真实对照</text>
+  <text x="1195" y="1089" class="caption plan">41.6  方向复评</text>
+</svg>
