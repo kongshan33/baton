@@ -31,6 +31,7 @@ const FILTERS: StatusFilter[] = [
   'all',
   'in_progress',
   'needs_you',
+  'done',
   'done_unmerged',
   'merged',
   'failed',
@@ -219,6 +220,8 @@ test('Property 62: tasks_list search, statusFilter, ordering, localDate, reverte
                 matchesFilter = !terminalSet.has(s.status) && !isNeedsYou;
               } else if (statusFilter === 'needs_you') {
                 matchesFilter = isNeedsYou;
+              } else if (statusFilter === 'done') {
+                matchesFilter = s.status === 'DONE';
               } else if (statusFilter === 'done_unmerged') {
                 matchesFilter = s.status === 'DONE' && !isMerged;
               } else if (statusFilter === 'merged') {

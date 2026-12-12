@@ -19,9 +19,15 @@
 
 ## Web 首页
 
+首页二级导航为「今天」和「合并队列」。首页牌堆与铃铛共用 `needs_you_list` 的全部分页结果；牌堆按当前项目筛选，铃铛按账号权限汇总。旧的 Agent、待办与汇报书签兼容。[P2 验收](docs/reports/p6/home-navigation-20261211.md)
+
+全部任务页默认收起近 30 天的项目统计，可切换到近 7 或 90 天，下载当前区间的 CSV。全局设置通过 `retention_get` 读取 SQLite 中的保留期限；策略页显示生产宿主盲测的禁用状态与沙箱认证情况。[真实 Chrome 回归](apps/server/tests/unit/web-e2e.test.ts)覆盖刷新后读回备份天数和下载所选区间的 CSV。
+
 日常 CLI（2026-11-21，决策 0015，模拟测试 `apps/server/tests/unit/service.test.ts`、`apps/server/tests/unit/baton-cli.test.ts`）：`baton`/`open` 启动或连接后台服务并用一次性链接打开 Web；`start`、`status`、`stop`、`logs`、`doctor`、`serve` 已实现。停止在有活动执行时默认拒绝，`--cancel-running` 进入 draining，确认停写后才关闭；无法确认时保持 draining。已在本机 Chrome 验证一次性链接登录，用 PTY 挂断验证后台进程存活。真实 harness 执行中的取消停止仍待演练。见 [31.5 报告](docs/reports/p6/cli-live.md)。TUI 暂缓。
 
 v2「今天」已接入 P4 本地服务，并于 2026-11-21 迁移为 React（`apps/web/`，决策 0016）：像素对比 9 张截图中 6 张一致、3 张差异在渲染噪声范围内；52 项组件测试、12 项真实 Chrome 端到端（含 SSE 实时更新、提交流程、CSP 零违规）通过。其余页面（旧工作台 `/workspace`）仍是原生 JS。首页按当前项目展示未结束任务、待答问题、草稿和等待处理事项，订阅项目事件更新。任务目标、修改范围和验收条件由用户确认后提交。原工作台保留详情、消息与记忆入口。跨项目待办汇总与人工介入统计见后续阶段。
+
+首页的手工入口直接展开草稿契约卡。用户可保存字段、停止自动整理、丢弃草稿或确认推断答复。运行页支持暂停、复制人工接管命令，以及在契约修订预览中编辑和删除已有验收条件。停写超时后可重试或取消修订。[交互验收](docs/reports/p6/draft-running-controls-20261211.md)
 
 首页目标、粘贴讨论、MCP 推送与草稿内消息已接入后台只读调查。2026-12-11 在隔离服务状态中，从普通草稿 RPC 验证 Claude Code 2.1.332 读取仓库文件并返回范围与验收条件，任务保持 DRAFT；Codex 0.172.0 未取得协调者资格。[23.11 探测与入口验收](docs/reports/p6/draft-investigations-20261211.md)
 

@@ -596,6 +596,26 @@ function AgentCard({
           )}
         </p>
       )}
+      {(a.kind === 'claude' || a.kind === 'codex') &&
+        a.coordinator &&
+        a.coordinator.status !== 'ready' && (
+          <p className={s.hint}>
+            {a.coordinator.status === 'pending'
+              ? tr(
+                  '后台起草：随认证自动就绪',
+                  'Auto-drafting: certified automatically with role verification',
+                )
+              : a.coordinator.reason
+                ? tr(
+                    `后台起草：暂不可用（${reasonText(a.coordinator.reason)}）`,
+                    `Auto-drafting: unavailable (${reasonText(a.coordinator.reason)})`,
+                  )
+                : tr(
+                    '后台起草：暂不可用，可手工填写契约',
+                    'Auto-drafting: unavailable; contracts can be filled manually',
+                  )}
+          </p>
+        )}
       {manage && (a.setupId || plans) && (
         <>
           <ErrorLine text={action.error && reasonText(action.error)} />

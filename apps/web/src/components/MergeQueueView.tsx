@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
@@ -101,6 +101,7 @@ export interface MergeQueueData {
 
 export interface MergeQueueViewProps {
   project: ProjectView;
+  entryId?: string;
   /** Optional pre-loaded queue data; when omitted, fetches via `merge_queue_list`. */
   data?: MergeQueueData | null;
   onBack?: () => void;
@@ -194,6 +195,7 @@ function renderTrailers(
 export function MergeQueueView({
   project,
   data: initialData,
+  entryId,
   onBack,
   onOpenTask,
   onOpenOlderMerges,
@@ -207,6 +209,14 @@ export function MergeQueueView({
   });
 
   const data = initialData !== undefined ? initialData : (queueQuery.data ?? null);
+  const hasTarget = Boolean(
+    entryId &&
+      (data?.queue.some((entry) => entry.id === entryId) ||
+        data?.merged?.some((entry) => entry.id === entryId)),
+  );
+  useEffect(() => {
+    if (hasTarget) document.getElementById('merge-' + entryId)?.focus();
+  }, [entryId, hasTarget]);
   const targetBranch = data?.targetBranch ?? project.targetBranch ?? 'main';
 
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -262,8 +272,8 @@ export function MergeQueueView({
 
   const olderMergesHref = `/?project=${encodeURIComponent(project.id)}&view=tasks&f=merged`;
 
-  return (
-    <div className={s.page} data-testid="merge-queue-view">
+  const header = (
+    <>
       {onBack && (
         <button type="button" className={s.back} onClick={onBack}>
           {tr('← 今天', '← Today')}
@@ -281,7 +291,25 @@ export function MergeQueueView({
           )}
         </p>
       </div>
+    </>
+  );
 
+  if (initialData === undefined && !data) {
+    return (
+      <div className={s.page} data-testid="merge-queue-view">
+        {header}
+        {queueQuery.error ? (
+          <ErrorLine text={queueQuery.error.message} />
+        ) : (
+          <p role="status">{tr('正在加载合并队列…', 'Loading merge queue…')}</p>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className={s.page} data-testid="merge-queue-view">
+      {header}
       <section className={s.intro}>
         <Mascot mood={needsAttention ? 'need' : queue.length > 0 ? 'work' : 'idle'} />
         <div className={s.bubble} aria-live="polite">
@@ -367,6 +395,8 @@ export function MergeQueueView({
             return (
               <li
                 key={entry.id}
+                id={'merge-' + entry.id}
+                tabIndex={-1}
                 className={cx(s.row, isActive && s.rowHead, isNeed && s.rowNeed)}
                 data-testid={`merge-entry-${entry.id}`}
                 data-state={entry.state}
@@ -842,6 +872,8 @@ export function MergeQueueView({
             return (
               <li
                 key={m.id}
+                id={'merge-' + m.id}
+                tabIndex={-1}
                 className={cx(s.row, pushFailed && s.rowNeed)}
                 data-testid={`merged-entry-${m.id}`}
               >

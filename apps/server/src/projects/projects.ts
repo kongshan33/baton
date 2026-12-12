@@ -1,3 +1,5 @@
+import { readBasePolicy } from './base-policy.js';
+import { latestPolicySnapshot } from '../store/v08.js';
 import { HEARTBEAT_TIMEOUT_MS } from '../store/delivery-signals.js';
 import { SAMPLE_PERCENT } from '../store/delivery-audits.js';
 import { spawnSync } from 'node:child_process';
@@ -446,10 +448,52 @@ export interface NeedsYouListItem {
   projectName: string;
   taskId: string | null;
   kind: string;
+  taskTitle?: string;
   summary: string;
   noticeSummary: string;
   createdAt: number;
   link: string;
+}
+
+// The menu and Web poll the same list. Share a short-lived display observation between reads;
+// policy trust and execution gates always read the base themselves.
+const policyNoticeCache = new WeakMap<
+  Store,
+  Map<
+    string,
+    {
+      repo: string;
+      branch: string | null;
+      expiresAt: number;
+      trustedHash: string | undefined;
+      hash: string | null;
+    }
+  >
+>();
+function noticePolicyHash(
+  store: Store,
+  project: ProjectRow,
+  trustedHash: string | undefined,
+): string | null {
+  let projects = policyNoticeCache.get(store);
+  if (!projects) {
+    projects = new Map();
+    policyNoticeCache.set(store, projects);
+  }
+  const repo = project.repoPath ?? project.repo;
+  const branch = project.targetBranch;
+  const cached = projects.get(project.id);
+  if (
+    cached &&
+    cached.repo === repo &&
+    cached.branch === branch &&
+    cached.trustedHash === trustedHash &&
+    Date.now() < cached.expiresAt
+  )
+    return cached.hash;
+  const hash = existsSync(repo) ? readBasePolicy(repo, branch).policyHash : null;
+  projects.set(project.id, { repo, branch, hash, trustedHash, expiresAt: Date.now() + 2000 });
+  return hash;
 }
 
 /** Derive actionable project notices from the same pending rows used by confirmation. */
@@ -457,7 +501,31 @@ function projectNotices(store: Store, projects: ProjectRow[]) {
   const byId = new Map(projects.filter((p) => p.lifecycle === 'active').map((p) => [p.id, p]));
   const notices = new Map<string, NeedsYouListItem[]>();
   for (const p of byId.values()) {
-    if (p.repoStatus !== 'unavailable') continue;
+    if (p.repoStatus !== 'unavailable') {
+      const trustedHash = latestPolicySnapshot(store, p.id)?.policyHash;
+      const policyHash = noticePolicyHash(store, p, trustedHash);
+      if (policyHash && policyHash !== trustedHash) {
+        const summary = tr(
+          '检查目标分支上的项目策略变更',
+          'Review the policy change on the target branch',
+        );
+        notices.set(p.id, [
+          {
+            itemId: 'policy:' + p.id,
+            projectId: p.id,
+            projectName: p.name,
+            taskId: null,
+            kind: 'policy_change',
+            summary,
+            noticeSummary: formatNoticeSummary(p.name, summary),
+            createdAt: p.addedAt ?? 0,
+            link:
+              '/?' + new URLSearchParams({ project: p.id, view: 'settings', section: 'policy' }),
+          },
+        ]);
+      }
+      continue;
+    }
     const summary = tr(
       `仓库不可用：${p.repoPath ?? p.repo}`,
       `Repository unavailable: ${p.repoPath ?? p.repo}`,
@@ -582,18 +650,22 @@ function projectNotices(store: Store, projects: ProjectRow[]) {
  */
 export function listNeedsYou(
   store: Store,
-  options: { cursor?: string; limit?: number } = {},
+  options: { cursor?: string; limit?: number; projectId?: string; taskIds?: string[] } = {},
 ): { items: NeedsYouListItem[]; nextCursor: string | null } {
   const { ctx, requestInfoByTask, questionInfoByTask } = buildNeedsYouContext(store);
   const activeProjects = new Map<string, ProjectRow>();
   for (const p of readAllProjectRows(store)) {
-    if (p.lifecycle === 'active') activeProjects.set(p.id, p);
+    if (p.lifecycle === 'active' && (!options.projectId || p.id === options.projectId))
+      activeProjects.set(p.id, p);
   }
-  const allItems = [...projectNotices(store, [...activeProjects.values()]).values()].flat();
+  const visibleTasks = options.taskIds && new Set(options.taskIds);
+  const allItems = [...projectNotices(store, [...activeProjects.values()]).values()]
+    .flat()
+    .filter((item) => !visibleTasks || (item.taskId !== null && visibleTasks.has(item.taskId)));
   for (const t of store.all<Task>('tasks')) {
     const project = activeProjects.get(t.projectId);
     if (!project) continue;
-    if (!needsYou(t, ctx)) continue;
+    if ((visibleTasks && !visibleTasks.has(t.id)) || !needsYou(t, ctx)) continue;
 
     let kind = 'waiting_input';
     let createdAt = t.statusChangedAt ?? t.createdAt ?? 0;
@@ -635,6 +707,7 @@ export function listNeedsYou(
       projectName: project.name,
       taskId: t.id,
       kind,
+      ...((req || q || t.error) && t.goal && t.goal !== summary ? { taskTitle: t.goal } : {}),
       summary,
       noticeSummary: formatNoticeSummary(project.name, summary),
       createdAt,

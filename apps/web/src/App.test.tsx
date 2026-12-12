@@ -108,11 +108,21 @@ describe('project selection', () => {
   });
 });
 describe('needs you', () => {
-  const threeDrafts = () => [
-    task('a', { goal: '任务甲', status: 'DRAFT', phase: 'PLAN' }),
-    task('b', { goal: '任务乙', status: 'DRAFT', phase: 'PLAN' }),
-    task('c', { goal: '任务丙', status: 'DRAFT', phase: 'PLAN' }),
-  ];
+  const threeNeeds = () =>
+    ['任务甲', '任务乙', '任务丙'].map((summary, i) => {
+      const taskId = ['a', 'b', 'c'][i];
+      return {
+        itemId: 'question-' + taskId,
+        projectId: 'p',
+        projectName: 'Libitu',
+        taskId,
+        kind: 'open_question',
+        summary,
+        noticeSummary: summary,
+        createdAt: i,
+        link: '/?project=p&draft=' + taskId,
+      };
+    });
   it('shows a placeholder count before data and an empty state without items', async () => {
     service = installService();
     renderApp();
@@ -123,7 +133,7 @@ describe('needs you', () => {
   });
   it('shows one card at a time and sends it to the back on "later"', async () => {
     service = installService();
-    service.today = { tasks: threeDrafts(), requests: [] };
+    service.needs = threeNeeds();
     const user = userEvent.setup();
     renderApp();
     const deck = await screen.findByText('还有 2 项');
@@ -138,7 +148,7 @@ describe('needs you', () => {
   });
   it('keeps keyboard focus on the "later" button across cards', async () => {
     service = installService();
-    service.today = { tasks: threeDrafts(), requests: [] };
+    service.needs = threeNeeds();
     const user = userEvent.setup();
     renderApp();
     const later = await screen.findByRole('button', { name: '稍后' });
@@ -147,23 +157,17 @@ describe('needs you', () => {
   });
   it('links each card to the in-page draft or running view and opens it on click', async () => {
     service = installService();
-    service.today = { tasks: threeDrafts().slice(0, 1), requests: [] };
+    service.needs = threeNeeds().slice(0, 1);
     const user = userEvent.setup();
     renderApp();
-    const link = await screen.findByRole('link', { name: '查看任务' });
+    const link = await screen.findByRole('link', { name: '去处理' });
     expect(link).toHaveAttribute('href', '/?project=p&draft=a');
     await user.click(link);
     expect(await screen.findByTestId('draft-view')).toBeInTheDocument();
   });
   it('opens the notification panel and restores focus to the bell on Escape', async () => {
     service = installService();
-    service.today = {
-      tasks: [task('a')],
-      requests: [
-        { id: 'r1', taskId: 'a', question: '问一' },
-        { id: 'r2', taskId: 'a', question: '问二' },
-      ],
-    };
+    service.needs = threeNeeds().slice(0, 2);
     const user = userEvent.setup();
     renderApp();
     const bell = await screen.findByRole('button', { name: '需要你处理的事项，2 项' });
@@ -175,13 +179,13 @@ describe('needs you', () => {
   });
   it('moves focus to the heading when the focused card disappears', async () => {
     service = installService();
-    service.today = { tasks: threeDrafts().slice(0, 1), requests: [] };
+    service.needs = threeNeeds().slice(0, 1);
     const user = userEvent.setup();
     renderApp();
-    const link = await screen.findByRole('link', { name: '查看任务' });
+    const link = await screen.findByRole('link', { name: '去处理' });
     link.focus();
     expect(link).toHaveFocus();
-    service.today = { tasks: [], requests: [] };
+    service.needs = [];
     await act(async () => FakeEventSource.live[0].emit(1));
     await waitFor(() => expect(screen.getByRole('heading', { name: '需要你' })).toHaveFocus());
     void user;

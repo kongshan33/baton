@@ -1,4 +1,4 @@
-// Covers Task 29.1 Web shell behaviors: 5 regions, HTTP 410 cursor resync + amber ConnectionBanner,
+// Covers Task 29.1 Web shell behaviors: home navigation, HTTP 410 cursor resync + amber ConnectionBanner,
 // ActionButton 30s timeout preserving user input, and cross-project NoticePanel + project_select.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -31,14 +31,26 @@ afterEach(() => {
 
 const waitForHome = () => screen.findByRole('heading', { name: /今天交给 Baton 什么/ });
 
-describe('five workspace regions (R13.8)', () => {
-  it('switches among all 5 regions in place without reloading or navigating away', async () => {
+describe('home navigation (R13.8)', () => {
+  it('switches between today and the queue, and opens Agents from the header', async () => {
     const pushSpy = vi.spyOn(history, 'pushState').mockImplementation((_s, _t, url) => {
       const str = String(url ?? '');
       const q = str.includes('?') ? str.slice(str.indexOf('?')) : '';
       (location as { search: string }).search = q;
     });
-    service = installService();
+    let releaseQueue!: () => void;
+    service = installService({
+      merge_queue_list: async () => {
+        await new Promise<void>((resolve) => {
+          releaseQueue = resolve;
+        });
+        return {
+          targetBranch: 'main',
+          queue: [{ id: 'entry-1', taskId: 'm-1', title: '更新登录表单', state: 'verifying' }],
+          merged: [],
+        };
+      },
+    });
     service.today = {
       summary: { delivered: 3, interventions: 1 },
       mergeQueue: [{ taskId: 'm-1', state: 'verifying' }],
@@ -52,25 +64,32 @@ describe('five workspace regions (R13.8)', () => {
     expect((await screen.findByText(/今天交付/)).textContent).toContain('3');
     const nav = screen.getByRole('navigation', { name: '工作区域' });
 
-    await user.click(within(nav).getByRole('button', { name: '需要你' }));
-    expect(screen.getByRole('heading', { name: '需要你' })).toBeInTheDocument();
-
-    await user.click(within(nav).getByRole('button', { name: '合并队列' }));
+    expect(
+      within(nav)
+        .getAllByRole('link')
+        .map((link) => link.textContent),
+    ).toEqual(['今天', '合并队列 (1)']);
+    await user.click(within(nav).getByRole('link', { name: '合并队列 (1)' }));
     expect(screen.getByRole('heading', { name: '合并队列' })).toBeInTheDocument();
-    expect(screen.getByText(/verifying/)).toBeInTheDocument();
-
-    await user.click(within(nav).getByRole('button', { name: '汇报' }));
-    expect(screen.getByRole('heading', { name: '汇报' })).toBeInTheDocument();
-
-    await user.click(within(nav).getByRole('button', { name: 'Agent 舰队' }));
-    expect(screen.getByRole('heading', { name: 'Agent 舰队' })).toBeInTheDocument();
-
-    await user.click(within(nav).getByRole('button', { name: '任务' }));
+    const queueView = screen.getByTestId('merge-queue-view');
+    expect(within(queueView).getByRole('status')).toHaveTextContent('正在加载合并队列');
+    expect(screen.queryByRole('link', { name: 'm-1' })).toBeNull();
+    expect(within(queueView).queryByText(/队列是空的/)).toBeNull();
+    releaseQueue();
+    expect(await within(queueView).findByText('更新登录表单')).toBeInTheDocument();
+    expect(within(queueView).queryByRole('status')).toBeNull();
+    await user.click(within(nav).getByRole('link', { name: '今天' }));
     await waitForHome();
-
+    await user.click(screen.getByRole('button', { name: 'Agent' }));
+    expect(screen.getByRole('heading', { name: 'Agent 舰队' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Agent' })).toHaveAttribute('aria-current', 'page');
+    await user.click(
+      within(screen.getByRole('navigation', { name: '页面' })).getByRole('link', { name: '今天' }),
+    );
+    await waitForHome();
     expect(reload).not.toHaveBeenCalled();
     expect(assign).not.toHaveBeenCalled();
-    expect(pushSpy).toHaveBeenCalledTimes(5);
+    expect(pushSpy).toHaveBeenCalledTimes(4);
     pushSpy.mockRestore();
   });
 });
@@ -173,39 +192,21 @@ describe('ActionButton 30s write timeout (R13.6, R13.10)', () => {
     fireEvent.change(screen.getByLabelText('用一句话描述目标'), {
       target: { value: '超时测试任务' },
     });
-    fireEvent.click(screen.getByRole('button', { name: '手工填写契约' }));
-    await screen.findByRole('dialog', { name: '确认任务' });
-
-    fireEvent.change(screen.getByLabelText('修改范围'), { target: { value: 'apps/web' } });
-    fireEvent.change(screen.getByLabelText(/验收条件/), { target: { value: '保持输入不丢失' } });
-
+    const manual = screen.getByRole('button', { name: '手工填写契约' });
     vi.useFakeTimers();
-    fireEvent.submit(screen.getByRole('button', { name: '确认并启动' }).closest('form')!);
-
-    expect(screen.getByRole('button', { name: '处理中' })).toBeDisabled();
-
+    fireEvent.click(manual);
+    expect(manual).toBeDisabled();
     await act(async () => {
       vi.advanceTimersByTime(ACTION_TIMEOUT_MS);
     });
-
-    const dialog = screen.getByRole('dialog', { name: '确认任务' });
-    const retryBtn = screen.getByRole('button', { name: '没有响应，重试' });
-    expect(retryBtn).toBeEnabled();
-    expect(within(dialog).getByRole('alert')).toHaveTextContent(TIMEOUT_REASON);
-    expect(screen.getByLabelText('目标')).toHaveValue('超时测试任务');
-    expect(screen.getByLabelText('修改范围')).toHaveValue('apps/web');
-    expect(screen.getByLabelText(/验收条件/)).toHaveValue('保持输入不丢失');
-
-    // A late resolution from attempt #1 must NOT mark the dialog as succeeded.
-    await act(async () => {
-      resolveLate({ id: 'late' });
-    });
-    expect(screen.getByRole('dialog', { name: '确认任务' })).toHaveAttribute('open');
-
+    expect(manual).toBeEnabled();
+    expect(screen.getByText(TIMEOUT_REASON)).toBeInTheDocument();
+    expect(screen.getByLabelText('用一句话描述目标')).toHaveValue('超时测试任务');
+    await act(async () => resolveLate({ id: 'late' }));
+    expect(screen.queryByTestId('draft-view')).not.toBeInTheDocument();
     vi.useRealTimers();
-    // Retry reuses the same inputId because the payload did not change.
     await act(async () => {
-      fireEvent.click(retryBtn);
+      fireEvent.click(manual);
     });
     await waitFor(() =>
       expect(service.calls.filter((c) => c.method === 'tasks_submit')).toHaveLength(2),
@@ -218,6 +219,41 @@ describe('ActionButton 30s write timeout (R13.6, R13.10)', () => {
 });
 
 describe('cross-project NoticePanel and ProjectSwitcher (R23.1, R23.7, R23.8)', () => {
+  it('reads later pages once for both the project deck and the cross-project bell', async () => {
+    const item = (projectId: string, summary: string) => ({
+      itemId: projectId,
+      projectId,
+      projectName: projectId,
+      taskId: null,
+      kind: 'check_set_proposal',
+      summary,
+      noticeSummary: summary,
+      createdAt: 1,
+      link: '/?project=' + projectId + '&view=settings&section=checks',
+    });
+    service = installService({
+      identity: () => ({ id: 'owner', role: 'owner', projects: ['*'] }),
+      needs_you_list: ({ cursor }) =>
+        cursor
+          ? { items: [item('q', '其他项目的检查'), item('p', '本项目的检查')], nextCursor: null }
+          : { items: [item('q', '其他项目的检查')], nextCursor: 'page-2' },
+    });
+    renderApp();
+    const card = await screen.findByRole('article');
+    expect(within(card).getByText('本项目的检查')).toBeInTheDocument();
+    expect(within(card).queryByText('其他项目的检查')).not.toBeInTheDocument();
+    await userEvent.setup().click(screen.getByRole('button', { name: '需要你处理的事项，2 项' }));
+    const dialog = screen.getByRole('dialog', { name: '通知' });
+    expect(within(dialog).getAllByRole('link')).toHaveLength(2);
+    expect(within(dialog).getByRole('link', { name: /本项目的检查/ })).toHaveAttribute(
+      'href',
+      within(card).getByRole('link').getAttribute('href'),
+    );
+    expect(service.calls.filter((c) => c.method === 'needs_you_list').map((c) => c.params)).toEqual(
+      [{ limit: 500 }, { limit: 500, cursor: 'page-2' }],
+    );
+  });
+
   it('lists cross-project NeedsYou items for wildcard owners and calls project_select before navigating', async () => {
     service = installService({
       identity: () => ({ id: 'user.local', role: 'owner', projects: ['*'] }),
@@ -344,17 +380,20 @@ describe('cross-project NoticePanel and ProjectSwitcher (R23.1, R23.7, R23.8)', 
     renderApp();
     await waitForHome();
 
-    const nav = screen.getByRole('navigation', { name: '工作区域' });
-    await user.click(within(nav).getByRole('button', { name: '需要你' }));
-
-    // 1. Clicking draft open_question opens DraftView in-page
-    await user.click(await screen.findByRole('link', { name: /请确认草稿范围/ }));
+    const openCard = async (summary: string, later: number) => {
+      const card = await screen.findByRole('article');
+      for (let i = 0; i < later; i++)
+        await user.click(within(card).getByRole('button', { name: '稍后' }));
+      expect(within(card).getByText(summary)).toBeInTheDocument();
+      await user.click(within(card).getByRole('link', { name: '去处理' }));
+    };
+    await openCard('请确认草稿范围', 0);
     expect(await screen.findByTestId('draft-view')).toBeInTheDocument();
     expect(assign).not.toHaveBeenCalled();
 
     // Go back home and open check_set_proposal -> SettingsView (checks tab)
     await user.click(screen.getByRole('button', { name: '← 今天' }));
-    await user.click(await screen.findByRole('link', { name: /确认必需检查集合/ }));
+    await openCard('确认必需检查集合', 1);
     expect(
       await screen.findByRole('tab', { name: '检查与提议', selected: true }),
     ).toBeInTheDocument();
@@ -362,7 +401,7 @@ describe('cross-project NoticePanel and ProjectSwitcher (R23.1, R23.7, R23.8)', 
 
     // Go back home and open dependency_cache_proposal -> SettingsView (deps tab)
     await user.click(screen.getByRole('button', { name: /← 返回/ }));
-    await user.click(await screen.findByRole('link', { name: /构建依赖缓存/ }));
+    await openCard('构建依赖缓存', 2);
     expect(
       await screen.findByRole('tab', { name: '依赖缓存', selected: true }),
     ).toBeInTheDocument();

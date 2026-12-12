@@ -1120,15 +1120,26 @@ export class Revisions {
     }
   }
 
-  private ensureStopUnconfirmedRequest(task: DraftTask, revisionId: string, runIds: string[]) {
-    const existing = this.store
+  private openStopRequest(taskId: string, revisionId: string) {
+    return this.store
       .all<InputRequest>('requests')
       .find(
         (r) =>
-          r.taskId === task.id &&
+          r.taskId === taskId &&
           r.status === 'open' &&
-          (r.kind as string) === 'revision_stop_unconfirmed',
+          r.kind === 'revision_stop_unconfirmed' &&
+          (r.meta?.revisionId === revisionId ||
+            (r.meta?.revisionId == null && r.question.includes(revisionId))),
       );
+  }
+
+  private answerStopRequest(revision: ContractRevision, answer: 'retry_stop' | 'cancel_revision') {
+    const request = this.openStopRequest(revision.taskId, revision.id);
+    if (request) this.store.put('requests', request.id, { ...request, status: 'answered', answer });
+  }
+
+  private ensureStopUnconfirmedRequest(task: DraftTask, revisionId: string, runIds: string[]) {
+    const existing = this.openStopRequest(task.id, revisionId);
     if (existing) return existing;
     const details = runIds.map((rid) => {
       const a = this.store.get<Attempt>('attempts', rid);
@@ -1152,6 +1163,7 @@ export class Revisions {
       status: 'open',
       specVersion: task.specVersion,
       kind: 'revision_stop_unconfirmed',
+      meta: { revisionId },
     };
     this.store.put('requests', req.id, req);
     return req;
@@ -1206,6 +1218,7 @@ export class Revisions {
         rev.state === 'applying' &&
         (rev.stopStatus === 'timed_out' || rev.stopStatus === 'confirmed')
       ) {
+        this.answerStopRequest(rev, 'cancel_revision');
         recordIntervention(this.store, {
           taskId: task.id,
           projectId: task.projectId,
@@ -1276,6 +1289,7 @@ export class Revisions {
         at: now,
       });
 
+      this.answerStopRequest(rev, 'retry_stop');
       const remaining = unconfirmedRuns(this.store, task.id);
       if (rev.stopStatus === 'confirmed' && remaining.length === 0) {
         const res = applyRevision(

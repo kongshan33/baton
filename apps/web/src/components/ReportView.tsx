@@ -396,6 +396,21 @@ export function ReportView({
     enabled: initialReport === undefined,
   });
 
+  const taskDetailQuery = useQuery({
+    queryKey: ['task-detail', taskId],
+    queryFn: async () => {
+      try {
+        return await api<{
+          task?: { status?: string };
+          humanAcceptance?: { required: boolean; candidateId: string | null; approved: boolean };
+        }>('tasks_get', { taskId });
+      } catch {
+        return null;
+      }
+    },
+    enabled: initialReport === undefined,
+  });
+
   const rawReport = initialReport !== undefined ? initialReport : (reportQuery.data ?? null);
   const report = useMemo(
     () => (rawReport ? normalizeReportData(rawReport, locale) : null),
@@ -431,6 +446,34 @@ export function ReportView({
   const [reworkReason, setReworkReason] = useState('');
   const [enqueued, setEnqueued] = useState(false);
   const [reworked, setReworked] = useState(false);
+  const [approved, setApproved] = useState(false);
+
+  const pendingHumanAcceptance =
+    taskDetailQuery.data?.humanAcceptance?.required &&
+    !taskDetailQuery.data.humanAcceptance.approved &&
+    !approved
+      ? taskDetailQuery.data.humanAcceptance
+      : null;
+
+  const approveAction = useAction(
+    async () => {
+      if (!report || !pendingHumanAcceptance) return;
+      await api('tasks_approve', {
+        taskId: report.taskId,
+        candidateId: pendingHumanAcceptance.candidateId ?? report.candidateId ?? '',
+        source: 'command_center',
+      });
+    },
+    {
+      onSuccess: () => {
+        setApproved(true);
+        void client.invalidateQueries({ queryKey: ['task-report', taskId] });
+        void client.invalidateQueries({ queryKey: ['task-detail', taskId] });
+        void client.invalidateQueries({ queryKey: ['today', project.id] });
+        void client.invalidateQueries({ queryKey: ['needs-you'] });
+      },
+    },
+  );
 
   const [processOpen, setProcessOpen] = useState(false);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
@@ -463,19 +506,28 @@ export function ReportView({
     },
   );
 
+  const reworkNextTaskId = useRef<string | null>(null);
   const reworkAction = useAction(
     async () => {
       if (!report) return;
-      await api('task_rework', {
+      const res = await api<{ taskId?: string; status?: string }>('task_rework', {
         taskId: report.taskId,
         reason: reworkReason.trim(),
       });
+      reworkNextTaskId.current = res?.taskId ?? null;
     },
     {
       onSuccess: () => {
         setReworked(true);
         setReworkOpen(false);
         void client.invalidateQueries({ queryKey: ['today', project.id] });
+        void client.invalidateQueries({ queryKey: ['merge-queue', project.id] });
+        void client.invalidateQueries({ queryKey: ['task-report', taskId] });
+        const nextTaskId = reworkNextTaskId.current;
+        reworkNextTaskId.current = null;
+        if (nextTaskId && onOpenTask) {
+          onOpenTask(nextTaskId);
+        }
       },
     },
   );
@@ -778,7 +830,15 @@ export function ReportView({
               </section>
             )}
 
-            {report.canEnqueue && !enqueued && !reworked && (
+            {pendingHumanAcceptance && (
+              <p className={s.needLine} data-testid="report-human-acceptance-need">
+                {tr(
+                  '需要你：所有自动检查与审查已就绪，请确认验收通过',
+                  'Action needed: automated checks and reviews are ready for your sign-off',
+                )}
+              </p>
+            )}
+            {!pendingHumanAcceptance && report.canEnqueue && !enqueued && !reworked && (
               <p className={s.needLine}>
                 {tr(
                   '需要你：决定是否加入合并队列',
@@ -898,7 +958,22 @@ export function ReportView({
 
             {/* Enqueue / Rework / Evidence actions */}
             <div className={s.actions}>
-              {report.canEnqueue && !reworked && (
+              {pendingHumanAcceptance && (
+                <ActionButton
+                  type="button"
+                  variant="primary"
+                  state={approved ? 'ok' : approveAction.state}
+                  okLabel={tr('✓ 已确认验收', '✓ Approved')}
+                  pendingLabel={tr('确认中…', 'Approving…')}
+                  error={approveAction.error}
+                  timedOut={approveAction.timedOut}
+                  disabled={approved}
+                  onClick={() => void approveAction.run()}
+                >
+                  {tr('确认验收通过', 'Approve & Complete')}
+                </ActionButton>
+              )}
+              {!pendingHumanAcceptance && report.canEnqueue && !reworked && (
                 <ActionButton
                   type="button"
                   variant="primary"
@@ -917,7 +992,7 @@ export function ReportView({
                 </ActionButton>
               )}
 
-              {report.canEnqueue && !enqueued && !reworked && (
+              {!pendingHumanAcceptance && report.canEnqueue && !enqueued && !reworked && (
                 <button
                   type="button"
                   className={b.ghost}

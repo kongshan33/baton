@@ -3,6 +3,7 @@ import { api } from '../api';
 import { cx } from '../cx';
 import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import type { Status } from '../types';
+import { TaskStats } from './TaskStats';
 import { ErrorLine } from './Message';
 import s from './AllTasksView.module.css';
 
@@ -10,6 +11,7 @@ export type TaskStatusFilter =
   | 'all'
   | 'in_progress'
   | 'needs_you'
+  | 'done'
   | 'done_unmerged'
   | 'merged'
   | 'failed'
@@ -48,6 +50,7 @@ export const STATUS_FILTERS: { id: TaskStatusFilter; label: string }[] = [
   { id: 'all', label: '全部' },
   { id: 'in_progress', label: '进行中' },
   { id: 'needs_you', label: '需要你' },
+  { id: 'done', label: '已完成' },
   { id: 'done_unmerged', label: '已完成待合并' },
   { id: 'merged', label: '已合并' },
   { id: 'failed', label: '失败' },
@@ -58,6 +61,7 @@ const STATUS_FILTER_EN: Record<TaskStatusFilter, string> = {
   all: 'All',
   in_progress: 'In Progress',
   needs_you: 'Needs You',
+  done: 'Done',
   done_unmerged: 'Done (Unmerged)',
   merged: 'Merged',
   failed: 'Failed',
@@ -244,6 +248,8 @@ export function AllTasksView({
               )}
         </p>
       </div>
+
+      <TaskStats projectId={projectId} />
 
       <label className={s.search}>
         <svg

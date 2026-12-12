@@ -24,6 +24,7 @@ export type StatusFilter =
   | 'all'
   | 'in_progress'
   | 'needs_you'
+  | 'done'
   | 'done_unmerged'
   | 'merged'
   | 'failed'
@@ -33,6 +34,7 @@ const VALID_FILTERS = new Set<StatusFilter>([
   'all',
   'in_progress',
   'needs_you',
+  'done',
   'done_unmerged',
   'merged',
   'failed',
@@ -44,6 +46,7 @@ export interface TaskListRow {
   title: string;
   status: Status;
   reverted: boolean;
+  merged: boolean;
   executor: string | null;
   durationSeconds: number | null;
   deviation: boolean;
@@ -139,6 +142,8 @@ function matchesStatusFilter(
       return inProgress(task, ctx);
     case 'needs_you':
       return needsYou(task, ctx);
+    case 'done':
+      return task.status === 'DONE';
     case 'done_unmerged':
       return (
         task.status === 'DONE' &&
@@ -333,6 +338,7 @@ export function tasksList(store: Store, principal: Principal, args: TaskListArgs
         taskId,
         title: taskTitle(task),
         status: task.status,
+        merged: entries.some((e) => e.state === 'merged'),
         reverted: entries.some((e) => e.state === 'reverted'),
         executor,
         durationSeconds,

@@ -236,7 +236,7 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
       draft_get: () => draft,
       integration_models_list: () => ({ integrations: defaultIntegrations }),
       draft_suggestion_accept: () => ({ ok: true }),
-      draft_answer: () => ({ ok: true }),
+      draft_inferred_confirm: () => ({ ok: true }),
     });
     const user = userEvent.setup();
     renderApp();
@@ -280,8 +280,8 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     await user.click(within(inferred).getByRole('button', { name: '确认选择' }));
     await waitFor(() =>
       expect(service.calls).toContainEqual({
-        method: 'draft_answer',
-        params: { taskId: 't-draft-1', questionId: 'q-1', optionId: 'opt-0' },
+        method: 'draft_inferred_confirm',
+        params: { taskId: 't-draft-1', questionId: 'q-1', optionIndex: 0 },
       }),
     );
 
@@ -436,7 +436,7 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     expect(await screen.findByText('协调者暂时不可用')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '手工填写契约' }));
     expect(screen.getByTestId('manual-edit-form')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '保存手工修改' }));
+    await user.click(screen.getByRole('button', { name: '保存契约字段' }));
     await waitFor(() => expect(service.calls.some((c) => c.method === 'draft_edit')).toBe(true));
 
     // Discussion input

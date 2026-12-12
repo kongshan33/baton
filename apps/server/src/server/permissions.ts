@@ -17,7 +17,9 @@ import {
  */
 export const HIGH_RISK = {
   merge_enqueue: 'merge_enqueue',
+  merge_cancel: 'merge_cancel',
   merge_revert: 'merge_revert',
+  task_rework: 'task_rework',
   contract_revision_confirm: 'contract_revision',
   contract_revision_create: 'contract_revision_edit',
   contract_revision_update: 'contract_revision_edit',
@@ -78,6 +80,8 @@ export const HIGH_RISK = {
   prefs_set: 'channel_only',
   // Draft developer tool/model preference and invalid_model recovery (R6.14～6.18, decision 0021).
   draft_developer_preference_set: 'channel_only',
+  draft_investigate_stop: 'channel_only',
+  draft_investigate_retry: 'channel_only',
   developer_model_recover: 'channel_only',
   // Issuing and revoking per-project external memory_reader MCP credentials (R32.4, decision 0020).
   memory_reader_issue: 'channel_only',
@@ -93,7 +97,7 @@ export type HighRiskMethod = keyof typeof HIGH_RISK;
 export type Operation = (typeof HIGH_RISK)[HighRiskMethod] | 'check_set_relax';
 
 /** Methods that answer a question: any channel, but only the user identity (R6.13). */
-export const ANSWER_METHODS = ['tasks_answer', 'draft_answer'] as const;
+export const ANSWER_METHODS = ['tasks_answer', 'draft_answer', 'draft_inferred_confirm'] as const;
 
 /** Methods a `memory_reader` credential is allowed to invoke (R32.1, R32.4). */
 export const MEMORY_READER_ALLOWED = [
@@ -160,11 +164,21 @@ export function classify(
   return HIGH_RISK[method as HighRiskMethod];
 }
 
-/** Project id an audit event belongs to: the call's project, else the task's, else global (''). */
+/** Project id an audit event belongs to: the call's project, else the task's, else merge entry's, else global (''). */
 function projectOf(store: Store, args: Record<string, unknown>) {
   if (typeof args.projectId === 'string') return args.projectId;
   if (typeof args.taskId === 'string')
     return store.get<Task>('tasks', args.taskId)?.projectId ?? '';
+  if (typeof args.entryId === 'string') {
+    try {
+      const row = store.db
+        .prepare('SELECT project_id FROM merge_entries WHERE id=?')
+        .get(args.entryId) as { project_id: string } | undefined;
+      if (row?.project_id) return row.project_id;
+    } catch {
+      // Ignore if merge_entries is unavailable in a minimal test store.
+    }
+  }
   return '';
 }
 

@@ -268,10 +268,30 @@ test('R19.10 & R19.18: 120s timeout creates revision_stop_unconfirmed, cancel wo
       .filter((r) => r.taskId === task.id && r.kind === 'revision_stop_unconfirmed');
     assert.equal(reqs.length, 1);
 
+    const retry = env.revisions.retryStop({
+      revisionId: rev.id,
+      actor: { by: 'user-1', via: 'command_center' },
+    });
+    assert.equal(retry.revision.stopStatus, 'requested');
+    assert.equal(env.store.get<InputRequest>('requests', reqs[0].id)?.answer, 'retry_stop');
+    env.advance(125_000);
+    env.revisions.checkStopTimeouts(env.getNow());
+    const openRequest = env.store
+      .all<InputRequest>('requests')
+      .find(
+        (r) =>
+          r.taskId === task.id && r.kind === 'revision_stop_unconfirmed' && r.status === 'open',
+      );
+    assert.ok(openRequest);
+    assert.notEqual(openRequest.id, reqs[0].id);
+
     // After timeout: cancel succeeds with cancel_reason='stop_timeout'
     const cancelled = env.revisions.cancel({ revisionId: rev.id });
     assert.equal(cancelled.state, 'cancelled');
     assert.equal(cancelled.cancelReason, 'stop_timeout');
+    const answered = env.store.get<InputRequest>('requests', openRequest.id);
+    assert.equal(answered?.status, 'answered');
+    assert.equal(answered.answer, 'cancel_revision');
     assert.equal(env.core.task(task.id).status, 'WAITING_INPUT');
     assert.equal(env.core.task(task.id).specVersion, 1);
   } finally {

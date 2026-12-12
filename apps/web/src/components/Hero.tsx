@@ -58,12 +58,7 @@ export function Hero({
             '协调者会先调查仓库，草稿由你确认后启动。',
             'The coordinator inspects the repository. Review the draft before starting.',
           )}{' '}
-          <button
-            type="button"
-            className={b.ghost}
-            disabled={busy || !goal.trim()}
-            onClick={onManual}
-          >
+          <button type="button" className={b.ghost} disabled={busy} onClick={onManual}>
             {tr('手工填写契约', 'Enter contract manually')}
           </button>
           {onImport && (

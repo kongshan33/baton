@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { cx } from '../cx';
 import {
   fieldSourceLabel,
@@ -93,6 +93,15 @@ export function DraftContractCard({
   const [goalInput, setGoalInput] = useState(task.goal);
   const [scopeInput, setScopeInput] = useState(task.scope);
   const [acceptanceInput, setAcceptanceInput] = useState(task.acceptance.join('\n'));
+  const wasManualEditOpen = useRef(false);
+  useEffect(() => {
+    if (manualEditOpen && !wasManualEditOpen.current) {
+      setGoalInput(task.goal);
+      setScopeInput(task.scope);
+      setAcceptanceInput(task.acceptance.join('\n'));
+    }
+    wasManualEditOpen.current = manualEditOpen;
+  }, [manualEditOpen, task.goal, task.scope, task.acceptance]);
   const [newInvariant, setNewInvariant] = useState('');
   const [newSignature, setNewSignature] = useState('');
   const [dismissedSuggestions, setDismissedSuggestions] = useState<string[]>([]);
@@ -205,7 +214,7 @@ export function DraftContractCard({
               onToggleManualEdit();
             }}
           >
-            {manualEditOpen ? tr('完成编辑', 'Done editing') : tr('手工编辑', 'Edit manually')}
+            {manualEditOpen ? tr('取消编辑', 'Cancel edit') : tr('手工编辑', 'Edit manually')}
           </button>
         )}
       </div>
@@ -272,7 +281,7 @@ export function DraftContractCard({
           </label>
           <div>
             <button type="submit" className={cx(s.mini, s.miniOk)} disabled={busy}>
-              {tr('保存手工修改', 'Save manual edits')}
+              {tr('保存契约字段', 'Save contract fields')}
             </button>
           </div>
         </form>

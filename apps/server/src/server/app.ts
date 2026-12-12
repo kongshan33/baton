@@ -19,6 +19,7 @@ import {
   readHarnessVersion,
   type DiscoveredHarness,
 } from '../projects/discover.js';
+import { runEventsPath } from '../coordinator/progress.js';
 import { DraftInvestigations } from '../coordinator/queue.js';
 import { writeImportRecord } from '../coordinator/records.js';
 import { killGroup } from '../coordinator/invoke.js';
@@ -40,6 +41,7 @@ import { Core } from '../core/core.js';
 import {
   Conflict,
   terminal,
+  type Approval,
   type Task,
   type Candidate,
   type CheckRun,
@@ -152,7 +154,16 @@ import {
 } from '../workflow/circuit-breaker.js';
 import { rejectScopeViolation } from '../workflow/contract.js';
 import { createSequentialMission } from '../workflow/mission.js';
-import { enqueueMerge, processMergeEntry, redirectMergeBranch } from '../workflow/merge.js';
+import {
+  cancelMergeEntry,
+  enqueueMerge,
+  listMergeQueue,
+  processMergeEntry,
+  redirectMergeBranch,
+  revertMergeEntry,
+  tickProjectMergeQueue,
+} from '../workflow/merge.js';
+import { prepareTaskRework } from '../workflow/rework.js';
 import { resolveCommitMessageWait } from '../git/message-wait.js';
 import { checkpointRollback, diffCheckpoints, listCheckpoints } from '../workspace/checkpoints.js';
 import { Scheduler } from '../workflow/scheduler.js';
@@ -168,6 +179,7 @@ import {
 import { prepareMigrationRollback } from '../store/rollback.js';
 import {
   createPurgeJob,
+  retentionDays,
   retentionDue,
   retentionState,
   runPurge,
@@ -206,6 +218,27 @@ function readTailSafe(filePath: string | undefined, fallback: string, maxBytes: 
   if (!fallback) return '';
   if (fallback.length <= maxBytes) return fallback;
   return `... (showing last ${maxBytes} of ${fallback.length} chars)\n${fallback.slice(-maxBytes)}`;
+}
+
+function latestDisplaySummary(directory: string, taskId: string, round: number): string | null {
+  const tail = readTailSafe(runEventsPath(directory, taskId, round), '', 65536);
+  for (const line of tail.split('\n').reverse()) {
+    if (!line.includes('"thinking_summary"')) continue;
+    try {
+      const entry = JSON.parse(line);
+      if (
+        entry.kind === 'thinking_summary' &&
+        entry.taskId === taskId &&
+        entry.round === round &&
+        entry.displayable === true &&
+        typeof entry.text === 'string'
+      )
+        return entry.text.slice(0, 4000);
+    } catch {
+      // A bounded tail can start or end in the middle of a record.
+    }
+  }
+  return null;
 }
 
 function sanitizeEvidence(raw: string, maxChars = MAX_EVIDENCE_CHARS): string {
@@ -315,6 +348,7 @@ export class App {
   private nextManifestCheck = Date.now() + 60_000;
   private nextRevisionTimeoutCheck = Date.now() + 10_000;
   private nextNoticeTimeoutCheck = Date.now() + 5_000;
+  private nextMergeRecheck = 0;
   private watching: Promise<void> | null = null;
   private readonly handlers = new Map<string, RpcHandler>();
   private readonly credentialResetListeners = new Set<(principalId: string) => void>();
@@ -552,7 +586,13 @@ export class App {
                 `缺少 Git 身份：${identity.missing.join('、')}`,
                 `Missing Git identity: ${identity.missing.join(', ')}`,
               ),
-              link: `/settings/projects/${encodeURIComponent(projectId)}/git`,
+              link:
+                '/?' +
+                new URLSearchParams({
+                  project: projectId,
+                  view: 'settings',
+                  section: 'git',
+                }).toString(),
             }
           : undefined,
     };
@@ -837,9 +877,18 @@ export class App {
           projectId: project.id,
           inputId: text(a.inputId, 'inputId', 200),
           sourceId: p.id,
-          goal: text(a.goal, 'goal'),
+          goal: a.manual === true && a.goal === '' ? '' : text(a.goal, 'goal'),
+          manual: a.manual === true,
         });
-        if (task.status === 'DRAFT' && !task.coordinatorStatus) {
+        if (a.manual === true) {
+          this.emit(
+            project.id,
+            'task.submitted',
+            { taskId: task.id, parentId: null },
+            task.id,
+            'manual-draft:' + task.id,
+          );
+        } else if (task.status === 'DRAFT' && !task.coordinatorStatus) {
           this.investigations.enqueue(task.id, 'draft');
           this.emit(project.id, 'task.submitted', { taskId: task.id, parentId: null }, task.id);
         }
@@ -1606,6 +1655,54 @@ export class App {
           throw e;
         }
       },
+      merge_queue_list: ({ principal: p }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        projectAccess(p, projectId);
+        const row = readProjectRow(this.store, projectId);
+        if (!row || row.lifecycle === 'removed') throw new ApiError(404, 'project missing');
+        return listMergeQueue(this.store, {
+          projectId,
+          repoPath: row.repoPath,
+        });
+      },
+      merge_cancel: ({ principal: p }, a) => {
+        const entryId = text(a.entryId, 'entryId', 200);
+        const row = this.store.db
+          .prepare('SELECT project_id FROM merge_entries WHERE id=?')
+          .get(entryId) as { project_id: string } | undefined;
+        if (!row) throw new ApiError(404, 'merge entry not found');
+        this.project(p, row.project_id);
+        try {
+          return cancelMergeEntry(this.store, { entryId, actor: p.id });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
+      merge_revert: ({ principal: p }, a) => {
+        const entryId = text(a.entryId, 'entryId', 200);
+        const idempotencyKey =
+          typeof a.idempotencyKey === 'string' && a.idempotencyKey.trim()
+            ? a.idempotencyKey.trim()
+            : `revert:${entryId}:${randomUUID()}`;
+        const row = this.store.db
+          .prepare('SELECT project_id FROM merge_entries WHERE id=?')
+          .get(entryId) as { project_id: string } | undefined;
+        if (!row) throw new ApiError(404, 'merge entry not found');
+        const proj = this.project(p, row.project_id);
+        const projRow = readProjectRow(this.store, row.project_id);
+        try {
+          return revertMergeEntry(this.store, {
+            entryId,
+            repoPath: projRow?.repoPath ?? proj.repo,
+            actor: p.id,
+            idempotencyKey,
+          });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
       merge_redirect_branch: ({ principal: p }, a) => {
         const entryId = text(a.entryId, 'entryId', 200);
         const newBranch = text(a.newBranch, 'newBranch', 200);
@@ -1978,6 +2075,10 @@ export class App {
         this.drainPurges();
         return this.store.get<PurgeJob>('purge_jobs', job.id);
       },
+      retention_get: ({ principal: p }) => {
+        owner(p);
+        return { days: retentionDays(this.store), ...retentionState(this.store) };
+      },
       retention_run: ({ principal: p }) => {
         owner(p);
         return {
@@ -2211,8 +2312,156 @@ export class App {
               )
             : [];
           const latestByRule = new Map(currentGateChecks.map((r) => [r.ruleId, r]));
+          const allCandidates = this.store
+            .all<Candidate>('candidates')
+            .filter((candidate) => candidate.taskId === t.id)
+            .sort((x, y) => x.createdAt - y.createdAt);
+          const latestNonBaseline = [...allCandidates]
+            .reverse()
+            .find((candidate) => candidate.purpose !== 'baseline');
+          const baselineCandidate = [...allCandidates]
+            .reverse()
+            .find((candidate) => candidate.purpose === 'baseline');
+          const baseCommit = latestNonBaseline?.base ?? baselineCandidate?.tree ?? null;
+          const routingRows = this.store.db
+            .prepare(
+              'SELECT id, phase, chosen_integration_id, doc, created_at FROM routing_decisions WHERE task_id=? ORDER BY created_at',
+            )
+            .all(t.id) as {
+            id: string;
+            phase: string;
+            chosen_integration_id: string | null;
+            doc: string;
+            created_at: number;
+          }[];
+          const routingDecisions = routingRows.map((r) => {
+            let parsed: Record<string, unknown> = {};
+            try {
+              parsed = JSON.parse(String(r.doc)) as Record<string, unknown>;
+            } catch {
+              parsed = {};
+            }
+            const reqPref =
+              parsed.requestedPreference &&
+              typeof parsed.requestedPreference === 'object' &&
+              typeof (parsed.requestedPreference as { integrationId?: unknown }).integrationId ===
+                'string'
+                ? {
+                    integrationId: String(
+                      (parsed.requestedPreference as { integrationId: string }).integrationId,
+                    ),
+                    model:
+                      typeof (parsed.requestedPreference as { model?: unknown }).model === 'string'
+                        ? (parsed.requestedPreference as { model: string }).model
+                        : null,
+                  }
+                : typeof parsed.preferredIntegrationId === 'string'
+                  ? {
+                      integrationId: parsed.preferredIntegrationId,
+                      model:
+                        typeof parsed.preferredModel === 'string' ? parsed.preferredModel : null,
+                    }
+                  : null;
+            const rawCandidates = Array.isArray(parsed.candidates) ? parsed.candidates : undefined;
+            const candidates = rawCandidates?.map((entry) => {
+              const rec = (entry ?? {}) as Record<string, unknown>;
+              const integrationId = String(rec.integrationId ?? rec.id ?? '');
+              const selected =
+                typeof rec.selected === 'boolean'
+                  ? rec.selected
+                  : integrationId !== '' && integrationId === r.chosen_integration_id;
+              const reason =
+                typeof rec.reason === 'string'
+                  ? rec.reason
+                  : Array.isArray(rec.rejected) && rec.rejected.length > 0
+                    ? rec.rejected.join(', ')
+                    : null;
+              return { integrationId, selected, reason };
+            });
+            return {
+              id: r.id,
+              phase: r.phase,
+              chosen: r.chosen_integration_id ?? null,
+              effectiveModel:
+                typeof parsed.effectiveModel === 'string' ? parsed.effectiveModel : null,
+              requestedPreference: reqPref,
+              deviatedFromUserChoice: parsed.deviatedFromUserChoice === true,
+              deviationReason:
+                typeof parsed.deviationReason === 'string' ? parsed.deviationReason : null,
+              ...(candidates ? { candidates } : {}),
+              createdAt: Number(r.created_at),
+            };
+          });
+          const activeLock =
+            (t.authorTestsLock &&
+            !t.authorTestsLock.invalidatedAt &&
+            t.authorTestsLock.specVersion === t.specVersion
+              ? t.authorTestsLock
+              : null) ??
+            (pipeline?.authorTestsLock &&
+            !pipeline.authorTestsLock.invalidatedAt &&
+            pipeline.authorTestsLock.specVersion === t.specVersion
+              ? pipeline.authorTestsLock
+              : null);
+          const activeRed =
+            (t.redTestEvidence &&
+            !t.redTestEvidence.invalidatedAt &&
+            t.redTestEvidence.specVersion === t.specVersion
+              ? t.redTestEvidence
+              : null) ??
+            (pipeline?.redTestEvidence &&
+            !pipeline.redTestEvidence.invalidatedAt &&
+            pipeline.redTestEvidence.specVersion === t.specVersion
+              ? pipeline.redTestEvidence
+              : null);
+          const authorTests =
+            t.authorTestsEnabled ||
+            t.riskLevel === 'high' ||
+            activeLock ||
+            activeRed ||
+            pipeline?.stage === 'author_tests'
+              ? {
+                  enabled: Boolean(t.authorTestsEnabled),
+                  status: activeLock
+                    ? ('locked' as const)
+                    : activeRed
+                      ? activeRed.assertionRedVerified
+                        ? ('red_verified' as const)
+                        : ('failed' as const)
+                      : pipeline?.stage === 'author_tests' && (pipeline.qaRunId || t.activeRun)
+                        ? ('running' as const)
+                        : ('pending' as const),
+                  ...(activeRed?.summary ? { summary: activeRed.summary } : {}),
+                }
+              : null;
+          const openRev = this.revisions.openForTask(t.id);
+          const activeRevision = openRev ? this.revisions.get(openRev.id) : null;
+          const hasOpenAcceptanceRequest = f.requests.some(
+            (r) => r.status === 'open' && r.kind === 'acceptance',
+          );
+          const humanAcceptanceCandidateId = pipeline?.candidateId ?? latestNonBaseline?.id ?? null;
+          const humanAcceptanceRequired = Boolean(
+            (pipeline && (pipeline.humanRequired || pipeline.riskFloor === 'high')) ||
+              hasOpenAcceptanceRequest,
+          );
+          const humanAcceptanceApproved = Boolean(
+            humanAcceptanceCandidateId &&
+              this.store
+                .all<Approval>('approvals')
+                .some(
+                  (ap) =>
+                    !ap.ineligibleAt &&
+                    ap.taskId === t.id &&
+                    ap.candidateId === humanAcceptanceCandidateId &&
+                    ap.specVersion === t.specVersion &&
+                    ap.inputSeq === t.inputSeq &&
+                    (pipeline ? ap.policyVersion === pipeline.policyVersion : true),
+                ),
+          );
           return {
             task: t,
+            branch: (pipeline as { branch?: string } | undefined)?.branch ?? 'baton/' + t.id,
+            baseCommit,
             candidateRisk: pipeline?.candidateId
               ? this.store.get<Candidate>('candidates', pipeline.candidateId)?.risk
               : undefined,
@@ -2235,6 +2484,8 @@ export class App {
               phase: x.phase,
               status: x.status,
               driver: x.driver,
+              failureKind: x.failureKind,
+              error: (x as { error?: string | null }).error ?? null,
             })),
             notices: f.notices,
             // Events repeated while the task waited in RECOVERING are counted, not repeated in the feed.
@@ -2255,10 +2506,38 @@ export class App {
               repeatCount: e.repeat_count,
               lastSeenAt: e.last_seen_at,
             })),
-            candidates: this.store
-              .all<Candidate>('candidates')
-              .filter((candidate) => candidate.taskId === t.id)
-              .map(({ id, excluded_generated }) => ({ id, excluded_generated })),
+            candidates: allCandidates.map(
+              ({
+                id,
+                tree,
+                base,
+                specVersion,
+                purpose,
+                createdAt,
+                excluded_generated,
+                scopeViolations,
+              }) => ({
+                id,
+                tree,
+                base,
+                specVersion,
+                purpose,
+                createdAt,
+                excluded_generated,
+                scopeViolations,
+              }),
+            ),
+            routingDecisions,
+            repairRouting:
+              (pipeline as { repairRouting?: unknown[] } | undefined)?.repairRouting ?? [],
+            developerHistory: pipeline?.developerHistory ?? [],
+            authorTests,
+            activeRevision,
+            humanAcceptance: {
+              required: humanAcceptanceRequired,
+              candidateId: humanAcceptanceCandidateId,
+              approved: humanAcceptanceApproved,
+            },
             relation: this.store.get<Relation>('relations', t.id) ?? null,
             reviews: this.store.all<Review>('reviews').filter((r) => r.taskId === t.id),
             findings: this.store.all<Finding>('findings').filter((r) => r.taskId === t.id),
@@ -2312,8 +2591,13 @@ export class App {
         const t = this.task(p, a.taskId);
         return this.withCore(t.projectId, (c) => {
           // Persist cancel request and return immediately without calling core.step() (R12.7).
+          if (a.expectedStatus && t.status !== a.expectedStatus && t.status !== 'CANCELLED')
+            throw new ApiError(409, 'task status changed');
           if (!terminal.has(t.status) && t.stopRequested !== 'cancel') {
-            if (t.status === 'DRAFT') closeDraftSession(this.store, t.id);
+            if (t.status === 'DRAFT') {
+              this.investigations.stop(t.id);
+              closeDraftSession(this.store, t.id);
+            }
             c.cancel(t.id);
           }
           return c.task(t.id);
@@ -2335,6 +2619,11 @@ export class App {
           const version = this.requiredVersion(t.projectId);
           if (this.store.get<Relation>('relations', t.id)?.needsDefinition)
             throw new ApiError(409, 'define follow-up acceptance first');
+          const missingField = this.contracts
+            .availability(t.id)
+            .confirm.reasons.find((reason) => reason.code === 'missing_field');
+          if (missingField) throw new ApiError(409, missingField.message, 'incomplete_contract');
+
           const project = this.project(p, t.projectId);
           this.store.sql('UPDATE tasks SET check_set_version=? WHERE id=?', version, t.id);
           this.withCore(t.projectId, (c) => {
@@ -2379,10 +2668,20 @@ export class App {
           return this.store.get<Task>('tasks', t.id)!;
         });
       },
+      tasks_pause: ({ principal: p }, a) => {
+        manage(p);
+        const t = this.task(p, a.taskId);
+        return this.withCore(t.projectId, (core) => {
+          core.pause(t.id);
+          return core.task(t.id);
+        });
+      },
       tasks_resume: ({ principal: p }, a) => {
         manage(p);
-        this.task(p, a.taskId);
-        this.flow.resume(a.taskId);
+        const t = this.task(p, a.taskId);
+        if (t.status === 'PAUSED' && !this.store.get('pipelines', t.id))
+          this.withCore(t.projectId, (core) => core.resumeBeforeDispatch(t.id));
+        else this.flow.resume(t.id);
         return { resumed: true };
       },
       tasks_approve: ({ principal: p }, a) => {
@@ -2390,6 +2689,108 @@ export class App {
         this.task(p, a.taskId);
         this.flow.approve(a.taskId, a.candidateId, text(a.source, 'source'));
         return { approved: true };
+      },
+      task_rework: ({ principal: p, via }, a) => {
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        const reason = redactText(text(a.reason, 'reason', 4000));
+        const inputId =
+          typeof a.idempotencyKey === 'string' && a.idempotencyKey.trim()
+            ? `rework:${t.id}:${a.idempotencyKey.trim()}`
+            : `rework:${t.id}:${randomUUID()}`;
+        try {
+          return this.store.tx(() => {
+            const prepared = prepareTaskRework(this.store, {
+              taskId: t.id,
+              reason,
+              actor: p.id,
+            });
+            const draft = this.contracts.submitDraft({
+              projectId: t.projectId,
+              inputId,
+              sourceId: p.id,
+              goal: prepared.goal,
+              fieldSource: 'user',
+            });
+            const updated = this.contracts.updateDraftFields({
+              taskId: draft.id,
+              patch: {
+                title: prepared.title,
+                goal: prepared.goal,
+                ...(prepared.scope ? { scope: prepared.scope } : {}),
+                ...(prepared.scopePaths?.length ? { scopePaths: prepared.scopePaths } : {}),
+                ...(prepared.acceptance.length ? { acceptance: prepared.acceptance } : {}),
+                ...(prepared.acceptanceItems?.length
+                  ? { acceptanceItems: prepared.acceptanceItems }
+                  : {}),
+                ...(prepared.riskLevel ? { riskLevel: prepared.riskLevel } : {}),
+                ...(prepared.invariants?.length ? { invariants: prepared.invariants } : {}),
+                ...(prepared.interfaceSignatures?.length
+                  ? { interfaceSignatures: prepared.interfaceSignatures }
+                  : {}),
+                ...(prepared.minReviewerIndependence
+                  ? { minReviewerIndependence: prepared.minReviewerIndependence }
+                  : {}),
+              },
+              source: 'user',
+              authorizingUser: p.id,
+            });
+            if (prepared.developerPreference) {
+              this.contracts.setDeveloperPreference({
+                taskId: draft.id,
+                integrationId: prepared.developerPreference.integrationId,
+                model: prepared.developerPreference.model ?? null,
+              });
+            }
+            const storedDraft = this.store.get<Task>('tasks', draft.id) ?? updated.task;
+            const nextNotes = [
+              ...(storedDraft.draftNotes ?? []),
+              {
+                id: randomUUID(),
+                text: prepared.reworkNote,
+                source: 'user' as const,
+                refs: [t.id],
+              },
+            ];
+            this.store.put('tasks', draft.id, { ...storedDraft, draftNotes: nextNotes });
+            this.store.put('relations', draft.id, {
+              id: draft.id,
+              parentId: t.id,
+              needsDefinition: false,
+            } satisfies Relation);
+            const gates = this.startGates(t.projectId);
+            const avail = this.contracts.availability(draft.id, gates);
+            let finalTask = this.store.get<Task>('tasks', draft.id)!;
+            if (avail.confirm.available) {
+              const started = this.contracts.startDraft({
+                taskId: draft.id,
+                mode: 'confirm',
+                decidedBy: p.id,
+                via: via as 'command_center',
+                extraGates: gates,
+              });
+              finalTask = started.task;
+            }
+            this.emit(
+              t.projectId,
+              'task.reworked',
+              {
+                parentTaskId: t.id,
+                taskId: finalTask.id,
+                status: finalTask.status,
+                cancelledMergeEntryIds: prepared.cancelledMergeEntryIds,
+              },
+              finalTask.id,
+            );
+            return {
+              taskId: finalTask.id,
+              status: finalTask.status,
+              parentTaskId: t.id,
+            };
+          });
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
       },
       finish: denyDone,
       tasks_finish: denyDone,
@@ -2429,6 +2830,9 @@ export class App {
             text: String(r.text),
             at: Number(r.at),
           }));
+        const latestRound = this.store.db
+          .prepare('SELECT round FROM coordinator_runs WHERE task_id=? ORDER BY round DESC LIMIT 1')
+          .get(t.id);
         const avail = this.contracts.availability(t.id, this.startGates(t.projectId));
         return {
           task: t,
@@ -2456,7 +2860,9 @@ export class App {
               )
               .all(t.id, t.id)
               .reverse(),
-            thinkingSummary: null,
+            thinkingSummary: latestRound
+              ? latestDisplaySummary(this.directory, t.id, Number(latestRound.round))
+              : null,
             unavailableReason: t.coordinatorStatus?.reason ?? null,
             budgetExceeded: t.coordinatorStatus?.state === 'budget_exceeded',
           },
@@ -2664,6 +3070,12 @@ export class App {
       },
       draft_inferred_confirm: ({ principal: p, via }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
+        if (
+          !t.inferredAnswer ||
+          t.inferredAnswer.questionId !== a.questionId ||
+          t.inferredAnswer.optionIndex !== a.optionIndex
+        )
+          throw new ApiError(409, 'inferred answer changed');
         return confirmInferredAnswer(this.store, {
           taskId: t.id,
           questionId: text(a.questionId, 'questionId', 200),
@@ -2689,6 +3101,20 @@ export class App {
           this.investigations.enqueue(t.id, 'round');
           return { message, messages: listDraftMessages(this.store, t.id) };
         }),
+      draft_investigate_stop: ({ principal: p }, a) => {
+        manage(p);
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        if (t.status !== 'DRAFT') throw new ApiError(409, 'task_not_draft');
+        this.investigations.stop(t.id);
+        return { taskId: t.id };
+      },
+      draft_investigate_retry: ({ principal: p }, a) => {
+        manage(p);
+        const t = this.task(p, text(a.taskId, 'taskId', 200));
+        if (t.status !== 'DRAFT') throw new ApiError(409, 'task_not_draft');
+        const res = this.investigations.retry(t.id);
+        return { taskId: t.id, status: res.status };
+      },
       contract_revision_create: ({ principal: p, via }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
         return this.revisions.create({
@@ -3165,6 +3591,30 @@ export class App {
                 'blocker',
               );
           });
+        }
+      }
+    }
+    if (!this.draining) {
+      const nowMs = Date.now();
+      const recheckDue = nowMs >= this.nextMergeRecheck;
+      if (recheckDue) this.nextMergeRecheck = nowMs + 10_000;
+      for (const projectId of activeProjectIds) {
+        if (blocked.has(projectId)) continue;
+        if (!isProjectSchedulable(this.store, projectId)) continue;
+        const row = readProjectRow(this.store, projectId);
+        if (!row?.repoPath) continue;
+        try {
+          tickProjectMergeQueue(this.store, {
+            projectId,
+            repoPath: row.repoPath,
+            remoteName: row.pushRemote,
+            autoPush: row.pushAfterMerge,
+            requireSigning: row.requireSigning,
+            now: nowMs,
+            recheckDue,
+          });
+        } catch {
+          // Isolate per-project git/merge errors so one project never stalls the service tick loop.
         }
       }
     }

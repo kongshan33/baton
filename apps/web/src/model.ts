@@ -39,12 +39,6 @@ export function stateLabel(status: string, locale?: Locale): string {
   return tr(states[status] ?? status, statesEn[status] ?? status, locale);
 }
 export const steps: Phase[] = ['PLAN', 'IMPLEMENT', 'VERIFY', 'REVIEW', 'FINALIZE'];
-export interface Need {
-  id: string;
-  task: TodayTask;
-  kind: string;
-  text: string;
-}
 export type Dot = 'done' | 'cur' | 'need' | '';
 export interface Row {
   task: TodayTask;
@@ -57,40 +51,6 @@ export interface Row {
   /** Dot state for each of the five steps; `lines[i]` is true when the line before dot i is done. */
   dots: Dot[];
   lines: boolean[];
-}
-/** One card per open question; a draft or a waiting task without a question gets a generic card. */
-export function deriveNeeds(data: TodayView, locale?: Locale): Need[] {
-  const open = new Map<string, TodayView['requests']>();
-  for (const r of data.requests) open.set(r.taskId, [...(open.get(r.taskId) ?? []), r]);
-  const needs: Need[] = [];
-  for (const task of data.tasks) {
-    const requests = open.get(task.id) ?? [];
-    for (const r of requests)
-      needs.push({ task, id: r.id, kind: tr('待答复', 'Question', locale), text: r.question });
-    if (!requests.length && (task.status === 'DRAFT' || task.status === 'WAITING_INPUT'))
-      needs.push({
-        task,
-        id: task.id,
-        kind:
-          task.status === 'DRAFT'
-            ? tr('草稿', 'Draft', locale)
-            : tr('待处理', 'Action Needed', locale),
-        text:
-          task.error ||
-          (task.status === 'DRAFT'
-            ? tr(
-                '请查看任务范围和验收条件，确认后启动。',
-                'Review the task scope and acceptance criteria, then confirm to start.',
-                locale,
-              )
-            : tr(
-                '请查看任务详情，确认是否继续推进。',
-                'Review the task details and confirm whether to proceed.',
-                locale,
-              )),
-      });
-  }
-  return needs;
 }
 export function deriveRows(data: TodayView, locale?: Locale): Row[] {
   return data.tasks.map((task) => {
@@ -123,8 +83,8 @@ export function deriveRows(data: TodayView, locale?: Locale): Row[] {
 }
 export type Mood = 'need' | 'work' | 'idle';
 const working: Status[] = ['RUNNING', 'QUEUED', 'RECOVERING'];
-export function mood(needs: Need[], data: TodayView): Mood {
-  if (needs.length) return 'need';
+export function mood(needCount: number, data: TodayView): Mood {
+  if (needCount) return 'need';
   return data.tasks.some((t) => working.includes(t.status)) ? 'work' : 'idle';
 }
 export const moodLabel: Record<Mood, string> = { need: '需要你', work: '正在推进', idle: '空闲' };
@@ -156,8 +116,10 @@ export function taskUrl(projectId: string, task: { id: string; status?: Status |
   return '/?' + params;
 }
 /** The card to show: the first not deferred, else the longest-deferred one. */
-export function currentNeed(needs: Need[], deferred: string[]) {
-  return needs.find((n) => !deferred.includes(n.id)) ?? needs.find((n) => n.id === deferred[0]);
+export function currentNeed<T extends { itemId: string }>(needs: readonly T[], deferred: string[]) {
+  return (
+    needs.find((n) => !deferred.includes(n.itemId)) ?? needs.find((n) => n.itemId === deferred[0])
+  );
 }
 /**
  * The project to show (R23.11): the one named in the address (links from notices and other
@@ -183,6 +145,15 @@ export function projectLabel(p: ProjectView, locale?: Locale) {
   return parts.join(' · ');
 }
 export const needKinds: Record<string, string> = {
+  policy_change: '策略变更',
+  conflict: '合并冲突',
+  waiting_clean_worktree: '工作区待清理',
+  signing_wait: '等待签名',
+  message_wait: '提交信息待确认',
+  push_failed: '推送失败',
+  local_sync_pending: '本地待同步',
+  check_trial_baseline_fail: '检查基线失败',
+  check_trial_timeout: '检查超时',
   question: '待答复',
   open_question: '待确认',
   human_acceptance: '待验收',
@@ -194,6 +165,15 @@ export const needKinds: Record<string, string> = {
   dependency_cache_proposal: '依赖缓存',
 };
 const needKindsEn: Record<string, string> = {
+  policy_change: 'Policy change',
+  conflict: 'Merge conflict',
+  waiting_clean_worktree: 'Worktree needs attention',
+  signing_wait: 'Signature needed',
+  message_wait: 'Commit message needed',
+  push_failed: 'Push failed',
+  local_sync_pending: 'Local sync pending',
+  check_trial_baseline_fail: 'Baseline check failed',
+  check_trial_timeout: 'Check timed out',
   question: 'Question',
   open_question: 'Open Question',
   human_acceptance: 'Acceptance',
@@ -231,28 +211,4 @@ export function needHref(item: Pick<NeedsYouItem, 'projectId' | 'taskId' | 'kind
   }
   if (item.link.startsWith('/') && !item.link.startsWith('//')) return item.link;
   return '/?' + new URLSearchParams({ project: item.projectId });
-}
-/** Turns the current project's derived needs into the cross-project item shape. */
-export function localNeedItems(
-  needs: Need[],
-  project: Pick<ProjectView, 'id' | 'name'>,
-  locale?: Locale,
-) {
-  return needs.map((n): NeedsYouItem => {
-    const link = taskUrl(project.id, {
-      id: n.task.id,
-      status: n.kind === '草稿' || n.kind === 'Draft' ? 'DRAFT' : n.task.status,
-    });
-    return {
-      itemId: n.id,
-      projectId: project.id,
-      projectName: project.name,
-      taskId: n.task.id,
-      kind: n.kind,
-      summary: n.task.goal + tr('：', ': ', locale) + n.text,
-      noticeSummary: n.text,
-      createdAt: 0,
-      link,
-    };
-  });
 }

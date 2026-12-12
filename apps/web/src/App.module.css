@@ -16,7 +16,8 @@
   border-bottom: 1px solid var(--line);
   margin-bottom: 1.25rem;
 }
-.regions button {
+.regions a {
+  text-decoration: none;
   padding: 0.55rem 0.7rem;
   color: var(--ink-2);
   border-bottom: 2px solid transparent;

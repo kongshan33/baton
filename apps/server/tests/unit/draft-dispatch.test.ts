@@ -42,6 +42,24 @@ test('tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and a
 
     await confirmFixtureCheck(app, owner, 'p', 'test -f calc.py');
 
+    const blank = app.submit(owner, {
+      projectId: 'p',
+      inputId: 'manual-empty',
+      goal: '',
+      manual: true,
+    });
+    assert.throws(
+      () => app.dispatch(owner, 'tasks_start', { taskId: blank.id }, 'command_center'),
+      (err: unknown) => err instanceof Error && 'code' in err && err.code === 'incomplete_contract',
+    );
+    assert.equal(h.store.get<Task>('tasks', blank.id)?.workspace, '');
+    app.dispatch(
+      owner,
+      'tasks_cancel',
+      { taskId: blank.id, expectedStatus: 'DRAFT' },
+      'command_center',
+    );
+
     // Create a DRAFT task (no worktree, no pipeline).
     const draft = app.submit(
       owner,
@@ -72,6 +90,15 @@ test('tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and a
     assert.equal(queued.workspace, '');
     assert.equal(h.store.get<Pipeline>('pipelines', draft.id), undefined);
 
+    const control = (method: string) =>
+      app.dispatch(owner, method, { taskId: draft.id }, 'command_center');
+    control('tasks_pause');
+    app.tick();
+    assert.equal(h.store.get<Task>('tasks', draft.id)?.status, 'PAUSED');
+    assert.equal(h.store.get<Pipeline>('pipelines', draft.id), undefined);
+    control('tasks_resume');
+    assert.equal(h.store.get<Task>('tasks', draft.id)?.status, 'QUEUED');
+
     // First tick lazily creates worktree + Pipeline and runs baseline check;
     // subsequent ticks launch the developer and advance QUEUED -> RUNNING.
     for (let i = 0; i < 6; i++) {
@@ -90,6 +117,16 @@ test('tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and a
     assert.ok(running.workspace && existsSync(running.workspace), 'worktree must be created');
     assert.equal(running.status, 'RUNNING');
     assert.ok(running.activeRun, 'developer run must be active');
+    control('tasks_pause');
+    for (let i = 0; i < 10 && h.store.get<Task>('tasks', draft.id)?.status !== 'PAUSED'; i++)
+      app.tick();
+    assert.equal(h.store.get<Task>('tasks', draft.id)?.status, 'PAUSED');
+    control('tasks_resume');
+    assert.equal(h.store.get<Pipeline>('pipelines', draft.id)?.runId, null);
+    app.tick();
+    const resumed = h.store.get<Task>('tasks', draft.id)!;
+    assert.ok(resumed.activeRun);
+    assert.notEqual(resumed.activeRun, running.activeRun);
   } finally {
     h.close();
   }

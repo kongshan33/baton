@@ -252,6 +252,28 @@ test('Property 70b: needs_you_list equals union over active projects and project
             }[];
           };
 
+          const scopedItems = app.dispatch(
+            scopedPrincipal,
+            'needs_you_list',
+            { projectId: 'p1' },
+            'mcp',
+          );
+          assert.deepEqual(
+            scopedItems.items,
+            needsList.items.filter((item) => item.projectId === 'p1'),
+          );
+          assert.throws(
+            () => app.dispatch(scopedPrincipal, 'needs_you_list', { projectId: 'p2' }, 'mcp'),
+            (err: unknown) => err instanceof ApiError && err.status === 403,
+          );
+          const restricted = app.dispatch(
+            { ...scopedPrincipal, taskIds: [] },
+            'needs_you_list',
+            { projectId: 'p1' },
+            'mcp',
+          );
+          assert.deepEqual(restricted.items, []);
+
           const expectedByProject = new Map<string, { inProg: number; need: number }>();
           for (const pid of ['p1', 'p2', 'p3']) expectedByProject.set(pid, { inProg: 0, need: 0 });
           const expectedActiveNeedTaskIds: string[] = [];

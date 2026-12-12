@@ -1,5 +1,7 @@
 // Covers design.md Property 25 (was tests/prop-25.test.ts).
 import test from 'node:test';
+import { App } from '../../src/server/app.js';
+import { ApiError, type Principal } from '../../src/server/types.js';
 import assert from 'node:assert/strict';
 import { readdirSync, existsSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -97,6 +99,37 @@ test('retention periods are configurable within 1-3650 days', () => {
     setRetention(h.store, 'conversation', 5);
     runRetention(h.store, { now: NOW, reason: 'test', directory: h.dir });
     assert.equal(h.store.get<{ text: string }>('messages', 'm0')!.text, '');
+  } finally {
+    h.close();
+  }
+});
+
+test('retention_get reads persisted global periods and cleanup state without running cleanup', () => {
+  const h = stateWith([]);
+  try {
+    const app = new App(h.store, h.dir, () => {
+      throw new Error('no driver');
+    });
+    const owner: Principal = { id: 'user', role: 'owner', projects: ['*'], tokenHash: '' };
+    const initial = app.dispatch(owner, 'retention_get');
+    assert.deepEqual(initial.days, {
+      conversation: 90,
+      log: 30,
+      evidence: 180,
+      knowledge: null,
+      backup: 30,
+    });
+    app.dispatch(owner, 'retention_set', { category: 'backup', days: 45 }, 'command_center');
+    app.dispatch(owner, 'retention_set', { category: 'log', days: null }, 'command_center');
+    assert.deepEqual(app.dispatch(owner, 'retention_get'), {
+      ...initial,
+      days: { ...initial.days, backup: 45, log: null },
+    });
+    assert.equal(h.store.db.prepare('SELECT count(*) AS n FROM retention_runs').get()?.n, 0);
+    assert.throws(
+      () => app.dispatch({ ...owner, role: 'developer' }, 'retention_get'),
+      (e: unknown) => e instanceof ApiError && e.status === 403,
+    );
   } finally {
     h.close();
   }

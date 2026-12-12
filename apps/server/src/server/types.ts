@@ -133,6 +133,7 @@ export interface NeedsYouItem {
   projectName: string;
   taskId: string | null;
   kind: string;
+  taskTitle?: string;
   summary: string;
   noticeSummary: string;
   createdAt: number;
@@ -177,6 +178,10 @@ export interface AgentView {
   failedStep?: string;
   developer: boolean;
   reviewer: boolean;
+  coordinator?: {
+    status: 'ready' | 'pending' | 'unavailable';
+    reason?: string;
+  };
 }
 export interface TodayTask {
   id: string;

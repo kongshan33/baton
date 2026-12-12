@@ -7,7 +7,6 @@ export interface NoticeData {
   items: NeedsYouItem[] | null;
   /** True when the items cover every project; false for the current project only. */
   allProjects: boolean;
-  more: boolean;
   error: string | null;
 }
 interface Props {
@@ -49,20 +48,12 @@ export function NoticePanel({ data, currentProjectId, onOpen, onClose, anchor }:
         </span>
       </div>
       {data.error && <p className={s.error}>{data.error}</p>}
-      {items === null ? (
+      {items === null && data.error ? null : items === null ? (
         <p className={s.empty}>{tr('正在读取…', 'Loading…')}</p>
       ) : items.length ? (
         <div className={s.body}>
           <p className={s.group}>{tr('需要你', 'Needs You')}</p>
           <NeedsItems items={items} currentProjectId={currentProjectId} onOpen={onOpen} />
-          {data.more && (
-            <p className={s.group}>
-              {tr(
-                '还有更多事项，先处理上面的。',
-                'More items available; handle the ones above first.',
-              )}
-            </p>
-          )}
         </div>
       ) : (
         <p className={s.empty}>

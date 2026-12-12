@@ -194,6 +194,10 @@ function identity(config: Integration) {
 export class Integrations {
   private activeRoles = new Map<string, Role>();
   private jobs = new Map<string, { abort: AbortController; done: Promise<void> }>();
+  private coordinatorCertifier?: (config: Integration, signal: AbortSignal) => Promise<void>;
+  setCoordinatorCertifier(fn: (config: Integration, signal: AbortSignal) => Promise<void>) {
+    this.coordinatorCertifier = fn;
+  }
   constructor(
     readonly registry: Registry,
     readonly directory: string,
@@ -611,8 +615,19 @@ export class Integrations {
         this.save(setup);
       }
     });
+    const includeCoordinator =
+      !identityOnly &&
+      (existing.kind === 'claude' || existing.kind === 'codex') &&
+      (roles === undefined || requested.includes('reviewer'));
     const abort = new AbortController();
-    const done = this.probeCurrentIdentity(existing, launcher, state, abort.signal, record)
+    const done = this.probeCurrentIdentity(
+      existing,
+      launcher,
+      state,
+      abort.signal,
+      record,
+      includeCoordinator,
+    )
       .then(() => {
         state.status = 'ready';
         this.saveCertify(state);
@@ -667,6 +682,7 @@ export class Integrations {
     state: CertifyState,
     signal: AbortSignal,
     record: (proof: Setup['stopProof']) => void,
+    includeCoordinator = false,
   ) {
     const config = await this.identify(existing, launcher, signal, record);
     this.registry.store.tx(() => {
@@ -738,9 +754,24 @@ export class Integrations {
       if (error instanceof CertificationError && interruptsCertification(error.reason)) throw error;
       if (!verified) await confirm();
       this.releaseIdentity(config);
+      if (includeCoordinator) await this.runCoordinatorCertify(config, signal);
       throw error;
     }
     this.releaseIdentity(config);
+    if (includeCoordinator) await this.runCoordinatorCertify(config, signal);
+  }
+  private async runCoordinatorCertify(config: Integration, signal: AbortSignal) {
+    if (
+      !this.coordinatorCertifier ||
+      signal.aborted ||
+      (config.kind !== 'claude' && config.kind !== 'codex')
+    )
+      return;
+    try {
+      await this.coordinatorCertifier(config, signal);
+    } catch {
+      // Coordinator certification failure is non-fatal to developer/reviewer qualification.
+    }
   }
   private releaseIdentity(config: Integration) {
     const latest = this.registry.get(config.id);

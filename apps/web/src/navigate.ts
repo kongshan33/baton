@@ -24,7 +24,10 @@ export const projectHref = (projectId: string) =>
 export type SettingsSection = 'checks' | 'deps' | 'policy' | 'git' | 'global';
 
 export type ConsolePage =
-  | { kind: 'home' }
+  | { kind: 'home'; focusNeeds?: boolean }
+  | { kind: 'agents' }
+  | { kind: 'merge'; entry?: string }
+  | { kind: 'task'; taskId: string }
   | { kind: 'draft'; taskId: string }
   | { kind: 'running'; taskId: string }
   | { kind: 'waiver'; taskId: string }
@@ -43,6 +46,7 @@ const VALID_FILTERS = new Set<TaskStatusFilter>([
   'all',
   'in_progress',
   'needs_you',
+  'done',
   'done_unmerged',
   'merged',
   'failed',
@@ -67,6 +71,8 @@ export function readConsolePage(search: string = location.search): ConsolePage {
   if (waiver) return { kind: 'waiver', taskId: waiver };
   const report = params.get('report');
   if (report) return { kind: 'report', taskId: report };
+  const task = params.get('task');
+  if (task) return { kind: 'task', taskId: task };
   if (params.get('view') === 'settings' || params.get('panel') === 'checks') {
     const rawSection = params.get('section') as SettingsSection | null;
     const proposalId = params.get('proposal');
@@ -102,7 +108,18 @@ export function readConsolePage(search: string = location.search): ConsolePage {
       filter: f && VALID_FILTERS.has(f) ? f : 'all',
     };
   }
-  return { kind: 'home' };
+  switch (params.get('view')) {
+    case 'agents':
+      return { kind: 'agents' };
+    case 'needs':
+      return { kind: 'home', focusNeeds: true };
+    case 'report':
+      return { kind: 'all-tasks', filter: 'done' };
+    case 'merge':
+      return { kind: 'merge', ...(params.get('entry') ? { entry: params.get('entry')! } : {}) };
+    default:
+      return { kind: 'home' };
+  }
 }
 
 export function buildConsolePageUrl(
@@ -112,6 +129,9 @@ export function buildConsolePageUrl(
 ): string {
   const params = new URLSearchParams(currentSearch);
   for (const key of [
+    'view',
+    'entry',
+    'task',
     'draft',
     'running',
     'waiver',
@@ -128,10 +148,11 @@ export function buildConsolePageUrl(
   ]) {
     params.delete(key);
   }
-  if (params.get('view') === 'settings') {
-    params.delete('view');
-  }
-  if (page.kind === 'draft') params.set('draft', page.taskId);
+  if (page.kind === 'agents' || page.kind === 'merge') params.set('view', page.kind);
+  if (page.kind === 'merge' && page.entry) params.set('entry', page.entry);
+  if (page.kind === 'home' && page.focusNeeds) params.set('view', 'needs');
+  if (page.kind === 'task') params.set('task', page.taskId);
+  else if (page.kind === 'draft') params.set('draft', page.taskId);
   else if (page.kind === 'running') params.set('running', page.taskId);
   else if (page.kind === 'waiver') params.set('waiver', page.taskId);
   else if (page.kind === 'report') params.set('report', page.taskId);

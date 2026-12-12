@@ -44,7 +44,7 @@ Running one coding agent in a terminal is easy. Trusting autonomous code changes
 - **Review limits and Gate upgrades** — High-risk delivery requires two distinct runtime model families. Split candidates exceeding 400 changed lines or 65,536 patch bytes. Project owners can list affected completions and append a versioned assessment. [Operations and calibration results](docs/reports/p6/review-calibration-20261211.md)
 - **Evidence Chain & Offline Verification** — Anchors repo policies to `base` `.baton/policy.json`, builds a SHA-256 evidence chain, writes structured Git commit trailers, and verifies commits offline with `baton verify <commit>` (no daemon required).
 - **Safe Delivery Loop** — Isolates every attempt in a Git worktree, supports turn checkpoints and rollback, serializes merges through a dry-run merge queue, formats Conventional Commits, runs Git hooks without bypassing them, supports non-interactive GPG signing (`gpg-nopin`), and pushes fast-forward only.
-- **Unified Local Command Center** — React Web Command Center (4-step onboarding wizard, Agent Fleet, Policy & Checks settings, live SSE task stream, and Merge Queue), operational CLI (`baton`), MCP gateway, and a native Swift macOS Menu Bar app with desktop notifications.
+- **Unified Local Command Center** — React Web Command Center (4-step onboarding wizard, Agent Fleet, Policy & Checks settings, live SSE task stream, and Merge Queue), operational CLI (`baton`), MCP gateway, and a native Swift macOS Menu Bar app with desktop notifications. Open **All Tasks → Statistics and CSV export** to view or download the current project’s results for the last 7, 30, or 90 days.
 
 ---
 
@@ -108,6 +108,10 @@ On first launch, follow the 4-step **Onboarding Wizard** in the browser to:
 2. Detect and trial-run required checks (with optional dependency cache setup).
 3. Review detected commit rules and optional project knowledge.
 4. Confirm and open the Command Center.
+
+**Today** shows the current project’s action items. The bell uses the same list and includes other projects when your account has access to all projects. Open **Merge Queue** for queued changes, **Agent** in the header for the fleet, or **All tasks → Done** for completed reports.
+
+On **Today**, select **Enter contract manually** to open a blank draft, or enter a goal and select **Hand to Baton** for a repository investigation. Save the contract fields, review the start conditions, then select **Confirm & Start**.
 
 To add an ACP agent, open **Agent** in the top bar → **Add ACP Agent**, provide the launch command and environment variable names (never values), and run local connection & role certification.
 

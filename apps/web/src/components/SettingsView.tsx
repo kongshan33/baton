@@ -157,7 +157,7 @@ type RetentionCategory = 'conversation' | 'log' | 'evidence' | 'knowledge' | 'ba
 type RetentionDaysMap = Record<RetentionCategory, number | null>;
 
 interface RetentionResponse {
-  days?: Partial<RetentionDaysMap>;
+  days: RetentionDaysMap;
   lastRunAt?: number | null;
   consecutiveFailures?: number;
   needsAttention?: boolean;
@@ -302,14 +302,6 @@ const NOTIFICATION_CHANNELS: { id: NotificationChannel; label: string; labelEn: 
   { id: 'desktop', label: '桌面通知', labelEn: 'Desktop' },
 ];
 
-const DEFAULT_RETENTION: RetentionDaysMap = {
-  conversation: 90,
-  log: 30,
-  evidence: 180,
-  knowledge: null,
-  backup: 30,
-};
-
 const AST_RULE_LABELS: { key: string; label: string; labelEn: string }[] = [
   {
     key: 'blockSuppressions',
@@ -448,7 +440,9 @@ export function SettingsView({
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [globalNotice, setGlobalNotice] = useState<string | null>(null);
   const [globalBusy, setGlobalBusy] = useState(false);
-  const [retentionDays, setRetentionDays] = useState<RetentionDaysMap>(DEFAULT_RETENTION);
+  const [retentionDays, setRetentionDays] = useState<RetentionDaysMap | null>(null);
+  const [retentionError, setRetentionError] = useState<string | null>(null);
+  const [savingRetention, setSavingRetention] = useState(false);
   const [credResetConfirm, setCredResetConfirm] = useState(false);
 
   const loadChecks = useCallback(async () => {
@@ -555,15 +549,28 @@ export function SettingsView({
     } catch (e) {
       setGlobalError(errorText(e));
     }
-    try {
-      const ret = await api<RetentionResponse>('retention_get', {});
-      if (ret?.days) {
-        setRetentionDays((prev) => ({ ...prev, ...ret.days }));
-      }
-    } catch {
-      // Optional RPC: fall back to defaults gracefully when unavailable.
-    }
   }, []);
+
+  useEffect(() => {
+    if (section !== 'global') {
+      setRetentionDays(null);
+      return;
+    }
+    if (savingRetention) return;
+    let current = true;
+    setRetentionError(null);
+    void api<RetentionResponse>('retention_get', {}).then(
+      (result) => {
+        if (current) setRetentionDays(result.days);
+      },
+      (error) => {
+        if (current) setRetentionError(errorText(error));
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [section, savingRetention]);
 
   useEffect(() => {
     if (section === 'checks') void loadChecks();
@@ -975,7 +982,9 @@ export function SettingsView({
   }
 
   async function handleRetentionChange(category: RetentionCategory, value: string) {
+    if (!retentionDays || savingRetention) return;
     const days = value === 'never' ? null : Number(value);
+    setSavingRetention(true);
     setGlobalError(null);
     setGlobalNotice(null);
     const prev = retentionDays;
@@ -986,6 +995,8 @@ export function SettingsView({
     } catch (e) {
       setRetentionDays(prev);
       setGlobalError(errorText(e));
+    } finally {
+      setSavingRetention(false);
     }
   }
 
@@ -1053,6 +1064,20 @@ export function SettingsView({
   const sandboxCertified =
     developerAgents.length > 0 &&
     developerAgents.every((a) => a.filesystemSandboxCertified === true);
+
+  function retentionOptions(current: number | null, presets: number[]) {
+    const values = current !== null && !presets.includes(current) ? [...presets, current] : presets;
+    return (
+      <>
+        {values.map((d) => (
+          <option key={d} value={d}>
+            {tr(`${d} 天`, `${d} days`)}
+          </option>
+        ))}
+        {current === null && <option value="never">{tr('不过期', 'Never expires')}</option>}
+      </>
+    );
+  }
 
   return (
     <div className={s.wrap} data-testid="settings-view">
@@ -1899,16 +1924,9 @@ export function SettingsView({
                   )}
                 </p>
               </div>
-              <button
-                type="button"
-                className={s.btn}
-                disabled={!sandboxCertified}
-                aria-disabled={!sandboxCertified}
-              >
-                {sandboxCertified
-                  ? tr('管理宿主盲测集', 'Manage Host Blind Checks')
-                  : tr('开启宿主盲测（已禁用）', 'Enable Host Blind Checks (Disabled)')}
-              </button>
+              <span className={s.statusText}>
+                {tr('生产环境未启用宿主盲测', 'Host blind checks are disabled in production')}
+              </span>
             </div>
 
             {!sandboxCertified && (
@@ -2379,108 +2397,108 @@ export function SettingsView({
               </div>
             </div>
 
-            <div className={cx(s.item, s.itemFirst)}>
-              <div className={s.itemInfo}>
-                <div className={s.itemTitle}>{tr('对话记录', 'Conversations')}</div>
-                <div className={s.itemMeta}>{tr('默认 90 天', 'Default 90 days')}</div>
-              </div>
-              <select
-                className={s.select}
-                aria-label={tr('对话记录保留天数', 'Conversation retention days')}
-                value={retentionDays.conversation ?? 'never'}
-                onChange={(e) => void handleRetentionChange('conversation', e.target.value)}
-              >
-                {[30, 90, 180, 365].map((d) => (
-                  <option key={d} value={d}>
-                    {tr(`${d} 天`, `${d} days`)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className={s.item}>
-              <div className={s.itemInfo}>
-                <div className={s.itemTitle}>{tr('运行日志', 'Run Logs')}</div>
-                <div className={s.itemMeta}>{tr('默认 30 天', 'Default 30 days')}</div>
-              </div>
-              <select
-                className={s.select}
-                aria-label={tr('运行日志保留天数', 'Run log retention days')}
-                value={retentionDays.log ?? 'never'}
-                onChange={(e) => void handleRetentionChange('log', e.target.value)}
-              >
-                {[7, 30, 90].map((d) => (
-                  <option key={d} value={d}>
-                    {tr(`${d} 天`, `${d} days`)}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div className={s.item}>
-              <div className={s.itemInfo}>
-                <div className={s.itemTitle}>{tr('任务证据', 'Task Evidence')}</div>
-                <div className={s.itemMeta}>
-                  {tr(
-                    '默认 180 天，过期清除后不用于新门禁判定',
-                    'Default 180 days; purged evidence is excluded from future gate evaluations',
-                  )}
+            {retentionError ? (
+              <ErrorLine text={retentionError} />
+            ) : !retentionDays ? (
+              <p role="status">{tr('正在读取保留期限…', 'Loading retention periods…')}</p>
+            ) : (
+              <>
+                <div className={cx(s.item, s.itemFirst)}>
+                  <div className={s.itemInfo}>
+                    <div className={s.itemTitle}>{tr('对话记录', 'Conversations')}</div>
+                    <div className={s.itemMeta}>{tr('默认 90 天', 'Default 90 days')}</div>
+                  </div>
+                  <select
+                    className={s.select}
+                    aria-label={tr('对话记录保留天数', 'Conversation retention days')}
+                    disabled={savingRetention}
+                    value={retentionDays.conversation ?? 'never'}
+                    onChange={(e) => void handleRetentionChange('conversation', e.target.value)}
+                  >
+                    {retentionOptions(retentionDays.conversation, [30, 90, 180, 365])}
+                  </select>
                 </div>
-              </div>
-              <select
-                className={s.select}
-                aria-label={tr('任务证据保留天数', 'Task evidence retention days')}
-                value={retentionDays.evidence ?? 'never'}
-                onChange={(e) => void handleRetentionChange('evidence', e.target.value)}
-              >
-                {[90, 180, 365].map((d) => (
-                  <option key={d} value={d}>
-                    {tr(`${d} 天`, `${d} days`)}
-                  </option>
-                ))}
-              </select>
-            </div>
 
-            <div className={s.item}>
-              <div className={s.itemInfo}>
-                <div className={s.itemTitle}>{tr('知识条目', 'Knowledge Entries')}</div>
-                <div className={s.itemMeta}>
-                  {tr(
-                    '默认不过期，按有效期与依赖失效管理',
-                    'Never expires by default; managed by validity and dependency invalidation',
-                  )}
+                <div className={s.item}>
+                  <div className={s.itemInfo}>
+                    <div className={s.itemTitle}>{tr('运行日志', 'Run Logs')}</div>
+                    <div className={s.itemMeta}>{tr('默认 30 天', 'Default 30 days')}</div>
+                  </div>
+                  <select
+                    className={s.select}
+                    aria-label={tr('运行日志保留天数', 'Run log retention days')}
+                    disabled={savingRetention}
+                    value={retentionDays.log ?? 'never'}
+                    onChange={(e) => void handleRetentionChange('log', e.target.value)}
+                  >
+                    {retentionOptions(retentionDays.log, [7, 30, 90])}
+                  </select>
                 </div>
-              </div>
-              <span className={s.tag}>{tr('不过期', 'Never expires')}</span>
-            </div>
 
-            <div className={s.item}>
-              <div className={s.itemInfo}>
-                <div className={s.itemTitle}>{tr('数据库备份', 'Database Backups')}</div>
-                <div className={s.itemMeta}>
-                  {tr(
-                    '决定已删除内容在备份中的最长保留期限',
-                    'Controls the maximum time deleted data can remain in backups',
-                  )}
+                <div className={s.item}>
+                  <div className={s.itemInfo}>
+                    <div className={s.itemTitle}>{tr('任务证据', 'Task Evidence')}</div>
+                    <div className={s.itemMeta}>
+                      {tr(
+                        '默认 180 天，过期清除后不用于新门禁判定',
+                        'Default 180 days; purged evidence is excluded from future gate evaluations',
+                      )}
+                    </div>
+                  </div>
+                  <select
+                    className={s.select}
+                    aria-label={tr('任务证据保留天数', 'Task evidence retention days')}
+                    disabled={savingRetention}
+                    value={retentionDays.evidence ?? 'never'}
+                    onChange={(e) => void handleRetentionChange('evidence', e.target.value)}
+                  >
+                    {retentionOptions(retentionDays.evidence, [90, 180, 365])}
+                  </select>
                 </div>
-              </div>
-              <select
-                className={s.select}
-                aria-label={tr('数据库备份保留天数', 'Database backup retention days')}
-                value={retentionDays.backup ?? 'never'}
-                onChange={(e) => void handleRetentionChange('backup', e.target.value)}
-              >
-                {[7, 30, 90].map((d) => (
-                  <option key={d} value={d}>
-                    {tr(`${d} 天`, `${d} days`)}
-                  </option>
-                ))}
-              </select>
-            </div>
 
-            <p className={s.notice} data-testid="retention-notice">
-              {formatRetentionNotice(retentionDays.backup, undefined, locale)}
-            </p>
+                <div className={s.item}>
+                  <div className={s.itemInfo}>
+                    <div className={s.itemTitle}>{tr('知识条目', 'Knowledge Entries')}</div>
+                    <div className={s.itemMeta}>
+                      {tr(
+                        '默认不过期，按有效期与依赖失效管理',
+                        'Never expires by default; managed by validity and dependency invalidation',
+                      )}
+                    </div>
+                  </div>
+                  <span className={s.tag}>
+                    {retentionDays.knowledge === null
+                      ? tr('不过期', 'Never expires')
+                      : tr(`${retentionDays.knowledge} 天`, `${retentionDays.knowledge} days`)}
+                  </span>
+                </div>
+
+                <div className={s.item}>
+                  <div className={s.itemInfo}>
+                    <div className={s.itemTitle}>{tr('数据库备份', 'Database Backups')}</div>
+                    <div className={s.itemMeta}>
+                      {tr(
+                        '决定已删除内容在备份中的最长保留期限',
+                        'Controls the maximum time deleted data can remain in backups',
+                      )}
+                    </div>
+                  </div>
+                  <select
+                    className={s.select}
+                    aria-label={tr('数据库备份保留天数', 'Database backup retention days')}
+                    disabled={savingRetention}
+                    value={retentionDays.backup ?? 'never'}
+                    onChange={(e) => void handleRetentionChange('backup', e.target.value)}
+                  >
+                    {retentionOptions(retentionDays.backup, [7, 30, 90])}
+                  </select>
+                </div>
+
+                <p className={s.notice} data-testid="retention-notice">
+                  {formatRetentionNotice(retentionDays.backup, undefined, locale)}
+                </p>
+              </>
+            )}
           </div>
 
           <div className={s.card}>

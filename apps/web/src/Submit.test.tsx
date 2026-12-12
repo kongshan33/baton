@@ -20,15 +20,6 @@ beforeEach(() => {
 });
 afterEach(() => vi.unstubAllGlobals());
 const submits = () => service.calls.filter((c) => c.method === 'tasks_submit');
-async function openDialog(user: ReturnType<typeof userEvent.setup>, goal = '给扩展加导出') {
-  await user.type(await screen.findByLabelText('用一句话描述目标'), goal);
-  await user.click(screen.getByRole('button', { name: '手工填写契约' }));
-  return screen.findByRole('dialog', { name: '确认任务' });
-}
-const fill = async (user: ReturnType<typeof userEvent.setup>) => {
-  await user.type(screen.getByLabelText('修改范围'), 'apps/extension');
-  await user.type(screen.getByLabelText(/验收条件/), '测试通过{Enter}  构建通过  {Enter}{Enter}');
-};
 describe('asking Baton', () => {
   it('enables the button only for non-blank goals', async () => {
     service = installService();
@@ -48,110 +39,40 @@ describe('asking Baton', () => {
     expect(screen.queryByLabelText('用一句话描述目标')).not.toBeInTheDocument();
     expect(screen.queryByText(/接下来确认修改范围/)).not.toBeInTheDocument();
   });
-  it('copies the goal into the dialog and puts it back on "back"', async () => {
-    service = installService();
-    const user = userEvent.setup();
-    renderApp();
-    const dialog = await openDialog(user, '  原始目标  ');
-    expect(screen.getByLabelText('目标')).toHaveValue('原始目标');
-    expect(screen.getByLabelText('修改范围')).toHaveFocus();
-    await user.clear(screen.getByLabelText('目标'));
-    await user.type(screen.getByLabelText('目标'), '改过的目标');
-    await user.click(screen.getByRole('button', { name: '返回' }));
-    expect(dialog).not.toHaveAttribute('open');
-    expect(screen.getByLabelText('用一句话描述目标')).toHaveValue('改过的目标');
-  });
-});
-describe('submitting', () => {
-  it('sends the confirmed contract, then clears the form and refreshes', async () => {
-    service = installService({ tasks_submit: () => ({ id: 'new' }) });
-    const user = userEvent.setup();
-    renderApp();
-    const dialog = await openDialog(user);
-    await fill(user);
-    await user.click(screen.getByRole('button', { name: '确认并启动' }));
-    await waitFor(() => expect(dialog).not.toHaveAttribute('open'));
-    expect(submits()).toEqual([
-      {
-        method: 'tasks_submit',
-        params: {
-          projectId: 'p',
-          goal: '给扩展加导出',
-          scope: 'apps/extension',
-          acceptance: ['测试通过', '构建通过'],
-          start: true,
-          inputId: 'input-1',
+  it.each(['', '手工目标'])(
+    'creates a manual draft with goal %j without starting it',
+    async (goal) => {
+      service = installService({ tasks_submit: () => ({ id: 'manual' }) });
+      const user = userEvent.setup();
+      renderApp();
+      const manual = await screen.findByRole('button', { name: '手工填写契约' });
+      if (goal) await user.type(screen.getByLabelText('用一句话描述目标'), goal);
+      await user.click(manual);
+      await screen.findByTestId('draft-view');
+      expect(submits()).toEqual([
+        {
+          method: 'tasks_submit',
+          params: { manual: true, goal, projectId: 'p', start: false, inputId: 'input-1' },
         },
-      },
-    ]);
-    expect(await screen.findByText('已提交任务「给扩展加导出」。')).toBeInTheDocument();
-    expect(screen.getByLabelText('用一句话描述目标')).toHaveValue('');
-    expect(service.calls.filter((c) => c.method === 'today_get').length).toBeGreaterThan(1);
-    // The next dialog starts empty.
-    await openDialog(user, '另一件事');
-    expect(screen.getByLabelText('修改范围')).toHaveValue('');
-    expect(screen.getByLabelText(/验收条件/)).toHaveValue('');
-  });
-  it('reuses the input id when the same content is retried after a failure', async () => {
-    let fail = true;
+      ]);
+    },
+  );
+
+  it('keeps the draft input on failure and uses a new id after changing the goal', async () => {
     service = installService({
       tasks_submit: () => {
-        if (fail) throw httpError(500, '服务繁忙');
-        return {};
+        throw httpError(409, '请重试');
       },
     });
     const user = userEvent.setup();
     renderApp();
-    await openDialog(user);
-    await fill(user);
-    await user.click(screen.getByRole('button', { name: '确认并启动' }));
-    expect(await screen.findByText('服务繁忙')).toBeInTheDocument();
-    expect(screen.getByLabelText('修改范围')).toHaveValue('apps/extension');
-    fail = false;
-    await user.click(screen.getByRole('button', { name: '确认并启动' }));
-    await waitFor(() => expect(submits()).toHaveLength(2));
-    expect(submits().map((c) => c.params.inputId)).toEqual(['input-1', 'input-1']);
-  });
-  it('uses a new input id when the content changed between attempts', async () => {
-    let fail = true;
-    service = installService({
-      tasks_submit: () => {
-        if (fail) throw httpError(409, '冲突');
-        return {};
-      },
-    });
-    const user = userEvent.setup();
-    renderApp();
-    await openDialog(user);
-    await fill(user);
-    await user.click(screen.getByRole('button', { name: '确认并启动' }));
-    await screen.findByText('冲突');
-    fail = false;
-    await user.type(screen.getByLabelText('修改范围'), '/src');
-    await user.click(screen.getByRole('button', { name: '确认并启动' }));
-    await waitFor(() => expect(submits()).toHaveLength(2));
+    const manual = await screen.findByRole('button', { name: '手工填写契约' });
+    await user.click(manual);
+    await screen.findByText('请重试');
+    await user.type(screen.getByLabelText('用一句话描述目标'), '修改后的目标');
+    await user.click(manual);
     expect(submits().map((c) => c.params.inputId)).toEqual(['input-1', 'input-2']);
-  });
-  it('locks the form while a submission is in flight and refuses to be cancelled', async () => {
-    let release!: () => void;
-    service = installService({
-      tasks_submit: () => new Promise((ok) => (release = () => ok({}))),
-    });
-    const user = userEvent.setup();
-    renderApp();
-    const dialog = await openDialog(user);
-    await fill(user);
-    await user.click(screen.getByRole('button', { name: '确认并启动' }));
-    await waitFor(() => expect(screen.getByLabelText('修改范围')).toBeDisabled());
-    expect(screen.getByRole('button', { name: '返回' })).toBeDisabled();
-    const cancel = new Event('cancel', { cancelable: true });
-    dialog.dispatchEvent(cancel);
-    expect(cancel.defaultPrevented).toBe(true);
-    await act(async () => release());
-    await waitFor(() => expect(dialog).not.toHaveAttribute('open'));
-    const free = new Event('cancel', { cancelable: true });
-    dialog.dispatchEvent(free);
-    expect(free.defaultPrevented).toBe(false);
+    expect(screen.getByLabelText('用一句话描述目标')).toHaveValue('修改后的目标');
   });
 });
 describe('panels', () => {

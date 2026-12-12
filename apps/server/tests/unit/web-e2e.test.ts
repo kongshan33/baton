@@ -87,9 +87,9 @@ test(
       await page.goto(f.link());
       await page.getByRole('heading', { name: /今天交给 Baton 什么/ }).waitFor();
       await page.getByText('后台运行中').waitFor();
-      assert.equal(await needsCount(page), '3');
+      assert.equal(await needsCount(page), '2');
       assert.equal(await page.locator('ul > li').count(), 6);
-      assert.match(await page.locator('article').innerText(), /整理缓冲区桥接的错误提示/);
+      assert.match(await page.locator('article').innerText(), /应该保留旧的错误码吗？|额度已用尽/);
       assert.equal(new URL(page.url()).pathname, '/');
       assert.deepEqual(problems, []);
       await context.close();
@@ -126,16 +126,67 @@ test('"later" cycles the cards and keeps keyboard focus', options, async () => {
     await context.close();
   });
 });
+test(
+  'legacy agent, needs and report links resolve within the project and through browser history',
+  options,
+  async () => {
+    await withFixture('busy', async (f) => {
+      f.seed('p', '已归档的发布汇报', { status: 'DONE' });
+      const context = await browser.newContext({ locale: 'zh-CN' });
+      try {
+        const { page, problems } = await open(context);
+        await page.goto(f.link());
+        await page.goto(f.host.url + '/?project=p&view=agents');
+        await page.getByRole('heading', { name: 'Agent 舰队' }).waitFor();
+        assert.equal(
+          await page
+            .getByRole('button', { name: 'Agent', exact: true })
+            .getAttribute('aria-current'),
+          'page',
+        );
+        await page.goto(f.host.url + '/?project=p&view=needs');
+        const deck = page.getByRole('region', { name: '需要你' });
+        await deck.getByRole('link', { name: '去处理' }).waitFor();
+        assert.equal(await page.evaluate(() => document.activeElement?.id), 'h-needs');
+        const summary = await deck.locator('article b').innerText();
+        await page.getByRole('button', { name: '需要你处理的事项，2 项' }).click();
+        await page
+          .getByRole('dialog', { name: '通知' })
+          .getByText(summary, { exact: true })
+          .waitFor();
+        await page.keyboard.press('Escape');
+        await page.goto(f.host.url + '/?project=p&view=report');
+        await page.getByRole('heading', { name: '全部任务' }).waitFor();
+        assert.equal(
+          await page
+            .getByRole('button', { name: '已完成', exact: true })
+            .getAttribute('aria-pressed'),
+          'true',
+        );
+        await page.getByRole('button', { name: /已归档的发布汇报/ }).waitFor();
+        assert.equal(await page.getByRole('button', { name: /给扩展增加字幕导出/ }).count(), 0);
+        await page.reload();
+        await page.getByRole('heading', { name: '全部任务' }).waitFor();
+        await page.goBack();
+        await deck.getByRole('heading', { name: '需要你' }).waitFor();
+        assert.equal(new URL(page.url()).searchParams.get('project'), 'p');
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  },
+);
 test('events from the service update the page without a reload', options, async () => {
   await withFixture('busy', async (f) => {
     const context = await browser.newContext();
     const { page } = await open(context);
     await page.goto(f.link());
     await page.getByText('后台运行中').waitFor();
-    assert.equal(await needsCount(page), '3');
+    assert.equal(await needsCount(page), '2');
     f.seed('p', '实时出现的任务', { status: 'RUNNING', phase: 'VERIFY' }, '这是新问题吗？');
     await page.getByText('实时出现的任务').first().waitFor({ timeout: 10000 });
-    assert.equal(await needsCount(page), '4');
+    assert.equal(await needsCount(page), '3');
     assert.equal(await page.getByText('7 个任务').count(), 1);
     await context.close();
   });
@@ -159,7 +210,60 @@ test('a reload resumes the event stream from the stored cursor', options, async 
   });
 });
 test(
-  'submitting a task through the dialog creates it and shows it in the list',
+  'edited acceptance criteria survive a reload of the revision preview until cancellation',
+  options,
+  async () => {
+    await withFixture('empty', async (f) => {
+      const task = f.seed('p', '修改字幕验收', {
+        status: 'RUNNING',
+        acceptance: ['导出字幕', '导出时间戳'],
+        acceptanceIds: ['AC-1', 'AC-2'],
+      });
+      const context = await browser.newContext({ locale: 'zh-CN' });
+      try {
+        const { page, problems } = await open(context);
+        await page.goto(f.link());
+        await page.getByRole('link', { name: /修改字幕验收/ }).click();
+        await page.getByRole('button', { name: '修改契约', exact: true }).click();
+        const panel = page.getByRole('dialog', { name: '修改契约' });
+        await panel.getByLabel('AC-1', { exact: true }).fill('导出中文字幕');
+        await panel.getByRole('button', { name: '删除 AC-2' }).click();
+        await panel.getByRole('button', { name: '预览修改影响' }).click();
+        const preview = panel.getByTestId('revision-preview');
+        assert.equal(await preview.locator('ins').innerText(), '导出中文字幕');
+        await page.reload();
+        assert.equal(await preview.locator('del').innerText(), '导出字幕 · 导出时间戳');
+        assert.equal(await preview.locator('ins').innerText(), '导出中文字幕');
+        await preview.getByRole('button', { name: '取消修改' }).click();
+        await panel.waitFor({ state: 'hidden' });
+        assert.deepEqual(f.store.get<typeof task>('tasks', task.id)?.acceptance, task.acceptance);
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  },
+);
+test('an open task detail refreshes in place on a project event', options, async () => {
+  await withFixture('empty', async (f) => {
+    const context = await browser.newContext();
+    try {
+      const { page } = await open(context);
+      await page.goto(f.link());
+      await page.getByText('后台运行中').waitFor();
+      const task = f.seed('p', '详情刷新前', { status: 'RUNNING' });
+      await page.getByRole('link', { name: /详情刷新前/ }).click();
+      await page.getByRole('heading', { name: '详情刷新前' }).waitFor();
+      f.store.put('tasks', task.id, { ...task, goal: '详情刷新后' });
+      f.app.emit('p', 'fixture.changed', { taskId: task.id }, task.id);
+      await page.getByRole('heading', { name: '详情刷新后' }).waitFor({ timeout: 10000 });
+    } finally {
+      await context.close();
+    }
+  });
+});
+test(
+  'a blank manual draft persists the saved contract after reload and can be discarded',
   options,
   async () => {
     await withFixture('empty', async (f) => {
@@ -167,21 +271,20 @@ test(
       const { page, problems } = await open(context);
       await page.goto(f.link());
       await page.getByText('没有进行中的任务。').waitFor();
-      await page.getByLabel('用一句话描述目标').fill('补充字幕导出');
       await page.getByRole('button', { name: '手工填写契约' }).click();
-      const dialog = page.getByRole('dialog', { name: '确认任务' });
-      await dialog.waitFor();
-      assert.equal(
-        await page.evaluate(() => document.activeElement?.getAttribute('name')),
-        'scope',
-      );
-      await dialog.getByLabel('修改范围').fill('apps/extension');
-      await dialog.getByLabel(/验收条件/).fill('测试通过\n构建通过');
-      await dialog.getByRole('button', { name: '确认并启动' }).click();
-      await page.getByText('已提交任务「补充字幕导出」。').waitFor();
-      await page.locator('ul > li', { hasText: '补充字幕导出' }).waitFor({ timeout: 10000 });
-      assert.equal(await dialog.isVisible(), false);
-      assert.equal(await page.getByLabel('用一句话描述目标').inputValue(), '');
+      const form = page.getByTestId('manual-edit-form');
+      assert.equal(await form.getByLabel('目标').inputValue(), '');
+      await form.getByLabel('目标').fill('补充字幕导出');
+      await form.getByLabel('修改范围').fill('README.md');
+      await form.getByLabel(/验收条件/).fill('测试通过\n构建通过');
+      await form.getByRole('button', { name: '保存契约字段' }).click();
+      await form.waitFor({ state: 'hidden' });
+      await page.reload();
+      await page.getByRole('button', { name: '手工编辑' }).click();
+      assert.equal(await form.getByLabel('目标').inputValue(), '补充字幕导出');
+      assert.equal(await form.getByLabel(/验收条件/).inputValue(), '测试通过\n构建通过');
+      await page.getByRole('button', { name: '丢弃草稿' }).click();
+      await page.getByLabel('用一句话描述目标').waitFor();
       assert.deepEqual(problems, []);
       await context.close();
     });
@@ -206,17 +309,11 @@ test(
     });
   },
 );
-test('Escape closes the confirmation dialog and the panels', options, async () => {
+test('Escape closes the fleet dialog', options, async () => {
   await withFixture('busy', async (f) => {
     const context = await browser.newContext();
     const { page } = await open(context);
     await page.goto(f.link());
-    await page.getByLabel('用一句话描述目标').fill('任意目标');
-    await page.getByRole('button', { name: '手工填写契约' }).click();
-    const dialog = page.getByRole('dialog', { name: '确认任务' });
-    await dialog.waitFor();
-    await page.keyboard.press('Escape');
-    await dialog.waitFor({ state: 'hidden' });
     await page.getByRole('button', { name: 'Agent', exact: true }).click();
     await page.getByRole('button', { name: '添加 ACP Agent' }).click();
     const agentDialog = page.getByRole('dialog', { name: '添加 ACP Agent' });
@@ -298,12 +395,27 @@ test('a project switch loads that project', options, async () => {
 test('all tasks link opens the in-page AllTasksView for the project', options, async () => {
   await withFixture('busy', async (f) => {
     const context = await browser.newContext();
-    const { page } = await open(context);
+    const { page, problems } = await open(context);
     await page.goto(f.link());
     await page.getByRole('link', { name: '全部任务 →' }).click();
     await page.waitForURL(/allTasks=1/);
     await page.getByRole('heading', { name: '全部任务' }).waitFor();
     await page.getByText('整理缓冲区桥接的错误提示').first().waitFor();
+    const stats = page
+      .locator('details')
+      .filter({ has: page.getByText('统计与导出 CSV', { exact: true }) });
+    assert.equal(await stats.getAttribute('open'), null);
+    await stats.locator('summary').click();
+    await stats.getByRole('button', { name: '7 天' }).click();
+    const pending = page.waitForEvent('download');
+    await stats.getByRole('link', { name: '导出 CSV' }).click();
+    const download = await pending;
+    assert.equal(download.suggestedFilename(), 'baton-stats-7d.csv');
+    assert.match(
+      readFileSync((await download.path())!, 'utf8'),
+      /project,from,to,terminal,done,failed/,
+    );
+    assert.deepEqual(problems, []);
     assert.match(await page.title(), /Baton/);
     await context.close();
   });
@@ -443,9 +555,18 @@ test(
 
         // Blind checks prerequisite gate when developer filesystem sandbox is uncertified
         const blindCard = page.getByTestId('blind-checks-card');
-        const blindBtn = blindCard.getByRole('button', { name: /宿主盲测/ });
-        assert.equal(await blindBtn.isDisabled(), true);
+        await blindCard.getByText('生产环境未启用宿主盲测').waitFor();
+        assert.equal(await blindCard.getByRole('button').count(), 0);
         await page.getByTestId('blind-checks-prereq').waitFor();
+
+        await page.getByRole('tab', { name: '全局设置' }).click();
+        const backup = page.getByLabel('数据库备份保留天数');
+        await backup.selectOption('90');
+        await page.getByText('保留期限已更新').waitFor();
+        await page.reload();
+        await page.getByRole('tab', { name: '全局设置' }).click();
+        assert.equal(await backup.inputValue(), '90');
+        assert.match(await page.getByTestId('retention-notice').innerText(), /90 天/);
 
         assert.deepEqual(problems, []);
       } finally {
@@ -503,7 +624,11 @@ test(
       const { page, problems } = await open(context);
       await page.goto(host.createOpenLink(owner).url);
       await page.goto(host.url + '/?project=p&view=needs');
-      await page.getByRole('link', { name: /全绿交付已抽中/ }).click();
+      await page
+        .locator('article')
+        .filter({ hasText: '全绿交付已抽中' })
+        .getByRole('link', { name: '去处理' })
+        .click();
       const card = page.getByRole('region', { name: '交付保证度声明' });
       await card.getByText(/darwin .*seatbelt/).waitFor();
       const sample = card
@@ -519,7 +644,17 @@ test(
       assert.equal(q().greenSampling.completed, 1);
       await page.goto(host.url + '/?project=p&view=needs');
       await page.getByRole('heading', { name: '需要你', exact: true }).waitFor();
-      assert.equal(await page.getByRole('link', { name: /全绿交付已抽中/ }).count(), 0);
+      const remaining = rpc('needs_you_list', { projectId: 'p' }).items;
+      const bell = page.getByRole('button', { name: `需要你处理的事项，${remaining.length} 项` });
+      await bell.click();
+      assert.equal(
+        await page
+          .getByRole('dialog', { name: '通知' })
+          .getByText(/全绿交付已抽中/)
+          .count(),
+        0,
+      );
+      assert.equal(await needsCount(page), String(remaining.length));
       assert.deepEqual(problems, []);
     } finally {
       await context.close();
@@ -728,16 +863,18 @@ for (const reason of [
         await page.goto(host.url + '/?project=p');
         await page.getByLabel('用一句话描述目标').fill('Fix addition');
         await page.getByRole('button', { name: '手工填写契约' }).click();
-        const dialog = page.getByRole('dialog', { name: '确认任务' });
-        await dialog.getByLabel('修改范围').fill('calc.py');
-        await dialog.getByLabel(/验收条件/).fill('adds');
+        const form = page.getByTestId('manual-edit-form');
+        await form.getByLabel('修改范围').fill('calc.py');
+        await form.getByLabel(/验收条件/).fill('adds');
+        await form.getByRole('button', { name: '保存契约字段' }).click();
+        await form.waitFor({ state: 'hidden' });
         const submitted = page.waitForResponse(
-          (r) => r.request().postData()?.includes('"tasks_submit"') === true,
+          (r) => r.request().postData()?.includes('"tasks_draft_start"') === true,
         );
-        await dialog.getByRole('button', { name: '确认并启动' }).click();
+        await page.getByRole('button', { name: '确认并启动' }).click();
         const reply = await submitted;
         assert.equal(reply.ok(), true);
-        const task = await reply.json();
+        const { task } = await reply.json();
         let current = task;
         for (let step = 0; step < 80 && current.phase !== 'REVIEW'; step++) {
           app.tick();

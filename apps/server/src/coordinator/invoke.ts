@@ -1015,6 +1015,27 @@ export async function runCoordinatorRound(
     };
   }
 
+  if (opts.signal?.aborted) {
+    store.tx(() => {
+      store.sql(
+        "UPDATE coordinator_runs SET status='invalid', ended_at=?, usage=? WHERE id=?",
+        endedAt,
+        usageStr,
+        runId,
+      );
+      const current = store.get<Task>('tasks', opts.taskId);
+      if (current?.status === 'DRAFT')
+        store.put('tasks', current.id, { ...current, coordinatorStatus: { state: 'idle' } });
+    });
+    return {
+      runId,
+      round,
+      status: 'invalid',
+      usedResume,
+      fellBackToRebuild,
+      hasQueuedMessages: false,
+    };
+  }
   const picked = pickResult(
     { status: invokeResult.status, lastValidOutput: invokeResult.lastValidOutput },
     { isDiscussionRound: round > 0, userGoal: task.goal },

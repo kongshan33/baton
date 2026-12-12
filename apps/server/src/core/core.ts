@@ -41,7 +41,7 @@ import {
 
 const transitions: Record<Status, Status[]> = {
   DRAFT: ['QUEUED', 'WAITING_INPUT', 'CANCELLED'],
-  QUEUED: ['RUNNING', 'WAITING_INPUT', 'CANCELLED', 'FAILED'],
+  QUEUED: ['PAUSED', 'RUNNING', 'WAITING_INPUT', 'CANCELLED', 'FAILED'],
   RUNNING: ['WAITING_INPUT', 'PAUSED', 'RECOVERING', 'DONE', 'FAILED', 'CANCELLED', 'QUEUED'],
   WAITING_INPUT: ['QUEUED', 'RECOVERING', 'CANCELLED', 'FAILED'],
   PAUSED: ['QUEUED', 'WAITING_INPUT', 'CANCELLED', 'FAILED'],
@@ -322,7 +322,8 @@ export class Core {
       kind,
       expectedVersion: t.version,
       specVersion: t.specVersion,
-      policyVersion: this.store.get<Policy>('policies', t.projectId)!.version,
+      policyVersion:
+        this.store.get<Policy>('policies', t.projectId)?.version ?? t.authorization.version,
       payload,
       status: 'pending',
       tries: 0,
@@ -458,6 +459,24 @@ export class Core {
         return;
       }
       t.stopRequested = null;
+      this.change(t, 'QUEUED', 'task.queued');
+    });
+  }
+  /** An authorized draft can be paused before the scheduler has materialized its workspace. */
+  resumeBeforeDispatch(id: string) {
+    this.store.tx(() => {
+      const t = this.task(id);
+      if (
+        t.status !== 'PAUSED' ||
+        t.activeRun ||
+        t.stopRequested ||
+        this.unresolvedRequests(t).length ||
+        this.store.get('pipelines', id) ||
+        !this.store.db
+          .prepare('SELECT 1 FROM authorizations WHERE task_id=? AND spec_version=?')
+          .get(id, t.specVersion)
+      )
+        throw new Conflict('expected an authorized task awaiting dispatch');
       this.change(t, 'QUEUED', 'task.queued');
     });
   }
@@ -673,7 +692,9 @@ export class Core {
   pause(id: string) {
     this.store.tx(() => {
       const t = this.task(id);
-      if (t.status !== 'RUNNING') throw new Conflict('pause requires running task');
+      if (t.status === 'PAUSED' || t.stopRequested === 'pause') return;
+      if (t.stopRequested || (t.status !== 'RUNNING' && t.status !== 'QUEUED'))
+        throw new Conflict('pause requires a running or queued task without a pending stop');
       this.stop(t, 'pause');
     });
   }
@@ -831,6 +852,7 @@ export class Core {
     }
 
     t.stopRequested = null;
+    t.stopRequestedAt = null;
     const status: Status =
       reason === 'cancel'
         ? 'CANCELLED'
@@ -987,7 +1009,8 @@ export class Core {
         e.status = 'sending';
         e.tries++;
         e.expectedVersion = t.version;
-        e.policyVersion = this.store.get<Policy>('policies', t.projectId)!.version;
+        e.policyVersion =
+          this.store.get<Policy>('policies', t.projectId)?.version ?? t.authorization.version;
         this.store.put('effects', e.key, e);
         return e;
       }

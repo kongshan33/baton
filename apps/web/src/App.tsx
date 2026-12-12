@@ -5,7 +5,7 @@ import { Console } from './Console';
 import { chooseProject } from './model';
 import { AgentFleet } from './components/AgentFleet';
 import { OnboardingWizard, type PendingWizardItem } from './components/OnboardingWizard';
-import { useView } from './hooks/useView';
+import { useConsolePage } from './hooks/useConsolePage';
 import { Header } from './components/Header';
 import { ErrorLine } from './components/Message';
 import { openIn, projectHref } from './navigate';
@@ -17,7 +17,7 @@ const none = () => {};
 /** Chooses the page state: signing in, no project, or the console for the selected project. */
 export function App() {
   const { locale, tr } = useI18n();
-  const [emptyView, selectEmptyView] = useView();
+  const { page, openPage } = useConsolePage();
   const [dismissedPendingId, setDismissedPendingId] = useState<string | null>(null);
   const client = useQueryClient();
   const prevLocale = useRef(locale);
@@ -85,7 +85,15 @@ export function App() {
         ? (pendingWizards.data.find((w) => w.projectId !== dismissedPendingId) ?? null)
         : null;
     if (project && !pending)
-      return <Console identity={identity.data} projects={projects.data} project={project} />;
+      return (
+        <Console
+          page={page}
+          openPage={openPage}
+          identity={identity.data}
+          projects={projects.data}
+          project={project}
+        />
+      );
     if (isWildcardOwner) {
       return (
         <>
@@ -96,13 +104,13 @@ export function App() {
             needs={null}
             connection={{ text: tr('后台运行中', 'Running in background'), connected: true }}
             onBell={none}
-            agentsActive={emptyView === 'agents'}
+            agentsActive={page.kind === 'agents'}
             onPanel={(kind) => {
-              if (kind === 'agents') selectEmptyView('agents');
+              if (kind === 'agents') openPage({ kind: 'agents' });
             }}
           />
           <main className={s.main}>
-            {emptyView === 'agents' ? (
+            {page.kind === 'agents' ? (
               <AgentFleet manage />
             ) : pendingWizards.isPending ? (
               <p>{tr('正在加载…', 'Loading…')}</p>
@@ -120,7 +128,7 @@ export function App() {
                     void openIn(pid, projectHref(pid), project.id, { canSelect: true });
                   }
                 }}
-                onOpenAgents={() => selectEmptyView('agents')}
+                onOpenAgents={() => openPage({ kind: 'agents' })}
                 onOpenSettings={(pid) => {
                   setDismissedPendingId(pid);
                   location.assign('/?' + new URLSearchParams({ project: pid, view: 'settings' }));
@@ -144,13 +152,13 @@ export function App() {
           needs={null}
           connection={{ text: tr('没有可访问的项目', 'No accessible projects'), connected: false }}
           onBell={none}
-          agentsActive={emptyView === 'agents'}
+          agentsActive={page.kind === 'agents'}
           onPanel={(kind) => {
-            if (kind === 'agents') selectEmptyView('agents');
+            if (kind === 'agents') openPage({ kind: 'agents' });
           }}
         />
         <main className={s.main}>
-          {emptyView === 'agents' && <AgentFleet manage={identity.data.role === 'owner'} />}
+          {page.kind === 'agents' && <AgentFleet manage={identity.data.role === 'owner'} />}
         </main>
       </>
     );

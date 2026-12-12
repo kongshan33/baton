@@ -273,6 +273,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 #### Acceptance Criteria
 
 1. THE Command_Center SHALL 在“今天”页提供三个形成草稿的入口：一句话交给 Baton（指令框）、从 Agent 推送（第 7a、7c 条，Baton 中无需操作）、从 Baton 拉取（指令框下的“导入讨论”，第 7、7b 条）；三个入口都只创建 DRAFT，草稿页不提供导入入口。WHEN 用户提交一句话目标，THE Contract_Builder SHALL 创建状态为 DRAFT 的任务，并由 Coordinator 按 Requirement 26 的运行方式、预算与服务端校验（协调者调查）起草目标、范围、验收条件三个必需字段，以及零个或多个 OpenQuestion 与 Assumption；Coordinator 不可用时按 Requirement 26 第 25 条处理。
+1a. 用户可从同一指令框选择手工填写，目标允许暂时留空。手工草稿直接展开契约表单，保存后仍须通过第 5 条的启动检查。用户可停止自动调查并保留草稿，或丢弃整张草稿。
 2. THE Contract_Builder SHALL 为契约的每个字段标注且仅标注一种来源：协调者整理、导入的讨论、用户确认或默认假设；非阻断性问题 SHALL 记录为来源为默认假设的 Assumption，在契约卡中显示，允许用户修改，且不阻止启动。
 3. WHILE 任务处于 DRAFT，且必需字段有缺失、存在 open 状态的阻断性问题或尚未生成授权快照，THE Baton_Service SHALL 保持该任务无执行权、不为其创建任务 worktree、不启动执行 Agent，不产生会被交付的写入，也不改动主工作目录。Requirement 30 的讨论会话及其临时工作区不属于执行：其中的写入 SHALL NOT 成为 Candidate、进入合并或作为 Gate 证据（2026-11-22 修订，决策 0018）。
 4. THE Contract_Builder SHALL 将影响范围、验收条件、授权或不可逆操作的问题标记为阻断性问题；同一时刻只展示一个阻断性问题，提供 2 到 4 个选项，其中恰好一个为推荐项，并额外提供“由协调者决定并记录”选项。
@@ -436,7 +437,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 5. WHEN 页面关闭后重新打开，或页面与 Baton_Service 的连接中断后恢复，THE Command_Center SHALL 从最后确认的事件游标起补齐期间的全部事件，每个事件 ID 只显示一次，补齐后显示的任务状态与 Baton_Service 当前事实一致。
 6. THE Command_Center SHALL 为每个会写入的控件提供处理中、成功、失败三种状态，在处理中状态下禁止重复提交；控件不可用时，在控件旁显示不可用原因（如任务状态不允许、前置条件未满足或缺少权限）。
 7. WHERE 操作系统开启减少动态效果设置，THE Command_Center SHALL 停用全部循环动画（含状态脉冲与旋转加载指示），并改用静态指示。
-8. THE Command_Center SHALL 在同一页面内提供任务、Agent 舰队、需要你、合并队列与汇报五个区域，在区域之间切换时不打开新窗口或新浏览器标签页。
+8. THE Command_Center SHALL 提供「今天」与「合并队列」两项二级导航，Agent 舰队从顶栏进入，历史汇报从「全部任务」进入。首页牌堆与铃铛共用待办列表，牌堆仅显示当前项目，并支持将事项稍后处理。旧的 agents、needs 与 report 链接在同一标签页打开对应位置。
 9. IF 事件游标已超出事件保留范围，或补齐请求失败，THEN THE Command_Center SHALL 重新加载 Baton_Service 的当前完整快照，并显示一条提示，说明已重新同步、期间的部分事件明细不可补齐；在重新同步完成前，不将旧状态作为当前状态显示。
 10. IF 写入请求返回失败，或超过 30 秒没有返回结果，THEN THE Command_Center SHALL 将该控件置为失败状态并显示失败原因，保留用户已输入的内容，并以 Baton_Service 返回的事实作为控件和任务的显示状态，不显示为成功。
 

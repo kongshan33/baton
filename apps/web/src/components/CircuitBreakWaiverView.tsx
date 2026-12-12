@@ -1,3 +1,5 @@
+import { useQuery } from '@tanstack/react-query';
+import type { RunningTaskDetail } from './RunningView';
 import { useState } from 'react';
 import { api } from '../api';
 import { cx } from '../cx';
@@ -84,7 +86,80 @@ function makeIdempotencyKey(prefix: string, suffix: string): string {
  * 2. New dependency SBOM diff approval & cache rebuild
  * 3. Anti-sabotage / protected-path ESCALATE hunk-bound Waiver issuance or contract revision
  */
-export function CircuitBreakWaiverView({
+export function waiverContext(detail: RunningTaskDetail) {
+  const { task } = detail;
+  const cbReq = detail.requests.find((r) => r.status === 'open' && r.kind === 'circuit_broken');
+  const circuitBreakCtx: CircuitBreakContext | null = cbReq
+    ? {
+        requestId: cbReq.id,
+        summary: cbReq.question,
+        repairRounds: task.repairRounds,
+        maxRepairs: task.maxRepairs,
+        alreadyExtended: Boolean(task.circuitBreakExtended),
+      }
+    : null;
+
+  const depReq = detail.requests.find(
+    (r) => r.status === 'open' && r.kind === 'dependency_cache_missing',
+  );
+  const dependencyCtx: DependencyApprovalContext | null =
+    detail.dependencyApproval ??
+    (depReq
+      ? {
+          requestId: depReq.id,
+          ecosystem: String(depReq.meta?.ecosystem ?? 'npm'),
+          lockfileHash: depReq.lockfileHash ?? String(depReq.meta?.lockfileHash ?? 'unknown'),
+          summary: depReq.question,
+          sbomDiff: Array.isArray(depReq.meta?.sbomDiff)
+            ? (depReq.meta.sbomDiff as SbomDiffEntry[])
+            : [],
+        }
+      : null);
+
+  const escalations: EscalationItem[] = (detail.gateChecks ?? [])
+    .filter((g) => g.status === 'ESCALATE')
+    .map((g) => ({
+      id: g.id,
+      ruleId: g.ruleId,
+      gateLevel: g.gateLevel,
+      summary: g.summary,
+      offending: g.offending ?? [],
+    }));
+
+  return { circuitBreak: circuitBreakCtx, dependencyApproval: dependencyCtx, escalations };
+}
+
+export function CircuitBreakWaiverView(props: CircuitBreakWaiverViewProps) {
+  return props.task ? <WaiverControls {...props} /> : <WaiverDetail {...props} />;
+}
+
+function WaiverDetail(props: CircuitBreakWaiverViewProps) {
+  const { tr } = useI18n();
+  const query = useQuery({
+    queryKey: ['task-detail', props.taskId],
+    queryFn: () => api<RunningTaskDetail>('tasks_get', { taskId: props.taskId }),
+  });
+  if (!query.data)
+    return (
+      <div>
+        <button type="button" className={b.ghost} onClick={props.onBack}>
+          {tr('← 返回', '← Back')}
+        </button>
+        <p role={query.error ? 'alert' : 'status'}>
+          {query.error?.message ?? tr('正在读取任务…', 'Loading task…')}
+        </p>
+      </div>
+    );
+  return (
+    <WaiverControls
+      {...props}
+      {...waiverContext(query.data)}
+      task={{ ...query.data.task, branch: query.data.branch }}
+    />
+  );
+}
+
+function WaiverControls({
   taskId,
   projectId,
   task,
@@ -96,7 +171,7 @@ export function CircuitBreakWaiverView({
   onBack,
 }: CircuitBreakWaiverViewProps) {
   const { tr } = useI18n();
-  const defaultBranch = task?.branch || `baton/handoff-${taskId}`;
+  const defaultBranch = `baton/handoff-${taskId}`;
   const [handoffBranch, setHandoffBranch] = useState(defaultBranch);
   const [confirmAbandon, setConfirmAbandon] = useState(false);
   const [cbResult, setCbResult] = useState<string | null>(null);

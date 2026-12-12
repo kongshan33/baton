@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -125,6 +125,45 @@ afterEach(() => {
 });
 
 describe('RunningView (Task 29.3 & 37.4)', () => {
+  it('fetches adjudication requests when the waiver URL opens without a task prop', async () => {
+    const detail = makeDetail({
+      requests: [
+        {
+          id: 'cb',
+          taskId: 't-42',
+          question: '需要人工接管',
+          answer: null,
+          status: 'open',
+          specVersion: 1,
+          kind: 'circuit_broken',
+        },
+      ],
+    });
+    const service = installService({ tasks_get: () => detail });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <CircuitBreakWaiverView taskId="t-42" projectId="p" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText('需要人工接管')).toBeInTheDocument();
+    expect(service.calls).toContainEqual({ method: 'tasks_get', params: { taskId: 't-42' } });
+  });
+
+  it('shows the checkout command and closes a manually handed-off task', async () => {
+    const { service } = renderRunning(
+      makeDetail({ task: makeTask({ status: 'PAUSED', handedOffBranch: 'baton/manual' }) }),
+      [],
+      { tasks_cancel: () => ({}) },
+    );
+    expect(await screen.findByDisplayValue('git checkout baton/manual')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '继续' })).not.toBeInTheDocument();
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: '我已手动处理完，取消此任务' }));
+    expect(service.calls).toContainEqual({ method: 'tasks_cancel', params: { taskId: 't-42' } });
+  });
+
   it('renders branch, worktree, candidate identity, and "无路由记录" when no routing decisions exist', async () => {
     renderRunning(makeDetail({ routingDecisions: [] }));
 
@@ -284,8 +323,12 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
       previewDigest: 'digest-abc',
     };
 
-    const { service, unmount } = renderRunning(makeDetail(), [], {
-      contract_revision_create: () => previewResponse,
+    const detail = makeDetail();
+    const { service, unmount } = renderRunning(detail, [], {
+      contract_revision_create: () => {
+        detail.activeRevision = previewResponse;
+        return previewResponse.revision;
+      },
       contract_revision_confirm: () => ({ ok: true }),
     });
 
@@ -295,11 +338,20 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
     const panel = screen.getByTestId('revision-panel');
     expect(screen.getByTestId('revision-void-notice')).toHaveTextContent(REVISION_VOID_NOTICE);
 
-    await user.type(within(panel).getByLabelText('新增范围路径'), 'src/auth/legacy.ts');
+    fireEvent.change(within(panel).getByLabelText('新增范围路径'), {
+      target: { value: 'src/auth/legacy.ts' },
+    });
+    fireEvent.change(within(panel).getByLabelText('AC-1'), { target: { value: '更新验收' } });
+    await user.click(within(panel).getByRole('button', { name: '删除 AC-2' }));
     await user.click(within(panel).getByRole('button', { name: '预览修改影响' }));
 
     const preview = await screen.findByTestId('revision-preview');
     expect(preview).toHaveTextContent('v1 → v2');
+    expect(
+      service.calls.find((c) => c.method === 'contract_revision_create')?.params.diff,
+    ).toMatchObject({
+      acceptance: { edit: [{ id: 'AC-1', text: '更新验收' }], remove: ['AC-2'] },
+    });
     expect(preview).toHaveTextContent('检查 chk-1');
     expect(preview).toHaveTextContent('审查 rev-9');
 
@@ -310,7 +362,7 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
     unmount();
 
     // Now render during stop_requested window: banner shown and "取消修改" disabled with explanation
-    renderRunning(
+    const stopping = renderRunning(
       makeDetail({
         task: makeTask({ stopRequested: 'contract_revision' }),
         activeRevision: {
@@ -327,6 +379,23 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
     expect(screen.getByTestId('revision-panel')).toHaveTextContent(
       REVISION_STOP_IN_PROGRESS_MESSAGE,
     );
+    stopping.unmount();
+    const timeout = renderRunning(
+      makeDetail({
+        activeRevision: {
+          ...previewResponse,
+          revision: { ...previewResponse.revision, state: 'applying', stopStatus: 'timed_out' },
+        },
+      }),
+      [],
+      { contract_revision_retry_stop: () => ({}) },
+    );
+    expect(await screen.findByRole('button', { name: '取消本次修改' })).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: '重试停止' }));
+    expect(timeout.service.calls).toContainEqual({
+      method: 'contract_revision_retry_stop',
+      params: { revisionId: 'rev-1' },
+    });
   });
 
   it('handles scope violation actions: 扩大范围 and 拒绝扩大 (scope_violation_reject)', async () => {

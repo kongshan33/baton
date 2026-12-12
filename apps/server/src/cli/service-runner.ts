@@ -4,6 +4,8 @@ import { Store } from '../store/store.js';
 import { Registry } from '../agents/registry.js';
 import { NativeDriver } from '../agents/native-driver.js';
 import { warmFingerprints } from '../agents/warm.js';
+import { certifyCoordinatorCapabilities } from '../coordinator/certify.js';
+import type { Integration } from '../domain/types.js';
 import { App } from '../server/app.js';
 import { serve } from '../server/server.js';
 import {
@@ -92,6 +94,10 @@ export async function runService(directory: string, options: RunOptions = {}) {
       store,
     );
   const app = new App(store, directory, factory);
+  const runCoordinatorCertify = (config: Integration, signal: AbortSignal) =>
+    certifyCoordinatorCapabilities(store, config, directory, { signal }).then(() => undefined);
+  app.integrations.setCoordinatorCertifier(runCoordinatorCertify);
+  app.wizard.setCoordinatorCertifier(runCoordinatorCertify);
   let host: Awaited<ReturnType<typeof serve>>;
   try {
     await app.recoverChecks();

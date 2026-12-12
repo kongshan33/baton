@@ -2188,6 +2188,41 @@ export class Workflow {
       )
         throw new Conflict('changed contract requires a new linked task in P3');
       this.store.tx(() => {
+        const pausedRun = p.runId ? this.store.get<Attempt>('attempts', p.runId) : null;
+        if (
+          t.status === 'PAUSED' &&
+          pausedRun?.outcome === 'pause' &&
+          pausedRun.status === 'stopped'
+        ) {
+          if (
+            p.stage === 'review' &&
+            p.series &&
+            p.reviewWorkspace &&
+            p.snapshotHash &&
+            p.candidateId
+          ) {
+            const reviewer = this.drivers(p.series.integrationId);
+            try {
+              const reviews = new Reviews(core, reviewer, this.artifacts);
+              if (reviewer.job(pausedRun.runId))
+                reviews.record(
+                  pausedRun.runId,
+                  p.candidateId,
+                  p.reviewWorkspace,
+                  p.snapshotHash,
+                  p.series,
+                  p.reviewRevision,
+                );
+              reviews.clearPlaceholder(p.series.placeholderId);
+            } finally {
+              reviewer.close();
+            }
+            p.series = null;
+          }
+          if (p.qaRunId === p.runId) p.qaRunId = null;
+          p.runId = null;
+          this.put(p);
+        }
         if (
           p.stage === 'check' &&
           core

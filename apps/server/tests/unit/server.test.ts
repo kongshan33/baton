@@ -68,9 +68,9 @@ test('11.3 task detail exposes the frozen candidate and its excluded paths', () 
     writeFileSync(resolve(h.workspace, 'build.tsbuildinfo'), 'cache');
     const candidate = ws.freeze(h.id, true);
     const detail = h.app.dispatch(h.worker, 'tasks_get', { taskId: h.id });
-    assert.deepEqual(detail.candidates, [
-      { id: candidate.id, excluded_generated: ['build.tsbuildinfo'] },
-    ]);
+    assert.equal(detail.candidates.length, 1);
+    assert.equal(detail.candidates[0].id, candidate.id);
+    assert.deepEqual(detail.candidates[0].excluded_generated, ['build.tsbuildinfo']);
   } finally {
     driver.close();
     h.close();

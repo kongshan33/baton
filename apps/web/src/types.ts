@@ -1,6 +1,11 @@
 // The only place the web app reaches into the server tree, and only for types.
+import type { AgentView as ServerAgentView } from '../../server/src/server/types';
+
+export type AgentView = ServerAgentView & {
+  coordinator?: { status: 'ready' | 'pending' | 'unavailable'; reason?: string };
+};
+
 export type {
-  AgentView,
   CoordinatorProgressView,
   CoordinatorToolCallView,
   DraftMessageView,

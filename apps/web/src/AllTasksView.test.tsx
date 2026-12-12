@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -7,7 +7,7 @@ import {
   type TaskListRow,
   type TasksListResponse,
 } from './components/AllTasksView';
-import { installService, renderApp } from './test-helpers';
+import { installService, renderApp, renderWithQuery } from './test-helpers';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -28,7 +28,7 @@ function row(overrides: Partial<TaskListRow> & { taskId: string; title: string }
 }
 
 describe('AllTasksView (Task 29.8, R22)', () => {
-  it('renders 7 status filter pills and queries tasks_list when switching filters', async () => {
+  it('renders status filters including all completed tasks and queries tasks_list when switching filters', async () => {
     const service = installService({
       tasks_list: (): TasksListResponse => ({
         rows: [row({ taskId: 't-1', title: '修复登录' })],
@@ -37,7 +37,7 @@ describe('AllTasksView (Task 29.8, R22)', () => {
     });
 
     const user = userEvent.setup();
-    render(
+    renderWithQuery(
       <AllTasksView
         projectId="p"
         projectName="Baton"
@@ -49,7 +49,7 @@ describe('AllTasksView (Task 29.8, R22)', () => {
 
     const group = await screen.findByRole('group', { name: '按状态筛选' });
     const buttons = within(group).getAllByRole('button');
-    expect(buttons).toHaveLength(7);
+    expect(within(group).getByRole('button', { name: '已完成' })).toBeInTheDocument();
     expect(buttons.map((b) => b.textContent)).toEqual(STATUS_FILTERS.map((f) => f.label));
     expect(within(group).getByRole('button', { name: '全部' })).toHaveAttribute(
       'aria-pressed',
@@ -69,6 +69,66 @@ describe('AllTasksView (Task 29.8, R22)', () => {
     }
   });
 
+  it('shows a collapsed project summary and exports the selected period, including unknowns', async () => {
+    const user = userEvent.setup();
+    const service = installService({
+      tasks_list: () => ({ rows: [], nextCursor: null }),
+      stats_export: ({ projectId, from, to }) => {
+        const start = new Date(String(from));
+        const end = new Date(String(to));
+        const days =
+          Math.round(
+            (Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()) -
+              Date.UTC(start.getFullYear(), start.getMonth(), start.getDate())) /
+              86_400_000,
+          ) + 1;
+        const empty = days === 7;
+        return {
+          projectId,
+          from: +start,
+          to: +end,
+          terminalTasks: empty ? 0 : days + 1,
+          done: empty ? 0 : days,
+          failed: empty ? 0 : 1,
+          successRate: empty ? 'unknown' : days / (days + 1),
+          interventions: { total: 0, perDoneTask: empty ? 'unknown' : 0 },
+          totalSeconds: { sum: 0, median: 'unknown', unknown: empty ? 0 : days + 1 },
+          failedByKind: empty ? {} : { quota: 1 },
+          falseBlockRate: { hits: 0, total: 0, rate: null },
+          reviewMissRate: { hits: 0, total: 0, rate: null },
+          waiverUsage: { used: 0, assessedDone: 0, unknownDone: 0, rate: null },
+          escapedDefects: { merged: 0, affected: 0, rate: null },
+          greenSampling: { selected: 0, completed: 0 },
+        };
+      },
+    });
+    renderWithQuery(
+      <AllTasksView
+        projectId="p"
+        onOpenDraft={vi.fn()}
+        onOpenRunning={vi.fn()}
+        onOpenReport={vi.fn()}
+      />,
+    );
+    const summary = (await screen.findByText(/近 30 天 · 交付 30/)).closest('summary')!;
+    expect(summary.parentElement).not.toHaveAttribute('open');
+    await user.click(summary);
+    for (const days of [7, 90, 30]) {
+      await user.click(screen.getByRole('button', { name: days + ' 天' }));
+      const link = await screen.findByRole('link', { name: '导出 CSV' });
+      expect(link).toHaveAttribute('download', 'baton-stats-' + days + 'd.csv');
+      const csv = decodeURIComponent(link.getAttribute('href')!.split(',')[1]!);
+      const request = service.calls
+        .filter((c) => c.method === 'stats_export' && c.params.projectId === 'p')
+        .find((c) => csv.includes(String(c.params.from)) && csv.includes(String(c.params.to)));
+      expect(request).toBeDefined();
+      expect(csv).toContain(
+        days === 7 ? '"0","0","0","unknown"' : '"' + (days + 1) + '","' + days + '","1"',
+      );
+      expect(summary).toHaveTextContent('交付 ' + (days === 7 ? 0 : days));
+    }
+  });
+
   it('sends search query to tasks_list', async () => {
     const service = installService({
       tasks_list: (params): TasksListResponse => ({
@@ -81,7 +141,7 @@ describe('AllTasksView (Task 29.8, R22)', () => {
     });
 
     const user = userEvent.setup();
-    render(
+    renderWithQuery(
       <AllTasksView
         projectId="p"
         onOpenDraft={vi.fn()}
@@ -129,7 +189,7 @@ describe('AllTasksView (Task 29.8, R22)', () => {
     });
 
     const user = userEvent.setup();
-    const { container } = render(
+    const { container } = renderWithQuery(
       <AllTasksView
         projectId="p"
         onOpenDraft={vi.fn()}
@@ -190,7 +250,7 @@ describe('AllTasksView (Task 29.8, R22)', () => {
       }),
     });
 
-    render(
+    renderWithQuery(
       <AllTasksView
         projectId="p"
         projectName="Baton"
@@ -234,7 +294,7 @@ describe('AllTasksView (Task 29.8, R22)', () => {
     const onOpenReport = vi.fn();
     const user = userEvent.setup();
 
-    render(
+    renderWithQuery(
       <AllTasksView
         projectId="p"
         onOpenDraft={onOpenDraft}

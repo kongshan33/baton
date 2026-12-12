@@ -1,24 +1,25 @@
 import { useEffect, useState, type RefObject } from 'react';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
-import { currentNeed, type Need } from '../model';
+import { currentNeed, needHref, needKindLabel } from '../model';
 import b from '../styles/button.module.css';
 import { Empty } from './Empty';
 import d from './Deck.module.css';
 import sec from './Section.module.css';
+import type { NeedsYouItem } from '../types';
+import { ErrorLine } from './Message';
 interface Props {
-  needs: Need[] | null;
-  projectId: string;
+  needs: NeedsYouItem[] | null;
+  error: string | null;
   headingRef: RefObject<HTMLHeadingElement | null>;
-  onOpenDraft?: (taskId: string) => void;
-  onOpenTask?: (taskId: string) => void;
+  onOpen: (item: NeedsYouItem, href: string) => void;
 }
 /** The "needs you" stack: one card at a time, "later" sends it to the back. */
-export function NeedsYou({ needs, projectId, headingRef, onOpenDraft, onOpenTask }: Props) {
-  const { tr } = useI18n();
+export function NeedsYou({ needs, error, headingRef, onOpen }: Props) {
+  const { tr, locale } = useI18n();
   const [deferred, setDeferred] = useState<string[]>([]);
   const list = needs ?? [];
-  const live = deferred.filter((id) => list.some((n) => n.id === id));
+  const live = deferred.filter((id) => list.some((n) => n.itemId === id));
   useEffect(() => {
     if (live.length !== deferred.length) setDeferred(live);
   });
@@ -32,6 +33,7 @@ export function NeedsYou({ needs, projectId, headingRef, onOpenDraft, onOpenTask
         </h2>
         <span className={cx(sec.count, needs && !n && sec.zero)}>{needs ? n : '…'}</span>
       </div>
+      <ErrorLine text={error} />
       <div className={d.deck} aria-live="polite">
         {needs === null ? null : n === 0 ? (
           <Empty>
@@ -48,49 +50,33 @@ export function NeedsYou({ needs, projectId, headingRef, onOpenDraft, onOpenTask
               )}
               <article className={d.card}>
                 <div className={d.ct}>
-                  <span className={d.kind}>{card.kind}</span>
-                  <b className={d.title}>{card.task.goal}</b>
+                  <span className={d.kind}>{needKindLabel(card.kind, locale)}</span>
+                  <b className={d.title}>{card.taskTitle ?? card.summary}</b>
                   {n > 1 && (
                     <span className={d.more}>{tr(`还有 ${n - 1} 项`, `${n - 1} more`)}</span>
                   )}
                 </div>
-                <p className={d.text}>{card.text}</p>
+                {card.taskTitle && <p className={d.text}>{card.summary}</p>}
                 <div className={d.acts}>
                   <a
                     className={cx(b.primary, b.link)}
-                    href={
-                      '/?' +
-                      new URLSearchParams({
-                        project: projectId,
-                        [card.task.status === 'DRAFT' ? 'draft' : 'running']: card.task.id,
-                      })
-                    }
-                    onClick={
-                      onOpenTask
-                        ? (e) => {
-                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                            e.preventDefault();
-                            onOpenTask(card.task.id);
-                          }
-                        : undefined
-                    }
+                    href={needHref(card)}
+                    onClick={(e) => {
+                      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                        return;
+                      e.preventDefault();
+                      onOpen(card, needHref(card));
+                    }}
                   >
-                    {tr('查看任务', 'View task')}
+                    {tr('去处理', 'Review item')}
                   </a>
-                  {onOpenDraft && card.task.status === 'DRAFT' && (
-                    <button
-                      type="button"
-                      className={b.ghost}
-                      onClick={() => onOpenDraft(card.task.id)}
-                    >
-                      {tr('打开草稿', 'Open draft')}
-                    </button>
-                  )}
                   {n > 1 && (
                     <button
                       type="button"
                       className={b.ghost}
-                      onClick={() => setDeferred([...live.filter((id) => id !== card.id), card.id])}
+                      onClick={() =>
+                        setDeferred([...live.filter((id) => id !== card.itemId), card.itemId])
+                      }
                     >
                       {tr('稍后', 'Later')}
                     </button>

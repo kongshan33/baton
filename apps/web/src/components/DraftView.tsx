@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
@@ -54,6 +54,9 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
   const [sendingMsg, setSendingMsg] = useState(false);
   const [editing, setEditing] = useState(false);
   const [editError, setEditError] = useState<string | null>(null);
+  const [retryingAutoDraft, setRetryingAutoDraft] = useState(false);
+  const [retryAutoDraftError, setRetryAutoDraftError] = useState<string | null>(null);
+  const autoOpenedForTask = useRef<string | null>(null);
 
   const draftQuery = useQuery({
     queryKey: ['draft', taskId],
@@ -77,6 +80,22 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
       client.invalidateQueries({ queryKey: ['today', project.id] }),
       client.invalidateQueries({ queryKey: ['needs-you'] }),
     ]);
+
+  const discard = useAction(
+    async () => {
+      await api('tasks_cancel', { taskId, expectedStatus: 'DRAFT' });
+    },
+    {
+      onSuccess: () => {
+        void refreshDraft();
+        onBack();
+      },
+    },
+  );
+  const stopInvestigation = useAction(async () => {
+    await api('draft_investigate_stop', { taskId });
+    await refreshDraft();
+  });
 
   const startConfirm = useAction(
     async () => {
@@ -103,6 +122,20 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
   );
 
   const draft = draftQuery.data ?? null;
+
+  useEffect(() => {
+    if (!draft) return;
+    if (autoOpenedForTask.current === draft.task.id) return;
+    if (
+      (draft.coordinatorProgress?.status === 'unavailable' ||
+        draft.coordinatorProgress?.status === 'idle') &&
+      !draft.task.scope.trim() &&
+      draft.task.acceptance.length === 0
+    ) {
+      autoOpenedForTask.current = draft.task.id;
+      setManualEditOpen(true);
+    }
+  }, [draft]);
   const integrations: IntegrationModelsView[] = Array.isArray(modelsQuery.data)
     ? modelsQuery.data
     : (modelsQuery.data?.integrations ?? []);
@@ -118,18 +151,30 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
 
   async function handleAnswer(
     questionId: string,
-    choice: { optionId?: string; optionIndex?: number; coordinatorDecides?: boolean },
+    choice: {
+      optionId?: string;
+      optionIndex?: number;
+      coordinatorDecides?: boolean;
+      inferred?: boolean;
+    },
   ) {
     setAnswering(true);
     setAnswerError(null);
     try {
-      await api('draft_answer', {
-        taskId,
-        questionId,
-        optionId: choice.coordinatorDecides
-          ? 'coordinator_decides'
-          : (choice.optionId ?? String(choice.optionIndex ?? 0)),
-      });
+      if (choice.inferred) {
+        await api('draft_inferred_confirm', {
+          taskId,
+          questionId,
+          optionIndex: choice.optionIndex,
+        });
+      } else
+        await api('draft_answer', {
+          taskId,
+          questionId,
+          optionId: choice.coordinatorDecides
+            ? 'coordinator_decides'
+            : (choice.optionId ?? String(choice.optionIndex ?? 0)),
+        });
       await refreshDraft();
     } catch (e) {
       setAnswerError(
@@ -243,6 +288,24 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
     await refreshDraft();
   }
 
+  async function handleRetryAutoDraft() {
+    setRetryingAutoDraft(true);
+    setRetryAutoDraftError(null);
+    try {
+      await api('draft_investigate_retry', { taskId });
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['draft', taskId] }),
+        client.invalidateQueries({ queryKey: ['today', project.id] }),
+      ]);
+    } catch (e) {
+      setRetryAutoDraftError(
+        e instanceof Error ? e.message : tr('重试自动整理失败', 'Failed to retry auto-drafting'),
+      );
+    } finally {
+      setRetryingAutoDraft(false);
+    }
+  }
+
   async function handleSendMessage(text: string) {
     setSendingMsg(true);
     setDiscussError(null);
@@ -266,6 +329,28 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
         {tr('← 今天', '← Today')}
       </button>
 
+      {draft?.task.status === 'DRAFT' && (
+        <ActionButton
+          type="button"
+          variant="ghost"
+          state={discard.state}
+          error={discard.error}
+          onClick={() => void discard.run()}
+        >
+          {tr('丢弃草稿', 'Discard draft')}
+        </ActionButton>
+      )}
+      {draft?.coordinatorProgress?.status === 'running' && (
+        <ActionButton
+          type="button"
+          variant="ghost"
+          state={stopInvestigation.state}
+          error={stopInvestigation.error}
+          onClick={() => void stopInvestigation.run()}
+        >
+          {tr('停止自动整理', 'Stop auto-drafting')}
+        </ActionButton>
+      )}
       <section className={s.intro}>
         <Mascot mood={availability.confirm.available ? 'idle' : 'need'} />
         <div className={s.bubble} aria-live="polite">
@@ -274,15 +359,20 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
                 '先把下面这个关键问题定下来，确认无误后再启动。',
                 'Resolve the key question below first, then confirm and start.',
               )
-            : availability.confirm.available
+            : manualEditOpen
               ? tr(
-                  '契约已就绪，确认后即可启动任务。',
-                  'The contract is ready. Confirm to start the task.',
+                  '填写目标、范围和验收条件，然后保存契约字段。',
+                  'Enter the goal, scope, and acceptance criteria, then save the contract fields.',
                 )
-              : tr(
-                  '正在整理契约，你可以查看下方字段或补充细节。',
-                  'Drafting the contract. You can inspect fields below or add details.',
-                )}
+              : availability.confirm.available
+                ? tr(
+                    '契约已就绪，确认后即可启动任务。',
+                    'The contract is ready. Confirm to start the task.',
+                  )
+                : tr(
+                    '正在整理契约，你可以查看下方字段或补充细节。',
+                    'Drafting the contract. You can inspect fields below or add details.',
+                  )}
         </div>
       </section>
 
@@ -298,8 +388,13 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
             progress={draft.coordinatorProgress}
             answering={answering}
             answerError={answerError}
+            retrying={retryingAutoDraft}
+            retryError={retryAutoDraftError}
+            agentsHref={agentsHref}
             onAnswer={(qid, choice) => void handleAnswer(qid, choice)}
             onManualEdit={() => setManualEditOpen(true)}
+            onRetryAutoDraft={() => void handleRetryAutoDraft()}
+            onNavigate={onNavigate}
           />
 
           <DraftContractCard
@@ -337,7 +432,9 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
                 className={cx(s.reasons, availability.confirm.available && s.reasonsOk)}
                 role="status"
               >
-                {availability.confirm.available ? (
+                {manualEditOpen && availability.confirm.available ? (
+                  tr('请先保存或取消编辑', 'Save or cancel your edits first')
+                ) : availability.confirm.available ? (
                   <span>
                     {tr(
                       '所有必填项与门禁前置已满足，可以启动。',
@@ -393,7 +490,7 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
                   state={startDefaults.state}
                   error={startDefaults.error}
                   timedOut={startDefaults.timedOut}
-                  disabled={!availability.defaults.available}
+                  disabled={manualEditOpen || !availability.defaults.available}
                   pendingLabel={tr('启动中…', 'Starting…')}
                   onClick={() => void startDefaults.run()}
                 >
@@ -405,7 +502,7 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate }: Pr
                   state={startConfirm.state}
                   error={startConfirm.error}
                   timedOut={startConfirm.timedOut}
-                  disabled={!availability.confirm.available}
+                  disabled={manualEditOpen || !availability.confirm.available}
                   pendingLabel={tr('启动中…', 'Starting…')}
                   onClick={() => void startConfirm.run()}
                 >

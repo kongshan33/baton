@@ -10,6 +10,7 @@ declare const THINKING_SUMMARY_BRAND: unique symbol;
 export interface ThinkingSummary {
   readonly [THINKING_SUMMARY_BRAND]: true;
   readonly kind: 'thinking_summary';
+  readonly displayable?: boolean;
   readonly taskId: string;
   readonly round: number;
   readonly text: string;
@@ -164,6 +165,10 @@ export function extractThinkingSummary(
     taskId: opts.taskId,
     round: opts.round,
     text: redacted,
+    displayable:
+      obj.type === 'reasoning_summary' ||
+      (obj.type === 'item.completed' &&
+        (obj.item as Record<string, unknown>)?.type === 'reasoning'),
     at,
   } as ThinkingSummary;
 }

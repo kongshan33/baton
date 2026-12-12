@@ -8,7 +8,7 @@ interface Props {
   currentProjectId: string;
   /** Opens an item; items of another project switch to it first (R23.8). */
   onOpen: (item: NeedsYouItem, href: string) => void;
-  /** Show the item time (the local fallback has none). */
+  /** Show the item time when available. */
   times?: boolean;
 }
 const time = (at: number, locale: Locale) =>
@@ -34,14 +34,15 @@ export function NeedsItems({ items, currentProjectId, onOpen, times = true }: Pr
               className={s.row}
               href={href}
               onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
                 e.preventDefault();
                 onOpen(item, href);
               }}
             >
               <span className={s.dot} aria-hidden="true" />
               <span className={s.main}>
-                <span className={s.summary}>{item.summary}</span>
+                <span className={s.summary}>{item.taskTitle ?? item.summary}</span>
+                {item.taskTitle && <span>{item.summary}</span>}
                 <span className={s.meta}>
                   <span className={cx(s.project, other && s.other)}>
                     {item.projectName}

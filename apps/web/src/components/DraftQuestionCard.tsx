@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { cx } from '../cx';
 import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import type {
@@ -14,11 +15,21 @@ interface Props {
   progress: CoordinatorProgressView | null;
   answering: boolean;
   answerError: string | null;
+  retrying?: boolean;
+  retryError?: string | null;
+  agentsHref?: string;
   onAnswer: (
     questionId: string,
-    choice: { optionId?: string; optionIndex?: number; coordinatorDecides?: boolean },
+    choice: {
+      optionId?: string;
+      optionIndex?: number;
+      coordinatorDecides?: boolean;
+      inferred?: boolean;
+    },
   ) => void;
   onManualEdit: () => void;
+  onRetryAutoDraft?: () => void;
+  onNavigate?: (href: string) => void;
 }
 
 function formatToolCall(call: CoordinatorToolCallView, locale: Locale): string {
@@ -45,10 +56,17 @@ export function DraftQuestionCard({
   progress,
   answering,
   answerError,
+  retrying = false,
+  retryError = null,
+  agentsHref,
   onAnswer,
   onManualEdit,
+  onRetryAutoDraft,
+  onNavigate,
 }: Props) {
   const { locale, tr } = useI18n();
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const suggestionKey = JSON.stringify(inferredAnswer);
   const inferredLabel =
     inferredAnswer && question && inferredAnswer.questionId === question.id
       ? (inferredAnswer.optionText ?? question.options[inferredAnswer.optionIndex]?.text ?? '')
@@ -62,34 +80,98 @@ export function DraftQuestionCard({
           <p className={s.unavailReason}>
             {progress.unavailableReason ||
               tr(
-                '当前没有可用的已认证协调者，你可以直接手工填写契约字段。',
-                'No certified coordinator is currently available. You can fill in the contract fields manually.',
+                '当前无法自动整理契约，你可以直接手工填写，或稍后重试。',
+                'Auto-drafting is currently unavailable. You can fill in the contract manually or retry.',
               )}
           </p>
-          <div>
+          <div className={s.barActs}>
             <button type="button" className={cx(s.mini, s.miniOk)} onClick={onManualEdit}>
               {tr('手工填写契约', 'Fill contract manually')}
             </button>
+            {onRetryAutoDraft && (
+              <button
+                type="button"
+                className={cx(s.mini, s.miniNo)}
+                disabled={retrying}
+                onClick={onRetryAutoDraft}
+              >
+                {retrying ? tr('正在重试…', 'Retrying…') : tr('重试自动整理', 'Retry auto-draft')}
+              </button>
+            )}
+            {agentsHref && (
+              <a
+                className={s.reasonLink}
+                href={agentsHref}
+                onClick={
+                  onNavigate
+                    ? (e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                        e.preventDefault();
+                        onNavigate(agentsHref);
+                      }
+                    : undefined
+                }
+              >
+                {tr('查看 Agent 状态', 'Check Agent status')}
+              </a>
+            )}
           </div>
+          {retryError && (
+            <p className={s.fine} role="alert">
+              {retryError}
+            </p>
+          )}
         </div>
       )}
 
       {(progress?.status === 'budget_exceeded' || progress?.budgetExceeded) && (
         <div className={s.unavailCard} role="status">
           <p className={s.unavailTitle}>
-            {tr('协调者未在预算内完成整理', 'Coordinator reached budget limit')}
+            {tr('自动整理已达本次上限', 'Auto-drafting reached its limit')}
           </p>
           <p className={s.unavailReason}>
             {tr(
-              '已保留最近一次有效输出或原始目标，你可以继续讨论或手工补全契约字段。',
-              'The latest valid output or original goal has been kept. You can continue discussing or complete the contract manually.',
+              '已保留最近一次有效内容，你可以直接手工填写契约，或重新尝试自动整理。',
+              'The latest valid draft has been kept. You can fill in the contract manually or retry auto-drafting.',
             )}
           </p>
-          <div>
+          <div className={s.barActs}>
             <button type="button" className={cx(s.mini, s.miniOk)} onClick={onManualEdit}>
-              {tr('手工编辑契约', 'Edit contract manually')}
+              {tr('手工填写契约', 'Fill contract manually')}
             </button>
+            {onRetryAutoDraft && (
+              <button
+                type="button"
+                className={cx(s.mini, s.miniNo)}
+                disabled={retrying}
+                onClick={onRetryAutoDraft}
+              >
+                {retrying ? tr('正在重试…', 'Retrying…') : tr('重试自动整理', 'Retry auto-draft')}
+              </button>
+            )}
+            {agentsHref && (
+              <a
+                className={s.reasonLink}
+                href={agentsHref}
+                onClick={
+                  onNavigate
+                    ? (e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                        e.preventDefault();
+                        onNavigate(agentsHref);
+                      }
+                    : undefined
+                }
+              >
+                {tr('查看 Agent 状态', 'Check Agent status')}
+              </a>
+            )}
           </div>
+          {retryError && (
+            <p className={s.fine} role="alert">
+              {retryError}
+            </p>
+          )}
         </div>
       )}
 
@@ -184,38 +266,48 @@ export function DraftQuestionCard({
             {tr('由协调者决定并记录', 'Let coordinator decide & record')}
           </button>
 
-          {inferredAnswer && inferredAnswer.questionId === question.id && inferredLabel && (
-            <div className={s.inferredBox} role="status" data-testid="inferred-answer">
-              <span>
-                {tr(
-                  `我理解你选的是 ${inferredLabel}，对吗？`,
-                  `I understand you chose "${inferredLabel}", is that right?`,
-                )}
-              </span>
-              <button
-                type="button"
-                className={cx(s.mini, s.miniOk)}
-                disabled={answering}
-                onClick={() =>
-                  onAnswer(question.id, {
-                    optionId:
-                      inferredAnswer.optionId ?? question.options[inferredAnswer.optionIndex]?.id,
-                    optionIndex: inferredAnswer.optionIndex,
-                  })
-                }
-              >
-                {tr('确认选择', 'Confirm choice')}
-              </button>
-              {inferredAnswer.quote && (
-                <span className={s.inferredQuote}>
+          {inferredAnswer &&
+            inferredAnswer.questionId === question.id &&
+            inferredLabel &&
+            dismissed !== suggestionKey && (
+              <div className={s.inferredBox} role="status" data-testid="inferred-answer">
+                <span>
                   {tr(
-                    `来自你的讨论：“${inferredAnswer.quote}”`,
-                    `From your discussion: "${inferredAnswer.quote}"`,
+                    `我理解你选的是 ${inferredLabel}，对吗？`,
+                    `I understand you chose "${inferredLabel}", is that right?`,
                   )}
                 </span>
-              )}
-            </div>
-          )}
+                <button
+                  type="button"
+                  className={cx(s.mini, s.miniOk)}
+                  disabled={answering}
+                  onClick={() =>
+                    onAnswer(question.id, {
+                      inferred: true,
+                      optionIndex: inferredAnswer.optionIndex,
+                    })
+                  }
+                >
+                  {tr('确认选择', 'Confirm choice')}
+                </button>
+                <button
+                  type="button"
+                  className={s.mini}
+                  disabled={answering}
+                  onClick={() => setDismissed(suggestionKey)}
+                >
+                  {tr('不对，我自己选', 'Choose another option')}
+                </button>
+                {inferredAnswer.quote && (
+                  <span className={s.inferredQuote}>
+                    {tr(
+                      `来自你的讨论：“${inferredAnswer.quote}”`,
+                      `From your discussion: "${inferredAnswer.quote}"`,
+                    )}
+                  </span>
+                )}
+              </div>
+            )}
 
           {answerError && (
             <p className={s.fine} role="alert">

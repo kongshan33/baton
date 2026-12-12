@@ -202,6 +202,72 @@
   align-items: center;
 }
 
+.needQuestion {
+  margin: 8px 0 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-line;
+}
+
+.optionRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.optionBtn {
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 99px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background 0.15s,
+    border-color 0.15s;
+}
+
+.optionBtn:hover:not(:disabled) {
+  background: var(--fill);
+  border-color: var(--ink);
+}
+
+.optionBtn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.replyForm {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.replyInput {
+  flex: 1;
+  min-width: 200px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 99px;
+  background: var(--surface);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.replyInput:focus {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
 .pipe {
   display: flex;
   align-items: flex-start;

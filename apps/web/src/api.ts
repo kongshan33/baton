@@ -17,8 +17,13 @@ async function json(r: Response): Promise<unknown> {
   }
 }
 /** Calls a service method with the session cookie; errors carry the HTTP status. */
-export async function api<T>(method: string, params: object = {}): Promise<T> {
+export async function api<T>(
+  method: string,
+  params: object = {},
+  signal?: AbortSignal,
+): Promise<T> {
   const r = await fetch('/api', {
+    signal,
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Baton-Locale': getLocale() },
     body: JSON.stringify({ method, params }),

@@ -9,6 +9,7 @@ import {
   type NeedsYouListItem,
   type NeedsYouTaskInput,
 } from '../projects/projects.js';
+import { projectAccess } from './auth.js';
 import { ApiError, type Principal } from './types.js';
 
 export {
@@ -34,12 +35,17 @@ export function handleNeedsYouList(
   principal: Principal,
   args: Record<string, unknown>,
 ) {
-  requireWildcardProjects(principal);
+  const projectId = args.projectId;
+  if (projectId === undefined) requireWildcardProjects(principal);
+  else {
+    if (typeof projectId !== 'string' || !projectId) throw new ApiError(400, 'invalid projectId');
+    projectAccess(principal, projectId);
+  }
   const cursor = typeof args.cursor === 'string' && args.cursor ? args.cursor : undefined;
   const limit =
     typeof args.limit === 'number' && Number.isInteger(args.limit) ? args.limit : undefined;
   try {
-    return listNeedsYou(store, { cursor, limit });
+    return listNeedsYou(store, { cursor, limit, projectId, taskIds: principal.taskIds });
   } catch (e) {
     throw new ApiError(400, e instanceof Error ? e.message : 'invalid cursor');
   }

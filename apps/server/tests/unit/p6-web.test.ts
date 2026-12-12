@@ -86,23 +86,22 @@ function createFixture(t: test.TestContext) {
   return { dir, repo, store, app, owner, mcpUser, ownerToken };
 }
 
-test('p6-web (29.11): five shell regions switch in-page without opening new windows', () => {
+test('p6-web (29.11): top-level pages and home navigation switch in-page without opening new windows', () => {
   const header = readFileSync('apps/web/src/components/Header.tsx', 'utf8');
   const consoleSrc = readFileSync('apps/web/src/Console.tsx', 'utf8');
-  const useView = readFileSync('apps/web/src/hooks/useView.ts', 'utf8');
+  const routing = readFileSync('apps/web/src/hooks/useConsolePage.ts', 'utf8');
 
-  // Five regions: Today, Agent, Settings, Notices/Project switcher, and in-page AllTasks
   assert.match(header, /今天/);
   assert.match(header, /Agent/);
   assert.match(header, /设置/);
   assert.match(header, /onBell/);
-  assert.match(useView, /allTasks|settings|agents|today/);
+  assert.match(routing, /popstate/);
   assert.match(consoleSrc, /SettingsView/);
   assert.match(consoleSrc, /AgentFleet/);
   assert.match(consoleSrc, /AllTasksView/);
 
   // In-page navigation only: never open new browser windows/tabs for shell regions
-  for (const src of [header, consoleSrc, useView]) {
+  for (const src of [header, consoleSrc, routing]) {
     assert.doesNotMatch(src, /window\.open\s*\(/);
     assert.doesNotMatch(src, /target=['"]_blank['"]/);
   }

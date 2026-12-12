@@ -17,6 +17,18 @@ export class DraftInvestigations {
 
   private readonly controllers = new Map<string, AbortController>();
 
+  stop(taskId: string) {
+    const task = this.store.get<Task>('tasks', taskId)!;
+    const controller = this.controllers.get(taskId);
+    const running = this.supported && this.running(taskId);
+    this.store.put('tasks', taskId, {
+      ...task,
+      coordinatorPending: [],
+      coordinatorStatus: running ? task.coordinatorStatus : { state: 'idle' },
+    });
+    controller?.abort();
+  }
+
   cancelAll() {
     for (const controller of this.controllers.values()) controller.abort();
   }
@@ -43,6 +55,18 @@ export class DraftInvestigations {
       coordinatorPending: pending,
       coordinatorStatus: { ...task.coordinatorStatus, state: 'running', reason: undefined },
     });
+  }
+
+  retry(taskId: string): { status: 'running' } {
+    const task = this.store.get<Task>('tasks', taskId);
+    if (!task || task.status !== 'DRAFT') throw new Error('task_not_draft');
+    if (this.active.has(taskId)) return { status: 'running' as const };
+    if (this.supported && this.running(taskId)) {
+      this.reconcile();
+      if (this.running(taskId)) return { status: 'running' as const };
+    }
+    this.enqueue(taskId, 'draft');
+    return { status: 'running' as const };
   }
 
   tick(draining: boolean) {

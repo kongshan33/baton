@@ -43,7 +43,7 @@
 - **独立跨 Harness 审查与熔断** — 审查派单自动排除作者所属 harness（`L0`–`L3` 独立性分级），强制只读边界与结构化审查契约；失败时自动分流，支持二修换人与三不过熔断三出口。
 - **证据链与离线验签** — 以 `base` 分支 `.baton/policy.json` 为策略信任根，构建 SHA-256 证据链并写入结构化 Git Commit Trailers，支持无守护进程的离线命令 `baton verify <commit>` 随时核验。
 - **安全交付闭环** — 每次尝试运行在独立 Git worktree 中，支持回合检查点与可撤销回滚；合并队列提供只读预演、Conventional Commits 消息、不跳过 Git 钩子、无提示 GPG 签名（`gpg-nopin`）与只快进推送。
-- **统一本地指挥台与 macOS 菜单栏** — 提供 React Web 指挥台（四步导入向导、Agent 舰队页、检查与策略设置、SSE 实时任务流、合并队列）、运维 CLI（`baton`）、MCP 网关，以及原生 Swift macOS 菜单栏外壳与系统通知。
+- **统一本地指挥台与 macOS 菜单栏** — 提供 React Web 指挥台（四步导入向导、Agent 舰队页、检查与策略设置、SSE 实时任务流、合并队列）、运维 CLI（`baton`）、MCP 网关，以及原生 Swift macOS 菜单栏外壳与系统通知。在「全部任务 → 统计与导出 CSV」查看或下载当前项目近 7、30 或 90 天的统计。
 
 ---
 

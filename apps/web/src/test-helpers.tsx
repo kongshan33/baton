@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
 import { App } from './App';
-import type { TodayTask, TodayView } from './types';
+import type { NeedsYouItem, TodayTask, TodayView } from './types';
 export const owner = { id: 'owner', role: 'owner', projects: ['p'] };
 export const project = {
   id: 'p',
@@ -54,6 +54,7 @@ export interface Service {
   calls: { method: string; params: Record<string, unknown> }[];
   handlers: Record<string, Handler>;
   today: TodayView;
+  needs: NeedsYouItem[];
   /** Paths hit with fetch besides /api. */
   other: { path: string; body?: unknown }[];
   /** When set, `/session` answers 401 with this message. */
@@ -65,10 +66,12 @@ export function installService(overrides: Partial<Service['handlers']> = {}) {
     calls: [],
     other: [],
     today: empty,
+    needs: [],
     handlers: {
       identity: () => owner,
       projects_list: () => [project],
       today_get: () => service.today,
+      needs_you_list: () => ({ items: service.needs, nextCursor: null }),
       agents_list: () => [
         { id: 'codex', kind: 'codex', version: '0.169.0', developer: true, reviewer: false },
         { id: 'claude', kind: 'claude', version: '2.1.90', developer: true, reviewer: true },
@@ -106,13 +109,13 @@ export function installService(overrides: Partial<Service['handlers']> = {}) {
 }
 export const httpError = (status: number, message: string) =>
   Object.assign(new Error(message), { status });
-export function renderApp() {
+export function renderWithQuery(ui: React.ReactElement) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
   });
-  return render(
-    <QueryClientProvider client={client}>
-      <App />
-    </QueryClientProvider>,
-  );
+  return render(<QueryClientProvider client={client}>{ui}</QueryClientProvider>);
+}
+
+export function renderApp() {
+  return renderWithQuery(<App />);
 }

@@ -646,7 +646,8 @@ describe('MergeQueueView (Tasks 29.5 & 37.4)', () => {
 
   it('renders all queue states, mission prompt, enqueue rejections, policy re-check, and 6 Baton-* trailers', () => {
     installService();
-    renderWithQuery(<MergeQueueView project={project} data={sampleQueueData()} />);
+    renderWithQuery(<MergeQueueView project={project} data={sampleQueueData()} entryId="me-4" />);
+    expect(screen.getByTestId('merge-entry-me-4')).toHaveFocus();
 
     // Sequential mission prompt & enqueue rejection reasons
     expect(screen.getByTestId('mission-sequential-prompt')).toHaveTextContent(

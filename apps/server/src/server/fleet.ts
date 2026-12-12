@@ -1,4 +1,5 @@
 import type { CertifyState, Integrations } from '../agents/integrations.js';
+import { COORDINATOR_REQUIRED_CAPABILITIES } from '../coordinator/select.js';
 import {
   fingerprintMatches,
   launcherFor,
@@ -84,6 +85,44 @@ export function fleetAgents(
     )
       runtimeStatus = 'blocked';
     else if (active.length || effectiveStatus === 'certifying') runtimeStatus = 'busy';
+    const coordinator: AgentView['coordinator'] =
+      i.kind === 'claude' || i.kind === 'codex'
+        ? (() => {
+            if (runtimeStatus === 'offline') {
+              return { status: 'unavailable' as const, reason: 'not_installed' };
+            }
+            if (runtimeStatus === 'quota_limited') {
+              return { status: 'unavailable' as const, reason: 'quota_limited' };
+            }
+            if (i.quotaSnapshot?.state === 'auth_failed') {
+              return { status: 'unavailable' as const, reason: 'auth_failed' };
+            }
+            if (COORDINATOR_REQUIRED_CAPABILITIES.every((cap) => certified(cap))) {
+              return { status: 'ready' as const };
+            }
+            const failedCurrent = COORDINATOR_REQUIRED_CAPABILITIES.find((cap) =>
+              observations.some(
+                (o) =>
+                  o.capability === cap &&
+                  current &&
+                  o.envFingerprint === i.fingerprint &&
+                  o.harnessVersion === i.version &&
+                  o.evidenceLevel === 'verified' &&
+                  o.result === 'fail',
+              ),
+            );
+            if (failedCurrent) {
+              return { status: 'unavailable' as const, reason: failedCurrent };
+            }
+            const hasPrior = COORDINATOR_REQUIRED_CAPABILITIES.some((cap) =>
+              observations.some((o) => o.capability === cap),
+            );
+            return {
+              status: 'pending' as const,
+              reason: hasPrior ? 'pending_reverify' : 'not_certified',
+            };
+          })()
+        : undefined;
     return {
       id: i.id,
       kind: i.kind,
@@ -113,6 +152,7 @@ export function fleetAgents(
       certifications,
       developer: certifications.developer.status === 'passed',
       reviewer: certifications.reviewer.status === 'passed',
+      ...(coordinator ? { coordinator } : {}),
       qaAuthor: {
         status: qaSelection.chosen
           ? 'available'

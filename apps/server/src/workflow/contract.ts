@@ -375,7 +375,16 @@ export function startAvailability(
   }
 
   if (!gates.checkSet.ok) {
-    const settingsLink = `/settings/projects/${encodeURIComponent(draft.projectId)}/checks`;
+    const settingsLink =
+      '/?' +
+      new URLSearchParams({
+        project: draft.projectId,
+        view: 'settings',
+        section: 'checks',
+        ...(gates.checkSet.reason === 'check_set_proposal_open' && gates.checkSet.proposalId
+          ? { proposal: gates.checkSet.proposalId }
+          : {}),
+      }).toString();
     const r: StartReason =
       gates.checkSet.reason === 'check_set_missing'
         ? {
@@ -400,7 +409,9 @@ export function startAvailability(
     const r: StartReason = {
       code: 'no_verified_developer',
       message: gates.agent.reason,
-      settingsLink: gates.agent.link ?? '/settings/agents',
+      settingsLink:
+        gates.agent.link ??
+        '/?' + new URLSearchParams({ project: draft.projectId, view: 'agents' }).toString(),
     };
     confirmReasons.push(r);
     defaultsReasons.push(r);
@@ -410,7 +421,14 @@ export function startAvailability(
     const r: StartReason = {
       code: 'git_identity_missing',
       message: gates.gitIdentity.reason,
-      settingsLink: gates.gitIdentity.link ?? '/settings/git',
+      settingsLink:
+        gates.gitIdentity.link ??
+        '/?' +
+          new URLSearchParams({
+            project: draft.projectId,
+            view: 'settings',
+            section: 'git',
+          }).toString(),
     };
     confirmReasons.push(r);
     defaultsReasons.push(r);
@@ -608,6 +626,7 @@ export interface IntegrationModelListEntry {
 }
 
 export interface SubmitDraftInput {
+  manual?: boolean;
   projectId: string;
   goal: string;
   scope?: string;
@@ -708,7 +727,7 @@ export class ContractBuilder {
    */
   submitDraft(input: SubmitDraftInput): DraftTask {
     if (!input.projectId?.trim()) throw new ContractError(400, 'project_id_required');
-    if (!input.goal?.trim()) throw new ContractError(400, 'goal_required');
+    if (!input.manual && !input.goal?.trim()) throw new ContractError(400, 'goal_required');
     if (!input.inputId?.trim()) throw new ContractError(400, 'input_id_required');
 
     const sourceId = input.sourceId ?? 'user';
@@ -717,6 +736,7 @@ export class ContractBuilder {
     const payloadHash = hash(
       JSON.stringify({
         goal: input.goal,
+        ...(input.manual ? { manual: true } : {}),
         scope: input.scope ?? '',
         scopePaths: normalizedPaths ?? [],
         acceptance: input.acceptance ?? [],
@@ -740,7 +760,7 @@ export class ContractBuilder {
       };
       const source: FieldSource = input.fieldSource ?? 'user';
       const fieldSources: Partial<Record<ContractField, FieldSource>> = {
-        goal: source,
+        ...(input.goal.trim() ? { goal: source } : {}),
       };
       const scope =
         input.scope?.trim() ?? (normalizedPaths?.length ? normalizedPaths.join(', ') : '');
@@ -770,6 +790,7 @@ export class ContractBuilder {
         projectId: input.projectId,
         ...(input.title ? { title: input.title } : {}),
         goal: input.goal.trim(),
+        ...(input.manual ? { coordinatorStatus: { state: 'idle' as const } } : {}),
         scope,
         ...(normalizedPaths ? { scopePaths: normalizedPaths } : {}),
         acceptance,
@@ -1614,7 +1635,16 @@ export class ContractBuilder {
         throw new ContractError(409, 'check_set_unconfirmed', {
           reason: csGate.reason,
           ...('proposalId' in csGate ? { proposalId: csGate.proposalId } : {}),
-          settingsLink: `/settings/projects/${encodeURIComponent(task.projectId)}/checks`,
+          settingsLink:
+            '/?' +
+            new URLSearchParams({
+              project: task.projectId,
+              view: 'settings',
+              section: 'checks',
+              ...(csGate.reason === 'check_set_proposal_open' && csGate.proposalId
+                ? { proposal: csGate.proposalId }
+                : {}),
+            }).toString(),
         });
       }
 

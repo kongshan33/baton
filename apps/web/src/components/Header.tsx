@@ -13,11 +13,13 @@ interface Props {
   /** Show the page navigation (after sign-in). */
   nav: boolean;
   agentsActive?: boolean;
+  settingsActive?: boolean;
   /** Show the notification bell with this count (null hides it). */
-  needs: number | null;
+  needs: number | null | undefined;
   connection: Connection;
   children?: ReactNode;
   canSelect?: boolean;
+  onToday?: () => void;
   onBell: (anchor: HTMLButtonElement) => void;
   onPanel: (kind: PanelKind) => void;
 }
@@ -26,9 +28,11 @@ export function Header({
   project,
   nav,
   agentsActive,
+  settingsActive,
   needs,
   connection,
   onBell,
+  onToday,
   onPanel,
   children,
   canSelect = false,
@@ -70,7 +74,23 @@ export function Header({
       </div>
       {nav && (
         <nav className={s.nav} aria-label={tr('页面', 'Pages')}>
-          <a href={todayHref} aria-current={agentsActive ? undefined : 'page'}>
+          <a
+            href={todayHref}
+            aria-current={agentsActive || settingsActive ? undefined : 'page'}
+            onClick={(event) => {
+              if (
+                !onToday ||
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                event.button !== 0
+              )
+                return;
+              event.preventDefault();
+              onToday();
+            }}
+          >
             {tr('今天', 'Today')}
           </a>
           <button
@@ -80,7 +100,11 @@ export function Header({
           >
             {tr('Agent', 'Agents')}
           </button>
-          <button type="button" onClick={() => onPanel('settings')}>
+          <button
+            type="button"
+            aria-current={settingsActive ? 'page' : undefined}
+            onClick={() => onPanel('settings')}
+          >
             {tr('设置', 'Settings')}
           </button>
         </nav>
@@ -100,10 +124,11 @@ export function Header({
         <button
           className={s.bell}
           type="button"
-          aria-label={tr(
-            '需要你处理的事项，' + needs + ' 项',
-            `Items needing your attention, ${needs}`,
-          )}
+          aria-label={
+            needs === undefined
+              ? tr('需要你处理的事项', 'Items needing your attention')
+              : tr('需要你处理的事项，' + needs + ' 项', `Items needing your attention, ${needs}`)
+          }
           aria-expanded={!!children}
           aria-haspopup="dialog"
           onClick={(e) => onBell(e.currentTarget)}
@@ -122,7 +147,7 @@ export function Header({
             <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
             <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" />
           </svg>
-          {needs > 0 && <span className={s.badge}>{needs}</span>}
+          {needs !== undefined && needs > 0 && <span className={s.badge}>{needs}</span>}
         </button>
       )}
       {children}

@@ -410,7 +410,8 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
 
     // Blind checks disabled with prerequisite notice
     const blindCard = screen.getByTestId('blind-checks-card');
-    expect(within(blindCard).getByRole('button', { name: /宿主盲测/ })).toBeDisabled();
+    expect(within(blindCard).queryByRole('button')).toBeNull();
+    expect(blindCard).toHaveTextContent('生产环境未启用宿主盲测');
     expect(screen.getByTestId('blind-checks-prereq')).toHaveTextContent('文件系统沙箱认证');
   });
 
@@ -451,6 +452,40 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     });
   });
 
+  it('reloads the saved retention and renders non-preset and unlimited periods faithfully', async () => {
+    const user = userEvent.setup();
+    let backup = 45;
+    installService({
+      notification_rules_get: () => ({}),
+      retention_get: () => ({
+        days: { conversation: null, log: 17, evidence: 180, knowledge: null, backup },
+      }),
+      retention_set: ({ category, days }) => {
+        expect(category).toBe('backup');
+        backup = Number(days);
+        return {};
+      },
+    });
+    const settings = (
+      <SettingsView
+        project={sampleProject}
+        identity={sampleIdentity}
+        initialSection="global"
+        onBack={vi.fn()}
+      />
+    );
+    const mounted = render(settings);
+    expect(await screen.findByLabelText('数据库备份保留天数')).toHaveValue('45');
+    expect(screen.getByLabelText('对话记录保留天数')).toHaveValue('never');
+    expect(screen.getByLabelText('运行日志保留天数')).toHaveValue('17');
+    await user.selectOptions(screen.getByLabelText('数据库备份保留天数'), '90');
+    await screen.findByText('保留期限已更新');
+    mounted.unmount();
+    render(settings);
+    expect(await screen.findByLabelText('数据库备份保留天数')).toHaveValue('90');
+    expect(screen.getByTestId('retention-notice')).toHaveTextContent('90 天');
+  });
+
   it('renders notification matrix with needs_you.in_app locked on, retentionNotice, and logout', async () => {
     let rules: NotificationRuleMatrix = {
       needs_you: { in_app: true, desktop: true },
@@ -459,6 +494,9 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
       info: { in_app: true, desktop: false },
     };
     const service = installService({
+      retention_get: () => ({
+        days: { conversation: 90, log: 30, evidence: 180, knowledge: null, backup: 30 },
+      }),
       notification_rules_get: () => rules,
       notification_rules_set: (params) => {
         const cat = params.category as keyof NotificationRuleMatrix;

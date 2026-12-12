@@ -1,4 +1,5 @@
 import { scan } from '../domain/secrets.js';
+import { hash } from '../domain/hash.js';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -6,8 +7,11 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   Conflict,
+  terminal,
   type Candidate,
+  type InputRequest,
   type Pipeline,
+  type Policy,
   type Review,
   type Task,
 } from '../domain/types.js';
@@ -19,6 +23,7 @@ import { resolveHooksPath, runCommitHooks } from '../git/hooks.js';
 import { finalMessage, type CommitMessageFacts } from '../git/message.js';
 import { executePush, pushPlan, type PushPlanRelation } from '../git/push.js';
 import { createSignedSquashCommit, readSigningConfig } from '../git/sign.js';
+import { parseBatonTrailers, type BatonCommitTrailers } from '../git/trailers.js';
 import { onMissionPredecessorMerged } from './mission.js';
 
 export type CheckedOutBlockReason =
@@ -906,7 +911,8 @@ export function processMergeEntry(
     }
   }
 
-  // Step 7: Mark merged & unlock Mission successor in same transaction (R17.3, R18.1)
+  // Step 7: Mark merged & unlock Mission successor in same transaction (R17.3, R18.1, R18.10)
+  const revertsEntryId = (task as Task & { revertsMergeEntryId?: string }).revertsMergeEntryId;
   store.tx(() => {
     store.sql(
       `UPDATE merge_entries
@@ -925,6 +931,14 @@ export function processMergeEntry(
       now,
       entry.id,
     );
+    if (revertsEntryId) {
+      store.sql(
+        "UPDATE merge_entries SET state='reverted', reverted_by_task_id=?, updated_at=? WHERE id=? AND state='merged'",
+        entry.taskId,
+        now,
+        revertsEntryId,
+      );
+    }
     onMissionPredecessorMerged(store, entry.taskId, squashSha, now);
   });
 
@@ -966,4 +980,848 @@ export function createMechanicalRevertTree(input: {
     runGit(input.repoPath, ['worktree', 'remove', '--force', wt]);
     rmSync(stageDir, { recursive: true, force: true });
   }
+}
+
+export interface MergePolicyRecheckView {
+  status: 'passed' | 'mismatch' | 'pending' | 'failed';
+  policyHash?: string;
+  expectedPolicyHash?: string;
+  reason?: string;
+}
+
+export interface OverlappingLaterMergeView {
+  entryId: string;
+  taskId: string;
+  title: string;
+  files: string[];
+}
+
+export interface MergeQueueEntryView {
+  id: string;
+  taskId: string;
+  title: string;
+  specVersion?: number;
+  candidateId: string;
+  state: string;
+  position: number;
+  targetBranch: string;
+  suggestedBranch?: string;
+  files: string[];
+  previewStatus?: 'clean' | 'conflict_risk';
+  previewNote?: string;
+  worktreePath?: string;
+  blockingReasons?: CheckedOutBlockReason[];
+  waitReasons?: CheckedOutBlockReason[];
+  blockingReasonText?: string;
+  signingReason?: string;
+  signingWaitReason?: string;
+  commitMessage?: string;
+  commitMessageDraft?: string;
+  messageHookError?: string;
+  hookOutput?: string;
+  conflictFiles?: string[];
+  conflictTaskId?: string;
+  nextMissionTaskTitle?: string;
+  mergedAt?: string;
+  commitHash?: string;
+  signingStatus?: 'signed' | 'unsigned' | 'failed';
+  pushStatus?: 'pushed' | 'unpushed' | 'pushing' | 'failed';
+  pushError?: string;
+  remoteName?: string;
+  redirectedBranch: string | null;
+  revertedByTaskId?: string | null;
+  revertOfTaskIds?: string[];
+  overlappingLaterMerges?: OverlappingLaterMergeView[];
+  policyRecheck?: MergePolicyRecheckView;
+  trailers?: BatonCommitTrailers | null;
+}
+
+export interface MergeQueueListResult {
+  targetBranch: string;
+  queue: MergeQueueEntryView[];
+  merged: MergeQueueEntryView[];
+  missionPrompt: { currentTitle: string; nextTitle: string } | null;
+}
+
+type RevertCapableTask = Task & {
+  revertsMergeEntryId?: string;
+  revertOfTaskId?: string;
+};
+
+function changedFilesForEntry(
+  repoPath: string | null,
+  row: Record<string, unknown>,
+  cand: Candidate | undefined,
+  task: Task | undefined,
+): string[] {
+  const canGit = Boolean(repoPath && existsSync(repoPath));
+  const state = String(row.state);
+  const preMergeBase = row.pre_merge_base == null ? null : String(row.pre_merge_base);
+  const mergedRev = row.merged_revision == null ? null : String(row.merged_revision);
+  if (canGit && (state === 'merged' || state === 'reverted') && preMergeBase && mergedRev) {
+    const diff = runGit(repoPath!, ['diff', '--name-only', preMergeBase, mergedRev]);
+    if (diff.status === 0) {
+      const files = diff.stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (files.length > 0) return files;
+    }
+  }
+  if (canGit && cand?.base && cand?.tree) {
+    const diff = runGit(repoPath!, ['diff', '--name-only', cand.base, cand.tree]);
+    if (diff.status === 0) {
+      const files = diff.stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (files.length > 0) return files;
+    }
+  }
+  return task?.scopePaths ? [...task.scopePaths] : [];
+}
+
+function parseConflictFilesFromDetail(detail: string | null): string[] {
+  if (!detail) return [];
+  const files = new Set<string>();
+  for (const line of detail.split(/\r?\n/)) {
+    const m = line.match(/Merge conflict in (.+?)\s*$/);
+    if (m?.[1]) {
+      files.add(m[1].trim());
+    }
+  }
+  return Array.from(files).sort();
+}
+
+function mapPushStatus(
+  raw: string | null,
+  hasRemote: boolean,
+): 'pushed' | 'unpushed' | 'pushing' | 'failed' | undefined {
+  if (raw === 'pushed' || raw === 'pushing' || raw === 'failed') return raw;
+  if (raw === 'not_pushed') return hasRemote ? 'unpushed' : undefined;
+  return undefined;
+}
+
+/**
+ * Lists the active merge queue and merged entries for a project in the exact shape expected
+ * by `MergeQueueView.tsx` (`MergeQueueData`).
+ */
+export function listMergeQueue(
+  store: Store,
+  input: { projectId: string; repoPath?: string | null; now?: number },
+): MergeQueueListResult {
+  const projRow = store.db
+    .prepare(
+      'SELECT target_branch, repo_path, push_remote, push_after_merge FROM projects WHERE id=?',
+    )
+    .get(input.projectId) as
+    | {
+        target_branch: string | null;
+        repo_path: string | null;
+        push_remote: string | null;
+        push_after_merge: number | null;
+      }
+    | undefined;
+  const projDoc = store.get<{ repo?: string }>('projects', input.projectId);
+  const repoPath = input.repoPath ?? projRow?.repo_path ?? projDoc?.repo ?? null;
+  const targetBranch = projRow?.target_branch?.trim() || 'main';
+  const projectHasRemote = Boolean(projRow?.push_remote?.trim());
+  const projectAutoPush = Boolean(projRow?.push_after_merge);
+  const now = input.now ?? Date.now();
+  const startOfDay = new Date(now).setUTCHours(0, 0, 0, 0);
+
+  const policySnap = latestPolicySnapshot(store, input.projectId);
+
+  const activeRows = store.db
+    .prepare(
+      `SELECT * FROM merge_entries
+       WHERE project_id=? AND state NOT IN ('merged','reverted','cancelled','failed')
+       ORDER BY position ASC, id ASC`,
+    )
+    .all(input.projectId) as Array<Record<string, unknown>>;
+
+  const allMergedRows = store.db
+    .prepare(
+      `SELECT * FROM merge_entries
+       WHERE project_id=? AND state IN ('merged','reverted')
+       ORDER BY updated_at DESC, position DESC`,
+    )
+    .all(input.projectId) as Array<Record<string, unknown>>;
+
+  const taskCache = new Map<string, RevertCapableTask | undefined>();
+  const getTask = (taskId: string) => {
+    if (!taskCache.has(taskId)) {
+      taskCache.set(taskId, store.get<RevertCapableTask>('tasks', taskId));
+    }
+    return taskCache.get(taskId);
+  };
+
+  const candCache = new Map<string, Candidate | undefined>();
+  const getCand = (candId: string) => {
+    if (!candCache.has(candId)) {
+      candCache.set(candId, store.get<Candidate>('candidates', candId));
+    }
+    return candCache.get(candId);
+  };
+
+  // Precompute changed files for all merged entries (needed for accurate laterOverlaps).
+  const mergedMeta = allMergedRows.map((r) => {
+    const taskId = String(r.task_id);
+    const candId = String(r.candidate_id);
+    const task = getTask(taskId);
+    const cand = getCand(candId);
+    const files = changedFilesForEntry(repoPath, r, cand, task);
+    return {
+      row: r,
+      id: String(r.id),
+      taskId,
+      title: task?.title || task?.goal || taskId,
+      position: Number(r.position),
+      state: String(r.state),
+      changedFiles: files,
+    };
+  });
+  const mergedMetaById = new Map(mergedMeta.map((m) => [m.id, m]));
+
+  // Select merged entries to display: today's merges + any failed push + recent 20.
+  const displayMergedRows: Array<Record<string, unknown>> = [];
+  const seenMerged = new Set<string>();
+  for (const r of allMergedRows) {
+    const id = String(r.id);
+    const updatedAt = Number(r.updated_at);
+    const isFailedPush = r.push_status === 'failed';
+    if (updatedAt >= startOfDay || isFailedPush || displayMergedRows.length < 20) {
+      if (!seenMerged.has(id)) {
+        seenMerged.add(id);
+        displayMergedRows.push(r);
+      }
+    }
+  }
+
+  const buildEntryView = (
+    r: Record<string, unknown>,
+    files: string[],
+    isMergedList: boolean,
+  ): MergeQueueEntryView => {
+    const id = String(r.id);
+    const taskId = String(r.task_id);
+    const candidateId = String(r.candidate_id);
+    const state = String(r.state);
+    const position = Number(r.position);
+    const entryTargetBranch = String(r.target_branch);
+    const redirectedFrom = r.redirected_from == null ? null : String(r.redirected_from);
+    const redirectedBranch = redirectedFrom ? entryTargetBranch : null;
+    const task = getTask(taskId);
+    const title = task?.title || task?.goal || taskId;
+
+    const entry: MergeQueueEntryView = {
+      id,
+      taskId,
+      title,
+      specVersion: task?.specVersion,
+      candidateId,
+      state,
+      position,
+      targetBranch: entryTargetBranch,
+      suggestedBranch: `baton/${taskId}`,
+      files,
+      redirectedBranch,
+      remoteName: r.remote_name == null ? undefined : String(r.remote_name),
+      revertedByTaskId: r.reverted_by_task_id == null ? null : String(r.reverted_by_task_id),
+    };
+
+    const msgFinal = r.message_final == null ? null : String(r.message_final);
+    const msgOverride = r.message_override == null ? null : String(r.message_override);
+    const draftMsg = msgOverride ?? msgFinal;
+    if (draftMsg) {
+      entry.commitMessage = draftMsg;
+      entry.commitMessageDraft = draftMsg;
+    }
+
+    // Parse v0.8 trailers & policy recheck when available.
+    if (msgFinal) {
+      const parsedTrailers = parseBatonTrailers(msgFinal);
+      if (parsedTrailers.ok && parsedTrailers.trailers) {
+        entry.trailers = parsedTrailers.trailers;
+      }
+    }
+    const gateResults = listGateCheckResults(store, taskId);
+    const entryPolicyHash = entry.trailers?.policyHash ?? gateResults[0]?.policyHash;
+    if (entryPolicyHash && policySnap?.policyHash) {
+      entry.policyRecheck =
+        entryPolicyHash === policySnap.policyHash
+          ? { status: 'passed', policyHash: entryPolicyHash }
+          : {
+              status: 'mismatch',
+              policyHash: entryPolicyHash,
+              expectedPolicyHash: policySnap.policyHash,
+              reason: 'base 策略已更新，需要重新信任',
+            };
+    }
+
+    // Preview status for queued entries.
+    if (state === 'queued') {
+      const prev = store.db
+        .prepare(
+          'SELECT result, conflict_files FROM merge_previews WHERE candidate_id=? ORDER BY created_at DESC LIMIT 1',
+        )
+        .get(candidateId) as { result: string; conflict_files: string } | undefined;
+      if (prev) {
+        if (prev.result === 'clean') {
+          entry.previewStatus = 'clean';
+        } else if (prev.result === 'conflict') {
+          entry.previewStatus = 'conflict_risk';
+          try {
+            const cFiles = JSON.parse(prev.conflict_files) as string[];
+            if (cFiles.length > 0) {
+              entry.previewNote = `可能冲突：${cFiles.join('、')}`;
+            }
+          } catch {
+            // ignore malformed preview JSON
+          }
+        }
+      }
+    }
+
+    // Sequential mission link: merging this entry unblocks successor task.
+    if (!isMergedList) {
+      const blockedSucc = store.db
+        .prepare(
+          "SELECT task_id FROM blocked_by WHERE reason_type='waiting_merge' AND ref_task_id=? AND cleared_at IS NULL LIMIT 1",
+        )
+        .get(taskId) as { task_id: string } | undefined;
+      if (blockedSucc) {
+        const succTask = getTask(blockedSucc.task_id);
+        entry.nextMissionTaskTitle = succTask?.title || succTask?.goal || blockedSucc.task_id;
+      }
+    }
+
+    // State-specific wait / error details.
+    const waitDetail = r.wait_detail == null ? null : String(r.wait_detail);
+    if (state === 'waiting_clean_worktree' && waitDetail) {
+      try {
+        const parsed = JSON.parse(waitDetail) as {
+          worktree?: string;
+          worktreePath?: string;
+          reasons?: CheckedOutBlockReason[];
+        };
+        if (parsed.worktree || parsed.worktreePath) {
+          entry.worktreePath = parsed.worktree ?? parsed.worktreePath;
+        }
+        if (Array.isArray(parsed.reasons)) {
+          entry.blockingReasons = parsed.reasons;
+          entry.waitReasons = parsed.reasons;
+        }
+      } catch {
+        entry.blockingReasonText = waitDetail;
+      }
+    } else if (state === 'signing_wait') {
+      const signReason = r.sign_wait_reason == null ? undefined : String(r.sign_wait_reason);
+      entry.signingWaitReason = signReason;
+      entry.signingReason = waitDetail || signReason;
+    } else if (state === 'message_wait') {
+      const msgWaitRaw = r.message_wait == null ? null : String(r.message_wait);
+      if (msgWaitRaw) {
+        try {
+          const parsed = JSON.parse(msgWaitRaw) as { text?: string; output?: string };
+          if (parsed.text !== undefined) {
+            entry.commitMessage = parsed.text;
+            entry.commitMessageDraft = parsed.text;
+          }
+          if (parsed.output) {
+            entry.messageHookError = parsed.output;
+            entry.hookOutput = parsed.output;
+          }
+        } catch {
+          entry.messageHookError = msgWaitRaw;
+          entry.hookOutput = msgWaitRaw;
+        }
+      }
+    } else if (state === 'conflict') {
+      const parsedConflicts = parseConflictFilesFromDetail(waitDetail);
+      if (parsedConflicts.length > 0) {
+        entry.conflictFiles = parsedConflicts;
+      } else {
+        const prev = store.db
+          .prepare(
+            "SELECT conflict_files FROM merge_previews WHERE candidate_id=? AND result='conflict' ORDER BY created_at DESC LIMIT 1",
+          )
+          .get(candidateId) as { conflict_files: string } | undefined;
+        if (prev) {
+          try {
+            const cFiles = JSON.parse(prev.conflict_files) as string[];
+            if (cFiles.length > 0) entry.conflictFiles = cFiles;
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+
+    // Signing & push status.
+    if (r.signature_status === 'signed' || r.signature_status === 'unsigned') {
+      entry.signingStatus = r.signature_status;
+    }
+    const rawPush = r.push_status == null ? null : String(r.push_status);
+    const mappedPush = mapPushStatus(
+      rawPush,
+      projectHasRemote || projectAutoPush || Boolean(r.remote_name),
+    );
+    if (mappedPush) entry.pushStatus = mappedPush;
+    if (r.push_error != null) entry.pushError = String(r.push_error);
+
+    if (isMergedList) {
+      const updatedAt = Number(r.updated_at);
+      if (Number.isFinite(updatedAt)) {
+        entry.mergedAt = new Date(updatedAt).toISOString();
+      }
+      const commitHash =
+        r.merged_revision != null
+          ? String(r.merged_revision)
+          : r.squash_revision != null
+            ? String(r.squash_revision)
+            : undefined;
+      if (commitHash) entry.commitHash = commitHash;
+
+      if (task?.revertOfTaskId) {
+        entry.revertOfTaskIds = [task.revertOfTaskId];
+      }
+
+      if (state === 'merged') {
+        const overlaps = laterOverlaps({ position, changedFiles: files }, mergedMeta);
+        if (overlaps.length > 0) {
+          entry.overlappingLaterMerges = overlaps.map((o) => {
+            const m = mergedMetaById.get(o.entryId)!;
+            return {
+              entryId: o.entryId,
+              taskId: m.taskId,
+              title: m.title,
+              files: o.overlappingFiles,
+            };
+          });
+        }
+      }
+    }
+
+    return entry;
+  };
+
+  const queue = activeRows.map((r) => {
+    const task = getTask(String(r.task_id));
+    const cand = getCand(String(r.candidate_id));
+    const files = changedFilesForEntry(repoPath, r, cand, task);
+    return buildEntryView(r, files, false);
+  });
+
+  const merged = displayMergedRows.map((r) => {
+    const meta = mergedMetaById.get(String(r.id));
+    return buildEntryView(r, meta?.changedFiles ?? [], true);
+  });
+
+  const seqEntry = queue.find((e) => Boolean(e.nextMissionTaskTitle));
+  const missionPrompt = seqEntry?.nextMissionTaskTitle
+    ? { currentTitle: seqEntry.title, nextTitle: seqEntry.nextMissionTaskTitle }
+    : null;
+
+  return { targetBranch, queue, merged, missionPrompt };
+}
+
+const NON_CANCELLABLE_MERGE_STATES = new Set([
+  'signing',
+  'merging',
+  'pushing',
+  'merged',
+  'reverted',
+]);
+
+/**
+ * Cancels a queued or waiting merge entry (idempotent if already `cancelled`).
+ * Refuses entries currently signing/merging, pushing, merged, or reverted.
+ */
+export function cancelMergeEntry(
+  store: Store,
+  input: { entryId: string; actor: string; now?: number },
+): { cancelled: true; entry: MergeEntryRow } {
+  const rawRow = store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(input.entryId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!rawRow) throw new Conflict('merge entry not found');
+  const existing = rowToEntry(rawRow);
+  if (existing.state === 'cancelled') {
+    return { cancelled: true, entry: existing };
+  }
+  if (NON_CANCELLABLE_MERGE_STATES.has(existing.state)) {
+    throw new Conflict(`cannot cancel merge entry in state ${existing.state}`);
+  }
+  const now = input.now ?? Date.now();
+  store.tx(() => {
+    store.sql(
+      `UPDATE merge_entries
+       SET state='cancelled', message_wait_stage=NULL, message_wait=NULL, updated_at=?
+       WHERE id=?`,
+      now,
+      existing.id,
+    );
+    store.sql(
+      'INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,?,?,?,?)',
+      `merge.cancelled:${existing.id}:${now}:${randomUUID()}`,
+      existing.projectId,
+      existing.taskId,
+      'merge.cancelled',
+      JSON.stringify({
+        entryId: existing.id,
+        taskId: existing.taskId,
+        actor: input.actor,
+        previousState: existing.state,
+      }),
+    );
+  });
+  const updated = rowToEntry(
+    store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(existing.id) as Record<
+      string,
+      unknown
+    >,
+  );
+  return { cancelled: true, entry: updated };
+}
+
+export interface RevertMergeEntryResult {
+  revertTaskId: string;
+  entryId: string;
+  hasConflict: boolean;
+  overlappingLaterMerges: OverlappingLaterMergeView[];
+  candidateId?: string;
+}
+
+/**
+ * Creates a revert task for a merged entry (R18.2～18.8, Property 36).
+ * Idempotent on `idempotencyKey`; rejects non-merged entries or entries with an active revert task.
+ */
+export function revertMergeEntry(
+  store: Store,
+  input: {
+    entryId: string;
+    repoPath: string;
+    actor: string;
+    idempotencyKey: string;
+    now?: number;
+  },
+): RevertMergeEntryResult {
+  const idemStoreKey = `merge_revert:${input.idempotencyKey}`;
+  const prevSubmission = store.get<RevertMergeEntryResult>('submissions', idemStoreKey);
+  if (prevSubmission && prevSubmission.entryId === input.entryId) {
+    return prevSubmission;
+  }
+
+  const rawRow = store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(input.entryId) as
+    | Record<string, unknown>
+    | undefined;
+  if (!rawRow) throw new Conflict('merge entry not found');
+  const entry = rowToEntry(rawRow);
+
+  if (entry.revertedByTaskId) {
+    const existingRevert = store.get<Task>('tasks', entry.revertedByTaskId);
+    if (existingRevert && !terminal.has(existingRevert.status)) {
+      throw new Conflict('revert_already_in_progress');
+    }
+    if (entry.state === 'reverted' || existingRevert?.status === 'DONE') {
+      throw new Conflict('already_reverted');
+    }
+  }
+  const elig = checkRevertEligibility({
+    state: entry.state,
+    mergedRevision: entry.mergedRevision,
+    revertedByTaskId: null,
+  });
+  if (!elig.ok) {
+    throw new Conflict(elig.reason);
+  }
+
+  const origTask = store.get<Task>('tasks', entry.taskId);
+  if (!origTask) throw new Conflict('original task not found');
+
+  const headRes = runGit(input.repoPath, [
+    'rev-parse',
+    '--verify',
+    '-q',
+    `refs/heads/${entry.targetBranch}`,
+  ]);
+  if (headRes.status !== 0) {
+    throw new Conflict(`target branch head not found: ${entry.targetBranch}`);
+  }
+  const currentTargetHead = headRes.stdout.trim();
+  const mergedRev = entry.mergedRevision!;
+
+  const origCand = store.get<Candidate>('candidates', entry.candidateId);
+  const changedFiles = changedFilesForEntry(input.repoPath, rawRow, origCand, origTask);
+
+  // Detect overlapping later merges.
+  const laterRows = store.db
+    .prepare(
+      `SELECT * FROM merge_entries
+       WHERE project_id=? AND state='merged' AND position>?
+       ORDER BY position ASC, id ASC`,
+    )
+    .all(entry.projectId, entry.position) as Array<Record<string, unknown>>;
+  const laterMeta = laterRows.map((r) => {
+    const t = store.get<Task>('tasks', String(r.task_id));
+    const c = store.get<Candidate>('candidates', String(r.candidate_id));
+    return {
+      id: String(r.id),
+      taskId: String(r.task_id),
+      title: t?.title || t?.goal || String(r.task_id),
+      position: Number(r.position),
+      state: String(r.state),
+      changedFiles: changedFilesForEntry(input.repoPath, r, c, t),
+    };
+  });
+  const laterById = new Map(laterMeta.map((m) => [m.id, m]));
+  const rawOverlaps = laterOverlaps({ position: entry.position, changedFiles }, laterMeta);
+  const overlaps: OverlappingLaterMergeView[] = rawOverlaps.map((o) => {
+    const m = laterById.get(o.entryId)!;
+    return {
+      entryId: o.entryId,
+      taskId: m.taskId,
+      title: m.title,
+      files: o.overlappingFiles,
+    };
+  });
+
+  const mech = createMechanicalRevertTree({
+    repoPath: input.repoPath,
+    targetRevision: currentTargetHead,
+    mergedRevision: mergedRev,
+  });
+
+  const now = input.now ?? Date.now();
+  const revertTaskId = randomUUID();
+  const title = `撤销合并：${origTask.title || origTask.goal} (${mergedRev.slice(0, 8)})`;
+  const scope = changedFiles.length > 0 ? changedFiles.join(', ') : origTask.scope;
+  const scopePaths = changedFiles.length > 0 ? changedFiles : origTask.scopePaths;
+  const acceptance = ['必需检查全部通过，且被撤销文件恢复至合并前状态'];
+  const policy = store.get<Policy>('policies', entry.projectId) ?? origTask.authorization;
+  const needsDecision = overlaps.length > 0 || !mech.ok;
+  let candidateId: string | undefined;
+
+  store.tx(() => {
+    const revertTask: RevertCapableTask = {
+      id: revertTaskId,
+      projectId: entry.projectId,
+      title,
+      goal: title,
+      scope,
+      scopePaths,
+      acceptance,
+      acceptanceIds: ['AC-1'],
+      workspace: origTask.workspace,
+      status: needsDecision ? 'WAITING_INPUT' : 'QUEUED',
+      phase: needsDecision ? 'PLAN' : 'VERIFY',
+      version: 1,
+      specVersion: 1,
+      authorization: policy,
+      activeRun: null,
+      stopRequested: null,
+      inputSeq: 0,
+      spentMs: 0,
+      accountedAt: now,
+      maxMs: origTask.maxMs,
+      phaseMs: origTask.phaseMs,
+      maxAttempts: origTask.maxAttempts,
+      repairRounds: 0,
+      maxRepairs: origTask.maxRepairs,
+      maxUnits: origTask.maxUnits,
+      units: 0,
+      error: null,
+      createdAt: now,
+      statusChangedAt: now,
+      fieldSources: { goal: 'user', scope: 'user', acceptance: 'user' },
+      revertsMergeEntryId: entry.id,
+      revertOfTaskId: origTask.id,
+    };
+    store.put('tasks', revertTaskId, revertTask);
+    store.put('relations', revertTaskId, {
+      id: revertTaskId,
+      parentId: entry.taskId,
+      needsDefinition: false,
+    });
+
+    if (!needsDecision && mech.ok) {
+      candidateId = randomUUID();
+      const cand: Candidate = {
+        id: candidateId,
+        taskId: revertTaskId,
+        projectId: entry.projectId,
+        specVersion: 1,
+        tree: mech.tree,
+        base: currentTargetHead,
+        archive: '',
+        sha256: hash(mech.tree),
+        createdAt: now,
+        purpose: 'implementation',
+      };
+      store.put('candidates', candidateId, cand);
+    } else {
+      const reasons: string[] = [];
+      if (!mech.ok) {
+        reasons.push(`机械撤销产生冲突：${mech.detail.trim() || 'git revert 冲突'}`);
+      }
+      if (overlaps.length > 0) {
+        const desc = overlaps.map((o) => `「${o.title}」(${o.files.join(', ')})`).join('、');
+        reasons.push(`后续已合并任务修改了重叠文件：${desc}`);
+      }
+      const req: InputRequest = {
+        id: randomUUID(),
+        taskId: revertTaskId,
+        question: `${reasons.join('；')}。请选择连带撤销或手工处理。`,
+        answer: null,
+        status: 'open',
+        specVersion: 1,
+        kind: 'blocker',
+        options: ['cascade_revert', 'manual'],
+        meta: {
+          entryId: entry.id,
+          mergedRevision: mergedRev,
+          hasConflict: !mech.ok,
+          overlappingLaterMerges: overlaps,
+        },
+      };
+      store.put('requests', req.id, req);
+    }
+
+    store.sql(
+      'UPDATE merge_entries SET reverted_by_task_id=?, updated_at=? WHERE id=?',
+      revertTaskId,
+      now,
+      entry.id,
+    );
+
+    const result: RevertMergeEntryResult = {
+      revertTaskId,
+      entryId: entry.id,
+      hasConflict: !mech.ok,
+      overlappingLaterMerges: overlaps,
+      ...(candidateId ? { candidateId } : {}),
+    };
+    store.put('submissions', idemStoreKey, result);
+    store.sql(
+      'INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,?,?,?,?)',
+      `merge.revert_created:${entry.id}:${revertTaskId}`,
+      entry.projectId,
+      revertTaskId,
+      'merge.revert_created',
+      JSON.stringify({
+        entryId: entry.id,
+        originalTaskId: entry.taskId,
+        revertTaskId,
+        actor: input.actor,
+        hasConflict: !mech.ok,
+        overlappingCount: overlaps.length,
+      }),
+    );
+  });
+
+  return {
+    revertTaskId,
+    entryId: entry.id,
+    hasConflict: !mech.ok,
+    overlappingLaterMerges: overlaps,
+    ...(candidateId ? { candidateId } : {}),
+  };
+}
+
+/**
+ * Auto-advances the FIFO head of a project's merge queue (R10.3, R10.12, R25).
+ * Only the head active entry may advance; never touches entries behind it.
+ */
+export function tickProjectMergeQueue(
+  store: Store,
+  input: {
+    projectId: string;
+    repoPath: string;
+    remoteName: string | null;
+    autoPush: boolean;
+    requireSigning: boolean;
+    now?: number;
+    recheckDue?: boolean;
+  },
+): { progressed: boolean; entry: MergeEntryRow | null } {
+  const headRow = store.db
+    .prepare(
+      `SELECT * FROM merge_entries
+       WHERE project_id=? AND state NOT IN ('merged','reverted','cancelled','failed')
+       ORDER BY position ASC, id ASC
+       LIMIT 1`,
+    )
+    .get(input.projectId) as Record<string, unknown> | undefined;
+  if (!headRow) {
+    return { progressed: false, entry: null };
+  }
+  const head = rowToEntry(headRow);
+  const now = input.now ?? Date.now();
+
+  if (head.state === 'queued' || head.state === 'merging' || head.state === 'rebasing') {
+    const updated = processMergeEntry(store, {
+      entryId: head.id,
+      repoPath: input.repoPath,
+      remoteName: input.remoteName,
+      autoPush: input.autoPush,
+      requireSigning: input.requireSigning,
+      now,
+    });
+    return { progressed: true, entry: updated };
+  }
+
+  if (input.recheckDue && head.state === 'waiting_clean_worktree') {
+    const task = store.get<Task>('tasks', head.taskId);
+    const cand = store.get<Candidate>('candidates', head.candidateId);
+    const incomingFiles = changedFilesForEntry(input.repoPath, headRow, cand, task);
+    const localRevRes = runGit(input.repoPath, [
+      'rev-parse',
+      '--verify',
+      '-q',
+      `refs/heads/${head.targetBranch}`,
+    ]);
+    const localRev =
+      localRevRes.status === 0
+        ? localRevRes.stdout.trim()
+        : (head.targetRevisionAtStart ?? cand?.base ?? '');
+
+    const wts = worktreesForBranch(input.repoPath, head.targetBranch);
+    for (const wtPath of wts) {
+      const wtStatus = inspectWorktreeStatus(wtPath);
+      const decision = checkedOutGate(wtStatus, incomingFiles, head.targetBranch, localRev);
+      if (decision.action === 'wait') {
+        return { progressed: false, entry: head };
+      }
+    }
+
+    store.sql(
+      "UPDATE merge_entries SET state='queued', wait_detail=NULL, updated_at=? WHERE id=?",
+      now,
+      head.id,
+    );
+    const updated = processMergeEntry(store, {
+      entryId: head.id,
+      repoPath: input.repoPath,
+      remoteName: input.remoteName,
+      autoPush: input.autoPush,
+      requireSigning: input.requireSigning,
+      now,
+    });
+    return { progressed: true, entry: updated };
+  }
+
+  if (input.recheckDue && head.state === 'signing_wait') {
+    const updated = processMergeEntry(store, {
+      entryId: head.id,
+      repoPath: input.repoPath,
+      remoteName: input.remoteName,
+      autoPush: input.autoPush,
+      requireSigning: input.requireSigning,
+      now,
+    });
+    return { progressed: updated.state !== 'signing_wait', entry: updated };
+  }
+
+  return { progressed: false, entry: head };
 }

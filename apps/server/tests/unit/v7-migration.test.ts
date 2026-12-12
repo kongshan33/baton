@@ -300,6 +300,14 @@ test('Task 37.1 (R33.1～R33.2): policy_status reads base .baton/policy.json and
 
     const statusBefore = app.dispatch(user, 'policy_status', { projectId: 'p' }, 'command_center');
     assert.equal(statusBefore.mismatch, true);
+    const policyNeeds = () =>
+      app
+        .dispatch(user, 'needs_you_list', { projectId: 'p' }, 'command_center')
+        .items.filter((item: { kind: string }) => item.kind === 'policy_change');
+    assert.deepEqual(
+      policyNeeds().map((item: { link: string }) => item.link),
+      ['/?project=p&view=settings&section=policy'],
+    );
     assert.equal(statusBefore.currentHash, hash(policyRaw));
     assert.equal(statusBefore.trustedHash, null);
     assert.equal(statusBefore.currentPolicy.minReviewerIndependence, 'L2');
@@ -328,6 +336,7 @@ test('Task 37.1 (R33.1～R33.2): policy_status reads base .baton/policy.json and
 
     const statusAfter = app.dispatch(user, 'policy_status', { projectId: 'p' }, 'command_center');
     assert.equal(statusAfter.mismatch, false);
+    assert.deepEqual(policyNeeds(), []);
     assert.equal(statusAfter.trustedHash, statusBefore.currentHash);
   } finally {
     h.close();

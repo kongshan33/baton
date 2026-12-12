@@ -35,6 +35,7 @@ export interface WizardOptions {
   directory: string;
   discover: (registry: Registry) => Promise<DiscoveredHarness[]>;
   certify: CertifyFn;
+  certifyCoordinator?: (config: Integration, signal: AbortSignal) => Promise<void>;
   issueCredentials: (directory: string, projectId: string) => void;
   gitRunner?: GitProbeRunner;
   now?: () => number;
@@ -97,11 +98,18 @@ export class ImportWizard {
     { branch: string; work: Promise<ProposalLike | null> }
   >();
   private stopping = false;
+  private coordinatorCertifier?: (config: Integration, signal: AbortSignal) => Promise<void>;
 
   constructor(
     private readonly store: Store,
     private readonly options: WizardOptions,
-  ) {}
+  ) {
+    this.coordinatorCertifier = options.certifyCoordinator;
+  }
+
+  setCoordinatorCertifier(fn: (config: Integration, signal: AbortSignal) => Promise<void>) {
+    this.coordinatorCertifier = fn;
+  }
 
   private now() {
     return (this.options.now ?? Date.now)();
@@ -1149,8 +1157,12 @@ export class ImportWizard {
             total: roles.length,
           });
         }
+        await this.runCoordinatorCertify(config, controller.signal);
         this.progress(jobId, 'passed', { done, total: roles.length });
       } catch (error) {
+        if (!controller.signal.aborted && done > 0) {
+          await this.runCoordinatorCertify(config, controller.signal);
+        }
         this.fail(jobId, error);
       }
     })();
@@ -1161,6 +1173,20 @@ export class ImportWizard {
       this.certifyAborts.delete(jobId);
       this.certifyProjects.delete(jobId);
     });
+  }
+
+  private async runCoordinatorCertify(config: Integration, signal: AbortSignal) {
+    if (
+      !this.coordinatorCertifier ||
+      signal.aborted ||
+      (config.kind !== 'claude' && config.kind !== 'codex')
+    )
+      return;
+    try {
+      await this.coordinatorCertifier(config, signal);
+    } catch {
+      // Coordinator certification failure is non-fatal to developer/reviewer qualification.
+    }
   }
 
   /** `wizard_cancel`: an importing project has no tasks or credentials; delete its rows outright. */

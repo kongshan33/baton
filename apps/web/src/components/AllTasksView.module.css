@@ -241,3 +241,53 @@
   opacity: 0.4;
   cursor: default;
 }
+
+.stats {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 12px 16px;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+.stats summary {
+  cursor: pointer;
+}
+.statsActions,
+.failure {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.statsActions {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.statsActions a {
+  text-decoration: underline;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px;
+}
+.metrics div {
+  background: var(--fill);
+  border-radius: 10px;
+  padding: 10px;
+}
+.metrics dd {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 2px 0;
+}
+.metrics small {
+  display: block;
+  font-size: 11px;
+  font-weight: normal;
+  color: var(--ink-2);
+}
+.failure meter {
+  flex: 1;
+}

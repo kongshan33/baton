@@ -37,12 +37,14 @@ test('draft RPCs dispatch one bounded CLI at a time and return its validated fie
 const fs=require('node:fs');let prompt='';
 process.stdin.setEncoding('utf8');process.stdin.on('data',x=>prompt+=x);
 process.stdin.on('end',()=>{
+ if(prompt.includes('stop-test-pending')) {setTimeout(()=>process.exit(0),30000); return;}
  const kind=prompt.match(/TASK \\((\\w+)\\)/)[1];
  if(!process.argv.includes('Read,Grep,Glob') || !process.argv.includes('--strict-mcp-config')) process.exit(3);
  const recordDir=process.argv[process.argv.indexOf('--add-dir')+1];
  if(kind==='extract' && !fs.readFileSync(recordDir+'/import-1.md','utf8').includes('paste proof'))process.exit(4);
  fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({kind,repo:process.cwd(),followup:prompt.includes('followup proof')})+'\\n');
  console.log(JSON.stringify({type:'tool_use',name:'Read',input:{file_path:'calc.py'}}));
+ if(kind==='draft') console.log(JSON.stringify({type:'reasoning_summary',text:'Checked calc.py'}));
  console.log(JSON.stringify({type:'result',structured_output:{note:'checked',fields:{goal:{value:'Revised goal',source:'coordinator',refs:[]},scope:{paths:[{path:'calc.py',new:false}],source:'coordinator',refs:['calc.py']},acceptance:{items:['Test '+kind],source:'coordinator',refs:[]}},questions:[],assumptions:[],ignored_instructions:[],notes:[]}}));
 });`,
       { mode: 0o700 },
@@ -57,10 +59,28 @@ process.stdin.on('end',()=>{
       declared: [],
     });
     const submit = { projectId: 'p', inputId: 'goal', goal: 'one sentence' };
+    const manual = rpc('tasks_submit', { ...submit, goal: '', inputId: 'manual', manual: true });
+    assert.equal(
+      manual.id,
+      rpc('tasks_submit', { ...submit, goal: '', inputId: 'manual', manual: true }).id,
+    );
+    assert.equal(view(manual.id).startAvailability.confirm.available, false);
+    assert.equal(view(manual.id).coordinatorProgress.status, 'idle');
+    assert.throws(() => rpc('tasks_submit', { ...submit, goal: '' }));
+    const stopped = rpc('tasks_submit', { ...submit, inputId: 'stop', goal: 'stop-test-pending' });
+    rpc('draft_investigate_stop', { taskId: stopped.id });
     const draft = rpc('tasks_submit', submit);
     await complete();
     assert.equal(view(draft.id).coordinatorProgress.status, 'unavailable');
     assert.equal(view(draft.id).task.scope, '');
+    assert.equal(view(stopped.id).coordinatorProgress.status, 'idle');
+    assert.equal(view(stopped.id).task.status, 'DRAFT');
+    assert.equal(
+      h.store.db
+        .prepare('SELECT 1 FROM coordinator_runs WHERE task_id IN (?,?)')
+        .get(stopped.id, manual.id),
+      undefined,
+    );
     for (const cap of COORDINATOR_REQUIRED_CAPABILITIES)
       registry.observe('fixture', cap, 'pass', 'test fixture');
     const second = rpc('tasks_submit', { ...submit, inputId: 'second' });
@@ -70,10 +90,18 @@ process.stdin.on('end',()=>{
     app.tick();
     await app.finishBackgroundWork();
     assert.deepEqual(view(second.id).task.acceptance, ['Test draft']);
+    assert.equal(view(second.id).coordinatorProgress.thinkingSummary, 'Checked calc.py');
     assert.equal(view(second.id).task.goal, submit.goal);
     await complete();
     assert.deepEqual(view(second.id).task.acceptance, ['Test round']);
+    assert.equal(view(second.id).coordinatorProgress.thinkingSummary, null);
     assert.equal(view(second.id).coordinatorProgress.toolCalls[0].target, 'calc.py');
+    rpc('draft_investigate_retry', { taskId: stopped.id });
+    app.tick();
+    rpc('draft_investigate_stop', { taskId: stopped.id });
+    await app.finishBackgroundWork();
+    assert.equal(view(stopped.id).coordinatorProgress.status, 'idle');
+    assert.deepEqual(view(stopped.id).task.acceptance, []);
     const paste = rpc('draft_import', { projectId: 'p', content: 'paste proof' });
     await complete();
     assert.deepEqual(view(paste.taskId).task.acceptance, ['Test extract']);

@@ -605,6 +605,8 @@ R5.6 [新增，P5-c]。P5 中约 1100 条重复事件的来源：`Core.unknown()
 | `draft_session_list` | command_center_only | 只读扫描 `~/.claude/projects/<编码后的仓库路径>/` 与 `~/.codex/sessions/`（按会话记录的 cwd 等于项目仓库 realpath 过滤），每类最多 20 条，返回标题、开始时间、消息数与 `formatSupported`；只读元数据和首行，有界（2 秒、200 个文件）；结果只存于本次弹窗会话的内存 |
 | `draft_session_read` | command_center_only | 入参 sessionRef 必须来自本次 `draft_session_list`；按已实测的格式解析出用户与助手的文本消息，丢弃工具调用原文；经 `redact()` 剔除凭据片段；之后按 `draft_import` 处理（`kind = 'session'`），会话原文不进入交接包与其他 Agent 的上下文。格式未实测的版本返回 422 `session_format_unsupported` |
 | `draft_answer` | identity=user，任意 via | 问题置 answered；写 Decision（via、decided_by=user 或经校验的 user 身份）；字段来源改为 user；返回下一个阻断性问题 |
+| `tasks_submit` 的手工模式 | 沿用提交权限 | `manual: true` 和 `start: false` 创建可为空的草稿，保留输入 ID 去重，跳过调查入队。草稿内通过 `draft_edit` 保存字段。 |
+| `tasks_pause` | 沿用任务管理权限 | 排队时进入 PAUSED，已有执行时通过 Core 请求停写，收到确认后进入 PAUSED。恢复尚未派发的草稿任务保留既有授权和排队顺序。 |
 | `tasks_draft_start` | 高风险 | `mode: 'confirm' | 'defaults'`；一个事务内：先按 `checkSetGate`（15.7）检查项目，不满足时 409 `check_set_unconfirmed` 且不写任何行；再校验完整性、defaults 时把 open 阻断问题按推荐项置 defaulted、写 Decision、绑定 check_set_version、写 `authorizations`（绑定 spec_version 及当前 `developerPreference` 快照）、写介入事件、DRAFT→QUEUED |
 | `draft_developer_preference_set` | `channel_only` | 任务必须为 DRAFT（非 DRAFT 返回 409 `task_not_draft`）；入参 `{ taskId, integrationId: string \| null, model?: string \| null }`。`integrationId === null` 恢复“自动分配”；非空时要求该 Integration 的 `developer` 角色已 `verified + pass`（否则 409 `developer_integration_unverified`）。`model` 非空时经 `validateModelId` 校验（1～128 字符，`/^[A-Za-z0-9._:@/-]+$/` 且不以 `-` 开头，否则 422 `invalid_model_id`）。不计人工介入、不触发能力认证重测、外部推送与协调者不可调用（R6.14～17） |
 | `integration_models_list` | 只读（`projectAccess`） | 返回各已注册 Integration 的开发角色认证状态、额度状态及可选模型列表（含“跟随工具默认”）；ACP 工具取探测/会话初始化缓存的 `integrations.model_options_json`，Claude Code / Codex 取本机配置文件解析与内置常用预设；**不发起额外模型推理或网络请求**（R6.15） |
@@ -906,7 +908,7 @@ MergeEntry 状态机沿用 architecture.md，增加 verifying、waiting_clean_wo
 
 ### 14. Command_Center、Notifier、本地访问（R13～R15）[新增，P6-a、P6-e]
 
-**Command_Center**：`apps/web/` 下的 React 19 + TypeScript 单页应用（Vite 构建到 `apps/web/dist`，样式为 CSS Modules 加令牌变量，服务端状态用 TanStack Query，事件仍是 SSE；决策 0016，2026-11-21）。「今天」页（原型 01）已迁移，旧工作台页面（`apps/server/src/web/`，`/workspace`）在其余视图迁完前保留。构建产物只含静态文件，服务运行时仍零第三方依赖，CSP 不变。五个区域在同一页面内切换；每个写控件使用一个 `actionButton(state: idle | pending | ok | failed, reason?)` 组件，pending 时禁用，30 秒超时置 failed 并保留输入。重连时用 `Last-Event-ID`；游标超出保留范围时服务端返回 `410`，前端拉取完整快照并提示“已重新同步”。`prefers-reduced-motion` 时停用循环动画（沿用 design-system.md 的动效规范）。
+**Command_Center**：`apps/web/` 下的 React 19 + TypeScript 单页应用（Vite 构建到 `apps/web/dist`，样式为 CSS Modules 加令牌变量，服务端状态用 TanStack Query，事件仍是 SSE；决策 0016，2026-11-21）。「今天」页（原型 01）已迁移，旧工作台页面（`apps/server/src/web/`，`/workspace`）在其余视图迁完前保留。构建产物只含静态文件，服务运行时仍零第三方依赖，CSP 不变。首页二级导航为今天与合并队列，Agent 使用顶栏入口。旧的 `?view=needs` 聚焦当前项目的待办牌堆，`?view=report` 打开全部任务的已完成筛选，`?view=agents` 打开舰队。每个写控件使用一个 `actionButton(state: idle | pending | ok | failed, reason?)` 组件，pending 时禁用，30 秒超时置 failed 并保留输入。重连时用 `Last-Event-ID`；游标超出保留范围时服务端返回 `410`，前端拉取完整快照并提示“已重新同步”。`prefers-reduced-motion` 时停用循环动画（沿用 design-system.md 的动效规范）。
 
 **Notifier**：
 
@@ -1356,6 +1358,7 @@ interface TaskListRow {
 | 全部 | 无 |
 | 进行中 | status ∉ {DONE, FAILED, CANCELLED}，且 `needsYou(task)` 为假 |
 | 需要你 | `needsYou(task)` 为真。与 Command_Center“需要你”区域使用同一个函数：待答事项、待人工验收、WAITING_INPUT 待办（含候选冻结时的“编辑提交说明”）、处于 conflict、waiting_clean_worktree、signing_wait 或 message_wait 的 MergeEntry、带 push_failed 标记或 `local_sync = pending` 的 merged 条目（R25.5、R25.17、R25.24、R25.26） |
+| 已完成 | status = DONE，含已合并与待合并任务 |
 | 已完成待合并 | status = DONE，且没有 state ∈ {merged, reverted} 的 MergeEntry |
 | 已合并 | status = DONE，且存在 state ∈ {merged, reverted} 的 MergeEntry；存在 reverted 时 `reverted = true`，行显示“已合并 · 已撤销”（R18.11） |
 | 失败 | status = FAILED |
@@ -1401,7 +1404,7 @@ interface TaskListRow {
 | 4 重叠 | 只与同一 project_id 的持有者比较；waiting_merge、predecessor_terminated 规则不变 |
 | 5 派工 | `Router.dispatch` 在同一事务内选有空闲槽位的合格 Integration |
 
-**“需要你”汇总（R23.7、R23.8）：** `needs_you_list{ cursor? }` 对全部 active 项目执行同一 `needsYou` 谓词，返回 `{ itemId, projectId, projectName, kind, createdAt, link }`，按 createdAt 升序。Notifier 在每条 Notice 的 summary 前加 `[<项目名>]`，桌面与 Telegram 相同。打开其他项目的事项时，前端先调用 `project_select`，再打开 link。
+**“需要你”汇总（R23.7、R23.8）：** `needs_you_list{ projectId?, cursor?, limit? }` 对可见的 active 项目执行同一 `needsYou` 谓词。省略项目时仅允许通配项目所有者查询，指定项目时校验项目和任务访问范围。铃铛与牌堆共用分页结果，牌堆只取当前项目事项。接口返回 `{ itemId, projectId, projectName, kind, createdAt, link }`，按 createdAt 升序。Notifier 在每条 Notice 的 summary 前加 `[<项目名>]`，桌面与 Telegram 相同。打开其他项目的事项时，前端先调用 `project_select`，再打开 link。
 
 **移除项目（R23.12～23.15）：**
 
