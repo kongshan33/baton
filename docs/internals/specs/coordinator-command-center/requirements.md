@@ -385,6 +385,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 14. THE Merge_Queue SHALL 保持主工作目录与其他工作目录中的未提交改动、未跟踪文件、被忽略文件与进行中 Git 操作的状态原样，不对其执行 stash、reset、checkout、clean、覆盖写入或任何其他修改。
 15. WHEN 处于 waiting_clean_worktree 的 MergeEntry 所等待的工作目录不再满足任何工作目录阻塞条件，THE Merge_Queue SHALL 自动恢复该 MergeEntry 的处理，在写入前重新检查即将写入的分支所在全部工作目录的全部工作目录阻塞条件（未提交改动、路径冲突文件、进行中的 Git 操作），并按第 8 条重新核对该分支当前 revision 是否等于 target_revision_at_start；任一阻塞条件仍成立时保持 waiting_clean_worktree，revision 不相等时按第 11 条退回 rebasing。
 16. IF 用户为“合并到单独分支，不动 main”指定的分支已在某个工作目录中检出，且该工作目录满足任一工作目录阻塞条件，THEN THE Merge_Queue SHALL 不写入该分支，保持该 MergeEntry 为 waiting_clean_worktree，在“需要你”区域列出该 MergeEntry、所选分支名、该工作目录路径与命中的每项阻塞条件，并由 Notifier 按“需要你”类节点创建 Notice、按 Requirement 14 的默认矩阵投递；该等待按第 14、15 条处理。
+17. WHEN 用户查看合并队列，THE Baton_Service SHALL 为每个条目返回当前调用者的移出权限和拒绝原因，查询与实际取消共用身份、渠道、项目和当前状态的判定。已获授权且无活动执行的可取消条目可直接移出。有可中止执行时，先受理取消，停写确认前保留条目与占用。签名、合并、推送和更新引用期间以及已合并、已撤销时禁止移出。THE Command_Center SHALL 仅按服务端授权提供操作，不从执行记录缺失推断权限，不把取消受理当作停止，也不把推送请求返回当作推送成功。
 
 ### Requirement 11: 人工介入度量 [核心差异]
 
