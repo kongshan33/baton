@@ -137,6 +137,7 @@ const TASK_EVENTS: Record<string, PayloadSpec> = {
   'attempt.started': { runId: 'string' },
   'attempt.failed': { runId: 'string', failureKind: 'string' },
   'input.accepted': { inputId: 'string', seq: 'number' },
+  'input.requested': { requestId: 'string' },
   'input.answered': { requestId: 'string' },
   // Program-resolved request (task 16.15): the dependency cache became ready.
   'input.resolved': { requestId: 'string', evidence: 'string' },

@@ -598,13 +598,15 @@ export class Notifier {
       const eff = this.store.get<Effect>('effects', effectKey);
       if (eff) {
         eff.status =
-          state === 'sent'
-            ? 'done'
-            : state === 'unknown'
-              ? 'unknown'
-              : state === 'suppressed'
-                ? 'superseded'
-                : 'failed';
+          state === 'pending'
+            ? 'pending'
+            : state === 'sent'
+              ? 'done'
+              : state === 'unknown'
+                ? 'unknown'
+                : state === 'suppressed'
+                  ? 'superseded'
+                  : 'failed';
         eff.error = next.error;
         this.store.put('effects', effectKey, eff);
       }

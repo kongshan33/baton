@@ -34,6 +34,8 @@ import { confirmFixtureCheck } from '../support/confirmed-check.js';
 import { App } from '../../src/server/app.js';
 import { serve } from '../../src/server/server.js';
 import { provision } from '../../src/server/auth.js';
+import { writeDiscovery, PROTOCOL_VERSION } from '../../src/server/discovery.js';
+import { menubarStatus } from '../../src/server/menubar-status.js';
 import type { AgentView, NeedsYouListView, Principal } from '../../src/server/types.js';
 import type { InputRequest } from '../../src/domain/types.js';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
@@ -2031,7 +2033,34 @@ test(
       const { page, problems } = await open(context);
       page.setDefaultTimeout(12000);
       await page.goto(host.createOpenLink(f.owner).url);
-      await page.goto(host.url + '/?project=p2&view=needs');
+      // Optional macOS visit on this exact block. Reuse the browser run and never log open codes.
+      const cliStatus = () =>
+        menubarStatus(f.store, f.owner, f.app.activeExecutions(), false).body.needsYou;
+      const before = cliStatus();
+      const notices = () =>
+        f.app
+          .serviceEvents(f.owner)
+          .filter((e) => e.kind === 'notice.deliver' && 'taskId' in e && e.taskId === taskId);
+      assert.equal(notices().length, 1);
+      let native: { count: string; home: string; path: string } | undefined;
+      if (process.platform === 'darwin' && process.env.BATON_MENU_PROBE) {
+        writeDiscovery(f.dir, {
+          url: host.url,
+          pid: process.pid,
+          startedAt: Date.now(),
+          protocolVersion: PROTOCOL_VERSION,
+        });
+        const { stdout } = await promisify(execFile)(
+          process.env.BATON_MENU_PROBE,
+          [f.dir, taskId],
+          { timeout: 20000 },
+        );
+        native = JSON.parse(stdout);
+        assert.ok(native);
+        assert.equal(Number(native.count), before);
+        assert.equal(native.home, '/?project=p2&view=needs');
+      }
+      await page.goto(host.url + (native?.home ?? '/?project=p2&view=needs'));
       await page
         .locator('article')
         .filter({ hasText: 'Verify a second product' })
@@ -2040,6 +2069,24 @@ test(
       const card = page.getByRole('region', { name: '派工受阻' });
       await card.getByText(/review_contract/).waitFor();
       assert.equal(await card.getAttribute('data-request-id'), request.id);
+      const notification = notices()[0] as unknown as {
+        itemId: string;
+        target: string;
+        projectId: string;
+        taskId: string;
+      };
+      const originalPath = native?.path ?? notification.target;
+      assert.equal(originalPath, notification.target);
+      assert.equal(notification.itemId, needs()[0].itemId);
+      assert.deepEqual(
+        Object.fromEntries(new URL(page.url()).searchParams),
+        Object.fromEntries(new URL(originalPath, host.url).searchParams),
+      );
+      await page.goto(host.url + originalPath);
+      await card.getByText(/review_contract/).waitFor();
+      assert.equal(await card.getAttribute('data-request-id'), request.id);
+      assert.equal(needs().length, 1);
+      assert.equal(notices().length, 1);
       assert.equal(await card.getByText(/允许同源/).count(), 0);
       await card.getByRole('button', { name: '前往 Agent 舰队' }).click();
       const panel = await openAgentDetails(page, 'reviewer');
@@ -2064,6 +2111,26 @@ test(
       assert.equal(view().attempts.length, 2);
       assert.equal(view().routingDecisions.at(-1).chosen, 'reviewer');
       assert.equal(needs().length, 0);
+      assert.equal(cliStatus(), before - 1);
+      const expired = f.app.resolveExchangeTarget(f.owner, notification);
+      assert.equal(new URL(expired.redirectTo, host.url).searchParams.get('needKind'), 'expired');
+      await page.goto(host.url + expired.redirectTo);
+      await page.getByText(/原事项已处理/).waitFor();
+      assert.equal(await card.count(), 0);
+      t.diagnostic(
+        JSON.stringify({
+          taskId,
+          itemId: notification.itemId,
+          requestId: request.id,
+          decisionId: request.meta.decisionId,
+          menuBefore: before,
+          menuAfter: cliStatus(),
+          native: !!native,
+          attempts: view().attempts.length,
+          status: view().task.status,
+          expired: true,
+        }),
+      );
       assert.deepEqual(problems, []);
     } finally {
       await context.close();

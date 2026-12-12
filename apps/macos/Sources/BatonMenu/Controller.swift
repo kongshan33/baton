@@ -267,14 +267,10 @@ final class Controller: ObservableObject {
     guard let instance, !mismatch else {
       throw Failure(tr("服务不可用", "Service unavailable", locale: locale))
     }
-    let payload = exchangeRequestBody(for: target, needsYou: needsYou)
-    let (data, http) = try await api.send(api.request(instance, "exchange", body: payload))
-    struct Exchange: Decodable { let url: URL }
-    guard http.statusCode == 200,
-      let url = try? JSONDecoder().decode(Exchange.self, from: data).url,
-      url.scheme == "http", url.host == "127.0.0.1", url.port == instance.url.port,
-      url.user == nil, url.password == nil, url.path == "/open", NSWorkspace.shared.open(url)
-    else { throw Failure(tr("无法打开 Baton", "Unable to open Baton", locale: locale)) }
+    let url = try await api.exchange(instance, target: target, needsYou: needsYou)
+    guard NSWorkspace.shared.open(url) else {
+      throw Failure(tr("无法打开 Baton", "Unable to open Baton", locale: locale))
+    }
   }
 
   func openNotificationSettings() {

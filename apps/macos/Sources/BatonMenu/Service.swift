@@ -134,6 +134,20 @@ struct Service {
     return req
   }
 
+  func exchange(_ instance: Instance, target: NotificationClickTarget?, needsYou: Bool) async throws
+    -> URL
+  {
+    let payload = exchangeRequestBody(for: target, needsYou: needsYou)
+    let (data, http) = try await send(request(instance, "exchange", body: payload))
+    struct Exchange: Decodable { let url: URL }
+    guard http.statusCode == 200,
+      let url = try? JSONDecoder().decode(Exchange.self, from: data).url,
+      url.scheme == "http", url.host == "127.0.0.1", url.port == instance.url.port,
+      url.user == nil, url.password == nil, url.path == "/open"
+    else { throw Failure(tr("无法打开 Baton", "Unable to open Baton")) }
+    return url
+  }
+
   func reportReceipt(_ instance: Instance, noticeId: String, receipt: NoticeReceipt) async throws {
     let encodedId =
       noticeId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? noticeId

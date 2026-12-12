@@ -1247,6 +1247,8 @@ export class Core {
     for (const e of this.store
       .all<Effect>('effects')
       .filter((e) => ['sending', 'unknown'].includes(e.status))) {
+      // Reconnect and timeout handling belong to Notifier for these channels.
+      if (e.kind === 'notify' && e.payload.channel) continue;
       let query = this.driver.query(e);
       if (e.kind === 'cancel' && this.driver.inspect(e.runId!) === 'stopped')
         query = { status: 'found', receipt: { stopped: true, proof: `inspect:${e.runId}` } };
