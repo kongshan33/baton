@@ -116,6 +116,32 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
             decision: { outcome: 'causal', reason: 'negative cartons regressed', actor: 'owner' },
           },
           {
+            kind: 'gate',
+            ref: 'bound',
+            candidateId: 'c-81b2',
+            gateLevel: 'GATE_1_BOUNDARY',
+            gateStatus: 'PASS',
+            gatePassed: true,
+            label: 'gate1.scope_boundary',
+          },
+          {
+            kind: 'gate',
+            ref: 'old',
+            candidateId: 'old-candidate',
+            gateLevel: 'GATE_1_BOUNDARY',
+            gateStatus: 'FAIL',
+            label: 'gate1.secrets',
+          },
+          {
+            kind: 'gate',
+            ref: 'expired',
+            candidateId: 'c-81b2',
+            gateLevel: 'GATE_2_SEMANTIC',
+            invalidated: true,
+            gateStatus: 'PASS',
+            label: 'gate2.semantic',
+          },
+          {
             ...audit,
             ...(reason ? { decision: { outcome: 'defect', reason, actor: 'owner' } } : {}),
           },
@@ -148,15 +174,34 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(cause).toHaveAttribute('open');
     expect(within(cause).getByText(/negative cartons regressed/)).toBeVisible();
     expect(within(cause).getByText('merge-sha · ci_failure/19')).toBeVisible();
-    expect(form).toHaveTextContent('缺少第 2 号，源端已到 3');
-    expect(form).toHaveTextContent('1/4 (25.0%)');
-    expect(form).toHaveTextContent('无样本');
-    const save = within(form).getByRole('button', { name: '确认该范围存在缺陷' });
+    const history = screen.getByTestId('project-history');
+    expect(area).not.toContainElement(history);
+    expect(history).not.toHaveAttribute('open');
+    await userEvent.setup().click(within(history).getByText('项目历史'));
+    expect(history).toHaveTextContent('缺少第 2 号，源端已到 3');
+    expect(history).toHaveTextContent('1/4 (25.0%)');
+    expect(history).toHaveTextContent('无样本');
+    const sample = within(form).getByText('全绿抽检 · 人工深审').closest('details')!;
+    expect(sample).toHaveAttribute('open');
+    const save = within(sample).getByRole('button', { name: '确认该范围存在缺陷' });
     expect(save).toBeDisabled();
     const user = userEvent.setup();
-    await user.type(within(form).getByLabelText('独立复核的证据和理由'), '边界用例未被覆盖');
+    await user.type(within(sample).getByLabelText('独立复核的证据和理由'), '边界用例未被覆盖');
     await user.click(save);
     await waitFor(() => expect(form).toHaveTextContent('owner · 发现缺陷 · 边界用例未被覆盖'));
+    const audits = screen.getByTestId('receipt-audits');
+    expect(audits).not.toHaveAttribute('open');
+    await user.click(within(audits).getByText('复核检查与审查结论'));
+    const current = within(audits).getByText('边界与防作弊');
+    await user.click(current);
+    const currentGroup = current.closest('details')!;
+    expect(currentGroup).toHaveAttribute('open');
+    expect(currentGroup).toHaveTextContent('改动范围');
+    expect(currentGroup).not.toHaveTextContent('密钥泄漏');
+    const prior = within(audits).getByText('往期或已失效的记录').closest('details')!;
+    expect(prior).toHaveTextContent('密钥泄漏');
+    expect(prior).toHaveTextContent('行为一致性');
+    expect(prior).not.toHaveAttribute('open');
     expect(service.calls.filter((c) => c.method === 'delivery_audit')).toHaveLength(1);
   });
   it('collapses L1 as "未记录偏差" when zero deviations and expands on click', async () => {
@@ -234,13 +279,16 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       screen.getByTestId('report-deviations'),
       declaration,
       within(declaration).getByText(/盲测 · 契约未绑定盲测/),
-      within(declaration).getByRole('heading', { level: 3, name: '项目质量指标（累计）' }),
+      screen.getByTestId('project-history'),
     ];
     for (let i = 1; i < order.length; i++) {
       expect(
         order[i - 1].compareDocumentPosition(order[i]) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
     }
+    const limits = within(declaration).getByText('检查范围与限制');
+    expect(limits.closest('details')).not.toHaveAttribute('open');
+    await userEvent.setup().click(limits);
     const identifier = within(declaration).getByText('blind_checks');
     expect(identifier).not.toBeVisible();
     expect(within(declaration).getByText('test:live')).toBeVisible();
@@ -259,10 +307,118 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       '需联网',
       '授权改动',
       'w1',
-      '1/4',
-      '25.0%',
     ])
       expect(declaration).toHaveTextContent(text);
+    expect(screen.getByTestId('project-history')).toHaveTextContent('1/4');
+    expect(screen.getByTestId('project-history')).toHaveTextContent('25.0%');
+  });
+
+  it('keeps candidate outcomes separate and maps behavior only to its own attributed lines', async () => {
+    installService();
+    const report = baseReport({
+      reviewerIndependence: 'L2',
+      checkResults: [
+        { id: 'unit', status: 'pass', sourceRef: 'check:1' },
+        { id: 'lint', status: 'fail', sourceRef: 'check:2' },
+        { id: 'legacy', status: 'baseline', sourceRef: 'check:3' },
+        { id: 'purged', status: 'unknown', sourceRef: null },
+      ],
+      assurance: {
+        specVersion: 1,
+        candidateId: 'c-81b2',
+        checkLimits: [],
+        waivers: [],
+        waiverHistoryIncomplete: false,
+        escapedDefects: { affected: 0, merged: 0, rate: null },
+        acceptance: [
+          { id: 'AC-1', text: '保留回跳路径', basis: 'review', sourceRef: 'review:1' },
+          { id: 'AC-2', text: '拒绝外部地址', basis: 'unknown', sourceRef: null },
+          { id: 'AC-3', text: '会话失效后要求登录', basis: 'execution', sourceRef: 'check:1' },
+        ],
+        changeTrace: [
+          { hunk: 'a', target: 'AC-1', file: 'src/router.ts', line: 8, reason: '保存本地路径' },
+          { hunk: 'b', target: 'AC-1', file: 'src/login.ts', line: 27, reason: '恢复路径' },
+          { hunk: 'c', target: 'AC-3', file: 'src/session.ts', line: 4, reason: '校验登录状态' },
+        ],
+      },
+    });
+    renderWithQuery(<ReportView project={project} taskId="t-101" report={report} />);
+    const results = screen.getByTestId('report-results');
+    expect(within(results).getAllByText('缺少证据')).toHaveLength(3);
+    for (const text of [
+      '通过 1',
+      '未通过 1 · lint',
+      '已接受的失败 1 · legacy',
+      '缺少回执 1 · purged',
+    ])
+      expect(results).toHaveTextContent(text);
+    const focus = screen.getByTestId('report-review-focus');
+    expect(focus).toHaveTextContent('未证实模型族不同');
+    const rows = within(focus).getAllByRole('listitem');
+    expect(rows[0]).toHaveTextContent('拒绝外部地址');
+    expect(rows[0]).toHaveTextContent('未定位到文件');
+    expect(rows[0]).not.toHaveTextContent('src/');
+    expect(rows[1]).toHaveTextContent('保留回跳路径');
+    expect(rows[1]).toHaveTextContent('src/router.ts:8 +1');
+    expect(rows[2]).toHaveTextContent('src/session.ts:4');
+    const proof = screen.getByText(/恢复路径/);
+    expect(proof).not.toBeVisible();
+    await userEvent.setup().click(within(proof.closest('details')!).getByText('查看依据'));
+    expect(proof).toBeVisible();
+    expect(proof).toHaveTextContent('src/login.ts:27');
+    expect(screen.getByTestId('report-l3')).not.toHaveAttribute('open');
+  });
+
+  it('separates three current gate outcomes and drills into only the selected evidence', async () => {
+    installService();
+    const report = baseReport({
+      gates: [
+        {
+          gateLevel: 'GATE_1_BOUNDARY',
+          status: 'WAIVED',
+          rules: [
+            {
+              ruleId: 'gate1.protected_paths',
+              sourceRef: 'gate-check:g1',
+              status: 'WAIVED',
+              flaky: false,
+              locations: [{ file: 'src/auth.ts', line: 9 }],
+            },
+          ],
+        },
+        {
+          gateLevel: 'GATE_2_SEMANTIC',
+          status: 'FAIL',
+          rules: [
+            {
+              ruleId: 'gate2.semantic',
+              sourceRef: 'gate-check:g2',
+              status: 'FAIL',
+              flaky: false,
+              locations: [{ file: 'src/auth.ts', line: 15 }],
+            },
+          ],
+        },
+        { gateLevel: 'GATE_3_SANDBOX_TEST', status: 'MISSING', rules: [] },
+      ],
+    });
+    renderWithQuery(<ReportView project={project} taskId="t-101" report={report} />);
+    const rows = screen.getByRole('group', { name: '三道门禁' }).querySelectorAll('details');
+    expect(rows.length).toBe(3);
+    expect(rows[0]).toHaveTextContent(/边界与防作弊.*有豁免/);
+    expect(rows[1]).toHaveTextContent(/语义与契约.*未通过/);
+    expect(rows[2]).toHaveTextContent(/沙箱测试.*缺少证据/);
+    expect(screen.getByTestId('report-review-focus')).toHaveTextContent('src/auth.ts:15');
+    const user = userEvent.setup();
+    // Chromium covers native Enter/Space activation. jsdom only toggles details on click.
+    const trigger = rows[1].querySelector('summary')!;
+    await user.click(trigger);
+    expect(rows[1]).toHaveAttribute('open');
+    expect(rows[0]).not.toHaveAttribute('open');
+    expect(within(rows[1]).getByText('行为一致性')).toBeVisible();
+    await user.click(trigger);
+    expect(rows[1]).not.toHaveAttribute('open');
+    expect(screen.getByTestId('report-l3')).not.toHaveAttribute('open');
   });
 
   it('auto-expands L1 with deviation styling when deviations, waivers, or WARN/flaky exist', () => {

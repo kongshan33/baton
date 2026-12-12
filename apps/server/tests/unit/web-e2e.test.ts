@@ -1125,6 +1125,9 @@ test(
         .fill('复核隔离仓库的乘法边界，结果符合契约。');
       await sample.getByRole('button', { name: '确认该范围未发现缺陷' }).click();
       await card.getByText(/owner.*未发现缺陷.*乘法边界/).waitFor();
+      const confirmed = new URL(page.url()).searchParams;
+      assert.equal(confirmed.get('report'), taskId);
+      assert.equal(confirmed.has('itemId'), false);
       await page.reload();
       await page.getByText(/owner.*未发现缺陷.*乘法边界/).waitFor();
       assert.equal(q().greenSampling.completed, 1);
@@ -1808,7 +1811,7 @@ test(
         await page.reload();
         await openAgentDetails(page, target.id);
       }
-      await qa.getByText('身份认证受阻', { exact: true }).waitFor();
+      await qa.getByText('身份认证受阻，请核对登录和授权', { exact: true }).waitFor();
       assert.equal(await qa.getByText(/登录授权|角色 HOME/).count(), 0);
       await retry();
       assert.equal(

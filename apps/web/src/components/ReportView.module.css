@@ -32,7 +32,9 @@
 }
 
 .overview {
-  margin-top: 14px;
+  margin-top: 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .conclusion {
@@ -407,10 +409,6 @@ button.chip:hover {
 .section h2 + h3 {
   margin-top: 12px;
 }
-.projectMetrics {
-  border-top: 1px solid var(--line);
-  padding-top: 18px;
-}
 
 .section :where(ul, p, dl) {
   margin-block: 6px;
@@ -573,7 +571,7 @@ button.chip:hover {
   border-top: 1px solid var(--line);
 }
 .section .more {
-  margin-top: 16px;
+  margin-top: 0;
 }
 .more > summary {
   scroll-margin-top: calc(var(--header-height) + 16px);
@@ -599,21 +597,27 @@ button.chip:hover {
   display: none;
 }
 
-.more > summary::after,
+.more > summary::before,
+.audits summary::before,
+.pair summary::before,
+.checkIds summary::before,
 .chevron {
   content: '';
   flex: none;
-  margin-inline: auto 4px;
+  margin-inline: 2px 4px;
   width: 7px;
   height: 7px;
   border: solid var(--gray-700);
   border-width: 0 1.5px 1.5px 0;
-  transform: translateY(-2px) rotate(45deg);
+  transform: rotate(-45deg);
   transition: transform var(--dur-base) var(--ease-standard);
 }
-.more[open] > summary::after,
+.more[open] > summary::before,
+.audits details[open] > summary::before,
+.pair[open] > summary::before,
+.checkIds[open] > summary::before,
 .allOkBtn[aria-expanded='true'] .chevron {
-  transform: translateY(2px) rotate(225deg);
+  transform: translateY(-2px) rotate(45deg);
 }
 .summaryMeta {
   min-width: 0;
@@ -624,11 +628,7 @@ button.chip:hover {
 .more[open] {
   padding-bottom: 16px;
 }
-.section .more > summary {
-  font-size: var(--text-sm);
-  min-height: var(--control-height);
-  padding-block: 8px;
-}
+
 .timeline {
   list-style: none;
   margin: 4px 0 2px 4px;
@@ -775,8 +775,7 @@ button.chip:hover {
     row-gap: 4px;
   }
   .more .summaryMeta {
-    order: 1;
-    flex-basis: 100%;
+    font-size: var(--text-xs);
   }
 }
 
@@ -811,4 +810,229 @@ button.chip:hover {
   max-width: 100%;
   color: var(--ink);
   text-underline-offset: 3px;
+}
+
+.findings {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 16px 26px;
+  margin-block: 20px 12px;
+  padding-block: 18px;
+  border-block: 1px solid var(--line);
+  line-height: 1.35rem;
+  font-size: var(--text-sm);
+}
+.findings h2 {
+  margin: 0 0 10px;
+  font-size: var(--text-base);
+  font-weight: 500;
+}
+.outcomes {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 18px;
+  margin: 0;
+}
+.outcomes dt,
+.reason,
+.focus li div > span,
+.focus code,
+.candidate {
+  color: var(--ink-2);
+}
+.outcomes dd {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 10px;
+  margin: 0;
+}
+.attention,
+.focus strong {
+  font-weight: 500;
+  color: var(--ink);
+}
+.focus {
+  padding-inline-start: 18px;
+  border-inline-start: 2px solid var(--line-strong);
+}
+.focus ul {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
+}
+.focus li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.reason {
+  flex: none;
+  max-width: 34%;
+  font-size: var(--text-xs);
+}
+.focus li div > span,
+.focus code {
+  display: block;
+  font-size: var(--text-xs);
+}
+.focus p {
+  margin: 6px 0 8px;
+}
+.focus p:last-child {
+  margin-bottom: 0;
+}
+.more > summary,
+.audits summary,
+.pair summary,
+.checkIds summary {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  list-style: none;
+  line-height: 1.35rem;
+}
+.audits summary::-webkit-details-marker,
+.pair summary::-webkit-details-marker,
+.checkIds summary::-webkit-details-marker {
+  display: none;
+}
+.audits details:not(.more) {
+  font-size: var(--text-sm);
+  padding-block: 4px;
+}
+.audits .group {
+  border-top: 1px solid var(--line);
+  margin-inline-start: 14px;
+}
+.audits .group details {
+  margin-inline-start: 18px;
+}
+.audits summary,
+.pair summary {
+  flex-wrap: wrap;
+}
+.audits summary:hover,
+.pair summary:hover {
+  color: var(--ink);
+}
+.page summary:focus-visible,
+.page a:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.more > .section {
+  padding-block: 0 8px;
+  border: none;
+}
+.page .section .candidate {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+.pair summary {
+  font-size: var(--text-xs);
+  width: fit-content;
+  max-width: 100%;
+}
+@media (max-width: 740px) {
+  .findings {
+    grid-template-columns: minmax(0, 1fr);
+    margin-block: 12px;
+    padding-block: 14px;
+  }
+  .findings h2 {
+    margin-bottom: 6px;
+  }
+  .outcomes {
+    row-gap: 4px;
+  }
+  .focus {
+    padding-inline-start: 12px;
+  }
+}
+.gates {
+  margin-bottom: 12px;
+}
+.gate {
+  composes: disclosure from '../styles/motion.module.css';
+}
+.gate + .gate {
+  border-top: 1px solid var(--line);
+}
+.gate > summary {
+  display: flex;
+  align-items: center;
+  list-style: none;
+  gap: 8px;
+  min-height: 38px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.gate > summary::-webkit-details-marker {
+  display: none;
+}
+.gate > summary:hover {
+  background-color: var(--fill);
+}
+.gate > summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: none;
+  margin-inline: 3px;
+  border: solid var(--ink-2);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform var(--dur-base) var(--ease-standard);
+}
+.gate[open] > summary::before {
+  transform: translateY(-2px) rotate(45deg);
+}
+.gateName {
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+.passed,
+.exception {
+  margin-inline-start: auto;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+}
+.passed {
+  color: var(--ink-2);
+}
+.passed::before {
+  content: '✓';
+  margin-inline-end: 4px;
+}
+.exception {
+  background: var(--warn-subtle);
+  border: 1px solid var(--warn-line);
+  font-weight: 500;
+}
+.gate ul {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+}
+.gate li,
+.gate p {
+  font-size: var(--text-xs);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  padding: 3px 8px 3px 20px;
+  color: var(--ink-2);
+}
+.gate code {
+  grid-column: 1 / -1;
+}
+@media (pointer: coarse) {
+  .gate > summary {
+    min-height: 44px;
+  }
 }

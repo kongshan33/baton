@@ -2100,7 +2100,7 @@ export function RunningView({
             </div>
 
             {gateChecks.some((g) => g.status === 'FAIL' || g.status === 'ESCALATE') && (
-              <DeliveryQuality taskId={taskId} summary={false} canWrite={userConsole} />
+              <DeliveryQuality taskId={taskId} canWrite={userConsole} />
             )}
             {task.status === 'DONE' && (
               <div className={s.doneCard}>

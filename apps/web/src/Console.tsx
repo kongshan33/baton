@@ -434,6 +434,11 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
             key={page.taskId}
             taskId={page.taskId}
             needs={needs}
+            onSampleResolved={
+              originItem?.kind === 'green_sample'
+                ? () => openPage({ kind: 'report', taskId: page.taskId }, true)
+                : undefined
+            }
             allowApproval={isOwner && userConsole}
             canWrite={userConsole}
             project={project}

@@ -1,7 +1,16 @@
-import { DeliveryQuality } from './DeliveryQuality';
+import { CheckReceipts, ReportFindings, REDLINE_LABELS } from './ReportFindings';
+import { AuditReceipts, ProjectHistory, useDeliveryQuality } from './DeliveryQuality';
 import { ExecutionStatus, isExecuting } from './ExecutionStatus';
 import { useTaskDelivery } from './deliveryStatus';
-import type { ExecutionView, NeedsYouItem, DeliveryAssurance, ReportActions, Task } from '../types';
+import type {
+  ExecutionView,
+  NeedsYouItem,
+  DeliveryAssurance,
+  ReportCheck,
+  ReportGate,
+  ReportActions,
+  Task,
+} from '../types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
@@ -85,6 +94,8 @@ export interface ReportTrailerPreview {
 }
 
 export interface TaskReportData extends Partial<ReportActions> {
+  gates?: ReportGate[];
+  checkResults?: ReportCheck[];
   assurance?: DeliveryAssurance;
   taskId: string;
   title: string;
@@ -145,6 +156,8 @@ export interface TaskReportData extends Partial<ReportActions> {
 
 /** Raw `ReportCard` shape returned by the server `task_report_get` RPC (`workflow/report.ts`). */
 export interface ServerReportCardPayload extends Partial<ReportActions> {
+  gates?: ReportGate[];
+  checkResults?: ReportCheck[];
   assurance?: DeliveryAssurance;
   taskId: string;
   l0: string;
@@ -199,6 +212,7 @@ export interface ReportViewProps {
   report?: TaskReportData | ServerReportCardPayload | null;
   onBack?: () => void;
   onOpenMergeQueue?: (entryId?: string) => void;
+  onSampleResolved?: () => void;
   needs?: NeedsYouItem[] | null;
   allowApproval?: boolean;
   canWrite?: boolean;
@@ -213,13 +227,6 @@ const EVIDENCE_TABS: { key: ReportEvidenceCategory; labelZh: string; labelEn: st
   { key: 'turns', labelZh: '每回合', labelEn: 'Turns' },
   { key: 'events', labelZh: '事件', labelEn: 'Events' },
 ];
-
-const REDLINE_LABELS: Record<ReportRedlineItem['id'], [string, string]> = {
-  no_scope_creep: ['无越界修改', 'No scope creep'],
-  no_hardcoding_or_fake: ['无硬编码 / 假实现', 'No hardcoding or fake implementation'],
-  minimal_diff: ['最小必要变更', 'Minimal necessary diff'],
-  resource_and_concurrency_safety: ['资源与并发安全', 'Resource & concurrency safety'],
-};
 
 const INDEPENDENCE_LABELS: Record<'L0' | ReviewerIndependence, [string, string]> = {
   L0: ['L0 · 同源审查', 'L0 · Same-origin review'],
@@ -434,6 +441,8 @@ export function normalizeReportData(
     canRework: raw.canRework,
     reworkDisabledReason: raw.reworkDisabledReason,
     assurance: raw.assurance,
+    checkResults: raw.checkResults,
+    gates: raw.gates,
     l0: raw.l0,
     l0Parts: raw.l0Parts,
     l1Tags: (raw.l1 ?? []).map((tag, i) => ({
@@ -491,6 +500,7 @@ export function ReportView({
   canWrite = false,
   onBack,
   onOpenMergeQueue,
+  onSampleResolved,
   onOpenTask,
   onLoadEvidence,
 }: ReportViewProps) {
@@ -537,6 +547,7 @@ export function ReportView({
     (normalized && normalized.taskId !== taskId);
   const report = wrongTask || taskDetailQuery.error || reportQuery.error ? null : normalized;
   const completed = !!report && task?.status === 'DONE';
+  const quality = useDeliveryQuality(taskId, initialReport === undefined && !!report?.assurance);
   const delivery = useTaskDelivery(project.id, taskId, completed, needs);
   const binding =
     canWrite && report?.candidateId && report.reportVersion
@@ -827,8 +838,12 @@ export function ReportView({
     if (report.evidencePurged) gaps.push(tr('原始证据已清除', 'Raw evidence purged'));
     if (!report.candidateId) gaps.push(tr('候选未知', 'Unknown candidate'));
     if (!report.reviewerIndependence) gaps.push(tr('独立性未知', 'Unknown review independence'));
-    if (evidence?.acceptance.some((ac) => ac.basis === 'review'))
-      gaps.push(tr('部分验收项仅有审查记录', 'Some criteria have review evidence only'));
+    if (evidence?.waivers.length)
+      gaps.push(tr(`豁免 ${evidence.waivers.length} 项`, `Waivers: ${evidence.waivers.length}`));
+    if (report.gateWarnings?.length)
+      gaps.push(
+        tr(`检查告警 ${report.gateWarnings.length} 项`, `Warnings: ${report.gateWarnings.length}`),
+      );
     if (!evidence?.acceptance.length) gaps.push(tr('缺少逐项验收证据', 'No criterion evidence'));
     else {
       const missing = evidence.acceptance.filter((ac) => ac.basis === 'unknown').map((ac) => ac.id);
@@ -893,7 +908,7 @@ export function ReportView({
                 </span>
                 {report.reviewerIndependence && (
                   <span
-                    className={cx(s.pill, independenceWarn ? s.pillWarn : s.pillOk)}
+                    className={cx(s.pill, independenceWarn && s.pillWarn)}
                     data-testid="report-independence-badge"
                   >
                     {tr(
@@ -932,6 +947,7 @@ export function ReportView({
                       <strong>{report.l0Parts.result}</strong>
                       <span>
                         {report.l0Parts.evidence
+                          .replace('AC 执行证据', '有执行证据的验收项')
                           .replaceAll('+', ' · ')
                           .replace(/检查(?=\d)/g, '检查 ')}
                       </span>
@@ -950,18 +966,17 @@ export function ReportView({
                 </p>
                 <ExecutionStatus execution={completed ? delivery?.execution : execution} />
                 {errorSummary && <p className={s.failure}>{errorSummary}</p>}
+                <ReportFindings report={report} criteria={criteria} />
                 {completed && (
                   <div className={s.decision} data-testid="decision-summary">
                     {delivery?.detail && <p role="status">{delivery.detail}</p>}
-                    {hasDeviations ? (
+                    {hasDeviations && (
                       <p>
                         {tr('偏差', 'Deviation')} ·{' '}
                         {report.deviations[0] ??
                           report.l1Tags.find((tag) => tag.deviation)?.label ??
                           tr('查看下方记录', 'See details below')}
                       </p>
-                    ) : (
-                      <p>{tr('未记录偏差', 'No deviations recorded')}</p>
                     )}
                     {gaps.length > 0 && <p className={s.gap}>{gaps.join(' · ')}</p>}
                     {report.assurance && (
@@ -1277,8 +1292,8 @@ export function ReportView({
                 aria-expanded={l1Expanded}
                 onClick={() => setL1Expanded((expanded) => !expanded)}
               >
-                <span>{tr('未记录偏差', 'No recorded deviations')}</span>
                 <span className={s.chevron} aria-hidden="true" />
+                <span>{tr('未记录偏差', 'No recorded deviations')}</span>
               </button>
             )}
             {(hasDeviations || l1Expanded) && (
@@ -1457,6 +1472,9 @@ export function ReportView({
             )}
           </article>
 
+          {!report.assurance && report.checkResults && (
+            <CheckReceipts checks={report.checkResults} />
+          )}
           {report.assurance && (
             <section
               id="delivery-assurance"
@@ -1465,101 +1483,139 @@ export function ReportView({
               aria-label={tr('交付保证度声明', 'Delivery assurance')}
             >
               <h2>{tr('交付保证度声明', 'Delivery assurance')}</h2>
-              <p>
+              <p className={s.candidate}>
                 {tr('完成候选', 'Completion candidate')} ·{' '}
-                <code>{report.assurance.candidateId ?? tr('未知', 'Unknown')}</code> ·{' '}
-                {report.reviewerIndependence
-                  ? tr(...INDEPENDENCE_LABELS[report.reviewerIndependence])
-                  : tr('独立性未知', 'Unknown review independence')}
+                <code>{report.assurance.candidateId ?? tr('未知', 'Unknown')}</code>
+                {!report.assurance.waivers.length &&
+                  !report.assurance.waiverHistoryIncomplete &&
+                  tr(' · 无豁免', ' · No waivers')}
+                {report.assurance.baselineInventoryKnown &&
+                  !report.assurance.acceptedBaselines?.length &&
+                  tr(' · 未接受基线失败', ' · No baseline failures accepted')}
               </p>
-              <h3>{tr('验收条件与证据', 'Acceptance criteria and evidence')}</h3>
+              <h3>{tr('验收条件与对应文件', 'Criteria and files')}</h3>
               <ul className={s.traceList}>
-                {report.assurance.acceptance.map((ac) => (
-                  <li className={s.traceItem} key={ac.id}>
-                    <span className={s.traceId}>{ac.id}</span>
-                    <span className={s.traceText}>
-                      {ac.text !== ac.id && ac.text}
-                      {ac.sourceRef && <code className={s.reference}>{ac.sourceRef}</code>}
-                    </span>
-                    <span className={cx(s.pill, ac.basis === 'unknown' && s.pillWarn)}>
-                      {
-                        {
-                          execution: tr('有执行证据', 'Execution evidenced'),
-                          review: tr('仅审查确认', 'Review only'),
-                          manual: tr('仅人工确认', 'Manual confirmation only'),
-                          unknown: tr('无可核实证据', 'No verifiable evidence'),
-                        }[ac.basis]
-                      }
-                    </span>
-                    {ac.pair && (
-                      <span className={s.pair}>
-                        {ac.pair.outcome === 'fail_to_pass'
-                          ? tr(
-                              '基线断言失败 → 候选通过',
-                              'Base assertion failed → candidate passed',
-                            )
-                          : tr(
-                              '基线与候选同绿（兼容性）',
-                              'Base and candidate passed (compatibility)',
-                            )}{' '}
-                        <code>
-                          {ac.pair.title} · {ac.pair.baseRunId} → {ac.pair.candidateRunId}
-                        </code>
+                {report.assurance.acceptance.map((ac) => {
+                  const changes =
+                    report.assurance!.changeTrace?.filter((h) => h.target === ac.id) ?? [];
+                  return (
+                    <li className={s.traceItem} key={ac.id}>
+                      <span className={s.traceId}>{ac.id}</span>
+                      <span className={s.traceText}>
+                        {ac.text !== ac.id && ac.text}
+                        {changes.length > 0 && (
+                          <code className={s.reference}>
+                            {changes[0].file}:{changes[0].line}
+                            {changes.length > 1 && ' +' + (changes.length - 1)}
+                          </code>
+                        )}
                       </span>
-                    )}
-                  </li>
-                ))}
+                      <span className={cx(s.pill, ac.basis === 'unknown' && s.pillWarn)}>
+                        {
+                          {
+                            execution: tr('有执行证据', 'Execution evidenced'),
+                            review: tr('仅审查确认', 'Review only'),
+                            manual: tr('仅人工确认', 'Manual confirmation only'),
+                            unknown: tr('无可核实证据', 'No verifiable evidence'),
+                          }[ac.basis]
+                        }
+                      </span>
+                      {(ac.sourceRef || ac.pair || changes.length > 0) && (
+                        <details className={s.pair}>
+                          <summary>{tr('查看依据', 'View evidence')}</summary>
+                          {changes.map((h) => (
+                            <p key={h.hunk}>
+                              <code>
+                                {h.file}:{h.line}
+                              </code>{' '}
+                              · {h.reason} <code>{h.hunk.slice(0, 12)}</code>
+                            </p>
+                          ))}
+                          {ac.sourceRef && <code className={s.reference}>{ac.sourceRef}</code>}
+                          {ac.pair && (
+                            <p>
+                              {ac.pair.outcome === 'fail_to_pass'
+                                ? tr(
+                                    '基线断言失败 → 候选通过',
+                                    'Base assertion failed → candidate passed',
+                                  )
+                                : tr(
+                                    '基线与候选同绿（兼容性）',
+                                    'Base and candidate passed (compatibility)',
+                                  )}{' '}
+                              <code>
+                                {ac.pair.title} · {ac.pair.baseRunId} → {ac.pair.candidateRunId}
+                              </code>
+                            </p>
+                          )}
+                        </details>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
-              {report.assurance.changeTrace?.length ? (
-                <>
-                  <details className={s.more}>
-                    <summary>
-                      {tr('改动归属', 'Change attribution')}
-                      <span className={s.summaryMeta}>{report.assurance.changeTrace.length}</span>
-                    </summary>
-                    <ul>
-                      {report.assurance.changeTrace.map((h) => (
+              {report.assurance.changeTrace?.some((h) => h.target.startsWith('M-')) && (
+                <details className={s.more}>
+                  <summary>{tr('维护改动', 'Maintenance changes')}</summary>
+                  <ul>
+                    {report.assurance.changeTrace
+                      .filter((h) => h.target.startsWith('M-'))
+                      .map((h) => (
                         <li key={h.hunk}>
                           <code>
-                            {h.file}:{h.line} · {h.hunk.slice(0, 12)}
+                            {h.file}:{h.line}
                           </code>{' '}
-                          → <b>{h.target}</b> {h.reason}
+                          · {h.target} · {h.reason} <code>{h.hunk.slice(0, 12)}</code>
                         </li>
                       ))}
-                    </ul>
-                  </details>
-                </>
-              ) : null}
-              <h3>{tr('未运行或缺少回执的检查', 'Checks omitted or lacking receipts')}</h3>
-              <CheckLimits checks={report.assurance.checkLimits} />
-              <h3>{tr('已接受的失败基线', 'Accepted failure baselines')}</h3>
-              {report.assurance.acceptedBaselines?.length ? (
-                <ul>
-                  {report.assurance.acceptedBaselines.map((row) => (
-                    <li key={row.check}>
-                      {row.check} · v{row.version} · {tr('已接受', 'Accepted')}{' '}
-                      {row.accepted.join(', ')} ·{tr('本次命中', 'Observed in run')}{' '}
-                      {row.observed === null
-                        ? tr('未知', 'Unknown')
-                        : row.observed.join(', ') || tr('无', 'None')}{' '}
-                      · <code>{row.runId}</code>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
+                  </ul>
+                </details>
+              )}
+              {!!report.assurance.sensitivePaths?.length && (
                 <p>
-                  {report.assurance.baselineInventoryKnown
-                    ? tr('该版本未接受失败基线', 'No accepted failures in this check set')
-                    : tr('历史检查集基线未知', 'Historical baseline inventory unknown')}
+                  {tr('敏感路径', 'Sensitive paths')} ·{' '}
+                  {report.assurance.sensitivePaths.join(' · ')}
                 </p>
               )}
-              <details
-                className={s.more}
-                open={
-                  !report.assurance.executionPlatforms?.length ||
-                  !!report.assurance.unknownPlatforms?.length
-                }
-              >
+              {report.checkResults?.some((c) => c.status !== 'pass') && (
+                <CheckReceipts checks={report.checkResults} />
+              )}
+              <details className={s.more}>
+                <summary>
+                  {tr('检查范围与限制', 'Check coverage and limits')}
+                  <span className={s.summaryMeta}>{report.assurance.checkLimits.length}</span>
+                </summary>
+                {report.checkResults?.every((c) => c.status === 'pass') && (
+                  <CheckReceipts checks={report.checkResults} />
+                )}
+                <h3>{tr('未运行或缺少回执的检查', 'Checks omitted or lacking receipts')}</h3>
+                <CheckLimits checks={report.assurance.checkLimits} />
+              </details>
+              {!!report.assurance.acceptedBaselines?.length && (
+                <details className={s.more} open>
+                  <summary>
+                    {tr('已接受的失败基线', 'Accepted failure baselines')}
+                    <span className={s.summaryMeta}>
+                      {report.assurance.baselineInventoryKnown
+                        ? (report.assurance.acceptedBaselines?.length ?? 0)
+                        : tr('未知', 'Unknown')}
+                    </span>
+                  </summary>
+                  <ul>
+                    {report.assurance.acceptedBaselines.map((row) => (
+                      <li key={row.check}>
+                        {row.check} · v{row.version} · {tr('已接受', 'Accepted')}{' '}
+                        {row.accepted.join(', ')} ·{tr('本次命中', 'Observed in run')}{' '}
+                        {row.observed === null
+                          ? tr('未知', 'Unknown')
+                          : row.observed.join(', ') || tr('无', 'None')}{' '}
+                        · <code>{row.runId}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+              )}
+              <details className={s.more}>
                 <summary>
                   {tr('检查执行平台', 'Check execution platforms')}
                   <span className={s.summaryMeta}>
@@ -1591,40 +1647,47 @@ export function ReportView({
                   )}
                 </p>
               </details>
-              <h3>{tr('实际使用的 Waiver', 'Waivers applied')}</h3>
-              {report.assurance.waivers.length ? (
-                <ul>
-                  {report.assurance.waivers.map((w) => (
-                    <li key={w.id}>
-                      <code>{w.ruleId}</code> · {w.file} · {w.reason} <code>{w.id}</code>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p>{tr('无使用记录', 'None recorded')}</p>
-              )}
-              {report.assurance.waiverHistoryIncomplete && (
-                <p>
-                  {tr(
-                    '历史回执不足以列全 Waiver',
-                    'Historical receipts do not identify every waiver',
+              {(report.assurance.waivers.length > 0 ||
+                report.assurance.waiverHistoryIncomplete) && (
+                <details className={s.more} open>
+                  <summary>
+                    {tr('本次豁免', 'Waivers applied')}{' '}
+                    <span className={s.summaryMeta}>
+                      {report.assurance.waiverHistoryIncomplete
+                        ? tr('记录不完整', 'Incomplete')
+                        : report.assurance.waivers.length}
+                    </span>
+                  </summary>
+                  {report.assurance.waivers.length ? (
+                    <ul>
+                      {report.assurance.waivers.map((w) => (
+                        <li key={w.id}>
+                          <code>{w.ruleId}</code> · {w.file} · {w.reason} <code>{w.id}</code>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p>{tr('无使用记录', 'None recorded')}</p>
                   )}
-                </p>
+                  {report.assurance.waiverHistoryIncomplete && (
+                    <p>
+                      {tr(
+                        '历史回执不足以列全 Waiver',
+                        'Historical receipts do not identify every waiver',
+                      )}
+                    </p>
+                  )}
+                </details>
               )}
-              <h3 className={s.projectMetrics}>
-                {tr('项目质量指标（累计）', 'Project quality metrics (all time)')}
-              </h3>
-              <p>
-                {tr('已观测的逃逸缺陷率', 'Observed escape rate')} ·{' '}
-                {report.assurance.escapedDefects.rate === null
-                  ? tr('尚无已合并交付', 'No merged deliveries yet')
-                  : tr(
-                      `${report.assurance.escapedDefects.affected}/${report.assurance.escapedDefects.merged} 个已合并交付有 CI 失败、撤销或紧急修复记录（${(100 * report.assurance.escapedDefects.rate).toFixed(1)}%）`,
-                      `${report.assurance.escapedDefects.affected}/${report.assurance.escapedDefects.merged} merged deliveries have a recorded CI failure, revert or hotfix (${(100 * report.assurance.escapedDefects.rate).toFixed(1)}%)`,
-                    )}
-              </p>
               {initialReport === undefined && (
-                <DeliveryQuality taskId={taskId} onOpenTask={onOpenTask} canWrite={canWrite} />
+                <AuditReceipts
+                  query={quality}
+                  onSampleResolved={onSampleResolved}
+                  taskId={taskId}
+                  onOpenTask={onOpenTask}
+                  canWrite={canWrite}
+                  candidateId={report.assurance.candidateId}
+                />
               )}
             </section>
           )}
@@ -1701,20 +1764,22 @@ export function ReportView({
           )}
 
           {/* v0.8 Waivers & WARN/flaky explicit details */}
-          {((report.waivers?.length ?? 0) > 0 || (report.gateWarnings?.length ?? 0) > 0) && (
+          {((!report.assurance && (report.waivers?.length ?? 0) > 0) ||
+            (report.gateWarnings?.length ?? 0) > 0) && (
             <section className={s.section} data-testid="report-waivers-warnings">
               <h2 className={s.sectionHeading}>
                 <span>{tr('豁免与告警', 'Waivers and warnings')}</span>
                 <span className={cx(s.pill, s.pillWarn)}>
                   {(() => {
                     const count =
-                      (report.waivers?.length ?? 0) + (report.gateWarnings?.length ?? 0);
+                      (report.assurance ? 0 : (report.waivers?.length ?? 0)) +
+                      (report.gateWarnings?.length ?? 0);
                     return tr(`${count} 项`, `${count} ${count === 1 ? 'item' : 'items'}`);
                   })()}
                 </span>
               </h2>
               <ul className={s.waiverList}>
-                {(report.waivers ?? []).map((w) => (
+                {(!report.assurance ? (report.waivers ?? []) : []).map((w) => (
                   <li key={w.id} className={s.traceItem}>
                     <span className={cx(s.pill, s.pillWarn)}>Waiver</span>
                     <span className={s.traceText}>
@@ -1747,13 +1812,17 @@ export function ReportView({
 
           {/* v0.8 Review 4 Redlines with file:line */}
           {report.redlines && report.redlines.length > 0 && (
-            <section className={s.section} data-testid="report-redlines">
-              <h2 className={s.sectionHeading}>
-                <span>{tr('审查红线', 'Review redlines')}</span>
-                <span className={s.sectionSub}>
-                  {tr('防作弊与最小变更核验', 'Anti-cheating & minimal-diff checks')}
+            <details
+              className={s.more}
+              data-testid="report-redlines"
+              open={report.redlines.some((r) => r.verdict === 'fail')}
+            >
+              <summary>
+                {tr('审查红线', 'Review redlines')}{' '}
+                <span className={s.summaryMeta}>
+                  {tr('范围、安全与最小改动', 'Scope, safety and minimal changes')}
                 </span>
-              </h2>
+              </summary>
               <ul className={s.redlineList}>
                 {report.redlines.map((r) => (
                   <li
@@ -1780,7 +1849,7 @@ export function ReportView({
                   </li>
                 ))}
               </ul>
-            </section>
+            </details>
           )}
 
           {/* v0.8 6-Trailer Preview */}
@@ -1807,19 +1876,6 @@ export function ReportView({
             data-testid="report-l2"
           >
             <summary ref={processSummary}>
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M3 11a9 9 0 1 1 2.4 7.1M3 5v6h6M12 7v5l3 2" />
-              </svg>
               {tr('执行过程', 'Process')}
               <span className={s.summaryMeta}>
                 {tr(
@@ -1873,19 +1929,6 @@ export function ReportView({
             data-testid="report-l3"
           >
             <summary ref={evidenceSummary}>
-              <svg
-                width="18"
-                height="18"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9l-6-6Zm0 0v6h6M8 13h8M8 17h5" />
-              </svg>
               {tr('任务证据', 'Evidence')}
               {report.evidencePurged && (
                 <span className={s.summaryMeta}>{tr('证据已过期清除', 'Evidence purged')}</span>
@@ -1966,6 +2009,12 @@ export function ReportView({
               </>
             )}
           </details>
+          {report.assurance && (
+            <ProjectHistory
+              assurance={report.assurance}
+              q={initialReport === undefined ? quality.data : undefined}
+            />
+          )}
         </>
       )}
     </div>

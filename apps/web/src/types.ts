@@ -33,6 +33,9 @@ export type {
 export type {
   AcceptanceItem,
   AcceptanceVerify,
+  AuditTarget,
+  ReportCheck,
+  ReportGate,
   DeliveryAssurance,
   ReportActions,
   Assumption,
