@@ -1,0 +1,348 @@
+{
+  "date": "2026-12-12",
+  "timeZone": "Asia/Shanghai",
+  "case": "41.3.1",
+  "base": "cb16fdf7cc1a5e1d3f824d84e26bba351b5da54d",
+  "branch": null,
+  "detached": true,
+  "source": "apps/server/tests/acceptance/slow-check.test.ts",
+  "sourceSha256": "5c843c5c6a9a59ffc742e6ce8d9ec362417f0ee20f4b26293d66628286f11ec3",
+  "environment": {
+    "macOS": "15.8.1",
+    "arch": "x86_64",
+    "python": "3.12.0",
+    "psutil": "7.2.2",
+    "node": "v24.15.0",
+    "sqlite": "3.51.3",
+    "git": "git version 2.39.5 (Apple Git-154)",
+    "driver": "ScriptedDriver (synthetic)",
+    "check": "required user:fixture v1, sandbox-exec + runtime/check.py",
+    "network": "loopback HTTP, file-only Git"
+  },
+  "command": "node_modules/.bin/tsc -p apps/server/tsconfig.json --outDir work/p0/slow-build && node --test --test-reporter=tap work/p0/slow-build/tests/acceptance/slow-check.test.js",
+  "observation": {
+    "msFromStart": "Observer monotonic time, rounded to milliseconds. File and SQL events record first observation. Use settled.events.cursor for durable event order.",
+    "sent": "HTTP request finish, no server acknowledgement implied",
+    "responseMs": "Request creation to complete JSON read and validation",
+    "criterion": "Valid health, task, needs and cancel replies, durable cancellation and independent launch before explicit release. No historical latency threshold."
+  },
+  "reproduction": {
+    "exitCode": 1,
+    "stats": {
+      "tests": 1,
+      "pass": 0,
+      "fail": 1,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "failure": "valid responses and independent work must precede release",
+    "timeline": [
+      {
+        "msFromStart": 2351,
+        "event": "ready",
+        "observerPid": 51202,
+        "servicePid": 51204
+      },
+      {
+        "msFromStart": 4425,
+        "event": "check.started",
+        "pid": 52390,
+        "slow": {
+          "status": "RUNNING",
+          "phase": "VERIFY",
+          "stopRequested": null
+        },
+        "peer": {
+          "status": "QUEUED",
+          "phase": "IMPLEMENT",
+          "stopRequested": null
+        },
+        "owners": 0,
+        "blocked": 0,
+        "distinctWorkspaces": true
+      },
+      {
+        "msFromStart": 4432,
+        "event": "sent",
+        "name": "/health",
+        "beforeRelease": true,
+        "checkAlive": true
+      },
+      {
+        "msFromStart": 4432,
+        "event": "sent",
+        "name": "tasks_get",
+        "beforeRelease": true,
+        "checkAlive": true
+      },
+      {
+        "msFromStart": 4432,
+        "event": "sent",
+        "name": "needs_you_list",
+        "beforeRelease": true,
+        "checkAlive": true
+      },
+      {
+        "msFromStart": 10447,
+        "event": "before.cancel",
+        "peerStarted": false,
+        "checkAlive": true
+      },
+      {
+        "msFromStart": 10448,
+        "event": "sent",
+        "name": "tasks_cancel",
+        "beforeRelease": true,
+        "checkAlive": true
+      },
+      {
+        "msFromStart": 14464,
+        "event": "before.release",
+        "status": "RUNNING",
+        "phase": "VERIFY",
+        "stopRequested": null,
+        "checkAlive": true,
+        "receipts": 0,
+        "peerStarted": false,
+        "cancelRecorded": false
+      },
+      {
+        "msFromStart": 14465,
+        "event": "release"
+      },
+      {
+        "msFromStart": 14507,
+        "event": "check.pidGone",
+        "beforeRelease": false
+      },
+      {
+        "msFromStart": 14528,
+        "event": "check.receipt",
+        "beforeRelease": false
+      },
+      {
+        "msFromStart": 14812,
+        "event": "response",
+        "name": "/health",
+        "code": 200,
+        "ms": 10387,
+        "beforeRelease": false,
+        "checkAlive": false,
+        "valid": true,
+        "lifecycle": "running"
+      },
+      {
+        "msFromStart": 14816,
+        "event": "response",
+        "name": "tasks_get",
+        "code": 200,
+        "ms": 10386,
+        "beforeRelease": false,
+        "checkAlive": false,
+        "valid": true,
+        "status": "QUEUED",
+        "phase": "REVIEW",
+        "stopRequested": null
+      },
+      {
+        "msFromStart": 14819,
+        "event": "peer.started",
+        "beforeRelease": false
+      },
+      {
+        "msFromStart": 14862,
+        "event": "response",
+        "name": "needs_you_list",
+        "code": 200,
+        "ms": 10432,
+        "beforeRelease": false,
+        "checkAlive": false,
+        "valid": true,
+        "count": 0
+      },
+      {
+        "msFromStart": 14866,
+        "event": "response",
+        "name": "tasks_cancel",
+        "code": 200,
+        "ms": 4419,
+        "beforeRelease": false,
+        "checkAlive": false,
+        "valid": true,
+        "status": "CANCELLED",
+        "phase": "REVIEW",
+        "stopRequested": null
+      },
+      {
+        "msFromStart": 14881,
+        "event": "cancel.recorded",
+        "beforeRelease": false
+      },
+      {
+        "msFromStart": 14991,
+        "event": "settled",
+        "settled": true,
+        "status": "CANCELLED",
+        "phase": "REVIEW",
+        "stopRequested": null,
+        "checkAlive": false,
+        "peer": {
+          "status": "RUNNING",
+          "phase": "IMPLEMENT",
+          "stopRequested": null
+        },
+        "owners": 0,
+        "events": [
+          {
+            "cursor": 13,
+            "kind": "attempt.started",
+            "task": "slow",
+            "reason": null,
+            "hasRun": 1
+          },
+          {
+            "cursor": 14,
+            "kind": "execution.stopped",
+            "task": "slow",
+            "reason": null,
+            "hasRun": 1
+          },
+          {
+            "cursor": 20,
+            "kind": "attempt.started",
+            "task": "peer",
+            "reason": null,
+            "hasRun": 1
+          },
+          {
+            "cursor": 21,
+            "kind": "stop.requested",
+            "task": "slow",
+            "reason": "cancel",
+            "hasRun": 0
+          },
+          {
+            "cursor": 22,
+            "kind": "execution.stopped",
+            "task": "slow",
+            "reason": "cancel",
+            "hasRun": 0
+          },
+          {
+            "cursor": 23,
+            "kind": "execution.stopped",
+            "task": "peer",
+            "reason": null,
+            "hasRun": 1
+          }
+        ],
+        "check": {
+          "item": "user:fixture",
+          "candidateId": "0e5ab38c-8790-4687-9b75-c980a9539708",
+          "checkId": "107ba731-35f9-435c-9183-8056f1cca9e2",
+          "version": 1,
+          "runner": "seatbelt",
+          "exitCode": 0,
+          "error": null,
+          "releaseObserved": true,
+          "cleanup": {
+            "quiescent": true,
+            "remaining": [],
+            "tracked": [
+              {
+                "pid": 52390,
+                "created_at": 1797083326.970003
+              }
+            ],
+            "errors": []
+          }
+        }
+      },
+      {
+        "msFromStart": 14992,
+        "event": "before.release.verdict",
+        "expected": {
+          "/health": true,
+          "tasks_get": true,
+          "needs_you_list": true,
+          "tasks_cancel": true,
+          "peerStarted": true,
+          "cancelRecorded": true
+        },
+        "actual": {
+          "/health": false,
+          "tasks_get": false,
+          "needs_you_list": false,
+          "tasks_cancel": false,
+          "peerStarted": false,
+          "cancelRecorded": false
+        }
+      },
+      {
+        "msFromStart": 15664,
+        "event": "cleanup",
+        "serviceExit": 0,
+        "quiescent": true,
+        "tracked": 44,
+        "remaining": [],
+        "errors": [],
+        "removed": true
+      }
+    ]
+  },
+  "observerFailureControl": {
+    "change": "In a disposable compiled sibling only, insert throw new Error('injected observer failure while held') before const reads = [ and run that file alone.",
+    "purpose": "Check teardown while held. The injected test must fail. No production or controller crash injected.",
+    "exitCode": 1,
+    "stats": {
+      "tests": 1,
+      "pass": 0,
+      "fail": 1,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "failure": "injected observer failure while held",
+    "timeline": [
+      {
+        "msFromStart": 2529,
+        "event": "ready",
+        "observerPid": 60189,
+        "servicePid": 60203
+      },
+      {
+        "msFromStart": 4653,
+        "event": "check.started",
+        "pid": 61403,
+        "slow": {
+          "status": "RUNNING",
+          "phase": "VERIFY",
+          "stopRequested": null
+        },
+        "peer": {
+          "status": "QUEUED",
+          "phase": "IMPLEMENT",
+          "stopRequested": null
+        },
+        "owners": 0,
+        "blocked": 0,
+        "distinctWorkspaces": true
+      },
+      {
+        "msFromStart": 4655,
+        "event": "release"
+      },
+      {
+        "msFromStart": 5012,
+        "event": "cleanup",
+        "serviceExit": 0,
+        "quiescent": true,
+        "tracked": 38,
+        "remaining": [],
+        "errors": [],
+        "removed": true
+      }
+    ]
+  }
+}
