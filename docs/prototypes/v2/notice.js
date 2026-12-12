@@ -58,14 +58,7 @@
   ];
   let dnd = true, panel = null;
   const bell = () => document.getElementById('bell');
-  const toast = (msg) => {
-    const t = document.getElementById('toast');
-    if (!t) return;
-    t.textContent = msg;
-    t.classList.add('show');
-    clearTimeout(toast.h);
-    toast.h = setTimeout(() => t.classList.remove('show'), 2600);
-  };
+  const toast = (message) => window.showBatonToast(message, 'info', 2600);
   const esc = (x) => String(x).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   function itemHTML(n, i) {
     return `<li class="np-i ${n.kind}${n.unread ? ' unread' : ''}" style="animation-delay:${reduce ? 0 : i * 40}ms"><button type="button" data-id="${n.id}">`

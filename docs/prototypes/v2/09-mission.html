@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baton 原型 v2 · 09 按方案创建任务组</title>
+<link rel="stylesheet" href="toast.css">
+<script src="toast.js"></script>
 <style>
 :root{
   --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
@@ -166,7 +168,7 @@ h1{font-size:20px;font-weight:600;margin:14px 0 0}
 .done .sp{flex:1}
 .demo{display:inline-block;margin-top:20px;font-size:11px;color:var(--ink-2);background:var(--fill);padding:2px 8px;border-radius:99px}
 .conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
-.toast{position:fixed;left:50%;bottom:92px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast{position:fixed;left:50%;bottom:92px;z-index:60;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 @keyframes rise{from{opacity:0;transform:translateY(6px)}}
 @keyframes drop{from{opacity:0;transform:translateY(-6px)}}
@@ -255,7 +257,7 @@ h1{font-size:20px;font-weight:600;margin:14px 0 0}
     <button class="primary" id="confirmBtn" type="button" disabled>确认任务组</button>
   </div>
 </div>
-<div class="toast" id="toast" role="status"></div>
+<div class="toast batonToast" id="toast" role="status"></div>
 <div class="dbg" id="dbg" hidden></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle" hidden>
   <div class="dh"><div><b id="dTitle"></b><small id="dTag"></small></div><button class="x" id="dClose" type="button" aria-label="关闭">×</button></div>
@@ -299,7 +301,7 @@ h1{font-size:20px;font-weight:600;margin:14px 0 0}
   ];
   const S = { phase: 'pick', confirmed: false, cyc: false };
 
-  function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('show'), 2800); }
+  const toast = window.showBatonToast;
   function retrigger(el, c) { el.classList.remove(c); void el.offsetWidth; el.classList.add(c); }
   function say(t) { bubble.textContent = t; retrigger(bubble, 'say'); }
   function cheer() { retrigger(mascot, 'jump'); mascot.classList.add('happy'); setTimeout(() => mascot.classList.remove('jump', 'happy'), 900); }
@@ -552,7 +554,7 @@ h1{font-size:20px;font-weight:600;margin:14px 0 0}
     } else if (hl) lines = lines.map((l) => (l.includes(' ' + hl + ' ') ? `<span class="hl">${l}</span>` : l));
     $('#dBody').innerHTML = `<div class="md">${lines.join('\n')}</div>`;
     $('#dFoot').innerHTML = '<button class="ghost44 sm" type="button" id="openEd">在 VS Code 中打开</button><span class="fine">Baton 不编辑方案文件</span>';
-    $('#openEd').addEventListener('click', () => toast('已在 VS Code 中打开（示意）'));
+    $('#openEd').addEventListener('click', () => toast('已在 VS Code 中打开（示意）', 'success'));
     showDrawer();
     const h = $('#dBody .hl');
     if (h) h.scrollIntoView({ block: 'center' });
@@ -574,7 +576,7 @@ h1{font-size:20px;font-weight:600;margin:14px 0 0}
       celebrate(z.firstElementChild);
       mascot.dataset.mood = 'work';
       say(d ? '任务组建好了。「导出进度条」有个问题要你答，答完它就排队。' : '任务组建好了，按顺序开工。');
-      toast('已创建任务组 · 记为 1 次人工介入');
+      toast('已创建任务组 · 记为 1 次人工介入', 'success');
     }, wait(700));
   });
 
@@ -605,7 +607,7 @@ h1{font-size:20px;font-weight:600;margin:14px 0 0}
           pb.className = 'planbar';
           pb.innerHTML = '<span>方案 <code>.kiro/specs/export/tasks.md</code> · 内容哈希已更新为 7c21…</span><span class="sp"></span><span>只读</span>';
           render(false);
-          toast('已应用 · 「导出 Excel」契约升为 v2 · 记为 1 次人工介入');
+          toast('已应用 · 「导出 Excel」契约升为 v2 · 记为 1 次人工介入', 'success');
           say('应用好了。「导出 Excel」的契约升到 v2，新加的 4.1 还没有任务。');
         });
         $('#keepUpd').addEventListener('click', () => { hideDrawer(); toast('任务保持不变'); });

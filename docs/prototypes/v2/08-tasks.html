@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baton 原型 v2 · 08 全部任务</title>
+<link rel="stylesheet" href="toast.css">
+<script src="toast.js"></script>
 <style>
 :root{
   --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
@@ -72,7 +74,7 @@ main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
 @keyframes needOut{to{opacity:0;transform:translateY(-8px);max-height:0;padding:0;margin:0}}
 .mascot[data-mood="off"] .m-tip{fill:var(--neutral);animation:none}
 .conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
-.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .intro{display:flex;align-items:center;gap:12px;margin:16px 0}
 .mascot{flex:none;width:44px;height:44px}
@@ -227,7 +229,7 @@ mark{background:#E5E5E5;color:inherit;border-radius:3px;padding:0 1px}
   <button class="moreb" id="more" type="button">加载更早的任务</button>
   <br><span class="demo">示意数据</span>
 </main>
-<div class="toast" id="toast" role="status"></div>
+<div class="toast batonToast" id="toast" role="status"></div>
 <script>
 (() => {
   'use strict';
@@ -282,14 +284,7 @@ mark{background:#E5E5E5;color:inherit;border-radius:3px;padding:0 1px}
     ['merged', '已合并'], ['failed', '失败'], ['cancelled', '已取消']];
   const F = { f: 'all', q: '', older: false };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  let toastTimer;
-  function toast(text) {
-    const t = $('#toast');
-    t.textContent = text;
-    t.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
-  }
+  const toast = window.showBatonToast;
   function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
   function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
   function nod() { retrigger(mascot, 'nod'); setTimeout(() => mascot.classList.remove('nod'), 520); }
@@ -389,9 +384,9 @@ mark{background:#E5E5E5;color:inherit;border-radius:3px;padding:0 1px}
     const b = ev.target.closest('.row');
     if (!b) return;
     const x = T[Number(b.dataset.i)];
-    if (x.purged) { toast('证据已按保留期限清除，只保留结果、时间和执行者'); return; }
-    if (x.s === 'failed') { toast(`失败原因：${x.why}（失败汇报为示意，未单独做原型）`); return; }
-    if (x.s === 'cancelled') { toast(`已取消：${x.why}，改动没有合并`); return; }
+    if (x.purged) { toast('证据已按保留期限清除，只保留结果、时间和执行者', 'warning'); return; }
+    if (x.s === 'failed') { toast(`失败原因：${x.why}（失败汇报为示意，未单独做原型）`, 'error'); return; }
+    if (x.s === 'cancelled') { toast(`已取消：${x.why}，改动没有合并`, 'info'); return; }
     if (x.go) location.href = x.go;
   });
   if (!reduce) {
@@ -416,7 +411,7 @@ mark{background:#E5E5E5;color:inherit;border-radius:3px;padding:0 1px}
     });
   }
   mascot.addEventListener('click', () => { retrigger(mascot, 'jump'); say(SAYF[F.f]); });
-  $('#bell').addEventListener('click', () => toast('需要你：3 件事，在筛选「需要你」里'));
+  $('#bell').addEventListener('click', () => toast('需要你：3 件事，在筛选「需要你」里', 'warning'));
   const qf = new URLSearchParams(location.search).get('f');
   if (qf && ST[qf]) F.f = qf;
   render();
@@ -454,7 +449,7 @@ mark{background:#E5E5E5;color:inherit;border-radius:3px;padding:0 1px}
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     a.download = `baton-stats-${rng}d.csv`;
     a.click();
-    toast(`已导出近 ${rng} 天的统计（示意 CSV）`);
+    toast(`已导出近 ${rng} 天的统计（示意 CSV）`, 'success');
   });
   $('#stats').addEventListener('toggle', () => { if ($('#stats').open) renderStats(true); });
   renderStats(false);

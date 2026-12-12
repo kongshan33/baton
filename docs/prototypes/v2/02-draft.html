@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baton 原型 v2 · 02 任务形成</title>
+<link rel="stylesheet" href="toast.css">
+<script src="toast.js"></script>
 <style>
 :root{
   --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
@@ -156,7 +158,7 @@ details.log li b{color:var(--ink);font-weight:600}
 .m-tip{fill:var(--warn);transition:fill .3s}
 .mascot[data-mood="work"] .m-tip{fill:var(--info);animation:tip 1.6s ease-in-out infinite}
 .conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
-.toast{position:fixed;left:50%;bottom:92px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast{position:fixed;left:50%;bottom:92px;z-index:60;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 @keyframes rise{from{opacity:0;transform:translateY(8px)}}
 @keyframes say{from{opacity:0;transform:translateX(-6px) scale(.98)}}
@@ -452,7 +454,7 @@ pre.out{margin:0 16px;padding:12px 14px;border-radius:10px;background:var(--fill
     <button class="primary" id="goBtn" type="button" disabled>确认并启动</button>
   </div>
 </div>
-<div class="toast" id="toast" role="status"></div>
+<div class="toast batonToast" id="toast" role="status"></div>
 <div class="dbg" id="dbg" hidden></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle" hidden>
   <div class="dh"><div><b id="dTitle"></b><small id="dTag"></small></div><button class="x" id="dClose" type="button" aria-label="关闭预览">×</button></div>
@@ -536,14 +538,7 @@ pre.out{margin:0 16px;padding:12px 14px;border-radius:10px;background:var(--fill
     }
   }
 
-  let toastTimer;
-  function toast(text) {
-    const t = $('#toast');
-    t.textContent = text;
-    t.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
-  }
+  const toast = window.showBatonToast;
   function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
   function clock() { const d = new Date(); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; }
   function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
@@ -925,15 +920,15 @@ pre.out{margin:0 16px;padding:12px 14px;border-radius:10px;background:var(--fill
     cheer();
     celebrate(qzone.firstElementChild);
     say(IDLE ? '范围扩好了，契约升为 v2。新候选会重新检查，再进审查。' : '换好了！DSH 拿着 v2 的交接包接着做，排队位置不变。');
-    toast('已应用到契约 v2 · 记为 1 次人工介入');
+    toast('已应用到契约 v2 · 记为 1 次人工介入', 'success');
   }
   function discardRevise() {
-    if (applying) { toast('停止请求已发出，不能撤回；应用后可以再提一次修改改回去'); return; }
+    if (applying) { toast('停止请求已发出，不能撤回；应用后可以再提一次修改改回去', 'warning'); return; }
     if (!diffList().length && !stopTimeout) { location.href = '03-running.html'; return; }
     for (const k in F) F[k] = F[k].filter((it) => it.id in base);
     for (const k in F) F[k].forEach((it) => { it.text = base[it.id]; it.src = baseSrc[it.id]; });
     say('好，契约保持 v1，什么都没变。');
-    toast('已放弃修改');
+    toast('已放弃修改', 'success');
     refreshRevise();
   }
   function addAC() {
@@ -1108,7 +1103,7 @@ pre.out{margin:0 16px;padding:12px 14px;border-radius:10px;background:var(--fill
   const pendingMsgs = [];
   function send(v) {
     if (ses.on) {
-      if (ses.busy) { toast('上一轮还在运行，可以先点「停止」'); return; }
+      if (ses.busy) { toast('上一轮还在运行，可以先点「停止」', 'warning'); return; }
       addMsg('me', v);
       sessionRound(v);
       return;
@@ -1269,7 +1264,7 @@ pre.out{margin:0 16px;padding:12px 14px;border-radius:10px;background:var(--fill
     mascot.dataset.mood = 'work';
     const disc = src.kind === 'discussion';
     say(disc ? '讨论会话的结论合并进来了。我再核对一遍，不重写你确认过的内容。' : src.kind === 'merge' ? '收到推送，合并进了这张草稿。我再核对一遍，不重写你和讨论里定的内容。' : '方案已经放进草稿。我核对一下路径、验收和关键问题，不重写已有内容。');
-    if (disc || src.kind === 'merge') toast('已合并进这张草稿 · 没有新建');
+    if (disc || src.kind === 'merge') toast('已合并进这张草稿 · 没有新建', 'success');
     runDraft('verify');
   }
   function staggerIn(ids) {
@@ -1361,7 +1356,7 @@ pre.out{margin:0 16px;padding:12px 14px;border-radius:10px;background:var(--fill
     cp.addEventListener('click', () => {
       const t = '把定下来的方案提交给 Baton，合并进草稿 draft:t-42：调用 baton_propose_task，带上 draftRef，写清目标、范围、验收条件、否决的方案和理由；没定的写进未决问题，不要替我做决定。';
       if (navigator.clipboard) navigator.clipboard.writeText(t).catch(() => {});
-      toast('已复制 · 在你的 Claude Code 或 Codex 里粘贴，定了会合并回这张草稿');
+      toast('已复制 · 在你的 Claude Code 或 Codex 里粘贴，定了会合并回这张草稿', 'success');
     });
     msgs.append(d);
     d.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'nearest' });
@@ -1377,7 +1372,7 @@ pre.out{margin:0 16px;padding:12px 14px;border-radius:10px;background:var(--fill
     say('讨论会话开好了。它能跑命令，但改的都是临时工作区，你的仓库不受影响。');
     if (firstMsg) setTimeout(() => sessionRound(firstMsg), wait(500));
   }
-  termBtn.addEventListener('click', () => toast('已用系统终端打开 ~/Documents/Baton/.baton/scratch/t-42（示意）'));
+  termBtn.addEventListener('click', () => toast('已用系统终端打开 ~/Documents/Baton/.baton/scratch/t-42（示意）', 'success'));
   stopBtn.addEventListener('click', () => { if (ses.busy) ses.abort = true; });
   function script(v) {
     if (/写进草稿|就用|定了/.test(v)) return { submit: true, acts: [['提交', 'baton_propose_task · draft:t-42', null]], text: '已经把结论提交到这张草稿：用写法 A，写法 B 记为否决的方案。协调者会再核对一遍，你确认过的内容不会被改。' };
@@ -1499,9 +1494,9 @@ pre.out{margin:0 16px;padding:12px 14px;border-radius:10px;background:var(--fill
     }
     foot.querySelectorAll('[data-x]').forEach((b) => b.addEventListener('click', () => {
       const x = b.dataset.x;
-      if (x === 'ed') toast('已在 VS Code 中打开（示意）');
-      if (x === 'cp') { if (navigator.clipboard) navigator.clipboard.writeText(title.textContent).catch(() => {}); toast('已复制路径'); }
-      if (x === 'term') toast('已用系统终端打开 ~/Documents/Baton/.baton/scratch/t-42（示意）');
+      if (x === 'ed') toast('已在 VS Code 中打开（示意）', 'success');
+      if (x === 'cp') { if (navigator.clipboard) navigator.clipboard.writeText(title.textContent).catch(() => {}); toast('已复制路径', 'success'); }
+      if (x === 'term') toast('已用系统终端打开 ~/Documents/Baton/.baton/scratch/t-42（示意）', 'success');
     }));
     drawer.hidden = dbg.hidden = false;
     requestAnimationFrame(() => { drawer.classList.add('show'); dbg.classList.add('show'); });
@@ -1699,7 +1694,7 @@ pre.out{margin:0 16px;padding:12px 14px;border-radius:10px;background:var(--fill
       devPref.customOpen = false;
       devPref.err = '';
       renderDevCfg();
-      toast(`已指定开发模型：${picked.name} · ${v}`);
+      toast(`已指定开发模型：${picked.name} · ${v}`, 'success');
     });
   }
   $('#devToggle').addEventListener('click', () => { devOpen = !devOpen; renderDevCfg(); });

@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baton 原型 v2 · 06 Agent</title>
+<link rel="stylesheet" href="toast.css">
+<script src="toast.js"></script>
 <style>
 :root{
   --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
@@ -72,7 +74,7 @@ main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
 @keyframes needOut{to{opacity:0;transform:translateY(-8px);max-height:0;padding:0;margin:0}}
 .mascot[data-mood="off"] .m-tip{fill:var(--neutral);animation:none}
 .conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
-.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .intro{display:flex;align-items:center;gap:12px;margin:16px 0}
 .mascot{flex:none;width:44px;height:44px}
@@ -230,7 +232,7 @@ main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
   <button class="add" id="addBtn" type="button">＋ 添加 ACP Agent</button>
   <br><span class="demo">示意数据</span>
 </main>
-<div class="toast" id="toast" role="status"></div>
+<div class="toast batonToast" id="toast" role="status"></div>
 <script>
 (() => {
   'use strict';
@@ -260,14 +262,7 @@ main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
     dev: ['在隔离仓库 work/p0 里启动（有超时，结束后清理进程）', '修改代码并冻结候选',
       '系统独立运行检查', '结果格式：报告字段和绑定校验'],
   };
-  let toastTimer;
-  function toast(text) {
-    const t = $('#toast');
-    t.textContent = text;
-    t.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
-  }
+  const toast = window.showBatonToast;
   function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
   function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
   function cheer() {
@@ -392,11 +387,11 @@ main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
       celebrate(el);
       say(role === 'rev' ? `${a.name} 现在也能做独立审查了。Claude Code 开发的任务不会再卡住。`
         : `${a.name} 的开发角色实测通过，可以接开发任务了。`);
-      toast(`${a.name} 的${ROLE[role]}角色已验证`);
+      toast(`${a.name} 的${ROLE[role]}角色已验证`, 'success');
     } else {
       nod();
       say(`${a.name} 声明支持${ROLE[role]}，但实测结果格式不对。保持不派单，你可以看失败记录再试。`);
-      toast('认证未通过：声明和实测不符');
+      toast('认证未通过：声明和实测不符', 'error');
     }
   }
   fleet.addEventListener('click', (ev) => {
@@ -542,7 +537,7 @@ main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
     cheer();
     say(reviewers().length < 2 ? '推荐先给 DSH 跑审查认证，它最近一直空着。' : '审查者够用了。OpenCode 还没通过认证，暂时不派单。');
   });
-  $('#bell').addEventListener('click', () => toast('暂时没有需要你处理的事'));
+  $('#bell').addEventListener('click', () => toast('暂时没有需要你处理的事', 'info'));
   setTimeout(() => {
     const c = A[0];
     c.status = 'idle';

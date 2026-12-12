@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baton 原型 v2 · 07 设置</title>
+<link rel="stylesheet" href="toast.css">
+<script src="toast.js"></script>
 <style>
 :root{
   --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
@@ -72,7 +74,7 @@ main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
 @keyframes needOut{to{opacity:0;transform:translateY(-8px);max-height:0;padding:0;margin:0}}
 .mascot[data-mood="off"] .m-tip{fill:var(--neutral);animation:none}
 .conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
-.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .intro{display:flex;align-items:center;gap:12px;margin:16px 0}
 .mascot{flex:none;width:44px;height:44px}
@@ -269,7 +271,7 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
   <section id="panel" role="tabpanel" aria-live="polite"></section>
   <span class="demo">示意数据</span>
 </main>
-<div class="toast" id="toast" role="status"></div>
+<div class="toast batonToast" id="toast" role="status"></div>
 <script>
 (() => {
   'use strict';
@@ -290,14 +292,7 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
     access: '这里只有一件事：凭据泄露时重置它。',
     know: '只有你确认过的知识才会交给 Agent。依赖一变，我就先把它停下来等你看。',
   };
-  let toastTimer;
-  function toast(text) {
-    const t = $('#toast');
-    t.textContent = text;
-    t.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
-  }
+  const toast = window.showBatonToast;
   function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
   function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
   function cheer() {
@@ -414,7 +409,7 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
       DEP.log = `已开启 · 你在指挥台 · ${clock()} · 已记录审计事件。下次构建缓存时生效。`;
       close();
       render();
-      toast('已允许依赖安装脚本 · 已记录审计事件');
+      toast('已允许依赖安装脚本 · 已记录审计事件', 'success');
       say('开了。脚本还是关在沙盒里跑，下次构建缓存时生效。');
     });
     $('#audited', m).focus();
@@ -626,7 +621,7 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
       P.ver += 1;
       render();
       retrigger($('#ckv'), 'bump');
-      toast(`已移除「${c.use}」 · 必需检查升为 v${P.ver} · 已记录审计事件`);
+      toast(`已移除「${c.use}」 · 必需检查升为 v${P.ver} · 已记录审计事件`, 'success');
     },
     'ck-scan': () => {
       P.prop = 'scan';
@@ -657,14 +652,14 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
       render(true);
       retrigger($('#ckv'), 'bump');
       cheer();
-      toast(`已加入「静态检查」 · 必需检查升为 v${P.ver}`);
+      toast(`已加入「静态检查」 · 必需检查升为 v${P.ver}`, 'success');
     },
     'pp-fix': () => { P.prop = null; render(); toast('先不加入。修好之后点「重新识别」再试跑'); },
     'pp-skip': () => {
       P.prop = null;
       P.excluded.push(['lint', '你选择暂不设为必需']);
       render();
-      toast('已记下：lint 不参与门禁');
+      toast('已记下：lint 不参与门禁', 'success');
     },
     'dc-ask': () => { DEP.ask = true; render(true); },
     'dc-no': () => { DEP.ask = false; render(); },
@@ -677,7 +672,7 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
         DEP.state = 'ready';
         DEP.at = '今天 ' + clock();
         render(true);
-        toast('依赖缓存已就绪');
+        toast('依赖缓存已就绪', 'success');
       }, wait(1600));
     },
     ds: () => {
@@ -685,7 +680,7 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
         DEP.scripts = false;
         DEP.log = `已关闭 · ${clock()} · 已记录审计事件`;
         render();
-        toast('已关闭依赖安装脚本');
+        toast('已关闭依赖安装脚本', 'success');
         return;
       }
       openScriptsModal();
@@ -701,7 +696,7 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
       toast(GIT.push ? '合并后会自动推送' : '合并后只写本地分支，你自己推送');
       say(GIT.push ? '好，合并完我就推上去。' : '好，合并后我只提示你推送命令。');
     },
-    'proj-rm': () => { toast('还有 4 个进行中的任务和 3 个合并条目，现在不能移除'); nod(); },
+    'proj-rm': () => { toast('还有 4 个进行中的任务和 3 个合并条目，现在不能移除', 'warning'); nod(); },
     'tg-start': () => { S.tg = 'token'; render(true); $('#tok').focus(); },
     'tg-cancel': () => { S.tg = 'off'; render(); },
     'tg-next': () => {
@@ -713,9 +708,9 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
     },
     'tg-done': (b) => {
       busyBtn(b, '等待配对');
-      setTimeout(() => { S.tg = 'on'; render(true); cheer(); toast('已连接 Telegram'); say('连上了。以后需要你的时候，手机上也能收到。'); }, wait(900));
+      setTimeout(() => { S.tg = 'on'; render(true); cheer(); toast('已连接 Telegram', 'success'); say('连上了。以后需要你的时候，手机上也能收到。'); }, wait(900));
     },
-    'tg-off': () => { S.tg = 'off'; render(); toast('已断开，不会再往这个聊天发消息'); },
+    'tg-off': () => { S.tg = 'off'; render(); toast('已断开，不会再往这个聊天发消息', 'success'); },
     dnd: () => { S.dnd = !S.dnd; render(); toast(S.dnd ? '已开启勿扰' : '已关闭勿扰'); },
     'ds-net': () => { S.dsNet = !S.dsNet; render(); toast(S.dsNet ? '讨论会话可以联网' : '讨论会话不再联网，下次启动生效'); },
     'ds-mcp': () => { S.dsMcp = !S.dsMcp; render(); toast(S.dsMcp ? '讨论会话可以用你的 MCP' : '讨论会话不再加载你的 MCP，下次启动生效'); },
@@ -724,7 +719,7 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
         S.same = false;
         S.sameLog = `已关闭 · 你在指挥台 · ${clock()} · 已记录审计事件`;
         render();
-        toast('已关闭同源审查');
+        toast('已关闭同源审查', 'success');
         return;
       }
       S.sameAsk = true;
@@ -737,7 +732,7 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
       S.sameAsk = false;
       S.sameLog = `已开启 · 你在指挥台 · ${clock()} · 已记录审计事件。只对这个项目生效。`;
       render(true);
-      toast('已开启同源审查（计为偏差）');
+      toast('已开启同源审查（计为偏差）', 'warning');
       say('开了。同源审查会在汇报里标出来，不会冒充独立审查。');
     },
     'same-no': () => { S.sameAsk = false; render(); },
@@ -750,12 +745,12 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
       setTimeout(() => { S.purge = 'done'; render(true); nod(); say('清掉了。备份里的副本会按上面的天数过期。'); }, wait(900));
     },
     'cred-ask': () => { S.cred = 'ask'; render(true); },
-    'cli-one': (b) => { if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.c).catch(() => {}); retrigger(b, 'copied'); toast(`已复制 ${b.dataset.c}`); },
-    'cli-copy': () => { if (navigator.clipboard) navigator.clipboard.writeText(CLI.flatMap(([, r]) => r.map(([c, d]) => `${c}  # ${d}`)).join('\n')).catch(() => {}); toast('已复制全部命令'); },
+    'cli-one': (b) => { if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.c).catch(() => {}); retrigger(b, 'copied'); toast(`已复制 ${b.dataset.c}`, 'success'); },
+    'cli-copy': () => { if (navigator.clipboard) navigator.clipboard.writeText(CLI.flatMap(([, r]) => r.map(([c, d]) => `${c}  # ${d}`)).join('\n')).catch(() => {}); toast('已复制全部命令', 'success'); },
     'cred-no': () => { S.cred = 'idle'; render(); },
     'cred-go': (b) => {
       busyBtn(b, '重置中');
-      setTimeout(() => { S.cred = 'done'; S.credAt = clock(); render(true); toast('已重置本机访问凭据'); }, wait(800));
+      setTimeout(() => { S.cred = 'done'; S.credAt = clock(); render(true); toast('已重置本机访问凭据', 'success'); }, wait(800));
     },
   };
   /* ---------- 知识（R7） ---------- */
@@ -819,11 +814,11 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
         KN.splice(i, 1);
         K.ask = K.open = null;
         render();
-        toast('已删除，检索和 MCP 都查不到了');
+        toast('已删除，检索和 MCP 都查不到了', 'success');
         say('删掉了。备份里的副本会按期限自动清除。');
       }, wait(700));
     },
-    'k-retry': (b) => { busyBtn(b, '清理中'); setTimeout(() => { K.fail = false; render(); toast('清理完成'); }, wait(800)); },
+    'k-retry': (b) => { busyBtn(b, '清理中'); setTimeout(() => { K.fail = false; render(); toast('清理完成', 'success'); }, wait(800)); },
   });
   panel.addEventListener('click', (ev) => {
     const b = ev.target.closest('[data-a]');
@@ -833,15 +828,15 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
     if (ev.target.id === 'pz') $('[data-a="pz-go"]').disabled = ev.target.value.trim() !== 'baton';
   });
   panel.addEventListener('change', (ev) => {
-    if (ev.target.dataset.kexp !== undefined) { toast('已保存有效期 · 到期后不再交给 Agent，验证后恢复'); return; }
+    if (ev.target.dataset.kexp !== undefined) { toast('已保存有效期 · 到期后不再交给 Agent，验证后恢复', 'success'); return; }
     const e = ev.target.dataset.e;
-    if (e) { S[e] = e === 'dsWall' ? Number(ev.target.value) : ev.target.value; toast('已保存'); return; }
+    if (e) { S[e] = e === 'dsWall' ? Number(ev.target.value) : ev.target.value; toast('已保存', 'success'); return; }
     const k = ev.target.dataset.r;
     if (!k) return;
     S.ret[k] = Number(ev.target.value);
     render();
     if (k === 'bak') retrigger($('#pdate'), 'bump');
-    toast('已保存');
+    toast('已保存', 'success');
   });
   if (!reduce) {
     (function loop() {
@@ -865,7 +860,7 @@ details.exc code{font:11.5px ui-monospace,Menlo,monospace;color:var(--ink)}
     });
   }
   mascot.addEventListener('click', () => { cheer(); say(SAY[S.tab]); });
-  $('#bell').addEventListener('click', () => toast('暂时没有需要你处理的事'));
+  $('#bell').addEventListener('click', () => toast('暂时没有需要你处理的事', 'info'));
   if (new URLSearchParams(location.search).get('kfail') === '1') K.fail = true;
   const h = location.hash.slice(1);
   if (VIEWS[h]) {

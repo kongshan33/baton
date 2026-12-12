@@ -65,13 +65,7 @@
     btn.setAttribute('aria-expanded', String(v));
     if (v) { paintMenu(); const f = menu.querySelector('.pi.on'); if (f) f.focus(); }
   }
-  function note(text) {
-    const t = document.getElementById('toast');
-    if (!t) return;
-    t.textContent = text;
-    t.classList.add('show');
-    setTimeout(() => t.classList.remove('show'), 2800);
-  }
+  const note = (text) => window.showBatonToast(text, 'info');
   btn.addEventListener('click', (e) => { e.stopPropagation(); open(menu.hidden); });
   menu.addEventListener('click', (e) => {
     const b = e.target.closest('[data-p]');

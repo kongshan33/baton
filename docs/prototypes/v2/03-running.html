@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baton 原型 v2 · 03 任务进行中</title>
+<link rel="stylesheet" href="toast.css">
+<script src="toast.js"></script>
 <style>
 :root{
   --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
@@ -153,7 +155,7 @@ details.more summary span{font-weight:400;color:var(--ink-2);font-size:12px}
 @keyframes needOut{to{opacity:0;transform:translateY(-8px);max-height:0;padding:0;margin:0}}
 .mascot[data-mood="off"] .m-tip{fill:var(--neutral);animation:none}
 .conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
-.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 @keyframes rise{from{opacity:0;transform:translateY(6px)}}
 @keyframes say{from{opacity:0;transform:translateX(-6px) scale(.98)}}
@@ -349,7 +351,7 @@ details.more summary span{font-weight:400;color:var(--ink-2);font-size:12px}
   </div>
   <span class="demo">示意数据</span>
 </main>
-<div class="toast" id="toast" role="status"></div>
+<div class="toast batonToast" id="toast" role="status"></div>
 <div class="dbg" id="dbg" hidden></div>
 <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-labelledby="dTitle" hidden>
   <div class="dh"><div><b id="dTitle"></b><small id="dTag"></small></div><button class="x" id="dClose" type="button" aria-label="关闭">×</button></div>
@@ -386,14 +388,7 @@ details.more summary span{font-weight:400;color:var(--ink-2);font-size:12px}
   const S = { pi: 0, ei: 0, state: 'running', repair: 0, used: 12, popStep: -1 };
   const qs0 = new URLSearchParams(location.search);
 
-  let toastTimer;
-  function toast(text) {
-    const t = $('#toast');
-    t.textContent = text;
-    t.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
-  }
+  const toast = window.showBatonToast;
   function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
   function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
   function clock() { return new Date().toTimeString().slice(0, 8); }
@@ -589,9 +584,9 @@ details.more summary span{font-weight:400;color:var(--ink-2);font-size:12px}
     }, wait(wasPaused ? 300 : 1500));
   });
 
-  $('#wsTerm').addEventListener('click', () => toast('已用系统终端打开 .baton/worktrees/t-42（示意）· 在里面改动会被视为越界'));
+  $('#wsTerm').addEventListener('click', () => toast('已用系统终端打开 .baton/worktrees/t-42（示意）· 在里面改动会被视为越界', 'success'));
   $('#reviseBtn').addEventListener('click', () => {
-    if (['done', 'cancelled', 'canceling'].includes(S.state)) { toast('任务已结束，不能修改契约；可以创建关联的新任务'); return; }
+    if (['done', 'cancelled', 'canceling'].includes(S.state)) { toast('任务已结束，不能修改契约；可以创建关联的新任务', 'warning'); return; }
     location.href = '02-draft.html?mode=revise';
   });
   document.querySelectorAll('[data-later]').forEach((b) => b.addEventListener('click', () => toast(`「${b.dataset.later}」是后续原型`)));
@@ -760,7 +755,7 @@ details.more summary span{font-weight:400;color:var(--ink-2);font-size:12px}
       if (wasRunning || live) S.state = 'running';
       renderAll();
       hideDrawer();
-      toast(`已回到 #${c.n} · 当前状态存为 #${pre}，可以再回滚回来 · 记为 1 次人工介入`);
+      toast(`已回到 #${c.n} · 当前状态存为 #${pre}，可以再回滚回来 · 记为 1 次人工介入`, 'success');
       say(`回到检查点 #${c.n} 了。回滚前的状态我存成了 #${pre}，想反悔就回滚到它。`);
     }, wait(live ? 1400 : 500));
   }
@@ -790,7 +785,7 @@ details.more summary span{font-weight:400;color:var(--ink-2);font-size:12px}
       setTimeout(() => { card.hidden = true; }, wait(350));
       b.hidden = true;
       log('重试：DSH 刚空闲下来');
-      toast('已重试 · 记为 1 次人工介入');
+      toast('已重试 · 记为 1 次人工介入', 'success');
       RR.noagent = false;
       const p = PHASES[S.pi];
       p.ev.push(['生成交接包：契约 v1、AC-1～4、候选 c-6d10、未消费输入 0'], ['改派给 DSH：开发角色已认证、空闲 · 新会话', 'ok']);
@@ -868,10 +863,10 @@ details.more summary span{font-weight:400;color:var(--ink-2);font-size:12px}
       $('#bell').setAttribute('aria-label', '通知');
       nod();
       log('你选择不扩大范围：契约保持 v1');
-      toast('已记录你的决定 · 记为 1 次人工介入');
+      toast('已记录你的决定 · 记为 1 次人工介入', 'success');
       enterPhase();
     });
-    $('#diffBtn').addEventListener('click', () => toast('示意：src/auth/legacy.ts 改了 3 行；完整差异在 04 完成汇报的证据层'));
+    $('#diffBtn').addEventListener('click', () => toast('示意：src/auth/legacy.ts 改了 3 行；完整差异在 04 完成汇报的证据层', 'info'));
   } else if (qs.get('state') === 'queued') {
     const after = qs.get('after') || '导出 CSV 支持自定义列';
     const short = after.length > 10 ? after.slice(0, 10) + '…' : after;
@@ -907,7 +902,7 @@ details.more summary span{font-weight:400;color:var(--ink-2);font-size:12px}
         $('#seeReport').addEventListener('click', () => { location.href = '04-report.html?clean=1'; });
         $('#mergeBtn').addEventListener('click', () => {
           log('已加入合并队列（同一条记录，重复确认不会多建）');
-          toast('已加入合并队列');
+          toast('已加入合并队列', 'success');
           show('merging');
           waitTimer = setTimeout(() => show('merged'), wait(2600));
         });

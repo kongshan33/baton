@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baton 原型 v2 · 00 导入项目</title>
+<link rel="stylesheet" href="toast.css">
+<script src="toast.js"></script>
 <style>
 :root{
   --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
@@ -72,7 +74,7 @@ main{max-width:680px;margin:0 auto;padding:28px 24px 64px}
 @keyframes needOut{to{opacity:0;transform:translateY(-8px);max-height:0;padding:0;margin:0}}
 .mascot[data-mood="off"] .m-tip{fill:var(--neutral);animation:none}
 .conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
-.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .intro{display:flex;align-items:center;gap:12px;margin:16px 0}
 .mascot{flex:none;width:44px;height:44px}
@@ -257,7 +259,7 @@ details.alt2 summary{cursor:pointer}
   </div>
 </main>
 <aside class="bg" id="bg" hidden aria-live="polite"><b>后台准备中</b><ul class="lst" id="bglist"></ul></aside>
-<div class="toast" id="toast" role="status"></div>
+<div class="toast batonToast" id="toast" role="status"></div>
 <script>
 (() => {
   'use strict';
@@ -272,14 +274,7 @@ details.alt2 summary{cursor:pointer}
   const W = Object.assign({ step: 0, path: '', name: '', skipped: false, bg: null, scan: '' }, JSON.parse(localStorage.getItem(KEY) || '{}'));
   W.scan = localStorage.getItem('baton-proto-scan') || '';
   const save = () => { localStorage.setItem(KEY, JSON.stringify(W)); if (W.scan) localStorage.setItem('baton-proto-scan', W.scan); };
-  let toastTimer;
-  function toast(text) {
-    const t = $('#toast');
-    t.textContent = text;
-    t.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2800);
-  }
+  const toast = window.showBatonToast;
   function retrigger(el, cls) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
   function say(text) { bubble.textContent = text; retrigger(bubble, 'say'); }
   function cheer() { retrigger(mascot, 'jump'); mascot.classList.add('happy'); setTimeout(() => mascot.classList.remove('jump', 'happy'), 900); }
@@ -430,7 +425,7 @@ details.alt2 summary{cursor:pointer}
     $('#path').value = W.path;
     say(ADD ? '再加一个项目？选个文件夹就行。' : '你好，我是 Baton。先告诉我要在哪个仓库里干活。');
     $('#pick').addEventListener('click', openPicker);
-    $('#cp').addEventListener('click', () => toast('已复制命令（示意）'));
+    $('#cp').addEventListener('click', () => toast('已复制命令（示意）', 'success'));
     const wireRecent = () => {
       const ul = $('#rlist');
       if (ul) ul.addEventListener('click', (e) => {
@@ -498,12 +493,12 @@ details.alt2 summary{cursor:pointer}
       W.skipped = false;
       go(2);
       runBg();
-      toast('已开始在后台准备 · 你可以继续下一步');
+      toast('已开始在后台准备 · 你可以继续下一步', 'success');
     });
     $('#sk2').addEventListener('click', () => {
       W.skipped = true;
       go(2);
-      toast('已跳过。必需检查确认前，任务会停在草稿');
+      toast('已跳过。必需检查确认前，任务会停在草稿', 'warning');
     });
   }
   function v3() {
@@ -530,7 +525,7 @@ details.alt2 summary{cursor:pointer}
       + '<div class="acts"><button class="btn" type="button" id="n4">完成</button><button class="ghost" type="button" id="s4">跳过</button></div></section>';
     $('#kl').innerHTML = K.map(([f, d, on]) => `<label class="kn"><input type="checkbox"${on ? ' checked' : ''}><span><b><code>${f}</code></b><small>${d}</small></span></label>`).join('');
     say('最后一步，可以跳过。规则文件我已经认出来了，写提交说明时会照着来。');
-    $('#n4').addEventListener('click', () => { toast('已导入为“待验证”'); go(4); });
+    $('#n4').addEventListener('click', () => { toast('已导入为“待验证”', 'info'); go(4); });
     $('#s4').addEventListener('click', () => go(4));
   }
   function v5() {
@@ -571,8 +566,8 @@ details.alt2 summary{cursor:pointer}
   }
   mascot.addEventListener('click', () => { cheer(); say(['先选仓库。', '确认一次就好。', '这些是我在本机找到的工具。', '可以跳过这一步。', '去交代第一个任务吧。'][Math.min(W.step, 4)]); });
   const bell = $('#bell');
-  if (bell) bell.addEventListener('click', () => toast('暂时没有需要你处理的事'));
-  if (W.step > 0 && W.step < 4) toast(`接着上次的进度：第 ${W.step + 1} 步「${NAMES[W.step]}」`);
+  if (bell) bell.addEventListener('click', () => toast('暂时没有需要你处理的事', 'info'));
+  if (W.step > 0 && W.step < 4) toast(`接着上次的进度：第 ${W.step + 1} 步「${NAMES[W.step]}」`, 'info');
   paintStepper();
   VIEWS[Math.min(W.step, 4)]();
   paintBg();

@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Baton 原型 v2 · 01 今天</title>
+<link rel="stylesheet" href="toast.css">
+<script src="toast.js"></script>
 <style>
 :root{
   --bg:#F5F5F5;--surface:#fff;--line:#E5E5E5;--line-strong:#D4D4D4;--fill:#EDEDED;
@@ -149,7 +151,7 @@ h2{font-size:13px;font-weight:600;margin:0}
 
 .fly{position:fixed;z-index:40;height:34px;line-height:34px;padding:0 14px;border-radius:99px;background:var(--ink);color:#fff;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
 .conf{position:fixed;z-index:50;width:7px;height:7px;border-radius:2px;pointer-events:none;animation:burst .9s cubic-bezier(.2,.7,.3,1) forwards}
-.toast{position:fixed;left:50%;bottom:28px;z-index:60;max-width:90vw;padding:10px 16px;border-radius:99px;background:var(--ink);color:#fff;font-size:12px;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
+.toast{position:fixed;left:50%;bottom:28px;z-index:60;opacity:0;transform:translate(-50%,16px);transition:opacity .25s,transform .35s var(--spring);pointer-events:none}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 
@@ -318,7 +320,7 @@ textarea.paste:focus{border-color:var(--ink)}
     <span class="demo">示意数据</span>
   </footer>
 </main>
-<div class="toast" id="toast" role="status"></div>
+<div class="toast batonToast" id="toast" data-duration="2600" role="status"></div>
 <div class="sheet-bg" id="sheetBg" hidden></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
   <div class="grab" aria-hidden="true"></div>
@@ -381,14 +383,7 @@ textarea.paste:focus{border-color:var(--ink)}
   ];
 
   /* ---------- 通用 ---------- */
-  let toastTimer;
-  function toast(text) {
-    const t = $('#toast');
-    t.textContent = text;
-    t.classList.add('show');
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => t.classList.remove('show'), 2600);
-  }
+  const toast = window.showBatonToast;
   function retrigger(el, cls) {
     el.classList.remove(cls);
     void el.offsetWidth;
@@ -504,7 +499,7 @@ textarea.paste:focus{border-color:var(--ink)}
         const demo = t.title === '修复登录超时后不跳转';
         const q = demo ? '' : 't=' + encodeURIComponent(t.title);
         if (t.from && t.state === 'need') location.href = '02-draft.html?from=' + t.from;
-        else if (t.from) toast('协调者正在核对，稍等几秒');
+        else if (t.from) toast('协调者正在核对，稍等几秒', 'info');
         else if (t.state === 'need' && t.step === 0) location.href = '02-draft.html' + (q ? '?' + q : '');
         else if (t.state === 'need') location.href = '03-running.html?need=scope' + (q ? '&' + q : '');
         else if (t.state === 'wait' && t.overlap) location.href = '03-running.html?state=overlap&t=' + encodeURIComponent(t.title);
@@ -629,7 +624,7 @@ textarea.paste:focus{border-color:var(--ink)}
       t.state = 'run';
       bumpStat('touch');
       upsert(t);
-      toast('范围已扩大，契约版本 +1，检查会重新运行');
+      toast('范围已扩大，契约版本 +1，检查会重新运行', 'success');
     } else if (d.action === 'merge') {
       const deps = tasks.filter((x) => x.state === 'wait' && x.waitFor === t.title);
       toast(deps.length ? `「${t.title}」已加入合并队列，合并后启动「${deps[0].title}」` : `「${t.title}」已加入合并队列`);
