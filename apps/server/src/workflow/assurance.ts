@@ -1,10 +1,13 @@
 import { verdictOf } from './bound-checks.js';
+import { selectGateReceipts } from '../core/gate.js';
 import { changeTrace } from '../domain/change-trace.js';
 import type {
   AcceptanceItem,
   Approval,
   Candidate,
   CheckRun,
+  ReportCheck,
+  ReportGate,
   DeliveryAssurance,
   GateCheckResult,
   Pipeline,
@@ -17,6 +20,92 @@ import { hash } from '../domain/hash.js';
 import { tr } from '../domain/i18n.js';
 import type { Store } from '../store/store.js';
 import { escapedDefectRate } from '../store/delivery-signals.js';
+
+/** The caller supplies only the candidate's bound check IDs and check-set version. */
+export function reportChecks(pipeline: Pipeline, checks: CheckRun[]): ReportCheck[] {
+  return pipeline.checks.map((definition) => {
+    const digest = hash(JSON.stringify(definition.argv));
+    const id = definition.itemKey ?? definition.id;
+    const run = checks.findLast(
+      (r) =>
+        r.definitionHash === digest && (!definition.itemKey || definition.itemKey === r.itemKey),
+    );
+    if (
+      !run ||
+      run.purgedAt ||
+      run.ineligibleAt ||
+      run.failureClass === 'infra' ||
+      run.exitCode == null
+    )
+      return { id, status: 'unknown', sourceRef: null };
+    const verdict =
+      pipeline.checkSetVersion == null
+        ? run.passed
+          ? 'pass'
+          : 'fail'
+        : verdictOf(pipeline, run).kind;
+    return {
+      id,
+      status: verdict === 'pass' ? 'pass' : verdict === 'known_failures_only' ? 'baseline' : 'fail',
+      sourceRef: 'check:' + run.id,
+    };
+  });
+}
+
+/** Summaries of recorded outcomes only. Command authorization rechecks the live gate. */
+export function reportGates(
+  candidate: Candidate,
+  pipeline: Pipeline,
+  checks: ReportCheck[],
+  receipts: GateCheckResult[],
+): ReportGate[] {
+  const { results, latestForScope } = selectGateReceipts(receipts);
+  const current = results.filter(
+    (g) => (g.status !== 'ESCALATE' && g.status !== 'WAIVED') || latestForScope(g)?.id === g.id,
+  );
+  const levels = ['GATE_1_BOUNDARY', 'GATE_2_SEMANTIC', 'GATE_3_SANDBOX_TEST'] as const;
+  return levels.map((gateLevel): ReportGate => {
+    const rows = current.filter((g) => g.gateLevel === gateLevel);
+    const rules = rows.map((g) => ({
+      ruleId: g.ruleId,
+      sourceRef: 'gate_check:' + g.id,
+      status: g.status,
+      flaky: !!g.flaky,
+      locations: (g.offending ?? []).map(({ file, line }) => ({ file, line })),
+    }));
+    const outcome = (status: ReportGate['status']) => ({ gateLevel, status, rules });
+    for (const state of ['ESCALATE', 'FAIL', 'ERROR'] as const)
+      if (rows.some((r) => r.status === state)) return outcome(state);
+    if (!rules.length && gateLevel === 'GATE_2_SEMANTIC' && candidate.risk?.tier === 'docs')
+      return outcome('SKIPPED');
+    if (!rules.length) return outcome('MISSING');
+    if (
+      gateLevel === 'GATE_1_BOUNDARY' &&
+      pipeline.changeAuditVersion &&
+      [
+        'gate1.change_inventory',
+        'gate1.compatibility',
+        'gate1.supply_chain',
+        'gate1.review_size',
+      ].some((id) => !rows.some((r) => r.ruleId === id))
+    )
+      return outcome('MISSING');
+    if (gateLevel === 'GATE_3_SANDBOX_TEST') {
+      if (checks.some((c) => c.status === 'fail')) return outcome('FAIL');
+      const runs = rows.filter((r) => r.ruleId.startsWith('gate3.check:'));
+      if (
+        !checks.length ||
+        checks.some((c) => !c.sourceRef || !runs.some((r) => r.evidenceRef === c.sourceRef))
+      )
+        return outcome('MISSING');
+      if (checks.some((c) => c.status === 'baseline')) return outcome('BASELINE');
+    }
+    if (rows.some((r) => r.flaky)) return outcome('FLAKY');
+    for (const state of ['WAIVED', 'WARN', 'SKIPPED'] as const)
+      if (rows.some((r) => r.status === state)) return outcome(state);
+    return outcome('PASS');
+  });
+}
 
 export function deliveryAssurance(
   store: Store,
@@ -226,6 +315,7 @@ export function deliveryAssurance(
   return {
     specVersion: task.specVersion,
     candidateId: candidate?.id ?? null,
+    sensitivePaths: candidate?.purgedAt ? [] : candidate?.risk?.sensitivePaths,
     ...(pipeline?.changeAuditVersion
       ? {
           changeTrace: changeTrace(

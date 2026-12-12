@@ -495,6 +495,53 @@ function waiverReceipts(results: GateCheckResult[]) {
   );
 }
 
+/** Share retry and supersession handling with the read-only completion report. */
+export function selectGateReceipts(currentResults: GateCheckResult[]) {
+  // A missing host definition or unavailable sandbox can recover on the same candidate.
+  // Keep every receipt in the hash chain, and judge a retried blind check by its latest run.
+  const latestBlind = new Map(
+    currentResults
+      .filter((r) => r.blindContentHash)
+      .map((r) => [r.ruleId + ':' + r.blindContentHash, r.id]),
+  );
+  const latestWaiver = waiverReceipts(currentResults);
+  const latestQuality = currentResults.findLast((r) => r.ruleId === 'gate3.acceptance_quality');
+  const results = currentResults.filter((r) => {
+    if (
+      [
+        'gate1.change_inventory',
+        'gate1.compatibility',
+        'gate1.supply_chain',
+        'gate1.review_size',
+      ].includes(r.ruleId) &&
+      (r.status === 'ERROR' || (r.ruleId === 'gate1.supply_chain' && r.status === 'FAIL')) &&
+      currentResults.findLast(
+        (g) =>
+          g.ruleId === r.ruleId &&
+          g.candidateTreeHash === r.candidateTreeHash &&
+          g.checkSetVersion === r.checkSetVersion &&
+          !g.invalidatedAt,
+      )?.id !== r.id
+    )
+      return false;
+    if (
+      r.ruleId === 'gate3.acceptance_quality' &&
+      r.status === 'ERROR' &&
+      !r.flaky &&
+      latestQuality?.id !== r.id
+    )
+      return false;
+    if (
+      r.blindContentHash &&
+      r.status === 'ERROR' &&
+      latestBlind.get(r.ruleId + ':' + r.blindContentHash) !== r.id
+    )
+      return false;
+    return true;
+  });
+  return { results, latestForScope: (r: GateCheckResult) => latestWaiver.get(waiverScope(r)) };
+}
+
 function v08GateFailures(f: GateFacts): GateFailure[] {
   const out: GateFailure[] = [];
   const v08 = f.v08!;
@@ -534,58 +581,20 @@ function v08GateFailures(f: GateFacts): GateFailure[] {
       missing: 'risk_assessment_required',
     });
   }
-  // A missing host definition or unavailable sandbox can recover on the same candidate.
-  // Keep every receipt in the hash chain, and judge a retried blind check by its latest run.
-  const latestBlind = new Map(
-    currentResults
-      .filter((r) => r.blindContentHash)
-      .map((r) => [r.ruleId + ':' + r.blindContentHash, r.id]),
-  );
-  const latestWaiver = waiverReceipts(currentResults);
-  const latestQuality = currentResults.findLast((r) => r.ruleId === 'gate3.acceptance_quality');
-  for (const r of currentResults) {
-    if (
-      [
-        'gate1.change_inventory',
-        'gate1.compatibility',
-        'gate1.supply_chain',
-        'gate1.review_size',
-      ].includes(r.ruleId) &&
-      (r.status === 'ERROR' || (r.ruleId === 'gate1.supply_chain' && r.status === 'FAIL')) &&
-      currentResults.findLast(
-        (g) =>
-          g.ruleId === r.ruleId &&
-          g.candidateTreeHash === r.candidateTreeHash &&
-          g.checkSetVersion === r.checkSetVersion &&
-          !g.invalidatedAt,
-      )?.id !== r.id
-    )
-      continue;
-    if (
-      r.ruleId === 'gate3.acceptance_quality' &&
-      r.status === 'ERROR' &&
-      !r.flaky &&
-      latestQuality?.id !== r.id
-    )
-      continue;
-    if (
-      r.blindContentHash &&
-      r.status === 'ERROR' &&
-      latestBlind.get(r.ruleId + ':' + r.blindContentHash) !== r.id
-    )
-      continue;
+  const { results, latestForScope } = selectGateReceipts(currentResults);
+  for (const r of results) {
     if (
       r.status === 'FAIL' ||
       r.status === 'SKIPPED' ||
       r.status === 'ERROR' ||
-      (r.status === 'ESCALATE' && latestWaiver.get(waiverScope(r))?.status !== 'WAIVED')
+      (r.status === 'ESCALATE' && latestForScope(r)?.status !== 'WAIVED')
     ) {
       out.push({
         condition: `v08_gate:${r.ruleId}`,
         evidenceIds: [r.id],
         missing: r.status.toLowerCase(),
       });
-    } else if (r.status === 'WAIVED' && latestWaiver.get(waiverScope(r))?.id === r.id) {
+    } else if (r.status === 'WAIVED' && latestForScope(r)?.id === r.id) {
       const ids = r.waiverDecisionIds ?? [r.waiverDecisionId];
       const decisions = (v08.waiverDecisions ?? []).filter((w) => ids.includes(w.id));
       if (!coveringWaivers(r, decisions, v08.evaluatedAt ?? Date.now())) {

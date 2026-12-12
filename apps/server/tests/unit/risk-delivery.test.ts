@@ -265,7 +265,10 @@ for (const mode of [
           });
         } else if (mode === 'accepted baseline') {
           assert.equal(view.task.status, 'DONE', JSON.stringify(request));
-          const card = rpc('task_report_get', { taskId }).assurance;
+          const report = rpc('task_report_get', { taskId });
+          assert.equal(report.gates[2].status, 'BASELINE');
+          assert.ok(report.checkResults.some((c: { status: string }) => c.status === 'baseline'));
+          const card = report.assurance;
           assert.equal(card.baselineInventoryKnown, true);
           const [base] = card.acceptedBaselines;
           assert.equal(base.version, 1);
@@ -281,7 +284,9 @@ for (const mode of [
         } else if (mode === 'docs') {
           assert.equal(view.task.status, 'DONE', JSON.stringify(request));
           assert.equal(view.candidateRisk.tier, 'docs');
-          const assurance = rpc('task_report_get', { taskId }).assurance;
+          const report = rpc('task_report_get', { taskId });
+          assert.equal(report.gates[1].status, 'SKIPPED');
+          const assurance = report.assurance;
           assert.ok(
             assurance.checkLimits.some((limit: { id: string }) => limit.id === 'gate2.semantic'),
           );

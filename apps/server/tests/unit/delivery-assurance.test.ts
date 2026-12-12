@@ -246,6 +246,15 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
       );
       const a: DeliveryAssurance = card.assurance;
       assert.deepEqual(
+        card.gates.map((g: { status: string }) => g.status),
+        ['WAIVED', 'PASS', 'PASS'],
+      );
+      assert.ok(card.checkResults.length);
+      for (const check of card.checkResults) {
+        assert.equal(check.status, 'pass');
+        assert.match(check.sourceRef, /^check:/);
+      }
+      assert.deepEqual(
         a.acceptance.map((x) => x.basis),
         ['execution', 'review', 'execution'],
       );
@@ -433,6 +442,8 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
       const benign = rpc('delivery_quality_get', { taskId }).targets.find(
         (t: { gatePassed?: boolean }) => t.gatePassed,
       );
+      assert.equal(benign.gateStatus, 'PASS');
+      assert.match(benign.gateLevel, /^GATE_[123]_/);
       rpc('delivery_audit', {
         taskId,
         kind: 'gate',

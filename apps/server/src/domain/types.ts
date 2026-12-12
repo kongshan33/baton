@@ -733,7 +733,39 @@ export interface ReportActions {
   reworkDisabledReason: string | null;
 }
 
+export interface AuditTarget {
+  kind: 'gate' | 'review' | 'sample' | 'escape_path';
+  escapeEvidence?: string;
+  ref: string;
+  label: string;
+  gatePassed?: boolean;
+  gateLevel?: GateLevel;
+  gateStatus?: GateStatus;
+  invalidated?: boolean;
+  candidateId: string;
+  decision?: { outcome: string; reason: string; actor: string };
+}
+
+export interface ReportGate {
+  gateLevel: GateLevel;
+  status: GateStatus | 'MISSING' | 'BASELINE' | 'FLAKY';
+  rules: {
+    ruleId: string;
+    sourceRef: string;
+    status: GateStatus;
+    flaky: boolean;
+    locations: { file: string; line?: number }[];
+  }[];
+}
+
+export interface ReportCheck {
+  id: string;
+  status: 'pass' | 'fail' | 'baseline' | 'unknown';
+  sourceRef: string | null;
+}
+
 export interface DeliveryAssurance {
+  sensitivePaths?: string[];
   acceptedBaselines?: {
     check: string;
     version: number;

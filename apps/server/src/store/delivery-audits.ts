@@ -1,5 +1,12 @@
 import { randomInt } from 'node:crypto';
-import { Conflict, type CheckRun, type Pipeline, type Review, type Task } from '../domain/types.js';
+import {
+  Conflict,
+  type AuditTarget,
+  type CheckRun,
+  type Pipeline,
+  type Review,
+  type Task,
+} from '../domain/types.js';
 import type { Store } from './store.js';
 import { listGateCheckResults } from './v08.js';
 
@@ -47,16 +54,6 @@ export function sampleGreenCompletion(
   );
 }
 
-export interface AuditTarget {
-  kind: 'gate' | 'review' | 'sample' | 'escape_path';
-  escapeEvidence?: string;
-  ref: string;
-  label: string;
-  gatePassed?: boolean;
-  candidateId: string;
-  decision?: { outcome: string; reason: string; actor: string };
-}
-
 type ChangedPaths = (base: string, commit: string) => string[];
 /** A path can acquire a risk floor only from an owner-confirmed, merge-bound attribution. */
 export function confirmedEscapePaths(store: Store, projectId: string): Set<string> {
@@ -94,6 +91,9 @@ export function auditTargets(
         label: g.ruleId,
         candidateId: g.candidateId,
         gatePassed: g.status === 'PASS',
+        gateLevel: g.gateLevel,
+        gateStatus: g.status,
+        invalidated: !!g.invalidatedAt,
       });
   }
   for (const row of store.db
@@ -110,6 +110,7 @@ export function auditTargets(
         kind: 'review',
         ref: r.id,
         label: r.output.verdict,
+        invalidated: !!r.ineligibleAt || !!r.purgedAt,
         candidateId: r.candidateId,
       });
   }

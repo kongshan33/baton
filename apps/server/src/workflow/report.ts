@@ -3,6 +3,8 @@ import type {
   Attempt,
   Candidate,
   DeliveryAssurance,
+  ReportCheck,
+  ReportGate,
   CheckRun,
   Gate,
   GateCheckResult,
@@ -17,7 +19,7 @@ import {
   contractTestEvidence,
   type ContractTestEvidence,
 } from '../domain/contract-test-evidence.js';
-import { deliveryAssurance } from './assurance.js';
+import { deliveryAssurance, reportChecks, reportGates } from './assurance.js';
 import type { Store } from '../store/store.js';
 import { tr } from '../domain/i18n.js';
 
@@ -96,6 +98,8 @@ export type ReportTaskInput = Pick<
   >;
 
 export interface ReportFacts {
+  gates?: ReportGate[];
+  checkResults?: ReportCheck[];
   assurance?: DeliveryAssurance;
   task: ReportTaskInput;
   gate?: Gate | null;
@@ -190,6 +194,8 @@ export interface ReportV08Details {
 }
 
 export interface ReportCard {
+  gates?: ReportGate[];
+  checkResults?: ReportCheck[];
   assurance?: DeliveryAssurance;
   taskId: string;
   l0: string;
@@ -798,6 +804,8 @@ export function buildReport(facts: ReportFacts): ReportCard {
   return {
     taskId: task.id,
     ...(facts.assurance ? { assurance: facts.assurance } : {}),
+    ...(facts.checkResults ? { checkResults: facts.checkResults } : {}),
+    ...(facts.gates ? { gates: facts.gates } : {}),
     l0,
     l0Parts: { result, evidence, action },
     l0SourceRefs,
@@ -1007,18 +1015,36 @@ export function collectReportFacts(
       !r.ineligibleAt,
   );
   const boundReview = boundReviews.find((r) => r.id === pipeline?.reviewId);
-  const gateChecks = done
-    ? allGateChecks.filter(
-        (r) =>
-          candidate &&
-          pipeline &&
-          !r.invalidatedAt &&
-          r.candidateId === candidate.id &&
-          r.candidateTreeHash === candidate.tree &&
-          r.specVersion === task.specVersion &&
-          r.checkSetVersion === (pipeline.checkSetVersion ?? 0),
-      )
-    : allGateChecks;
+  const currentGates = allGateChecks.filter(
+    (r) =>
+      candidate &&
+      pipeline &&
+      !r.invalidatedAt &&
+      r.taskId === task.id &&
+      r.candidateId === candidate.id &&
+      r.candidateTreeHash === candidate.tree &&
+      r.specVersion === task.specVersion &&
+      r.checkSetVersion === (pipeline.checkSetVersion ?? 0),
+  );
+  const gateChecks = done ? currentGates : allGateChecks;
+  let verification: Pick<ReportFacts, 'checkResults' | 'gates'> = {};
+  if (
+    includeAssurance &&
+    candidate &&
+    pipeline?.candidateId === candidate.id &&
+    pipeline.specVersion === task.specVersion
+  ) {
+    const checkResults = reportChecks(pipeline, candidate.purgedAt ? [] : boundChecks);
+    const gates = reportGates(
+      candidate,
+      pipeline,
+      checkResults,
+      candidate.purgedAt
+        ? []
+        : currentGates.filter((r) => !candidate.risk || candidate.risk.policyHash === r.policyHash),
+    );
+    verification = { checkResults, gates };
+  }
   const contractTests = contractTestEvidence(
     task,
     candidate,
@@ -1057,6 +1083,7 @@ export function collectReportFacts(
 
   return {
     task,
+    ...verification,
     ...(done && includeAssurance
       ? {
           assurance: deliveryAssurance(

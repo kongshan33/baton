@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Registry } from '../../src/agents/registry.js';
-import type { Effect, ReportActions } from '../../src/domain/types.js';
+import type { CheckRun, Effect, ReportActions, ReportGate } from '../../src/domain/types.js';
 import { menubarStatus } from '../../src/server/menubar-status.js';
 import type { NeedsYouItem } from '../../src/server/types.js';
 import { interventionCount } from '../../src/store/interventions.js';
@@ -94,10 +94,24 @@ test('41.4.4 reads do not count as intervention and stale report actions cannot 
   const f = await routingFixture(t);
   const { taskId, store, app, owner, rpc } = f;
   await f.run();
-  const read = (): ReportActions => rpc('task_report_get', { taskId });
+  const read = (): ReportActions & { gates: ReportGate[] } => rpc('task_report_get', { taskId });
   const before = interventionCount(store, taskId);
   const first = read();
   assert.ok(first.canEnqueue && first.canRework);
+  assert.deepEqual(
+    first.gates.map((g) => [g.gateLevel, g.status]),
+    [
+      ['GATE_1_BOUNDARY', 'PASS'],
+      ['GATE_2_SEMANTIC', 'PASS'],
+      ['GATE_3_SANDBOX_TEST', 'PASS'],
+    ],
+  );
+  const run = store.get<CheckRun>('checks', app.flow.get(taskId).checkIds[0]!)!;
+  store.put('checks', run.id, { ...run, purgedAt: Date.now() });
+  const missing = read();
+  assert.equal(missing.gates[2]!.status, 'MISSING');
+  assert.equal(missing.canEnqueue, false);
+  store.put('checks', run.id, run);
   assert.equal(first.enqueueDisabledReason, null);
   assert.equal(first.reworkDisabledReason, null);
   assert.equal(read().reportVersion, first.reportVersion);
@@ -171,6 +185,8 @@ test('41.4.4 reads do not count as intervention and stale report actions cannot 
       taskId,
       candidateId,
       entry: entry.id,
+      gates: first.gates.map((g) => g.status),
+      purged: missing.gates[2]!.status,
       interventionDelta: 0,
       entries: count(),
       states: [first, queued, merged].map((r) => [r.canEnqueue, r.canRework]),
