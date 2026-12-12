@@ -1,6 +1,15 @@
+import { runOfflineCheck } from '../workspace/offline-check.js';
 import { scan } from '../domain/secrets.js';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { hash } from '../domain/hash.js';
@@ -145,7 +154,9 @@ export function runCommitHooks(input: {
 
   const stageDir = mkdtempSync(join(tmpdir(), 'baton-hooks-'));
   const wt = join(stageDir, 'wt');
-  const msgFile = join(stageDir, 'COMMIT_MSG');
+  const temp = join(stageDir, 'tmp');
+  mkdirSync(temp);
+  const msgFile = join(temp, 'COMMIT_MSG');
   writeFileSync(msgFile, input.message, 'utf8');
 
   try {
@@ -161,6 +172,26 @@ export function runCommitHooks(input: {
       throw new Error(`failed to stage tree in hook worktree: ${readTree.stderr}`);
     }
 
+    const meta = runGit(['-C', wt, 'rev-parse', '--absolute-git-dir']);
+    if (meta.status !== 0) throw new Error('hook worktree metadata unavailable');
+    const runHook = (name: 'pre-commit' | 'commit-msg', args: string[] = []) => {
+      const logDir = join(stageDir, name);
+      mkdirSync(logDir);
+      const r = runOfflineCheck({
+        stateDir: stageDir,
+        cwd: wt,
+        temp,
+        logDir,
+        argv: ['git', ...hookRunArgv(wt, hooksPath, name, args)],
+        extraWritable: [wt, meta.stdout.trim()],
+        timeoutMs: input.timeoutMs ?? 300000,
+      });
+      return {
+        stdout: r.stdout,
+        stderr: r.error ?? r.stderr,
+        status: r.cleanup?.quiescent && !r.error ? r.exitCode : null,
+      };
+    };
     let combinedStdout = '';
     let combinedStderr = '';
     let outputTree = input.tree;
@@ -168,7 +199,7 @@ export function runCommitHooks(input: {
 
     const reusePreCommit = input.reusePreCommitKey === preCommitKey;
     if (!reusePreCommit) {
-      const pre = runGit(hookRunArgv(wt, hooksPath, 'pre-commit'), input.timeoutMs ?? 300_000);
+      const pre = runHook('pre-commit');
       combinedStdout += pre.stdout ?? '';
       combinedStderr += pre.stderr ?? '';
       if (pre.status !== 0) {
@@ -186,9 +217,11 @@ export function runCommitHooks(input: {
           preCommitKey,
         };
       }
-      runGit(['-C', wt, 'add', '-A'], 20_000);
+      if (runGit(['-C', wt, 'add', '-A'], 20_000).status !== 0)
+        throw new Error('cannot inspect hook output');
       const wtTreeRes = runGit(['-C', wt, 'write-tree'], 20_000);
-      if (wtTreeRes.status === 0) {
+      if (wtTreeRes.status !== 0) throw new Error('cannot inspect hook tree');
+      {
         outputTree = wtTreeRes.stdout.trim();
         if (outputTree !== input.tree) {
           const diffNames = runGit(
@@ -203,10 +236,32 @@ export function runCommitHooks(input: {
       }
     }
 
-    const msgHook = runGit(
-      hookRunArgv(wt, hooksPath, 'commit-msg', [msgFile]),
-      input.timeoutMs ?? 300_000,
-    );
+    const msgHook = runHook('commit-msg', [msgFile]);
+    const changed = runGit([
+      '-C',
+      wt,
+      'status',
+      '--porcelain=v1',
+      '--no-renames',
+      '-z',
+      '--untracked-files=all',
+    ]);
+    if (changed.status !== 0) throw new Error('cannot inspect commit-msg output');
+    if (
+      changed.stdout.split('\0').some((s) => s.length > 2 && s[1] !== ' ') ||
+      runGit(['-C', wt, 'write-tree']).stdout.trim() !== outputTree
+    ) {
+      hookModifiedFiles = [
+        ...new Set([
+          ...hookModifiedFiles,
+          ...changed.stdout
+            .split('\0')
+            .filter(Boolean)
+            .map((s) => s.slice(3)),
+        ]),
+      ];
+      if (!hookModifiedFiles.length) hookModifiedFiles.push('index');
+    }
     combinedStdout += msgHook.stdout ?? '';
     combinedStderr += msgHook.stderr ?? '';
     if (msgHook.status !== 0) {

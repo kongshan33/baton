@@ -1,8 +1,9 @@
+import { pathCollisions } from '../workspace/collisions.js';
 import { scan } from '../domain/secrets.js';
 import { hash } from '../domain/hash.js';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -18,11 +19,26 @@ import {
 import { verifyEvidenceChain } from '../domain/evidence-chain.js';
 import type { Store } from '../store/store.js';
 import { latestPolicySnapshot, listGateCheckResults } from '../store/v08.js';
-import { readGitIdentity } from '../git/commit.js';
+import { checkSetState } from '../checks/sets.js';
+import { changedTreePaths, git } from '../workspace/workspace.js';
+import {
+  mergeFollowup,
+  recordMergeEvent,
+  replayProblems,
+  runReplayChecks,
+  saveReplay,
+  sourceProblems,
+} from './merge-replay.js';
+import { createCommitTree, readGitIdentity } from '../git/commit.js';
 import { resolveHooksPath, runCommitHooks } from '../git/hooks.js';
 import { finalMessage, type CommitMessageFacts } from '../git/message.js';
-import { executePush, pushPlan, type PushPlanRelation } from '../git/push.js';
-import { createSignedSquashCommit, readSigningConfig } from '../git/sign.js';
+import { executePush, pushPlan, inspectPushRange } from '../git/push.js';
+import {
+  commitHasSignatureHeader,
+  createSignedSquashCommit,
+  readSigningConfig,
+  redactGitOutput,
+} from '../git/sign.js';
 import { parseBatonTrailers, type BatonCommitTrailers } from '../git/trailers.js';
 import { onMissionPredecessorMerged } from './mission.js';
 
@@ -40,6 +56,7 @@ export interface WorktreeStatusSnapshot {
   headRevision: string | null;
   /** Modified, staged, or deleted tracked files. */
   trackedChanges: string[];
+  ignoreCase?: boolean;
   /** Untracked OR git-ignored files that exist on disk. */
   untrackedAndIgnored: string[];
   /** Ongoing git operations detected in `.git` (`MERGE_HEAD`, `rebase-*`, `CHERRY_PICK_HEAD`, `sequencer/`, `REVERT_HEAD`). */
@@ -67,8 +84,7 @@ export function checkedOutGate(
   if (status.trackedChanges.length > 0) {
     reasons.push({ kind: 'dirty_tracked', paths: [...status.trackedChanges].sort() });
   }
-  const incomingSet = new Set(incomingFiles);
-  const collisions = status.untrackedAndIgnored.filter((p) => incomingSet.has(p)).sort();
+  const collisions = pathCollisions(status.untrackedAndIgnored, incomingFiles, status.ignoreCase);
   if (collisions.length > 0) {
     reasons.push({ kind: 'path_collision', paths: collisions });
   }
@@ -110,25 +126,20 @@ export function inspectWorktreeStatus(worktreePath: string): WorktreeStatusSnaps
   const headRevision = headRes.status === 0 ? headRes.stdout.trim() : null;
 
   const statusRes = runGit(worktreePath, [
+    '--no-optional-locks',
     'status',
     '--porcelain=v1',
-    '--ignored=matching',
-    '-uall',
+    '--no-renames',
+    '-z',
+    '--untracked-files=no',
   ]);
-  const trackedChanges: string[] = [];
-  const untrackedAndIgnored: string[] = [];
-  if (statusRes.status === 0) {
-    for (const line of statusRes.stdout.split(/\r?\n/)) {
-      if (line.length < 4) continue;
-      const xy = line.slice(0, 2);
-      const path = line.slice(3).replace(/^.* -> /, '');
-      if (xy === '??' || xy === '!!') {
-        untrackedAndIgnored.push(path);
-      } else {
-        trackedChanges.push(path);
-      }
-    }
-  }
+  const others = runGit(worktreePath, ['ls-files', '--others', '-z']);
+  if (statusRes.status !== 0 || others.status !== 0) throw new Conflict('cannot inspect worktree');
+  const trackedChanges = statusRes.stdout
+    .split('\0')
+    .filter(Boolean)
+    .map((s) => s.slice(3));
+  const untrackedAndIgnored = others.stdout.split('\0').filter(Boolean);
 
   const gitDirRes = runGit(worktreePath, ['rev-parse', '--path-format=absolute', '--git-dir']);
   const gitDir = gitDirRes.status === 0 ? gitDirRes.stdout.trim() : join(worktreePath, '.git');
@@ -144,6 +155,8 @@ export function inspectWorktreeStatus(worktreePath: string): WorktreeStatusSnaps
 
   return {
     worktreePath,
+    ignoreCase:
+      runGit(worktreePath, ['config', '--bool', 'core.ignorecase']).stdout.trim() === 'true',
     checkedOutBranch,
     headRevision,
     trackedChanges,
@@ -154,19 +167,21 @@ export function inspectWorktreeStatus(worktreePath: string): WorktreeStatusSnaps
 
 /** Finds all worktrees currently having `branch` checked out via `git worktree list --porcelain`. */
 export function worktreesForBranch(repoPath: string, branch: string): string[] {
-  const res = runGit(repoPath, ['worktree', 'list', '--porcelain']);
-  if (res.status !== 0) return [];
-  const targetRef = `refs/heads/${branch}`;
+  const res = runGit(repoPath, ['worktree', 'list', '--porcelain', '-z']);
+  if (res.status !== 0) throw new Conflict('cannot inspect worktrees');
+  const targetRef = 'refs/heads/' + branch;
   const out: string[] = [];
-  let curWt: string | null = null;
-  for (const line of res.stdout.split(/\r?\n/)) {
-    if (line.startsWith('worktree ')) {
-      curWt = line.slice('worktree '.length).trim();
-    } else if (line.startsWith('branch ')) {
-      const b = line.slice('branch '.length).trim();
-      if (b === targetRef && curWt) out.push(curWt);
-    } else if (line.trim() === '') {
-      curWt = null;
+  for (const record of res.stdout.split('\0\0')) {
+    const fields = record.split('\0');
+    const wt = fields[0]?.slice('worktree '.length);
+    if (!wt) continue;
+    if (fields.includes('branch ' + targetRef)) out.push(wt);
+    else if (fields.includes('detached')) {
+      const dir = git(wt, ['rev-parse', '--absolute-git-dir']);
+      for (const rebase of ['rebase-merge', 'rebase-apply']) {
+        const head = join(dir, rebase, 'head-name');
+        if (existsSync(head) && readFileSync(head, 'utf8').trim() === targetRef) out.push(wt);
+      }
     }
   }
   return out;
@@ -267,6 +282,11 @@ export interface MergeEntryRow {
   targetBranch: string;
   redirectedFrom: string | null;
   waitDetail: string | null;
+  resultingCandidateId: string | null;
+  requiresReview: boolean;
+  localRevisionAtStart: string | null;
+  remoteRevisionAtStart: string | null;
+  remoteName: string | null;
   targetRevisionAtStart: string | null;
   mergedRevision: string | null;
   preMergeBase: string | null;
@@ -294,6 +314,14 @@ function rowToEntry(r: Record<string, unknown>): MergeEntryRow {
     targetBranch: String(r.target_branch),
     redirectedFrom: r.redirected_from == null ? null : String(r.redirected_from),
     waitDetail: r.wait_detail == null ? null : String(r.wait_detail),
+    resultingCandidateId:
+      r.resulting_candidate_id == null ? null : String(r.resulting_candidate_id),
+    requiresReview: Boolean(r.requires_review),
+    localRevisionAtStart:
+      r.local_revision_at_start == null ? null : String(r.local_revision_at_start),
+    remoteRevisionAtStart:
+      r.remote_revision_at_start == null ? null : String(r.remote_revision_at_start),
+    remoteName: r.remote_name == null ? null : String(r.remote_name),
     targetRevisionAtStart:
       r.target_revision_at_start == null ? null : String(r.target_revision_at_start),
     mergedRevision: r.merged_revision == null ? null : String(r.merged_revision),
@@ -336,7 +364,11 @@ export function enqueueMerge(
   const existing = store.db
     .prepare('SELECT * FROM merge_entries WHERE idempotency_key=?')
     .get(input.idempotencyKey) as Record<string, unknown> | undefined;
-  if (existing) return rowToEntry(existing);
+  if (existing) {
+    if (existing.task_id !== input.taskId || existing.project_id !== input.projectId)
+      throw new Conflict('merge idempotency key reused for another candidate');
+    return rowToEntry(existing);
+  }
 
   const task = store.get<Task & { commitMessageEdit?: { text: string } | null }>(
     'tasks',
@@ -354,7 +386,7 @@ export function enqueueMerge(
   const pipeline = store.get<Pipeline>('pipelines', task.id);
   const latestCand = store
     .all<Candidate>('candidates')
-    .filter((c) => c.taskId === task.id && c.purpose !== 'baseline')
+    .filter((c) => c.taskId === task.id && c.purpose !== 'baseline' && c.kind !== 'replay')
     .at(-1);
   const currentCandId = pipeline?.candidateId ?? latestCand?.id;
   if (!currentCandId || currentCandId !== input.candidateId) {
@@ -373,6 +405,18 @@ export function enqueueMerge(
   const id = randomUUID();
   let entry!: MergeEntryRow;
   store.tx(() => {
+    if (task.mergeFollowup?.kind === 'conflict') {
+      const conflict = store.db
+        .prepare("SELECT * FROM merge_entries WHERE id=? AND project_id=? AND state='conflict'")
+        .get(task.mergeFollowup.entryId, task.projectId);
+      if (conflict && JSON.parse(String(conflict.wait_detail)).followupTaskId === task.id) {
+        store.sql(
+          "UPDATE merge_entries SET state='cancelled',updated_at=? WHERE id=?",
+          now,
+          conflict.id,
+        );
+      }
+    }
     const posRow = store.db
       .prepare('SELECT COALESCE(MAX(position), 0) AS m FROM merge_entries WHERE project_id=?')
       .get(input.projectId) as { m: number };
@@ -395,6 +439,8 @@ export function enqueueMerge(
       now,
       now,
     );
+    if (task.mergeFollowup?.kind === 'conflict')
+      store.sql('UPDATE merge_entries SET requires_review=1 WHERE id=?', id);
     const row = store.db
       .prepare('SELECT * FROM merge_entries WHERE idempotency_key=?')
       .get(input.idempotencyKey) as Record<string, unknown>;
@@ -416,8 +462,10 @@ export function redirectMergeBranch(
     | undefined;
   if (!row) throw new Conflict('merge entry not found');
   const entry = rowToEntry(row);
+  if (!['queued', 'waiting_clean_worktree'].includes(entry.state))
+    throw new Conflict('merge redirect requires a pending entry');
   const clean = input.newBranch.trim();
-  if (!clean || clean === entry.targetBranch) {
+  if (!clean || clean === entry.targetBranch || clean === entry.redirectedFrom) {
     throw new Conflict('redirect branch must differ from original target branch');
   }
   const refCheck = runGit(input.repoPath, ['check-ref-format', '--branch', clean]);
@@ -429,7 +477,9 @@ export function redirectMergeBranch(
     store.sql(
       `UPDATE merge_entries
        SET redirected_from=COALESCE(redirected_from, target_branch),
-           target_branch=?, state='queued', wait_detail=NULL, updated_at=?
+           target_branch=?, state='queued', wait_detail=NULL, target_revision_at_start=NULL,
+           local_revision_at_start=NULL,remote_revision_at_start=NULL,resulting_candidate_id=NULL,
+           squash_revision=NULL,signature_status=NULL,push_result=NULL,push_status=NULL,push_error=NULL,updated_at=?
        WHERE id=?`,
       clean,
       now,
@@ -483,473 +533,684 @@ export function checkRevertEligibility(entry: {
   return { ok: true };
 }
 
-/**
- * Executes a single queued/waiting MergeEntry through design §20.4:
- * 1. Resolve target branch (and optional remote fetch + `pushPlan`)
- * 2. Replay candidate tree onto target (using `merge-tree` / candidate tree)
- * 3. Build squash commit message with v0.8 6 Baton Trailers (Task 36.3, R33.4) & run commit hooks
- * 4. Create squash commit (signed if required)
- * 5. Optional fast-forward push before local write
- * 6. Checked-out worktree gate (DD-11) + CAS `update-ref` + `read-tree -m -u` (rollback ref on failure)
- * 7. Mark `merged` (`merged_revision = squash_revision`, `pre_merge_base`) and unlock Mission successor (R17.3)
- */
-export function processMergeEntry(
-  store: Store,
-  input: {
-    entryId: string;
-    repoPath: string;
-    remoteName?: string | null;
-    autoPush?: boolean;
-    requireSigning?: boolean;
-    now?: number;
-    /** Test hook to simulate `read-tree -m -u` failure after CAS `update-ref`. */
-    injectReadTreeFail?: boolean;
-  },
-): MergeEntryRow {
-  const rawRow = store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(input.entryId) as
-    | Record<string, unknown>
-    | undefined;
-  if (!rawRow) throw new Conflict('merge entry not found');
-  const entry = rowToEntry(rawRow);
-  const now = input.now ?? Date.now();
+interface MergeInput {
+  entryId: string;
+  repoPath: string;
+  remoteName?: string | null;
+  autoPush?: boolean;
+  requireSigning?: boolean;
+  now?: number;
+  injectReadTreeFail?: boolean;
+  signRetrySeconds?: number;
+}
 
-  const task = store.get<Task>('tasks', entry.taskId);
-  const cand = store.get<Candidate>('candidates', entry.candidateId);
-  if (!task || !cand) throw new Conflict('task or candidate missing for merge entry');
+function getEntry(store: Store, id: string) {
+  const row = store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(id);
+  if (!row) throw new Conflict('merge entry not found');
+  return rowToEntry(row);
+}
 
-  const idGate = readGitIdentity(input.repoPath);
-  if (!idGate.ok || !idGate.identity) {
-    throw new Conflict(`git identity missing: ${idGate.missing.join(', ')}`);
-  }
+function readLocal(repo: string, branch: string) {
+  const result = runGit(repo, ['rev-parse', '--verify', '-q', 'refs/heads/' + branch]);
+  if (result.status === 1) return null;
+  if (result.status !== 0) throw new Conflict('local target unavailable');
+  return result.stdout.trim();
+}
 
-  // Step 1: resolve local target branch (create from base if redirected to new branch)
-  const localRef = `refs/heads/${entry.targetBranch}`;
-  const localRevRes = runGit(input.repoPath, ['rev-parse', '--verify', '-q', localRef]);
-  const isNewBranch = localRevRes.status !== 0;
-  const localRev = isNewBranch ? cand.base : localRevRes.stdout.trim();
-
-  // Optional remote fetch + pushPlan
-  let remoteRev: string | null = null;
-  let relation: PushPlanRelation = 'equal';
-  const hasRemote = Boolean(input.remoteName);
-  if (input.autoPush && hasRemote && !entry.redirectedFrom) {
-    const fetchRes = runGit(
-      input.repoPath,
-      [
-        'fetch',
-        '--no-tags',
-        '--no-recurse-submodules',
-        input.remoteName!,
-        `+refs/heads/${entry.targetBranch}:refs/remotes/${input.remoteName}/${entry.targetBranch}`,
-      ],
-      120_000,
-    );
-    if (fetchRes.status !== 0) {
-      relation = 'fetch_failed';
-    } else {
-      const rRev = runGit(input.repoPath, [
-        'rev-parse',
-        '--verify',
-        '-q',
-        `refs/remotes/${input.remoteName}/${entry.targetBranch}`,
-      ]);
-      remoteRev = rRev.status === 0 ? rRev.stdout.trim() : null;
-      if (remoteRev === localRev) relation = 'equal';
-      else if (remoteRev) {
-        const isLocalAnc =
-          runGit(input.repoPath, ['merge-base', '--is-ancestor', localRev, remoteRev]).status === 0;
-        const isRemoteAnc =
-          runGit(input.repoPath, ['merge-base', '--is-ancestor', remoteRev, localRev]).status === 0;
-        if (isLocalAnc) relation = 'local_behind_remote';
-        else if (isRemoteAnc) relation = 'local_ahead_mq_only';
-        else relation = 'diverged_mq_only';
-      }
-    }
-  }
-
-  const plan = pushPlan({
-    autoPushEnabled: Boolean(input.autoPush),
-    hasUpstream: hasRemote,
-    isRedirectedBranch: Boolean(entry.redirectedFrom),
-    localRevision: localRev,
-    remoteRevision: remoteRev,
-    relation,
-  });
-
-  const targetRevisionAtStart = plan.targetRevisionAtStart;
-
-  // Step 2: compute replayed tree (if target moved since cand.base, use merge-tree; else cand.tree)
-  let squashTree = cand.tree;
-  if (targetRevisionAtStart !== cand.base) {
-    // Create temporary commit for candidate tree so merge-tree can 3-way merge
-    const tempCandCommit = runGit(input.repoPath, [
-      'commit-tree',
-      cand.tree,
-      '-p',
-      cand.base,
-      '-m',
-      'baton replay temp',
-    ]);
-    if (tempCandCommit.status !== 0) {
-      throw new Conflict(`failed to prepare replay commit: ${tempCandCommit.stderr}`);
-    }
-    const mt = runGit(input.repoPath, [
-      'merge-tree',
-      '--write-tree',
-      targetRevisionAtStart,
-      tempCandCommit.stdout.trim(),
-    ]);
-    if (mt.status === 1) {
-      store.sql(
-        "UPDATE merge_entries SET state='conflict', wait_detail=?, updated_at=? WHERE id=?",
-        mt.stdout.slice(0, 4096),
-        now,
-        entry.id,
-      );
-      return rowToEntry(
-        store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-          string,
-          unknown
-        >,
-      );
-    }
-    if (mt.status !== 0) {
-      store.sql(
-        "UPDATE merge_entries SET state='failed', wait_detail=?, updated_at=? WHERE id=?",
-        mt.stderr.slice(0, 4096),
-        now,
-        entry.id,
-      );
-      return rowToEntry(
-        store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-          string,
-          unknown
-        >,
-      );
-    }
-    squashTree = mt.stdout.split(/\r?\n/)[0].trim();
-  }
-
-  // Step 3: Build final commit message with v0.8 6 Baton Trailers (Task 36.3, R33.4)
-  const changedFiles = runGit(input.repoPath, [
-    'diff',
-    '--name-only',
-    targetRevisionAtStart,
-    squashTree,
-  ])
-    .stdout.split(/\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean);
-
-  const gateResults = listGateCheckResults(store, task.id);
-  const chain = verifyEvidenceChain(gateResults);
-  const policySnap = latestPolicySnapshot(store, entry.projectId);
-  const review = store
-    .all<Review>('reviews')
-    .filter((r) => r.taskId === task.id && r.candidateId === cand.id)
-    .at(-1);
-  const passedLevels = Array.from(
-    new Set(gateResults.filter((r) => r.status === 'PASS').map((r) => r.gateLevel)),
+function resetPlan(store: Store, entry: MergeEntryRow, reason: string) {
+  store.sql(
+    `UPDATE merge_entries SET state='rebasing',wait_detail=?,resulting_candidate_id=NULL,
+    target_revision_at_start=NULL,local_revision_at_start=NULL,remote_revision_at_start=NULL,
+    squash_revision=NULL,message_final=NULL,signature_status=NULL,sign_wait_reason=NULL,
+    push_status=NULL,push_result=NULL,push_error=NULL,updated_at=? WHERE id=?`,
+    reason,
+    Date.now(),
+    entry.id,
   );
+  return getEntry(store, entry.id);
+}
 
-  const msgFacts: CommitMessageFacts = {
+function destination(
+  store: Store,
+  repo: string,
+  entry: MergeEntryRow,
+  remote: string,
+  local: string,
+) {
+  const owned = store.db.prepare(`SELECT 1 FROM merge_entries WHERE project_id=? AND target_branch=?
+    AND state IN ('merged','reverted') AND merged_revision=? AND squash_revision=merged_revision`);
+  return inspectPushRange(
+    repo,
+    remote,
+    entry.targetBranch,
+    local,
+    (sha) => !!owned.get(entry.projectId, entry.targetBranch, sha),
+  );
+}
+
+function messageFor(
+  store: Store,
+  entry: MergeEntryRow,
+  task: Task,
+  candidate: Candidate,
+  changedFiles: string[],
+) {
+  const all = listGateCheckResults(store, task.id);
+  const chain = verifyEvidenceChain(all);
+  if (!chain.ok) throw new Conflict('broken evidence chain');
+  const gateResults = all.filter(
+    (r) =>
+      r.candidateId === candidate.id &&
+      r.candidateTreeHash === candidate.tree &&
+      r.specVersion === task.specVersion &&
+      r.checkSetVersion === entry.checkSetVersion &&
+      !r.invalidatedAt,
+  );
+  const reviewId = store.get<Pipeline>('pipelines', task.id)?.reviewId;
+  const review = reviewId ? store.get<Review>('reviews', reviewId) : undefined;
+  const reviewer =
+    review?.valid && review.candidateId === candidate.id && review.output?.verdict === 'pass'
+      ? review.integrationId + ' (' + (review.independenceLevel ?? 'L2') + ')'
+      : null;
+  const passed = gateResults.filter((r) => r.status === 'PASS');
+  const facts: CommitMessageFacts = {
     taskId: task.id,
     specVersion: task.specVersion,
     title: task.title || task.goal,
     changedFiles,
     scopePaths: task.scopePaths,
-    checksPassed: gateResults.filter((r) => r.status === 'PASS').length,
-    checksTotal: Math.max(1, gateResults.length),
+    checksPassed: passed.length,
+    checksTotal: gateResults.length,
     checkSetVersion: entry.checkSetVersion ?? 0,
     agentLabel: 'baton',
-    reviewerLabel: review ? `${review.integrationId} (${review.independenceLevel ?? 'L2'})` : null,
+    reviewerLabel: reviewer,
     v08Trailers: {
       taskId: task.id,
-      policyHash: policySnap?.policyHash ?? gateResults[0]?.policyHash ?? 'default',
-      gatesPassed: passedLevels.length ? passedLevels : ['GATE_1_BOUNDARY'],
-      reviewedBy: review ? `${review.integrationId} (${review.independenceLevel ?? 'L2'})` : 'none',
-      treeHash: squashTree,
+      policyHash:
+        gateResults[0]?.policyHash ??
+        latestPolicySnapshot(store, entry.projectId)?.policyHash ??
+        'default',
+      gatesPassed: [...new Set(passed.map((r) => r.gateLevel))],
+      reviewedBy: reviewer ?? 'none',
+      treeHash: candidate.tree,
       evidenceDigest: chain.digest,
     },
   };
-  const messageFinal = finalMessage(entry.messageOverride, msgFacts);
+  return finalMessage(entry.messageOverride, facts);
+}
 
-  // Run commit hooks (pre-commit & commit-msg, never skipped)
-  const hookRes = runCommitHooks({
-    repoPath: input.repoPath,
-    parent: targetRevisionAtStart,
-    tree: squashTree,
-    message: messageFinal,
-  });
-  if (!hookRes.ok) {
-    if (hookRes.failedStage === 'commit-msg') {
-      const waitPayload = {
-        stage: 'squash',
-        parent: targetRevisionAtStart,
-        tree: squashTree,
-        hookModifiedFiles: hookRes.hookModifiedFiles,
-        preCommitKey: hookRes.preCommitKey,
-        hookFingerprint: hookRes.hookFingerprint,
-        text: scan(messageFinal).length ? '' : messageFinal,
-        output: `${hookRes.stdout}\n${hookRes.stderr}`.trim(),
-        since: now,
-      };
-      store.sql(
-        "UPDATE merge_entries SET state='message_wait', message_wait_stage='squash', message_wait=?, updated_at=? WHERE id=?",
-        JSON.stringify(waitPayload),
-        now,
-        entry.id,
-      );
-    } else {
-      store.sql(
-        "UPDATE merge_entries SET state='failed', wait_detail=?, updated_at=? WHERE id=?",
-        `pre-commit hook failed: ${hookRes.stderr || hookRes.stdout}`.slice(0, 4096),
-        now,
-        entry.id,
-      );
-    }
-    return rowToEntry(
-      store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-        string,
-        unknown
-      >,
-    );
-  }
-  if (hookRes.hookModifiedFiles.length > 0) {
-    // R25.5: squash pre-commit modifying files fails the squash and asks for repair
+function hooksPassed(
+  store: Store,
+  entry: MergeEntryRow,
+  task: Task,
+  repoPath: string,
+  stage: 'squash' | 'replay',
+  parent: string,
+  tree: string,
+  message: string,
+) {
+  const hook = runCommitHooks({ repoPath, parent, tree, message });
+  if (hook.ok && !hook.hookModifiedFiles.length) return true;
+  const output = redactGitOutput((hook.stdout + '\n' + hook.stderr).trim()).slice(0, 4096);
+  if (hook.failedStage === 'commit-msg' && !hook.hookModifiedFiles.length) {
+    const payload = {
+      stage,
+      parent,
+      tree,
+      hookModifiedFiles: [],
+      preCommitKey: hook.preCommitKey,
+      hookFingerprint: hook.hookFingerprint,
+      text: scan(message).length ? '' : message,
+      output,
+      since: Date.now(),
+    };
     store.sql(
-      "UPDATE merge_entries SET state='failed', wait_detail=?, updated_at=? WHERE id=?",
-      `pre-commit hook modified files during squash: ${hookRes.hookModifiedFiles.join(', ')}`,
-      now,
+      `UPDATE merge_entries SET state='message_wait',message_wait_stage=?,message_wait=?,updated_at=? WHERE id=?`,
+      stage,
+      JSON.stringify(payload),
+      Date.now(),
       entry.id,
     );
-    return rowToEntry(
-      store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-        string,
-        unknown
-      >,
+  } else {
+    mergeFollowup(
+      store,
+      entry,
+      task,
+      entry.targetRevisionAtStart ?? parent,
+      hook.hookModifiedFiles.length
+        ? 'hook_modified_files: ' + hook.hookModifiedFiles.join(', ')
+        : 'pre_commit_failed: ' + output,
+      [],
+      stage === 'replay' && hook.hookModifiedFiles.length ? hook.hookModifiedFiles : undefined,
     );
   }
+  return false;
+}
 
-  // Step 4: Create squash commit (signed if required)
-  const signingCfg = readSigningConfig(input.repoPath, Boolean(input.requireSigning));
-  const commitRes = createSignedSquashCommit({
-    repoPath: input.repoPath,
-    tree: squashTree,
-    parent: targetRevisionAtStart,
-    message: messageFinal,
-    identity: idGate.identity,
-    signing: signingCfg,
-  });
-  if (!commitRes.ok) {
-    store.sql(
-      "UPDATE merge_entries SET state='signing_wait', sign_wait_reason=?, wait_detail=?, updated_at=? WHERE id=?",
-      commitRes.reason,
-      commitRes.detail,
-      now,
-      entry.id,
-    );
-    return rowToEntry(
-      store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-        string,
-        unknown
-      >,
-    );
-  }
-  const squashSha = commitRes.commit;
-
-  // Step 5: Push before local write if planned
-  let pushStatus: 'pushed' | 'failed' | 'not_pushed' =
-    plan.pushStatus === 'pushing' ? 'pushed' : plan.pushStatus;
-  let pushError: string | null = plan.reason;
-
-  if (plan.shouldPush && input.remoteName) {
-    store.sql(
-      `UPDATE merge_entries
-       SET state='pushing', push_status='pushing', squash_revision=?, signature_status=?,
-           message_final=?, target_revision_at_start=?, local_revision_at_start=?,
-           remote_name=?, remote_revision_at_start=?, check_set_version=COALESCE(check_set_version, 0), updated_at=?
-       WHERE id=?`,
-      squashSha,
-      commitRes.signatureStatus,
-      messageFinal,
-      targetRevisionAtStart,
-      localRev,
-      input.remoteName,
-      remoteRev,
-      now,
-      entry.id,
-    );
-    const pushRes = executePush({
-      repoPath: input.repoPath,
-      hooksPath: resolveHooksPath(input.repoPath),
-      remote: input.remoteName,
-      squashCommit: squashSha,
-      branch: entry.targetBranch,
-    });
-    if (pushRes.kind === 'non_fast_forward') {
-      // R25.25: remote moved ahead -> drop squash commit and return to rebasing without touching local ref
-      store.sql(
-        "UPDATE merge_entries SET state='rebasing', push_status='failed', push_error='non_fast_forward', updated_at=? WHERE id=?",
-        now,
-        entry.id,
-      );
-      return rowToEntry(
-        store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-          string,
-          unknown
-        >,
-      );
-    }
-    if (!pushRes.ok) {
-      pushStatus = 'failed';
-      pushError = `${pushRes.kind}: ${pushRes.stderr}`.slice(0, 1024);
-    } else {
-      pushStatus = 'pushed';
-      pushError = null;
-    }
-  }
-
-  // Step 6: Checked-out worktree gate (DD-11) + CAS update-ref + read-tree -m -u
-  const checkedOutWts = worktreesForBranch(input.repoPath, entry.targetBranch);
-  for (const wtPath of checkedOutWts) {
-    const wtStatus = inspectWorktreeStatus(wtPath);
-    const gate = checkedOutGate(wtStatus, changedFiles, entry.targetBranch, localRev);
-    if (gate.action === 'wait') {
-      if (pushStatus === 'pushed') {
-        // R25.24: already pushed -> mark merged with local_sync='pending'
-        store.tx(() => {
-          store.sql(
-            `UPDATE merge_entries
-             SET state='merged', squash_revision=?, merged_revision=?, pre_merge_base=?,
-                 signature_status=?, message_final=?, push_status='pushed', push_error=NULL,
-                 local_sync='pending', wait_detail=?, check_set_version=COALESCE(check_set_version, 0), updated_at=?
-             WHERE id=?`,
-            squashSha,
-            squashSha,
-            targetRevisionAtStart,
-            commitRes.signatureStatus,
-            messageFinal,
-            JSON.stringify({ worktree: wtPath, reasons: gate.reasons }),
-            now,
-            entry.id,
-          );
-          onMissionPredecessorMerged(store, entry.taskId, squashSha, now);
-        });
-        return rowToEntry(
-          store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-            string,
-            unknown
-          >,
-        );
-      }
-      store.sql(
-        "UPDATE merge_entries SET state='waiting_clean_worktree', wait_detail=?, updated_at=? WHERE id=?",
-        JSON.stringify({ worktree: wtPath, branch: entry.targetBranch, reasons: gate.reasons }),
-        now,
-        entry.id,
-      );
-      return rowToEntry(
-        store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-          string,
-          unknown
-        >,
-      );
-    }
-    if (gate.action === 'rebase') {
-      store.sql(
-        "UPDATE merge_entries SET state='rebasing', wait_detail=?, updated_at=? WHERE id=?",
-        gate.reason,
-        now,
-        entry.id,
-      );
-      return rowToEntry(
-        store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-          string,
-          unknown
-        >,
-      );
-    }
-  }
-
-  // CAS update-ref on target branch
-  const expectedOld = isNewBranch ? '0'.repeat(40) : localRev;
-  const casRes = runGit(input.repoPath, ['update-ref', localRef, squashSha, expectedOld]);
-  if (casRes.status !== 0) {
-    store.sql(
-      "UPDATE merge_entries SET state='rebasing', wait_detail='cas_update_ref_failed', updated_at=? WHERE id=?",
-      now,
-      entry.id,
-    );
-    return rowToEntry(
-      store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-        string,
-        unknown
-      >,
-    );
-  }
-
-  // Update each checked-out worktree via `read-tree -m -u`; rollback ref on failure (DD-11)
-  for (const wtPath of checkedOutWts) {
-    const rtOk = input.injectReadTreeFail
-      ? false
-      : runGit(wtPath, ['read-tree', '-m', '-u', localRev, squashSha]).status === 0;
-    if (!rtOk) {
-      // Rollback ref via CAS
-      runGit(input.repoPath, ['update-ref', localRef, expectedOld, squashSha]);
-      store.sql(
-        "UPDATE merge_entries SET state='waiting_clean_worktree', wait_detail='read_tree_failed_rolled_back', updated_at=? WHERE id=?",
-        now,
-        entry.id,
-      );
-      return rowToEntry(
-        store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-          string,
-          unknown
-        >,
-      );
-    }
-  }
-
-  // Step 7: Mark merged & unlock Mission successor in same transaction (R17.3, R18.1, R18.10)
-  const revertsEntryId = (task as Task & { revertsMergeEntryId?: string }).revertsMergeEntryId;
-  store.tx(() => {
-    store.sql(
-      `UPDATE merge_entries
-       SET state='merged', squash_revision=?, merged_revision=?, pre_merge_base=?,
-           signature_status=?, message_final=?, push_status=?, push_error=?,
-           local_sync='synced', wait_detail=NULL,
-           check_set_version=COALESCE(check_set_version, 0), updated_at=?
-       WHERE id=?`,
-      squashSha,
-      squashSha,
-      targetRevisionAtStart,
-      commitRes.signatureStatus,
-      messageFinal,
-      pushStatus,
-      pushError,
-      now,
-      entry.id,
-    );
-    if (revertsEntryId) {
-      store.sql(
-        "UPDATE merge_entries SET state='reverted', reverted_by_task_id=?, updated_at=? WHERE id=? AND state='merged'",
-        entry.taskId,
-        now,
-        revertsEntryId,
-      );
-    }
-    onMissionPredecessorMerged(store, entry.taskId, squashSha, now);
-  });
-
-  return rowToEntry(
-    store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entry.id) as Record<
-      string,
-      unknown
-    >,
+function matchesReplay(
+  repo: string,
+  entry: MergeEntryRow,
+  task: Task,
+  original: Candidate,
+  replay: Candidate,
+) {
+  return (
+    replay.id === entry.resultingCandidateId &&
+    replay.kind === 'replay' &&
+    replay.replayOf === original.id &&
+    replay.taskId === task.id &&
+    replay.projectId === entry.projectId &&
+    replay.mergeEntryId === entry.id &&
+    replay.base === entry.targetRevisionAtStart &&
+    replay.replayCheckSetVersion === entry.checkSetVersion &&
+    replay.specVersion === task.specVersion &&
+    replay.inputSeq === task.inputSeq &&
+    !!replay.commit &&
+    git(repo, ['rev-parse', replay.commit + '^{tree}']) === replay.tree &&
+    git(repo, ['rev-parse', replay.commit + '^']) === replay.base &&
+    existsSync(replay.archive) &&
+    hash(readFileSync(replay.archive)) === replay.sha256
   );
 }
 
+/** Only a verified candidate can be used to prepare a durable write intent. */
+export function processMergeEntry(store: Store, input: MergeInput): MergeEntryRow {
+  const reload = () => getEntry(store, input.entryId);
+  let entry = reload();
+  const repo = input.repoPath;
+  const now = input.now ?? Date.now();
+  if (entry.state === 'merged' || entry.state === 'reverted') {
+    if (input.autoPush && input.remoteName && entry.pushStatus !== 'pushed')
+      retryPush(store, entry, repo, input.remoteName);
+    return reload();
+  }
+  if (['conflict', 'failed', 'cancelled', 'message_wait'].includes(entry.state)) return entry;
+  const head = store.db
+    .prepare(
+      `SELECT id FROM merge_entries WHERE project_id=? AND state NOT IN ('merged','reverted','cancelled','failed') ORDER BY position LIMIT 1`,
+    )
+    .get(entry.projectId);
+  if (head?.id !== entry.id) throw new Conflict('only the FIFO head may advance');
+  const task = store.get<Task>('tasks', entry.taskId);
+  const original = store.get<Candidate>('candidates', entry.candidateId);
+  if (!task || !original) throw new Conflict('task or candidate missing for merge entry');
+  if (entry.squashRevision && (entry.state === 'pushing' || entry.state === 'merging')) {
+    return finishDelivery(store, input, entry, task, true);
+  }
+  const local = readLocal(repo, entry.targetBranch);
+  if (!local && !entry.redirectedFrom) throw new Conflict('target branch missing');
+  const localRev = local ?? original.base;
+  const remote = input.remoteName;
+  const range =
+    input.autoPush && remote && !entry.redirectedFrom
+      ? destination(store, repo, entry, remote, localRev)
+      : null;
+  const plan = pushPlan({
+    autoPushEnabled: !!input.autoPush,
+    hasUpstream: !!remote,
+    isRedirectedBranch: !!entry.redirectedFrom,
+    localRevision: localRev,
+    remoteRevision: range?.remoteRevision ?? null,
+    relation: range?.relation ?? 'equal',
+    fetchErrorKind: range?.fetchErrorKind,
+  });
+  const target = plan.targetRevisionAtStart;
+  const moved = target !== original.base;
+  const version = moved
+    ? checkSetState(store, entry.projectId).currentVersion
+    : (store.get<Pipeline>('pipelines', task.id)?.checkSetVersion ?? 0);
+  if (
+    entry.targetRevisionAtStart &&
+    (entry.targetRevisionAtStart !== target ||
+      entry.localRevisionAtStart !== local ||
+      entry.checkSetVersion !== version)
+  )
+    return resetPlan(store, entry, 'target_or_checks_changed');
+  const reject = (why: string, ids: string[] = []) => {
+    mergeFollowup(store, entry, task, target, why, ids);
+    return reload();
+  };
+  const problems = sourceProblems(store, entry, task, original, now);
+  if (problems.length) return reject('source_evidence_rejected', problems);
+  const identity = readGitIdentity(repo).identity;
+  if (!identity) throw new Conflict('git identity missing');
+  if (version === null) return reject('check_set_missing');
+  store.sql(
+    `UPDATE merge_entries SET target_revision_at_start=?,local_revision_at_start=?,remote_revision_at_start=?,
+    remote_name=?,check_set_version=?,updated_at=? WHERE id=?`,
+    target,
+    local,
+    range?.remoteRevision ?? null,
+    remote ?? null,
+    version,
+    now,
+    entry.id,
+  );
+  entry = reload();
+  let candidate = original;
+  if (moved) {
+    if (!entry.resultingCandidateId) {
+      const message = messageFor(
+        store,
+        entry,
+        task,
+        original,
+        changedTreePaths(repo, original.base, original.tree),
+      );
+      // Older frozen candidates store only a tree. Materialize a one-parent input to merge-tree.
+      let originalCommit = original.commit;
+      if (!originalCommit) {
+        if (!hooksPassed(store, entry, task, repo, 'replay', original.base, original.tree, message))
+          return reload();
+        const temp = createCommitTree({
+          repoPath: repo,
+          parent: original.base,
+          tree: original.tree,
+          message,
+          identity,
+        });
+        if (!temp.ok) return reject('replay_source_failed');
+        originalCommit = temp.commit;
+      }
+      const mt = runGit(repo, [
+        'merge-tree',
+        '--write-tree',
+        '--name-only',
+        '-z',
+        target,
+        originalCommit,
+      ]);
+      if (mt.status === 1) {
+        const files = mt.stdout.split('\0\0')[0].split('\0').slice(1).filter(Boolean);
+        mergeFollowup(store, entry, task, target, 'merge_conflict', [], files);
+        return reload();
+      }
+      if (mt.status !== 0) return reject('merge_tree_failed');
+      const tree = mt.stdout.split('\0')[0].trim();
+      if (!hooksPassed(store, entry, task, repo, 'replay', target, tree, message)) return reload();
+      const replayCommit = createCommitTree({
+        repoPath: repo,
+        tree,
+        parent: target,
+        message,
+        identity,
+      });
+      if (!replayCommit.ok) return reject('replay_commit_failed');
+      saveReplay(store, repo, entry, task, original, target, tree, replayCommit.commit, version);
+      return reload();
+    }
+    const replay = store.get<Candidate>('candidates', entry.resultingCandidateId);
+    if (!replay || !matchesReplay(repo, entry, task, original, replay))
+      return reject('replay_binding_rejected', [entry.resultingCandidateId]);
+    candidate = replay;
+    if (entry.state === 'verifying') {
+      runReplayChecks(store, repo, entry, task, original, candidate);
+      return reload();
+    }
+    const invalid = replayProblems(store, repo, entry, task, candidate);
+    if (invalid.length) return reject('replay_evidence_rejected', invalid);
+  }
+  const message = messageFor(
+    store,
+    entry,
+    task,
+    candidate,
+    changedTreePaths(repo, target, candidate.tree),
+  );
+  if (!hooksPassed(store, entry, task, repo, 'squash', target, candidate.tree, message))
+    return reload();
+  const signing = readSigningConfig(repo, !!input.requireSigning);
+  const commit = createSignedSquashCommit({
+    repoPath: repo,
+    tree: candidate.tree,
+    parent: target,
+    message,
+    identity,
+    signing,
+  });
+  if (!commit.ok) {
+    store.sql(
+      `UPDATE merge_entries SET state='signing_wait',sign_wait_reason=?,wait_detail=?,next_sign_retry_at=?,updated_at=? WHERE id=?`,
+      commit.reason,
+      commit.detail,
+      now + (input.signRetrySeconds ?? 60) * 1000,
+      now,
+      entry.id,
+    );
+    return reload();
+  }
+  if (readLocal(repo, entry.targetBranch) !== local)
+    return resetPlan(store, entry, 'local_target_changed');
+  if (
+    git(repo, ['rev-parse', commit.commit + '^{tree}']) !== candidate.tree ||
+    git(repo, ['rev-parse', commit.commit + '^']) !== target
+  )
+    return reject('squash_binding_rejected', [candidate.id]);
+  store.tx(() => {
+    store.sql(
+      `UPDATE merge_entries SET state=?,squash_revision=?,signature_status=?,sign_wait_reason=NULL,next_sign_retry_at=NULL,
+      message_final=?,push_status=?,push_error=?,push_result=NULL,wait_detail=NULL,updated_at=? WHERE id=?`,
+      plan.shouldPush ? 'pushing' : 'merging',
+      commit.commit,
+      commit.signatureStatus,
+      message,
+      plan.pushStatus,
+      plan.reason,
+      now,
+      entry.id,
+    );
+  });
+  return finishDelivery(store, input, reload(), task, false);
+}
+function markPushed(store: Store, entry: MergeEntryRow, remote: string, commits: string[]) {
+  const at = Date.now();
+  for (const sha of new Set(commits)) {
+    store.sql(
+      `UPDATE merge_entries SET push_status='pushed',push_error=NULL,remote_name=?,push_result=?,updated_at=?
+      WHERE project_id=? AND target_branch=? AND merged_revision=? AND state IN ('merged','reverted') AND push_status<>'pushed'`,
+      remote,
+      JSON.stringify({ remote, branch: entry.targetBranch, revision: sha, at }),
+      at,
+      entry.projectId,
+      entry.targetBranch,
+      sha,
+    );
+  }
+}
+
+function send(repoPath: string, entry: MergeEntryRow, remote: string) {
+  return executePush({
+    repoPath,
+    hooksPath: resolveHooksPath(repoPath),
+    remote,
+    squashCommit: entry.squashRevision!,
+    branch: entry.targetBranch,
+  });
+}
+
+/** An explicit retry must never create another squash or move the local ref. */
+function retryPush(store: Store, entry: MergeEntryRow, repo: string, remote: string) {
+  const sha = entry.mergedRevision!;
+  const range = destination(store, repo, entry, remote, sha);
+  const plan = pushPlan({
+    ...range,
+    autoPushEnabled: true,
+    hasUpstream: true,
+    isRedirectedBranch: false,
+    localRevision: sha,
+  });
+  let error = plan.reason;
+  if (range.relation === 'local_ahead_mq_only') {
+    store.sql(
+      "UPDATE merge_entries SET push_status='pushing',remote_name=?,updated_at=? WHERE id=?",
+      remote,
+      Date.now(),
+      entry.id,
+    );
+    const result = send(repo, entry, remote);
+    if (!result.ok) error = result.kind === 'non_fast_forward' ? 'remote_diverged' : result.kind;
+  }
+  store.tx(() => {
+    if (error)
+      store.sql(
+        "UPDATE merge_entries SET push_status='failed',push_error=?,updated_at=? WHERE id=?",
+        error,
+        Date.now(),
+        entry.id,
+      );
+    else markPushed(store, entry, remote, [sha, ...range.ahead]);
+  });
+}
+
+type LocalWrite = { ok: true } | { ok: false; reason: string; rebase?: boolean };
+
+/** Recheck all attached worktrees, including paths introduced by a remote fast-forward. */
+function writeLocal(
+  repo: string,
+  entry: MergeEntryRow,
+  old: string | null,
+  injectFail = false,
+): LocalWrite {
+  const sha = entry.squashRevision!,
+    branch = entry.targetBranch,
+    ref = 'refs/heads/' + branch;
+  const current = readLocal(repo, branch);
+  if (current === sha) {
+    // A crash can leave the ref advanced and the index at the previous tree. Only resume
+    // read-tree with that exact index and unchanged files. Never reset a user's edits.
+    const before = entry.localRevisionAtStart;
+    for (const wt of worktreesForBranch(repo, branch)) {
+      if (runGit(wt, ['diff-index', '--quiet', '--cached', sha, '--']).status === 0) continue;
+      if (
+        !before ||
+        runGit(wt, ['diff-index', '--quiet', '--cached', before, '--']).status !== 0 ||
+        runGit(wt, ['update-index', '--refresh']).status !== 0 ||
+        runGit(wt, ['diff-files', '--quiet', '--']).status !== 0
+      )
+        return { ok: false, reason: 'local_index_changed' };
+      const snapshot = inspectWorktreeStatus(wt);
+      const gate = checkedOutGate(
+        { ...snapshot, trackedChanges: [] },
+        changedTreePaths(repo, before, sha),
+        branch,
+        sha,
+      );
+      if (
+        gate.action !== 'write' ||
+        runGit(wt, ['read-tree', '-m', '-u', before, sha]).status !== 0
+      )
+        return { ok: false, reason: 'local_checkout_pending' };
+    }
+    return { ok: true };
+  }
+  if (
+    current !== old ||
+    (old && runGit(repo, ['merge-base', '--is-ancestor', old, sha]).status !== 0)
+  )
+    return { ok: false, reason: 'local_target_changed', rebase: true };
+  const wts = worktreesForBranch(repo, branch);
+  const files = changedTreePaths(repo, old ?? entry.targetRevisionAtStart!, sha);
+  for (const worktree of wts) {
+    const gate = checkedOutGate(inspectWorktreeStatus(worktree), files, branch, old ?? '');
+    if (gate.action === 'wait')
+      return { ok: false, reason: JSON.stringify({ worktree, branch, reasons: gate.reasons }) };
+    if (gate.action === 'rebase') return { ok: false, reason: gate.reason, rebase: true };
+    // read-tree -m requires fresh stat data even when a user restored identical bytes.
+    if (runGit(worktree, ['update-index', '--refresh']).status !== 0)
+      return { ok: false, reason: 'worktree_index_changed' };
+  }
+  if (runGit(repo, ['update-ref', ref, sha, old ?? '0'.repeat(sha.length)]).status !== 0)
+    return { ok: false, reason: 'cas_update_ref_failed', rebase: true };
+  const updated: string[] = [];
+  for (const wt of wts) {
+    if (injectFail || runGit(wt, ['read-tree', '-m', '-u', old!, sha]).status !== 0) {
+      const rolledBack = runGit(repo, ['update-ref', ref, old!, sha]).status === 0;
+      if (rolledBack)
+        for (const prev of updated) runGit(prev, ['read-tree', '-m', '-u', sha, old!]);
+      return {
+        ok: false,
+        reason: rolledBack ? 'read_tree_failed_rolled_back' : 'read_tree_failed_ref_moved',
+      };
+    }
+    updated.push(wt);
+  }
+  return readLocal(repo, branch) === sha
+    ? { ok: true }
+    : { ok: false, reason: 'target_postcondition_failed' };
+}
+
+function finishDelivery(
+  store: Store,
+  input: MergeInput,
+  entry: MergeEntryRow,
+  task: Task,
+  recovering: boolean,
+) {
+  const repo = input.repoPath;
+  const sha = entry.squashRevision!;
+  const remote = entry.remoteName;
+  const target = entry.targetRevisionAtStart!;
+  const reload = () => getEntry(store, entry.id);
+  const candidate = store.get<Candidate>(
+    'candidates',
+    entry.resultingCandidateId ?? entry.candidateId,
+  );
+  if (
+    !candidate ||
+    !target ||
+    git(repo, ['rev-parse', sha + '^{tree}']) !== candidate.tree ||
+    git(repo, ['rev-parse', sha + '^']) !== target
+  )
+    throw new Conflict('pending squash binding mismatch');
+  const range =
+    entry.state === 'pushing' && remote ? destination(store, repo, entry, remote, target) : null;
+  const alreadyPushed =
+    recovering &&
+    range?.remoteRevision &&
+    runGit(repo, ['merge-base', '--is-ancestor', sha, range.remoteRevision]).status === 0;
+  // A committed intent is not proof that a still-pending delivery is authorized after restart.
+  // If a write already happened, reconcile its receipt before considering any new operation.
+  if (
+    recovering &&
+    !alreadyPushed &&
+    entry.pushStatus !== 'pushed' &&
+    readLocal(repo, entry.targetBranch) !== sha
+  ) {
+    if (range && !range.remoteRevision) return entry;
+    const original = store.get<Candidate>('candidates', entry.candidateId);
+    if (!original) throw new Conflict('merge source missing');
+    const ids = sourceProblems(store, entry, task, original, input.now ?? Date.now());
+    if (original.base !== target) {
+      if (checkSetState(store, entry.projectId).currentVersion !== entry.checkSetVersion)
+        return resetPlan(store, entry, 'check_set_changed');
+      if (!matchesReplay(repo, entry, task, original, candidate)) ids.push(candidate.id);
+      else ids.push(...replayProblems(store, repo, entry, task, candidate));
+    } else if (candidate.id !== original.id) ids.push(candidate.id);
+    if (ids.length) {
+      mergeFollowup(store, entry, task, target, 'recovered_evidence_rejected', ids);
+      return reload();
+    }
+    if (
+      readSigningConfig(repo, !!input.requireSigning).required &&
+      !commitHasSignatureHeader(repo, sha)
+    )
+      return resetPlan(store, entry, 'signature_required');
+  }
+  if (range && remote) {
+    let error: string | null = null;
+    let published = false;
+    if (alreadyPushed) {
+      published = true;
+    } else if (!range.remoteRevision) {
+      error = 'fetch_failed:' + range.fetchErrorKind;
+    } else if (
+      range.remoteRevision !== entry.remoteRevisionAtStart ||
+      readLocal(repo, entry.targetBranch) !== entry.localRevisionAtStart ||
+      !['equal', 'local_ahead_mq_only'].includes(range.relation) ||
+      remote !== input.remoteName ||
+      !input.autoPush
+    ) {
+      return resetPlan(store, entry, 'destination_changed');
+    } else {
+      const result = send(repo, entry, remote);
+      if (!result.ok) {
+        const fresh = destination(store, repo, entry, remote, target);
+        if (
+          fresh.remoteRevision &&
+          runGit(repo, ['merge-base', '--is-ancestor', sha, fresh.remoteRevision]).status === 0
+        )
+          published = true;
+        else if (
+          result.kind === 'non_fast_forward' ||
+          (fresh.remoteRevision && fresh.remoteRevision !== range.remoteRevision)
+        )
+          return resetPlan(store, entry, 'non_fast_forward');
+        else error = result.kind;
+      } else published = true;
+    }
+    store.tx(() => {
+      const at = Date.now();
+      const receipt = { remote, branch: entry.targetBranch, revision: sha, at, error };
+      store.sql(
+        `UPDATE merge_entries SET state='merging',push_status=?,push_error=?,push_result=?,updated_at=? WHERE id=?`,
+        published ? 'pushed' : 'failed',
+        error,
+        JSON.stringify(receipt),
+        at,
+        entry.id,
+      );
+      if (published) markPushed(store, entry, remote, range.ahead);
+      recordMergeEvent(
+        store,
+        entry,
+        task,
+        published ? 'merge.pushed' : 'merge.push_failed',
+        receipt,
+      );
+    });
+    entry = reload();
+  }
+  const local = writeLocal(repo, entry, entry.localRevisionAtStart, input.injectReadTreeFail);
+  if (!local.ok && entry.pushStatus !== 'pushed' && readLocal(repo, entry.targetBranch) !== sha) {
+    if (local.rebase) return resetPlan(store, entry, local.reason);
+    store.sql(
+      "UPDATE merge_entries SET state='waiting_clean_worktree',squash_revision=NULL,signature_status=NULL,wait_detail=?,updated_at=? WHERE id=?",
+      local.reason,
+      Date.now(),
+      entry.id,
+    );
+    return reload();
+  }
+  const now = input.now ?? Date.now();
+  store.tx(() => {
+    store.sql(
+      `UPDATE merge_entries SET state='merged',merged_revision=squash_revision,pre_merge_base=target_revision_at_start,
+      local_sync=?,wait_detail=?,updated_at=? WHERE id=?`,
+      local.ok ? 'synced' : 'pending',
+      local.ok ? null : local.reason,
+      now,
+      entry.id,
+    );
+    const reverts = (task as RevertCapableTask).revertsMergeEntryId;
+    if (reverts)
+      store.sql(
+        "UPDATE merge_entries SET state='reverted',reverted_by_task_id=?,updated_at=? WHERE id=? AND state='merged'",
+        entry.taskId,
+        now,
+        reverts,
+      );
+    onMissionPredecessorMerged(store, entry.taskId, sha, now);
+  });
+  return reload();
+}
+
+function reconcileDelivered(store: Store, projectId: string, repo: string) {
+  const rows = store.db
+    .prepare(
+      `SELECT * FROM merge_entries WHERE project_id=? AND state IN ('merged','reverted')
+    AND (local_sync='pending' OR push_status='pushing') ORDER BY position`,
+    )
+    .all(projectId);
+  for (const row of rows) {
+    const entry = rowToEntry(row);
+    if (entry.pushStatus === 'pushing' && entry.remoteName)
+      retryPush(store, entry, repo, entry.remoteName);
+    if (entry.localSync === 'pending') {
+      const old = readLocal(repo, entry.targetBranch);
+      if (
+        old &&
+        ((old !== entry.squashRevision &&
+          runGit(repo, ['merge-base', '--is-ancestor', entry.squashRevision!, old]).status === 0) ||
+          writeLocal(repo, entry, old).ok)
+      )
+        store.sql(
+          "UPDATE merge_entries SET local_sync='synced',wait_detail=NULL,updated_at=? WHERE id=?",
+          Date.now(),
+          entry.id,
+        );
+    }
+  }
+}
 /**
  * Generates a mechanical revert tree via `git revert --no-commit` in an isolated temporary worktree
  * without starting any Agent session (R18.4).
@@ -1190,7 +1451,12 @@ export function listMergeQueue(
     const id = String(r.id);
     const updatedAt = Number(r.updated_at);
     const isFailedPush = r.push_status === 'failed';
-    if (updatedAt >= startOfDay || isFailedPush || displayMergedRows.length < 20) {
+    if (
+      updatedAt >= startOfDay ||
+      isFailedPush ||
+      r.local_sync === 'pending' ||
+      displayMergedRows.length < 20
+    ) {
       if (!seenMerged.has(id)) {
         seenMerged.add(id);
         displayMergedRows.push(r);
@@ -1338,7 +1604,12 @@ export function listMergeQueue(
         }
       }
     } else if (state === 'conflict') {
-      const parsedConflicts = parseConflictFilesFromDetail(waitDetail);
+      if (waitDetail?.startsWith('{')) {
+        const detail = JSON.parse(waitDetail);
+        entry.conflictTaskId = detail.followupTaskId;
+        entry.conflictFiles = detail.conflictFiles;
+      }
+      const parsedConflicts = entry.conflictFiles ?? parseConflictFilesFromDetail(waitDetail);
       if (parsedConflicts.length > 0) {
         entry.conflictFiles = parsedConflicts;
       } else {
@@ -1743,8 +2014,10 @@ export function tickProjectMergeQueue(
     requireSigning: boolean;
     now?: number;
     recheckDue?: boolean;
+    signRetrySeconds?: number;
   },
 ): { progressed: boolean; entry: MergeEntryRow | null } {
+  if (input.recheckDue) reconcileDelivered(store, input.projectId, input.repoPath);
   const headRow = store.db
     .prepare(
       `SELECT * FROM merge_entries
@@ -1759,13 +2032,16 @@ export function tickProjectMergeQueue(
   const head = rowToEntry(headRow);
   const now = input.now ?? Date.now();
 
-  if (head.state === 'queued' || head.state === 'merging' || head.state === 'rebasing') {
+  if (head.state === 'verifying' && head.waitDetail && !input.recheckDue)
+    return { progressed: false, entry: head };
+  if (['queued', 'merging', 'rebasing', 'verifying', 'pushing'].includes(head.state)) {
     const updated = processMergeEntry(store, {
       entryId: head.id,
       repoPath: input.repoPath,
       remoteName: input.remoteName,
       autoPush: input.autoPush,
       requireSigning: input.requireSigning,
+      signRetrySeconds: input.signRetrySeconds,
       now,
     });
     return { progressed: true, entry: updated };
@@ -1806,18 +2082,24 @@ export function tickProjectMergeQueue(
       remoteName: input.remoteName,
       autoPush: input.autoPush,
       requireSigning: input.requireSigning,
+      signRetrySeconds: input.signRetrySeconds,
       now,
     });
     return { progressed: true, entry: updated };
   }
 
-  if (input.recheckDue && head.state === 'signing_wait') {
+  if (
+    input.recheckDue &&
+    head.state === 'signing_wait' &&
+    Number(headRow.next_sign_retry_at ?? 0) <= now
+  ) {
     const updated = processMergeEntry(store, {
       entryId: head.id,
       repoPath: input.repoPath,
       remoteName: input.remoteName,
       autoPush: input.autoPush,
       requireSigning: input.requireSigning,
+      signRetrySeconds: input.signRetrySeconds,
       now,
     });
     return { progressed: updated.state !== 'signing_wait', entry: updated };

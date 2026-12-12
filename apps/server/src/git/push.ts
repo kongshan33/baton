@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { tr } from '../domain/i18n.js';
 import { redactGitOutput } from './sign.js';
+import { runGitChild } from './git-child.js';
 
 export const FORBIDDEN_PUSH_FLAGS = [
   '--force',
@@ -236,12 +237,7 @@ export function executePush(input: {
       wt,
       ...pushArgv(input.hooksPath, input.remote, input.squashCommit, input.branch),
     ];
-    const r = spawnSync('git', argv, {
-      encoding: 'utf8',
-      timeout: input.timeoutMs ?? 120_000,
-      env,
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const r = runGitChild(argv, env, input.timeoutMs ?? 120_000);
     const stdout = redactGitOutput(r.stdout ?? '');
     const stderr = redactGitOutput(r.stderr ?? '');
     const kind = classifyPush(stdout, r.status, stderr);
@@ -255,4 +251,87 @@ export function executePush(input: {
     });
     rmSync(stageDir, { recursive: true, force: true });
   }
+}
+
+/** Inspect the exact destination. An ancestry test alone cannot prove who created the range. */
+export function inspectPushRange(
+  repo: string,
+  remote: string,
+  branch: string,
+  local: string,
+  owned: (commit: string) => boolean,
+) {
+  const read = (args: string[], timeout = 20000) =>
+    spawnSync('git', ['-C', repo, '--no-replace-objects', ...args], {
+      encoding: 'utf8',
+      timeout,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
+      },
+    });
+  const failed = (kind: string) => ({
+    relation: 'fetch_failed' as const,
+    remoteRevision: null,
+    fetchErrorKind: kind,
+    ahead: [] as string[],
+  });
+  if (
+    !remote ||
+    remote.startsWith('-') ||
+    read(['check-ref-format', 'refs/remotes/' + remote + '/' + branch]).status !== 0
+  )
+    return failed('invalid_remote');
+  // A separate push URL or multiple push URLs invalidate a proof about the fetch URL.
+  const source = read(['remote', 'get-url', remote]),
+    dest = read(['remote', 'get-url', '--push', '--all', remote]);
+  if (
+    source.status !== 0 ||
+    dest.status !== 0 ||
+    source.stdout !== dest.stdout ||
+    !source.stdout.trim() ||
+    read(['config', '--bool', '--get', 'remote.' + remote + '.mirror']).stdout.trim() === 'true'
+  )
+    return failed('unverified_destination');
+  const tracking = 'refs/remotes/' + remote + '/' + branch;
+  const fetch = runGitChild(
+    [
+      '-C',
+      repo,
+      '--no-replace-objects',
+      'fetch',
+      '--no-tags',
+      '--no-recurse-submodules',
+      remote,
+      '+refs/heads/' + branch + ':' + tracking,
+    ],
+    {
+      ...process.env,
+      GIT_TERMINAL_PROMPT: '0',
+      GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes',
+    },
+    120000,
+  );
+  if (fetch.status !== 0)
+    return failed(classifyPush(fetch.stdout ?? '', fetch.status, fetch.stderr ?? ''));
+  const rev = read(['rev-parse', '--verify', tracking + '^{commit}']);
+  if (rev.status !== 0) return failed('remote_revision_missing');
+  const remoteRevision = rev.stdout.trim();
+  const result = (relation: PushPlanRelation, ahead: string[] = []) => ({
+    relation,
+    remoteRevision,
+    fetchErrorKind: null,
+    ahead,
+  });
+  if (remoteRevision === local) return result('equal');
+  const range = read(['rev-list', remoteRevision + '..' + local, '--']);
+  if (range.status !== 0) return failed('history_unavailable');
+  const ahead = range.stdout.split('\n').filter(Boolean);
+  if (!ahead.length) return result('local_behind_remote');
+  if (!ahead.every(owned)) return result('local_ahead_user_commits', ahead);
+  const ff = read(['merge-base', '--is-ancestor', remoteRevision, local]);
+  if (ff.status !== 0 && ff.status !== 1) return failed('history_unavailable');
+  return result(ff.status === 0 ? 'local_ahead_mq_only' : 'diverged_mq_only', ahead);
 }

@@ -826,7 +826,7 @@ export function collectGateFacts(
     candidateArchiveSha256,
     latestCandidateId: store
       .all<Candidate>('candidates')
-      .filter((c) => c.taskId === task.id && c.purpose !== 'baseline')
+      .filter((c) => c.taskId === task.id && c.purpose !== 'baseline' && c.kind !== 'replay')
       .at(-1)?.id,
     acceptanceRuns: readAcceptanceRuns(store, pipeline),
     checkRuns: pipeline.checkIds.map((id) => store.get<CheckRun>('checks', id)),

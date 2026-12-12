@@ -1,7 +1,9 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
+import { checkerRuntime } from '../workspace/offline-check.js';
 import { createCommitTree, type GitIdentity } from './commit.js';
+import { runGitChild } from './git-child.js';
 
 export type SignFormat = 'openpgp' | 'ssh' | 'x509';
 export type SignFailureReason = 'locked' | 'key_missing' | 'unsupported_format' | 'other';
@@ -83,6 +85,7 @@ export function classifySignFailure(
   }
   if (
     exitCode === null ||
+    (format === 'ssh' && text.includes('no private key found')) ||
     text.includes('pinentry') ||
     text.includes('no passphrase') ||
     text.includes('passphrase') ||
@@ -174,6 +177,11 @@ export function createSignedSquashCommit(input: {
     };
   }
 
+  if (input.signing.format === 'ssh') {
+    const agent = precheckSigningAgent(input.signing);
+    if (!agent.ok)
+      return { ok: false, reason: agent.reason!, detail: 'SSH signing agent unavailable' };
+  }
   const env = signingEnv(process.env, input.signing.gpgProgram);
   return runSignedCommitTreeDirect(input, env);
 }
@@ -195,10 +203,10 @@ function runSignedCommitTreeDirect(
   const preArgs: string[] = ['-C', input.repoPath];
   if (input.signing.format === 'openpgp') {
     const wrapper =
-      input.gpgWrapperPath ?? resolve(process.cwd(), 'packages/harness/runtime/gpg-nopin.sh');
-    if (existsSync(wrapper)) {
-      preArgs.push('-c', `gpg.program=${wrapper}`);
-    }
+      input.gpgWrapperPath ?? resolve(dirname(checkerRuntime().script), 'gpg-nopin.sh');
+    if (!existsSync(wrapper))
+      return { ok: false, reason: 'other', detail: 'non-interactive GPG wrapper unavailable' };
+    preArgs.push('-c', `gpg.program=${wrapper}`, '-c', `gpg.openpgp.program=${wrapper}`);
   }
   const signFlag = input.signing.signingKey ? `-S${input.signing.signingKey}` : '-S';
   const args = [
@@ -221,12 +229,7 @@ function runSignedCommitTreeDirect(
   mergedEnv.GIT_COMMITTER_EMAIL = input.identity.email;
   mergedEnv.GIT_TERMINAL_PROMPT = '0';
 
-  const r = spawnSync('git', args, {
-    encoding: 'utf8',
-    timeout: 30_000,
-    env: mergedEnv,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const r = runGitChild(args, mergedEnv, 30000);
   if (r.status !== 0) {
     const reason = classifySignFailure(input.signing.format, r.status, r.stderr ?? '');
     return { ok: false, reason, detail: redactGitOutput(r.stderr ?? 'signing failed') };

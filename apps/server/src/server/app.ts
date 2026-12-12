@@ -1726,12 +1726,18 @@ export class App {
         if (!row) throw new ApiError(404, 'merge entry not found');
         const proj = this.project(p, row.project_id);
         try {
+          const settings = readProjectRow(this.store, row.project_id)!;
+          const retry = this.store.db
+            .prepare("SELECT 1 FROM merge_entries WHERE id=? AND state IN ('merged','reverted')")
+            .get(entryId);
           return processMergeEntry(this.store, {
             entryId,
-            repoPath: proj.repo,
-            remoteName: typeof a.remoteName === 'string' ? a.remoteName : null,
-            autoPush: a.autoPush === true,
-            requireSigning: a.requireSigning === true,
+            now: this.flow.now(),
+            repoPath: settings.repoPath ?? proj.repo,
+            remoteName: settings.pushRemote,
+            autoPush: retry ? a.autoPush === true : settings.pushAfterMerge,
+            requireSigning: settings.requireSigning,
+            signRetrySeconds: settings.signRetrySeconds,
           });
         } catch (e) {
           if (e instanceof Conflict) throw new ApiError(409, e.message);
@@ -2318,10 +2324,10 @@ export class App {
             .sort((x, y) => x.createdAt - y.createdAt);
           const latestNonBaseline = [...allCandidates]
             .reverse()
-            .find((candidate) => candidate.purpose !== 'baseline');
+            .find((candidate) => candidate.purpose !== 'baseline' && candidate.kind !== 'replay');
           const baselineCandidate = [...allCandidates]
             .reverse()
-            .find((candidate) => candidate.purpose === 'baseline');
+            .find((candidate) => candidate.purpose === 'baseline' && !candidate.mergeEntryId);
           const baseCommit = latestNonBaseline?.base ?? baselineCandidate?.tree ?? null;
           const routingRows = this.store.db
             .prepare(
@@ -3500,6 +3506,7 @@ export class App {
               ref = 'HEAD';
             }
           }
+          if (t.mergeFollowup?.kind === 'conflict') ref = t.mergeFollowup.target;
           this.withCore(t.projectId, (c) => {
             const wsRoot = resolve(this.directory, 'workspaces', project.id);
             const hasValidWorktree = (() => {
@@ -3610,7 +3617,8 @@ export class App {
             remoteName: row.pushRemote,
             autoPush: row.pushAfterMerge,
             requireSigning: row.requireSigning,
-            now: nowMs,
+            signRetrySeconds: row.signRetrySeconds,
+            now: this.flow.now(),
             recheckDue,
           });
         } catch {

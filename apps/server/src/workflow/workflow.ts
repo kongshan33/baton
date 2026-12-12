@@ -31,15 +31,13 @@ import {
 } from '../domain/types.js';
 import { Registry } from '../agents/registry.js';
 import { Contexts, handoffFacts, validateHandoff } from '../knowledge/context.js';
-import { Workspaces, changedTreePaths, git, type CheckOptions } from '../workspace/workspace.js';
+import { Workspaces, changedTreePaths, git } from '../workspace/workspace.js';
 import { R20_MAX_TIMEOUT_MS } from '../workspace/offline-check.js';
 import { dirname } from 'node:path';
-import { hasTestTag } from '../domain/acceptance.js';
 import { contractTestEvidence } from '../domain/contract-test-evidence.js';
 import { runGate3BlindCheck } from '../gate/gate3.js';
 import { acceptancePairs } from '../domain/acceptance-pair.js';
-import { extractFailures, passedTestTitles, acceptanceObservations } from '../checks/failures.js';
-import { boundChecks, manifestDrift, runPasses } from './bound-checks.js';
+import { boundChecks, checkOptions, runPasses } from './bound-checks.js';
 import { Reviews } from './reviews.js';
 import { effectiveSameSourceSetting } from './review-settings.js';
 import {
@@ -293,38 +291,6 @@ export class Workflow {
     } finally {
       d.close();
     }
-  }
-  /** Per-run options: R20 items carry report format, key and failure extraction. */
-  private checkOptions(p: Pipeline, d: CheckDefinition, candidateId?: string): CheckOptions {
-    const task = this.store.get<Task>('tasks', p.id);
-    const items = (task?.acceptanceItems ?? []).flatMap((item) =>
-      item.verify.kind === 'acceptance_test' ? [item.verify] : [],
-    );
-    const tags = items.map((v) => v.testTag);
-    const high = p.riskFloor === 'high' || task?.riskLevel === 'high';
-    const executionEvidence: CheckOptions =
-      tags.length || high
-        ? {
-            acceptance: {
-              oracleFiles: [...new Set(items.flatMap((v) => v.oracleFiles ?? []))],
-              observe: acceptanceObservations,
-            },
-            acceptanceTagsFromReport(format, report) {
-              const titles = passedTestTitles(format, report);
-              return tags.filter((tag) => titles.some((title) => hasTestTag(title, tag)));
-            },
-          }
-        : {};
-    if (p.checkSetVersion == null || !d.itemKey) return executionEvidence;
-    return {
-      ...executionEvidence,
-      reportFormat: d.reportFormat ?? 'none',
-      junitPath: d.junitPath ?? null,
-      itemKey: d.itemKey,
-      checkSetVersion: p.checkSetVersion,
-      extract: extractFailures,
-      ...(candidateId ? { manifestDrift: manifestDrift(this.store, p, d, candidateId) } : {}),
-    };
   }
   /** Automatic retries for unstarted checks have their own candidate and command budget. */
   private waitForInfra(core: Core, p: Pipeline, check: CheckRun) {
@@ -585,7 +551,7 @@ export class Workflow {
     const v08Sel = selectReviewerV08({
       authors,
       minReviewerIndependence: high && minLevel === 'L1' ? 'L2' : minLevel,
-      sameSourceAllowed: !high && effective.allowed,
+      sameSourceAllowed: !high && task?.mergeFollowup?.kind !== 'conflict' && effective.allowed,
       options: p.reviewers.map((id) => {
         const r = registry.get(id),
           latest = latestObservations(this.store, id);
@@ -707,7 +673,7 @@ export class Workflow {
               definition.argv,
               Math.min(left, definition.timeoutMs),
               {
-                ...this.checkOptions(p, definition, original.candidateId),
+                ...checkOptions(this.store, p, definition, original.candidateId),
                 qualitySeed,
                 mutation,
                 overlay: original.candidateId === p.baselineCandidateId ? overlay : undefined,
@@ -1219,7 +1185,7 @@ export class Workflow {
           qaCandidate.id,
           redCheckDef.argv,
           Math.min(redCheckDef.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
-          this.checkOptions(p, redCheckDef),
+          checkOptions(this.store, p, redCheckDef),
         );
         core.charge(taskId, Math.max(0, this.now() - started));
         if (terminal.has(core.task(taskId).status)) return core.task(taskId);
@@ -1319,7 +1285,7 @@ export class Workflow {
               p.baselineCandidateId!,
               definition.argv,
               Math.min(definition.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
-              this.checkOptions(p, definition),
+              checkOptions(this.store, p, definition),
             );
             core.charge(taskId, Math.max(0, this.now() - start));
             if (terminal.has(core.task(taskId).status)) return core.task(taskId);
@@ -1393,7 +1359,7 @@ export class Workflow {
             p.candidateId!,
             definition.argv,
             Math.min(definition.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
-            this.checkOptions(p, definition, p.candidateId!),
+            checkOptions(this.store, p, definition, p.candidateId!),
           );
           core.charge(taskId, Math.max(0, this.now() - started));
           if (terminal.has(core.task(taskId).status)) return core.task(taskId);
@@ -1509,7 +1475,7 @@ export class Workflow {
                 base.id,
                 definition.argv,
                 Math.min(definition.timeoutMs, t.phaseMs, t.maxMs - t.spentMs),
-                { ...this.checkOptions(p, definition, base.id), overlay },
+                { ...checkOptions(this.store, p, definition, base.id), overlay },
               );
               core.charge(taskId, Math.max(0, this.now() - started));
               if (terminal.has(core.task(taskId).status)) return core.task(taskId);

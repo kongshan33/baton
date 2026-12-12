@@ -418,6 +418,27 @@ export interface Policy {
   actions: ('launch' | 'deliver')[];
 }
 export interface Task {
+  mergeFollowup?: {
+    entryId: string;
+    kind: 'repair' | 'conflict';
+    originalCandidateId: string;
+    target: string;
+    files: string[];
+    targetTaskId?: string;
+    contracts: Pick<
+      Task,
+      | 'id'
+      | 'specVersion'
+      | 'goal'
+      | 'scope'
+      | 'scopePaths'
+      | 'acceptance'
+      | 'acceptanceItems'
+      | 'invariants'
+      | 'interfaceSignatures'
+      | 'riskLevel'
+    >[];
+  };
   changePlan?: ChangePlan & { specVersion: number; authorizedBy: string };
   id: string;
   projectId: string;
@@ -784,6 +805,12 @@ export interface CapabilityObservation {
 }
 export type RiskTier = 'docs' | 'standard' | 'high';
 export interface Candidate {
+  /** A queue replay is distinct from the task's DONE candidate. */
+  kind?: 'replay';
+  replayOf?: string;
+  mergeEntryId?: string;
+  commit?: string;
+  replayCheckSetVersion?: number;
   risk?: { tier: RiskTier; sensitivePaths: string[]; policyHash: string };
   id: string;
   taskId: string;

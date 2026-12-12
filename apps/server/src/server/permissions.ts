@@ -77,6 +77,7 @@ export const HIGH_RISK = {
   commit_message_set: 'channel_only',
   commit_message_resolve: 'channel_only',
   merge_push_retry: 'channel_only',
+  merge_process_next: 'command_center_only',
   prefs_set: 'channel_only',
   // Draft developer tool/model preference and invalid_model recovery (R6.14～6.18, decision 0021).
   draft_developer_preference_set: 'channel_only',

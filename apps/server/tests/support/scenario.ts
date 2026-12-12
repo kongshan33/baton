@@ -32,6 +32,7 @@ export type Mode =
   | 'mt-always-invalid'
   | 'mt-session-gone';
 export class ScriptedDriver extends FakeDriver {
+  afterFixtureWrite?: (workspace: string) => void;
   context = '';
   execution?: { workspace: string; role: 'developer' | 'reviewer' };
   get launchConfig() {
@@ -91,6 +92,7 @@ export class ScriptedDriver extends FakeDriver {
         resolve(workspace, 'calc.py'),
         `def add(a,b):\n    return a${broken ? '-' : '+'}b\ndef multiply(a,b):\n    return a${missing ? '+' : '*'}b\n`,
       );
+      this.afterFixtureWrite?.(workspace);
     } else {
       const packet = JSON.parse(String(e.payload.context));
       answer = this.reviewAnswer(packet, workspace);
@@ -255,10 +257,13 @@ export function scenario(
     maxRepairs?: number;
     maxMs?: number;
     checker?: string[];
+    fixtureRoot?: string;
   } = {},
 ) {
-  mkdirSync(resolve('work/p0/p3'), { recursive: true });
-  const dir = mkdtempSync(resolve('work/p0/p3/test-')),
+  const root = resolve(options.fixtureRoot ?? 'work/p0/p3');
+  if (!root.startsWith(resolve('work/p0') + '/')) throw new Error('isolated fixture required');
+  mkdirSync(root, { recursive: true });
+  const dir = mkdtempSync(resolve(root, 'test-')),
     workspace = resolve(dir, 'repo');
   mkdirSync(workspace);
   git(workspace, ['init', '-q']);

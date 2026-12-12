@@ -29,6 +29,16 @@ Claude 使用 macOS sandbox-exec 实现文件写保护：开发允许 fixture、
 
 每次结果写 acceptance.json；非通过命令返回非零。日志不作为公开产物上传，报告只导出筛选后的证据摘要。
 
+## 合并与推送实测
+
+在 macOS 上按顺序运行。两项探测使用 `work/p0/` 下的临时 HOME 和 Git 仓库，不调用真实模型。签名探测只使用临时 SSH agent、临时密钥、临时 GNUPGHOME 与本地裸仓库。它验证 SSH，未运行 OpenPGP。检查点探测分别记录原生 Git 的覆盖行为、指挥台回滚保护与开发者写入权限。每次的 `acceptance.json` 位于脚本打印的目录内。
+
+```sh
+npm run build:test
+work/p0/venv/bin/python packages/harness/lab/sign_push_probe.py
+work/p0/venv/bin/python packages/harness/lab/readtree_probe.py
+```
+
 ## agy 正常执行入口的角色 HOME
 
 在 macOS 上，直接注册的 `agy acp` 使用 `<状态目录>/native/role-homes/qa_author` 或 `developer` 作为独立 HOME。Fixer 复用 Developer 的 HOME。分别在对应 HOME 中完成 agy 原生授权；已有独立角色 HOME 若位于当前用户目录下、状态目录及工作树之外，可由服务所有者将对应槽位链接到该目录。每个槽位专属一个角色，两者不得重叠。P0 使用隔离状态目录，生产能力需按当前 Integration 指纹重新认证。

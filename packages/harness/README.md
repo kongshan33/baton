@@ -6,7 +6,7 @@ Python 写的 harness 监管代码：启动 Claude Code、Codex 和通用 ACP Ag
 | 位置 | 内容 | 谁使用 |
 | --- | --- | --- |
 | `supervisor.py`、`adapters.py`、`errors.py`、`probe.py`、`sandbox.py` | 共享模块：进程树监管与 JSON-RPC、各 harness 适配、错误分类、P0 实验夹具、M-C Seatbelt 沙箱与边界金丝雀 | `runtime/` 与 `lab/` |
-| `runtime/` | `worker.py`（执行监管进程）、`check.py`（受限检查运行）、`mcp_client.py`（MCP 工具调用） | Baton 运行时（`apps/server/src/` 按路径启动） |
+| `runtime/` | `worker.py`（执行监管进程）、`check.py`（受限检查运行）、`git_child.py`（Git 签名与传输的超时和进程树回收）、`mcp_client.py`（MCP 工具调用） | Baton 运行时（`apps/server/src/` 按路径启动） |
 | `lab/` | P0 能力探测与真实实验入口：边界、取消、故障注入、整轮验收 | 开发者手动运行，只在 `work/p0/` 隔离仓库中 |
 | `tests/` | 共享模块与 worker 的单元测试 | `npm run test:harness` |
 | `requirements.txt` | venv 依赖（psutil） | 见 [SETUP.md](SETUP.md) |
@@ -24,4 +24,4 @@ Python 写的 harness 监管代码：启动 Claude Code、Codex 和通用 ACP Ag
 - 2026-11-22 目录重组（决策 0017）：`harness/` 移到 `packages/harness/`，去掉 `p0_` 前缀（`p0_runtime.py` → `supervisor.py`、
   `p0_acceptance.py` → `adapters.py`、`p0_errors.py` → `errors.py`、`p0_probe.py` → `probe.py`），内容只改了导入名与路径。
   指纹按新路径与新内容计算，已注册的 Integration 全部变为 pending，需要运行 `npm run live:certify` 重新认证。
-- `lab/` 中的脚本会调用真实模型并产生用量，不属于普通测试，真实用例保持串行。
+- `lab/` 中的真实模型脚本会产生用量，不属于普通测试，真实用例保持串行。`sign_push_probe.py` 与 `readtree_probe.py` 仅使用隔离的本地 Git 夹具，命令见 [SETUP.md](SETUP.md)。
