@@ -8,6 +8,8 @@ import fc from 'fast-check';
 import { CheckSetError, CheckSets } from '../../src/checks/sets.js';
 import { Core } from '../../src/core/core.js';
 import type { Driver } from '../../src/domain/types.js';
+import { countProjectBusy } from '../../src/projects/projects.js';
+import { createPurgeJob, runPurge } from '../../src/store/retention.js';
 import { Store } from '../../src/store/store.js';
 
 const BLOCKING_STATES = [
@@ -188,6 +190,27 @@ test('Property 59: target_branch_set rejects iff active MergeEntries exist, pres
         (e: unknown) => e instanceof CheckSetError && e.status === 400,
       );
     }
+  } finally {
+    f.close();
+  }
+});
+
+test('41.3.6 unconfirmed sync of a merged entry still holds the target and blocks purge', () => {
+  const f = setupRepo();
+  try {
+    const actor = { by: 'user.local', via: 'cli', identity: 'user' };
+    insertMergeEntry(f.store, 1, f.taskId, f.revertTaskId, f.rev, 'merged');
+    f.store.sql(
+      "INSERT INTO operations(id,task_id,owner,resource,step,doc,state,created_at) VALUES('sync',?,'merge:me-1','git:main','sync','{}','unknown',1)",
+      f.taskId,
+    );
+    const purge = createPurgeJob(f.store, 'p', 1);
+    assert.equal(countProjectBusy(f.store, 'p').activeMergeEntries, 1);
+    assert.throws(() => runPurge(f.store, f.root, purge.id, 1), /stop confirmation/);
+    assert.throws(() => f.sets.setBranch('p', 'release', actor), /active_merge_entries/);
+    f.store.sql("UPDATE operations SET state='applied' WHERE id='sync'");
+    assert.equal(countProjectBusy(f.store, 'p').activeMergeEntries, 0);
+    assert.equal(f.sets.setBranch('p', 'release', actor).branch, 'release');
   } finally {
     f.close();
   }

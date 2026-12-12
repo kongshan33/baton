@@ -157,6 +157,22 @@ async function runService(root: string) {
     if (closing()) return;
     rpc('tasks_draft_start', { taskId: peer, mode: 'confirm' });
     assert.equal(h.store.get<Task>('tasks', peer)?.status, 'QUEUED');
+    const agent = rpc('agents_list', { taskId: peer }).find(
+      (i: { id: string }) => i.id === 'author',
+    );
+    assert.equal(agent.routing.selected, true);
+    assert.deepEqual(agent.routing.rejected, []);
+    assert.equal(agent.routing.queueWait, null);
+    assert.ok(agent.activeRuns < agent.maxConcurrency);
+    writeFileSync(
+      join(root, 'slots.json'),
+      JSON.stringify({
+        integration: agent.id,
+        used: agent.activeRuns,
+        capacity: agent.maxConcurrency,
+        selected: agent.routing.selected,
+      }),
+    );
     assert.ok(await until(closing, 45000));
   } finally {
     await server.close();
@@ -260,6 +276,7 @@ async function observe(
       .get(peer)!.n;
     record('check.started', {
       pid,
+      slot: JSON.parse(readFileSync(join(root, 'slots.json'), 'utf8')),
       slow: status(initial),
       peer: status(other),
       owners: owners(),
@@ -396,7 +413,18 @@ async function observe(
       FROM events WHERE task_id IN (?,?) AND kind IN ('attempt.started','execution.stopped','stop.requested') ORDER BY cursor`,
       )
       .all(peer, slow, peer);
+    const attempts = db
+      .prepare(
+        `SELECT a.id AS run, d.id AS decision, d.chosen_integration_id AS chosen
+      FROM attempts a JOIN routing_decisions d ON d.id=json_extract(a.doc,'$.routingDecisionId')
+      JOIN effects e ON e.id='launch:'||a.id AND json_extract(e.doc,'$.payload.routingDecisionId')=d.id
+      WHERE d.task_id=? AND d.phase='IMPLEMENT' AND json_extract(d.doc,'$.runId')=a.id`,
+      )
+      .all(peer);
+    assert.equal(attempts.length, 1);
+    assert.equal(attempts[0].chosen, 'author');
     record('settled', {
+      peerLaunch: attempts[0],
       settled,
       ...status(read(slow)),
       checkAlive: live(pid),

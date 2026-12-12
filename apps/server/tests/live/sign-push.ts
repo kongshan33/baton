@@ -73,7 +73,7 @@ test('21.18 non-interactive SSH signing and pre-push on the queue', async (t) =>
   const save = () =>
     writeFileSync(join(root, 'observations.json'), JSON.stringify(evidence, null, 2) + '\n');
   save();
-  f.tick();
+  await f.until(() => q.row().state === 'signing_wait');
   evidence.lockedState = q.row().state;
   evidence.reason = q.row().sign_wait_reason;
   save();
@@ -83,7 +83,9 @@ test('21.18 non-interactive SSH signing and pre-push on the queue', async (t) =>
   assert.equal(f.remoteHead(), q.target);
   assert.equal(existsSync(log), false);
   execFileSync('ssh-add', [join(root, 'temporary')], { stdio: 'ignore', timeout: 5000 });
-  const result = f.rpc('merge_process_next', { entryId: q.entryId, requireSigning: true });
+  f.rpc('merge_process_next', { entryId: q.entryId, requireSigning: true });
+  await f.until(() => q.row().state === 'merged');
+  const result = f.rpc('merge_enqueue', q.request);
   evidence.signedState = result.state;
   evidence.firstPush = result.pushError;
   save();
@@ -118,7 +120,7 @@ test('21.18 non-interactive SSH signing and pre-push on the queue', async (t) =>
   evidence.sleepingHookChildReaped = true;
   save();
   unlinkSync(refuse);
-  const retried = f.retry(q.entryId);
+  const retried = await f.retry(q.entryId);
   assert.equal(retried.pushStatus, 'pushed');
   assert.equal(f.remoteHead(), sha);
   assert.equal(f.head(), sha);

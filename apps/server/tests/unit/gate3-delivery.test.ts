@@ -1,3 +1,4 @@
+import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
@@ -81,9 +82,9 @@ for (const required of ['acceptance test', 'blind check'] as const) {
           'from calc import multiply; assert multiply(-2,3)==-6',
         ],
       };
-      const settle = () => {
+      const settle = async () => {
         for (let i = 0; i < 40; i++) {
-          app.tick();
+          await tickAndWait(app);
           if (
             ['DONE', 'FAILED', 'WAITING_INPUT'].includes(h.store.get<Task>('tasks', taskId)!.status)
           )
@@ -144,7 +145,7 @@ for (const required of ['acceptance test', 'blind check'] as const) {
       rpc('tasks_draft_start', { taskId, mode: 'confirm' });
       if (required === 'blind check')
         rpc('blind_checks_delete', { projectId: 'p', id: 'boundary-suite' });
-      const view = settle();
+      const view = await settle();
       assert.ok(
         view.gateChecks.some(
           (r: GateCheckResult) => r.ruleId.startsWith('gate3.check:') && r.status === 'PASS',
@@ -170,7 +171,7 @@ for (const required of ['acceptance test', 'blind check'] as const) {
         rpc('blind_checks_register', blindDefinition);
         rpc('tasks_answer', { taskId, requestId: blocker.id, text: 'Host definition restored' });
         rpc('tasks_resume', { taskId });
-        const pending = settle();
+        const pending = await settle();
         assert.equal(pending.task.status, 'WAITING_INPUT');
         assert.equal(
           pending.requests.find((r: InputRequest) => r.status === 'open')?.kind,
@@ -181,7 +182,7 @@ for (const required of ['acceptance test', 'blind check'] as const) {
           2,
         );
         rpc('tasks_approve', { taskId, candidateId, source: 'Fixture human approval' });
-        assert.equal(settle().task.status, 'DONE');
+        assert.equal((await settle()).task.status, 'DONE');
         const receipts = listGateCheckResults(h.store, taskId, candidateId);
         assert.ok(
           receipts.some((r) => r.ruleId === 'gate3.blind:boundary-suite' && r.status === 'PASS'),

@@ -1,3 +1,4 @@
+import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
@@ -168,7 +169,7 @@ for (const mode of [
       rpc('tasks_draft_start', { taskId, mode: 'confirm' });
       let view;
       for (let i = 0; i < 50; i++) {
-        app.tick();
+        await tickAndWait(app);
         view = rpc('tasks_get', { taskId });
         if (
           mode === 'high-stable' &&

@@ -59,3 +59,6 @@ test('delivery handoff rejects a skipped stage, missing evidence or stale pointe
 const checks = await import('../acceptance/trusted-delivery.js');
 checks.mergeAcceptance();
 checks.routingAcceptance();
+
+await import('../acceptance/slow-check.test.js');
+await import('../acceptance/operation-recovery.test.js');

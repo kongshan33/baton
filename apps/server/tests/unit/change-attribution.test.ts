@@ -1,3 +1,4 @@
+import { tickAndWait } from '../support/tick.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -212,7 +213,7 @@ for (const mode of [
       rpc('tasks_draft_start', { taskId, mode: 'confirm' });
       let view;
       for (let i = 0; i < 60; i++) {
-        app.tick();
+        await tickAndWait(app);
         view = rpc('tasks_get', { taskId });
         if (['DONE', 'FAILED', 'WAITING_INPUT'].includes(view.task.status)) break;
       }

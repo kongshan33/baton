@@ -1,3 +1,4 @@
+import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -407,7 +408,7 @@ test('stop is refused with active executions; cancel drains and closes only afte
     store.close();
   }
 });
-test('draining scheduler advances existing runs but launches nothing new', () => {
+test('draining scheduler advances existing runs but launches nothing new', async () => {
   const h = scenario();
   try {
     h.store.tx(() =>
@@ -437,7 +438,7 @@ test('draining scheduler advances existing runs but launches nothing new', () =>
     assert.equal(attempts(), 0);
     assert.equal(h.store.get<{ activeRun: string | null }>('tasks', h.id)!.activeRun, null);
     app.draining = false;
-    for (let i = 0; i < 5 && !attempts(); i++) app.tick();
+    for (let i = 0; i < 5 && !attempts(); i++) await tickAndWait(app);
     assert.ok(attempts() > 0);
   } finally {
     h.close();

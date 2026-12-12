@@ -1,10 +1,11 @@
 // Decision 0027. Stage checks run on demand and join the default suite on sign-off.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { activeOperation, intentOf, operationDir } from '../../src/core/operations.js';
 import { Contexts } from '../../src/knowledge/context.js';
 import { Registry } from '../../src/agents/registry.js';
 import { routeFull, type FullRoutingDecision } from '../../src/workflow/router.js';
@@ -291,8 +292,17 @@ export async function start(
     hook,
     otherClone,
     competingTask,
-    retry: (entryId: string) =>
-      rpc('merge_process_next', { entryId, autoPush: true, remoteName: 'receiver' }),
+    retry: async (entryId: string) => {
+      const first = rpc('merge_process_next', { entryId, autoPush: true, remoteName: 'receiver' });
+      if (first.pushStatus !== 'pushing') return first;
+      const row = () => h.store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(entryId)!;
+      await advance(app, () => row().push_status !== 'pushing');
+      return {
+        mergedRevision: row().merged_revision,
+        pushStatus: row().push_status,
+        pushError: row().push_error,
+      };
+    },
     task: (id: string) => h.store.get<Task>('tasks', id)!,
     async newVersion() {
       const items = [
@@ -381,7 +391,7 @@ export function mergeAcceptance() {
       assert.equal(result.push_error, mode === 'clean' ? null : 'local_unpushed_commits');
       const sha = f.head();
       f.restart();
-      const retried = f.retry(String(result.id));
+      const retried = await f.retry(String(result.id));
       assert.equal(retried.mergedRevision, sha);
       assert.equal(f.head(), sha);
       assert.equal(f.remoteHead(), mode === 'clean' ? sha : f.beforePush);
@@ -391,17 +401,34 @@ export function mergeAcceptance() {
   test('41.1 a second target move invalidates verification, including across restart', async (t) => {
     const f = await start(t);
     const q = await f.enqueue(7);
-    f.tick();
+    await f.until(() => q.row().state === 'verifying');
     assert.equal(q.row().state, 'verifying');
     const first = q.row().resulting_candidate_id;
     f.restart();
-    f.tick();
+    const replay = () => activeOperation(f.store, 'merge:' + q.entryId);
+    await f.until(() => !!replay() && intentOf(replay()!).action === 'check');
+    const op = replay()!,
+      receipt = join(operationDir(f.store, op.id), 'result.json');
+    assert.equal(intentOf(op).binding.candidateId, first);
+    const deadline = Date.now() + 20000;
+    while (!existsSync(receipt) && Date.now() < deadline) await delay(20);
+    assert.ok(existsSync(receipt));
+    assert.equal(f.store.get('checks', intentOf(op).attempt), undefined);
+    f.restart();
+    await f.until(() => q.row().state === 'merging');
     assert.equal(q.row().state, 'merging');
     assert.equal(q.row().resulting_candidate_id, first);
+    assert.deepEqual(
+      f.store
+        .all<CheckRun>('checks')
+        .filter((r) => r.candidateId === first)
+        .map((r) => r.id),
+      [intentOf(op).attempt],
+    );
     assert.equal(f.head(), q.target);
     f.commit('limits.py', 'CAP = 5\n', 'test(merge): tighten the target limit again');
     const latest = f.head();
-    f.tick();
+    await f.until(() => q.row().state === 'rebasing');
     assert.equal(q.row().state, 'rebasing');
     await f.until(() => q.row().state === 'failed' || q.row().state === 'merged');
     assert.equal(q.row().state, 'failed');
@@ -432,7 +459,7 @@ export function mergeAcceptance() {
     // Fault in persisted input between verification and publication. App.tick remains the writer.
     f.store.put('checks', runs[0].id, old);
     f.restart();
-    f.tick();
+    await f.until(() => q.row().state === 'failed');
     assert.equal(q.row().state, 'failed');
     assert.equal(f.head(), q.target);
     const rejected = f.store.db
@@ -455,10 +482,10 @@ export function mergeAcceptance() {
     assert.throws(() => f.rpc('merge_process_next', { entryId: next.id }), /FIFO/);
     assert.equal(f.head(), q.target);
     f.restart();
-    f.tick();
+    await f.until(() => q.row().state === 'merged');
     assert.equal(q.row().state, 'merged');
     const head = f.head();
-    f.tick();
+    await f.until(() => f.rpc('merge_enqueue', request).state === 'conflict');
     const conflict = f.rpc('merge_enqueue', request);
     assert.equal(conflict.state, 'conflict');
     const followup = f.task(JSON.parse(conflict.waitDetail).followupTaskId).mergeFollowup!;
@@ -481,7 +508,7 @@ export function mergeAcceptance() {
       'test(merge): change the same line',
     );
     const target = f.head();
-    f.tick();
+    await f.until(() => q.row().state === 'conflict');
     assert.equal(q.row().state, 'conflict', String(q.row().wait_detail));
     assert.equal(q.row().requires_review, 1);
     const view = f.rpc('merge_queue_list', { projectId: 'p' }).queue[0];
@@ -529,7 +556,7 @@ export function mergeAcceptance() {
     f.store.put('reviews', review.id, review);
     const fresh = { ...request, idempotencyKey: 'resolved-after-restoring-review' };
     assert.equal(f.rpc('merge_enqueue', fresh).requiresReview, true);
-    f.tick();
+    await f.until(() => f.rpc('merge_enqueue', fresh).state === 'merged');
     assert.equal(f.rpc('merge_enqueue', fresh).state, 'merged');
     assert.equal(f.g(['rev-parse', 'HEAD^']), target);
     assert.equal(
@@ -556,7 +583,7 @@ export function mergeAcceptance() {
       .find((r) => r.candidateId === q.row().resulting_candidate_id)!;
     f.store.put('checks', run.id, { ...run, ineligibleAt: Date.now() });
     f.restart();
-    f.tick();
+    await f.until(() => q.row().state === 'failed');
     assert.equal(q.row().state, 'failed');
     assert.ok(JSON.parse(String(q.row().wait_detail)).evidenceIds.includes(run.id));
     assert.equal(f.head(), q.target);
@@ -581,7 +608,7 @@ export function mergeAcceptance() {
     assert.equal(f.g(['rev-parse', sha + '^']), other.sha);
     rmSync(path);
     f.restart();
-    f.tick();
+    await f.until(() => q.row().local_sync === 'synced');
     assert.equal(q.row().local_sync, 'synced');
     assert.equal(f.head(), sha);
     assert.equal(readFileSync(path, 'utf8'), 'remote content\n');
@@ -595,7 +622,7 @@ export function mergeAcceptance() {
       'pre-push',
       'unset $(git rev-parse --local-env-vars)\ngit -C "' + other.other + '" push origin HEAD',
     );
-    f.tick();
+    await f.until(() => q.row().state === 'rebasing');
     remove();
     assert.equal(q.row().state, 'rebasing', JSON.stringify(q.row()));
     assert.equal(f.head(), q.target);
@@ -621,7 +648,7 @@ export function mergeAcceptance() {
         const f = await start(t, 'clean');
         const q = await f.enqueue();
         const remove = f.hook('pre-receive', 'exit 1', true);
-        f.tick();
+        await f.until(() => q.row().state === 'merged');
         assert.equal(q.row().state, 'merged');
         assert.equal(q.row().push_status, 'failed');
         assert.equal(f.remoteHead(), f.beforePush);
@@ -631,7 +658,7 @@ export function mergeAcceptance() {
         if (diverged) f.otherClone().push();
         const remote = f.remoteHead();
         f.restart();
-        const retried = f.retry(q.entryId);
+        const retried = await f.retry(q.entryId);
         assert.equal(retried.mergedRevision, sha);
         assert.equal(f.head(), sha);
         assert.equal(f.remoteHead(), diverged ? remote : sha);
@@ -649,7 +676,7 @@ export function mergeAcceptance() {
         throw new Error('lost after intent');
       }
     };
-    f.tick();
+    await f.until(() => q.row().state === 'merging');
     assert.equal(q.row().state, 'merging');
     const sha = String(q.row().squash_revision);
     assert.equal(f.head(), q.target);
@@ -658,13 +685,13 @@ export function mergeAcceptance() {
     const before = readFileSync(file, 'utf8');
     writeFileSync(file, 'pending user edit\n');
     f.restart();
-    f.tick();
+    await f.until(() => q.row().state === 'merged');
     assert.equal(q.row().state, 'merged');
     assert.equal(q.row().local_sync, 'pending');
     assert.equal(readFileSync(file, 'utf8'), 'pending user edit\n');
     writeFileSync(file, before);
     f.restart();
-    f.tick();
+    await f.until(() => q.row().local_sync === 'synced');
     assert.equal(q.row().local_sync, 'synced');
     assert.equal(f.head(), sha);
     assert.equal(f.g(['rev-parse', 'HEAD^']), q.target);
@@ -677,11 +704,14 @@ export function mergeAcceptance() {
     const q = await f.enqueue();
     const hookLog = join(f.repo, 'push-count');
     f.hook('pre-push', 'echo pushed >> "' + hookLog + '"');
+    let lostReceipt = false;
     f.store.fault = (point) => {
-      if (point === 'before_commit' && q.row().push_status === 'pushed')
+      if (point === 'before_commit' && q.row().push_status === 'pushed') {
+        lostReceipt = true;
         throw new Error('lost receipt');
+      }
     };
-    f.tick();
+    await f.until(() => lostReceipt);
     assert.equal(q.row().state, 'pushing');
     assert.equal(f.head(), q.target);
     const sha = f.remoteHead();
@@ -689,7 +719,7 @@ export function mergeAcceptance() {
     const path = join(f.repo, 'limits.py');
     writeFileSync(path, '# user edit\n');
     f.restart();
-    f.tick();
+    await f.until(() => q.row().state === 'merged');
     assert.equal(q.row().state, 'merged');
     assert.equal(q.row().local_sync, 'pending');
     assert.equal(readFileSync(path, 'utf8'), '# user edit\n');
@@ -705,14 +735,15 @@ export function mergeAcceptance() {
     const f = await start(t);
     const q = await f.enqueue(7);
     f.hook('commit-msg', 'grep -q "^fix: " "$1" || exit 1');
-    f.tick();
+    await f.until(() => q.row().state === 'message_wait');
     assert.equal(q.row().state, 'message_wait');
     assert.equal(q.row().message_wait_stage, 'replay');
     assert.equal(f.head(), q.target);
     const request = { entryId: q.entryId, idempotencyKey: 'edit' };
-    assert.throws(() => f.rpc('commit_message_resolve', { ...request, text: 'wrong' }));
+    await assert.rejects(f.rpc('commit_message_resolve', { ...request, text: 'wrong' }));
     assert.equal(
-      f.rpc('commit_message_resolve', { ...request, text: 'fix: multiply correctly' }).nextState,
+      (await f.rpc('commit_message_resolve', { ...request, text: 'fix: multiply correctly' }))
+        .nextState,
       'verifying',
     );
     await f.until(() => ['failed', 'merged'].includes(String(q.row().state)));

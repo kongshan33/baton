@@ -1,3 +1,4 @@
+import { tickAndWait } from '../support/tick.js';
 // Covers P4 (was tests/p4.test.ts).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -332,7 +333,7 @@ test('P4 submit idempotency and new workspace policy do not interrupt existing t
       i < 30 && !['DONE', 'FAILED', 'WAITING_INPUT'].includes(h.app.task(h.owner, t.id).status);
       i++
     )
-      h.app.tick();
+      await tickAndWait(h.app);
     assert.equal(h.app.task(h.owner, t.id).status, 'DONE');
   } finally {
     h.close();

@@ -1,3 +1,4 @@
+import { tickAndWait } from '../support/tick.js';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
 import { serve } from '../../src/server/server.js';
@@ -167,7 +168,7 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
           originalWaiverId = used!.id;
           used = undefined;
         }
-        app.tick();
+        await tickAndWait(app);
         const state = rpc('tasks_get', { taskId });
         if (first === 'revert' && used && state.task.status === 'WAITING_INPUT') {
           assert.notEqual(app.flow.get(taskId).candidateId, used.candidateId);
@@ -258,7 +259,16 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
         candidateId: a.candidateId,
         idempotencyKey: 'merge-assurance',
       });
-      const merged = rpc('merge_process_next', { entryId: entry.id });
+      let merged = rpc('merge_process_next', { entryId: entry.id });
+      for (let i = 0; i < 12 && merged.state !== 'merged'; i++) {
+        await tickAndWait(app);
+        merged = rpc('merge_enqueue', {
+          projectId: 'p',
+          taskId,
+          candidateId: a.candidateId,
+          idempotencyKey: 'merge-assurance',
+        });
+      }
       assert.equal(merged.state, 'merged', JSON.stringify(merged));
       const sha = merged.mergedRevision;
       const branch = merged.targetBranch;
@@ -477,7 +487,7 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
         });
         rpc('tasks_draft_start', { taskId: next.id, mode: 'confirm' });
         for (let i = 0; i < 60; i++) {
-          app.tick();
+          await tickAndWait(app);
           if (rpc('tasks_get', { taskId: next.id }).candidateRisk) break;
         }
         const risk = rpc('tasks_get', { taskId: next.id }).candidateRisk;

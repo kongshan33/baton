@@ -1,3 +1,4 @@
+import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
@@ -102,7 +103,7 @@ test('tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and a
     // First tick lazily creates worktree + Pipeline and runs baseline check;
     // subsequent ticks launch the developer and advance QUEUED -> RUNNING.
     for (let i = 0; i < 6; i++) {
-      app.tick();
+      await tickAndWait(app);
       const cur = h.store.get<Task>('tasks', draft.id)!;
       if (cur.status === 'RUNNING' && cur.activeRun) break;
     }
@@ -421,7 +422,7 @@ test('Scheduler.evaluate() and App.tick() respect project.workflow.developer whe
 
     // App.tick() materializes Pipeline with developer='codex' and reviewers=['antigravity'].
     for (let i = 0; i < 6; i++) {
-      app.tick();
+      await tickAndWait(app);
       const cur = h.store.get<Task>('tasks', draft.id)!;
       if (cur.status === 'RUNNING' && cur.activeRun) break;
     }

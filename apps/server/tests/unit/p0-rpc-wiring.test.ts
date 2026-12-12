@@ -1,3 +1,4 @@
+import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -401,7 +402,7 @@ test('draft_investigate_retry enforces channel check, DRAFT-only guard, and re-e
   }
 });
 
-test('merge_queue_list, merge_cancel, merge_revert, HIGH_RISK audit project_id, and App.tick() merge auto-progression', () => {
+test('merge_queue_list, merge_cancel, merge_revert, HIGH_RISK audit project_id, and App.tick() merge auto-progression', async () => {
   const { h, app, owner, project, repoDir, cleanup } = makeFixture();
   try {
     // Task 1: enqueue -> cancel -> verify permission.denied records project_id via entryId
@@ -478,7 +479,15 @@ test('merge_queue_list, merge_cancel, merge_revert, HIGH_RISK audit project_id, 
     );
     assert.equal(enq2.state, 'queued');
 
-    app.tick();
+    for (let i = 0; i < 12; i++) {
+      await tickAndWait(app);
+      if (
+        app.store.db
+          .prepare("SELECT 1 FROM merge_entries WHERE state='merged' AND id=?")
+          .get(enq2.id)
+      )
+        break;
+    }
 
     const list2 = app.dispatch(
       owner,

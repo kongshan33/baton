@@ -1,3 +1,4 @@
+import { tickAndWait } from '../support/tick.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { writeFileSync, rmSync, mkdirSync } from 'node:fs';
@@ -195,7 +196,7 @@ for (const mode of [
             );
           }
         }
-        app.tick();
+        await tickAndWait(app);
         const view = rpc('tasks_get', { taskId });
         if (!['DONE', 'WAITING_INPUT', 'FAILED'].includes(view.task.status)) continue;
         const request = view.requests.find((r: InputRequest) => r.status === 'open');
@@ -240,7 +241,7 @@ for (const mode of [
             candidateId: candidates[2].id,
             source: 'Review observed risk and diff',
           });
-          app.tick();
+          await tickAndWait(app);
           assert.equal(rpc('tasks_get', { taskId }).task.status, 'DONE');
         } else if (mode === 'base policy') {
           assert.equal(view.candidateRisk.tier, 'high');
