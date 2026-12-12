@@ -20,7 +20,7 @@ import { V6_CHECKS, V6_CORE, V6_PROJECTS, V6_TASK_SEARCH } from './schema-v6.js'
 import { V7_SCHEMA } from './schema-v7.js';
 
 /** Highest schema this build understands (DD-7). */
-export const LATEST_VERSION = 9;
+export const LATEST_VERSION = 10;
 /** Default stop-confirmation window for tasks (R4.3, R19.10). */
 export const STOP_CONFIRM_TIMEOUT_MS = 120_000;
 /** Default reassignment budget per task (R4). */
@@ -435,6 +435,31 @@ const steps: Step[] = [
       ).run(
         `migration:v9:${ctx.now}`,
         JSON.stringify({ from: 8, to: 9, at: ctx.now, backup: ctx.backup }),
+      );
+    },
+  },
+  {
+    to: 10,
+    run(db, ctx) {
+      db.exec(`CREATE TABLE operations(
+        id TEXT PRIMARY KEY, task_id TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+        owner TEXT NOT NULL, resource TEXT NOT NULL, step TEXT NOT NULL, doc TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','running','unknown','ready','applied','cancelled','stale')),
+        created_at INTEGER NOT NULL, claimed_at INTEGER, finished_at INTEGER, consumed_at INTEGER,
+        cancel_by TEXT, result_hash TEXT);
+        CREATE UNIQUE INDEX operation_writer ON operations(resource) WHERE state IN ('pending','running','unknown');
+        CREATE UNIQUE INDEX operation_owner ON operations(owner) WHERE state IN ('pending','running','unknown');
+        CREATE INDEX operation_step ON operations(owner,step,state);
+        CREATE INDEX operation_task ON operations(task_id,state);`);
+      if (ctx.backup)
+        db.prepare(
+          'INSERT INTO migration_log(id,from_version,to_version,backup_path,backup_sha256,migrated_ids,at) VALUES (?,?,?,?,?,?,?)',
+        ).run(randomUUID(), 9, 10, ctx.backup.path, ctx.backup.sha256, '[]', ctx.now);
+      db.prepare(
+        "INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,'',NULL,'migration.applied',?)",
+      ).run(
+        `migration:v10:${ctx.now}`,
+        JSON.stringify({ from: 9, to: 10, at: ctx.now, backup: ctx.backup }),
       );
     },
   },

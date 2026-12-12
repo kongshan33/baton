@@ -417,6 +417,17 @@ export interface Policy {
   workspaceRoots?: string[];
   actions: ('launch' | 'deliver')[];
 }
+export interface ExecutionView {
+  operationId: string;
+  attemptId: string;
+  executor: 'agent' | 'check' | 'git';
+  action: 'launch' | 'check' | 'fetch' | 'hooks' | 'commit' | 'replay' | 'sign' | 'push' | 'sync';
+  state: 'pending' | 'running' | 'stopping' | 'unknown' | 'stopped';
+  stopRequested: boolean;
+  stopConfirmed: boolean;
+  allowedActions: ('tasks_cancel' | 'merge_cancel')[];
+}
+
 export interface Task {
   mergeFollowup?: {
     entryId: string;

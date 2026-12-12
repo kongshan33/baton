@@ -10,6 +10,7 @@ export class Store {
   /** Canonical path of the database file; side files (backups, tombstones) live beside it. */
   readonly path: string;
   private readonly lock: DatabaseSync;
+  readonly hasOperations: boolean;
   fault?: (point: CrashPoint) => void;
   private depth = 0;
   private savepoint = 0;
@@ -31,7 +32,7 @@ export class Store {
       this.db.exec(
         'PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=1000',
       );
-      migrate(this.db, canonical, Date.now, options.schemaVersion);
+      this.hasOperations = migrate(this.db, canonical, Date.now, options.schemaVersion).to >= 10;
     } catch (e) {
       if (db?.isOpen) db.close();
       this.lock.close();

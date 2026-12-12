@@ -102,7 +102,7 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
       assert.equal(version(copy), 4);
       assert.equal(copy.prepare('SELECT count(*) n FROM tasks').get()!.n, 1);
       copy.close();
-      // One backup taken before the first step; v4 -> v9 records each level against it.
+      // One backup taken before the first step; v4 -> v10 records each level against it.
       const log = db.prepare('SELECT * FROM migration_log ORDER BY from_version').all();
       assert.deepEqual(
         log.map((l) => [l.from_version, l.to_version, l.backup_path]),
@@ -112,6 +112,7 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
           [6, 7, backupPath],
           [7, 8, backupPath],
           [8, 9, backupPath],
+          [9, 10, backupPath],
         ],
       );
       assert.equal(log[0].from_version, 4);
@@ -284,6 +285,49 @@ test('v9 links a previously observed merge on heartbeat without replaying the so
     assert.equal(heartbeat().recorded, 0);
     assert.equal(opened, 1);
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM delivery_signals').get()!.n, 1);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('41.3.3 v9 upgrade, v10 restart and restoration of the pre-operation backup', () => {
+  const dir = tempDir();
+  const path = resolve(dir, 'control.sqlite');
+  const seed = { id: 't', projectId: 'p', status: 'QUEUED', version: 4 };
+  let store = new Store(path, { schemaVersion: 9 });
+  try {
+    store.put('tasks', seed.id, seed);
+    assert.equal(store.hasOperations, false);
+    store.close();
+    store = new Store(path);
+    const backup = store.db
+      .prepare('SELECT backup_path,backup_sha256 FROM migration_log WHERE to_version=10')
+      .get()!;
+    const copy = readFileSync(String(backup.backup_path));
+    assert.equal(createHash('sha256').update(copy).digest('hex'), backup.backup_sha256);
+    assert.equal(store.db.prepare('SELECT count(*) n FROM operations').get()?.n, 0);
+    assert.deepEqual(store.get('tasks', 't'), seed);
+    store.sql(
+      "INSERT INTO operations(id,task_id,owner,resource,step,doc,state,created_at) VALUES ('op','t','task:t','workspace:x','k','{}','pending',0)",
+    );
+    store.close();
+    store = new Store(path);
+    assert.equal(
+      store.db.prepare("SELECT state FROM operations WHERE id='op'").get()?.state,
+      'pending',
+    );
+    assert.equal(
+      store.db.prepare('SELECT count(*) n FROM migration_log WHERE to_version=10').get()?.n,
+      1,
+    );
+    store.close();
+    const restored = resolve(dir, 'restored.sqlite');
+    writeFileSync(restored, copy, { mode: 0o600 });
+    store = new Store(restored, { schemaVersion: 9 });
+    assert.equal(version(store.db), 9);
+    assert.ok(!tables(store.db).includes('operations'));
+    assert.deepEqual(store.get('tasks', 't'), seed);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

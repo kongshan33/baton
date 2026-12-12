@@ -37,6 +37,7 @@ import { basename, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Store } from '../store/store.js';
 import { listGateCheckResults } from '../store/v08.js';
+import { taskExecution } from '../core/execution-view.js';
 import { Core } from '../core/core.js';
 import {
   Conflict,
@@ -1657,12 +1658,13 @@ export class App {
           throw e;
         }
       },
-      merge_queue_list: ({ principal: p }, a) => {
+      merge_queue_list: ({ principal: p, via }, a) => {
         const projectId = text(a.projectId, 'projectId', 200);
         projectAccess(p, projectId);
         const row = readProjectRow(this.store, projectId);
         if (!row || row.lifecycle === 'removed') throw new ApiError(404, 'project missing');
         return listMergeQueue(this.store, {
+          canCancel: via === 'command_center' && identityOf(p) === 'user',
           projectId,
           repoPath: row.repoPath,
         });
@@ -2502,6 +2504,7 @@ export class App {
           );
           return {
             task: t,
+            execution: taskExecution(this.store, t, ['owner', 'coordinator'].includes(p.role)),
             branch: (pipeline as { branch?: string } | undefined)?.branch ?? 'baton/' + t.id,
             baseCommit,
             candidateRisk: pipeline?.candidateId

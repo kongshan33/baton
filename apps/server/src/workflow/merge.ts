@@ -1,3 +1,4 @@
+import { mergeExecution } from '../core/execution-view.js';
 import { pathCollisions } from '../workspace/collisions.js';
 import { scan } from '../domain/secrets.js';
 import { hash } from '../domain/hash.js';
@@ -10,6 +11,7 @@ import {
   Conflict,
   terminal,
   type Candidate,
+  type ExecutionView,
   type InputRequest,
   type Pipeline,
   type Policy,
@@ -1258,6 +1260,7 @@ export interface OverlappingLaterMergeView {
 }
 
 export interface MergeQueueEntryView {
+  execution: ExecutionView | null;
   id: string;
   taskId: string;
   title: string;
@@ -1369,7 +1372,7 @@ function mapPushStatus(
  */
 export function listMergeQueue(
   store: Store,
-  input: { projectId: string; repoPath?: string | null; now?: number },
+  input: { projectId: string; repoPath?: string | null; now?: number; canCancel?: boolean },
 ): MergeQueueListResult {
   const projRow = store.db
     .prepare(
@@ -1481,6 +1484,11 @@ export function listMergeQueue(
     const title = task?.title || task?.goal || taskId;
 
     const entry: MergeQueueEntryView = {
+      execution: mergeExecution(
+        store,
+        id,
+        !!input.canCancel && !NON_CANCELLABLE_MERGE_STATES.has(state),
+      ),
       id,
       taskId,
       title,
