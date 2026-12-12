@@ -705,9 +705,10 @@ stateDiagram-v2
 | RUNNING | `stopRequested ∈ {cancel, budget}` | `reject_stopping` | 409，任务正在取消或已耗尽预算，修订保持 pending | R19.6 |
 | RECOVERING | — | `reuse_recovery_stop` | 修订置 applying（`stop_path = recovery`），不新写 cancel Effect，计时起点取恢复流程停写请求的发出时间 | R19.16 |
 | WAITING_INPUT | 存在未确认执行 | `wait_retry` | 修订置 applying（`stop_path = unconfirmed`、`stop_status = timed_out`），任务保持 WAITING_INPUT，“需要你”给出“重试”与“取消修改” | R19.17 |
+| QUEUED、PAUSED | 有活动 run 或未确认执行（含异步基线检查） | `request_stop` | 与 RUNNING 共用停止请求、复用和取消或预算耗尽时的拒绝规则。收到停写证明后才应用，保持原状态 | R19.6、R19.11 |
 | QUEUED、PAUSED、WAITING_INPUT | 不存在未确认执行 | `apply_now` | 同一事务内调用 `applyRevision()` | R19.11 |
 
-`unconfirmedRuns(task)` 是该任务名下有 `ownership` 行、或状态不是 stopped 的 Attempt。RUNNING 状态下 `stopRequested ∈ {pause, wait, policy}` 已有停止进行中时，复用该停止请求，把原因改为 `contract_revision`（与 RECOVERING 的复用相同），不新写 cancel Effect。RUNNING 时被停止的可以是开发者、审查者或检查进程：它们都绑定旧 spec_version，统一走停写确认。
+`unconfirmedRuns(task)` 包括该任务名下持有 `ownership` 的运行、尚未 stopped 的 Attempt 和待领取、运行中或停写不明的任务操作。RUNNING 状态下 `stopRequested ∈ {pause, wait, policy}` 已有停止进行中时，复用该停止请求，把原因改为 `contract_revision`（与 RECOVERING 的复用相同），不新写 cancel Effect。RUNNING 时被停止的可以是开发者、审查者或检查进程：它们都绑定旧 spec_version，统一走停写确认。
 
 **应用步骤 `applyRevision(tx, revision, actor)`（R19.7，DD-6 的事务外壳）：** 在调用方的事务内按顺序执行，任一步抛错则整个事务回滚：
 
@@ -2991,7 +2992,7 @@ v6 中的文档字段变化：
 
 ### Property 47: 修订分流按任务状态
 
-*For any* 任务状态（DRAFT、QUEUED、RUNNING、PAUSED、WAITING_INPUT、RECOVERING、DONE、FAILED、CANCELLED）、`stopRequested` 取值与未确认执行集合，`revisionPlan()` 的结果满足：DONE、FAILED、CANCELLED 恰好返回 `reject_terminal` 且带 `create_related_task` 建议；DRAFT 返回 `reject_draft`；RUNNING 且 `stopRequested ∈ {cancel, budget}` 返回 `reject_stopping`，其余 RUNNING 返回 `request_stop`；RECOVERING 返回 `reuse_recovery_stop`；WAITING_INPUT 且存在未确认执行返回 `wait_retry`；QUEUED、PAUSED 与没有未确认执行的 WAITING_INPUT 返回 `apply_now`。以外壳执行时，三种拒绝结果都让任务、修订、契约字段、spec_version 与证据保持不变；`reuse_recovery_stop` 与复用已有停止请求的 `request_stop` 不新增 cancel Effect。
+*For any* 任务状态（DRAFT、QUEUED、RUNNING、PAUSED、WAITING_INPUT、RECOVERING、DONE、FAILED、CANCELLED）、`stopRequested` 取值与未确认执行集合，`revisionPlan()` 的结果满足：DONE、FAILED、CANCELLED 恰好返回 `reject_terminal` 且带 `create_related_task` 建议；DRAFT 返回 `reject_draft`；RUNNING 且 `stopRequested ∈ {cancel, budget}` 返回 `reject_stopping`，其余 RUNNING 返回 `request_stop`；RECOVERING 返回 `reuse_recovery_stop`；WAITING_INPUT 且存在未确认执行返回 `wait_retry`；QUEUED、PAUSED 有活动 run 或未确认执行时按 RUNNING 的规则处理。QUEUED、PAUSED、WAITING_INPUT 均须无活动 run 且无未确认执行才返回 `apply_now`。以外壳执行时，三种拒绝结果都让任务、修订、契约字段、spec_version 与证据保持不变；`reuse_recovery_stop` 与复用已有停止请求的 `request_stop` 不新增 cancel Effect。
 
 **Validates: Requirements 19.6, 19.11, 19.12, 19.16, 19.17**
 

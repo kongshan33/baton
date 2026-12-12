@@ -249,7 +249,11 @@ export function revisionPlan(
   if (task.status === 'DRAFT') {
     return { kind: 'reject_draft' };
   }
-  if (task.status === 'RUNNING') {
+  if (
+    task.status === 'RUNNING' ||
+    ((task.status === 'QUEUED' || task.status === 'PAUSED') &&
+      (task.activeRun || unconfirmedRunIds.length))
+  ) {
     if (task.stopRequested === 'cancel' || task.stopRequested === 'budget') {
       return { kind: 'reject_stopping', reason: task.stopRequested };
     }
@@ -270,7 +274,6 @@ export function revisionPlan(
     }
     return { kind: 'apply_now' };
   }
-  if (unconfirmedRunIds.length) return { kind: 'request_stop', reuseExistingStop: false };
   // QUEUED or PAUSED
   return { kind: 'apply_now' };
 }

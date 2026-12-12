@@ -61,7 +61,11 @@ const phases: Phase[] = [
   'FINALIZE',
 ];
 const reassignable = (k: FailureKind | undefined) => k === 'quota' || k === 'auth';
-export type RevisionStopPath = 'running_stopped' | 'recovering_stopped' | 'waiting_retry_stopped';
+export type RevisionStopPath =
+  | 'apply_now'
+  | 'running_stopped'
+  | 'recovering_stopped'
+  | 'waiting_retry_stopped';
 export type RevisionStopHandler = (task: Task, revisionId: string, path: RevisionStopPath) => void;
 
 export interface SpecInvalidationReport {
@@ -884,7 +888,9 @@ export class Core {
           ? 'running_stopped'
           : prevStatus === 'RECOVERING'
             ? 'recovering_stopped'
-            : 'waiting_retry_stopped';
+            : prevStatus === 'WAITING_INPUT'
+              ? 'waiting_retry_stopped'
+              : 'apply_now';
       if (prevStatus === 'RUNNING') {
         // R19.7: RUNNING -> PAUSED before applyRevision transitions PAUSED -> QUEUED in same tx.
         this.change(t, 'PAUSED', 'execution.stopped', { runId, reason: 'contract_revision' });

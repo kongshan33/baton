@@ -310,3 +310,32 @@ for (const change of ['candidate', 'check version'])
     assert.deepEqual(f.store.get<Pipeline>('pipelines', id)?.baselineIds, []);
     assert.equal(f.task(id).spentMs, 0);
   });
+
+test('41.3.5 a revision during a queued baseline waits for confirmed stop', async (t) => {
+  const f = await routingFixture(t);
+  const taskId = f.taskId;
+  f.tick();
+  const before = f.task(taskId);
+  assert.equal(before.status, 'QUEUED');
+  const op = activeOperation(f.store, 'task:' + taskId)!;
+  const rev = f.rpc('contract_revision_create', {
+    taskId,
+    diff: { goal: 'Implement a product and check the bound' },
+  });
+  const view = f.rpc('contract_revision_get', { revisionId: rev.id });
+  assert.equal(view.preview.requiresStop, true);
+  const confirmed = f.rpc('contract_revision_confirm', {
+    revisionId: rev.id,
+    previewDigest: view.previewDigest,
+    idempotencyKey: 'stop-before-update',
+  });
+  assert.equal(confirmed.revision.state, 'applying');
+  assert.equal(f.task(taskId).specVersion, before.specVersion);
+  assert.equal(f.task(taskId).stopRequested, 'contract_revision');
+  f.restart();
+  await f.until(() => f.task(taskId).specVersion > before.specVersion);
+  assert.equal(f.task(taskId).specVersion, before.specVersion + 1);
+  assert.equal(trace(f.store, op.id).state, 'cancelled');
+  assert.equal(f.task(taskId).activeRun, null);
+  assert.equal(f.store.get<Pipeline>('pipelines', taskId)?.baselineIds.length, 0);
+});

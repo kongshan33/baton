@@ -53,7 +53,10 @@ test('Property 47: revisionPlan routes every (status, stopRequested, unconfirmed
           });
         } else if (status === 'DRAFT') {
           assert.equal(plan.kind, 'reject_draft');
-        } else if (status === 'RUNNING') {
+        } else if (
+          status === 'RUNNING' ||
+          (['QUEUED', 'PAUSED'].includes(status) && (activeRun || unconfirmed.length > 0))
+        ) {
           if (stopRequested === 'cancel' || stopRequested === 'budget') {
             assert.equal(plan.kind, 'reject_stopping');
             assert.equal(plan.reason, stopRequested);
@@ -75,7 +78,9 @@ test('Property 47: revisionPlan routes every (status, stopRequested, unconfirmed
             assert.equal(plan.kind, 'apply_now');
           }
         } else {
-          // QUEUED or PAUSED
+          // QUEUED or PAUSED with no outstanding writer or check.
+          assert.equal(unconfirmed.length, 0);
+          assert.equal(activeRun, null);
           assert.equal(plan.kind, 'apply_now');
         }
       },
