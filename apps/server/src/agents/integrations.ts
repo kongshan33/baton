@@ -30,11 +30,14 @@ type Status =
   | 'certification_blocked'
   | 'certification_failed'
   | 'removed';
+const isCertificationRole = (role: unknown): role is Role =>
+  role === 'developer' || role === 'reviewer' || role === 'qa_author';
+
 interface Setup {
   handle: string;
   key: string;
   command: string[];
-  roles: ('developer' | 'reviewer')[];
+  roles: Role[];
   envNames: string[];
   name?: string;
   id?: string;
@@ -320,7 +323,7 @@ export class Integrations {
       !a.idempotencyKey.trim() ||
       !Array.isArray(a.roles) ||
       !a.roles.length ||
-      !a.roles.every((r) => r === 'developer' || r === 'reviewer') ||
+      !a.roles.every(isCertificationRole) ||
       (a.name !== undefined &&
         (typeof a.name !== 'string' || !a.name.trim() || a.name.length > 128))
     )
@@ -556,7 +559,7 @@ export class Integrations {
         identityOnly ||
         !Array.isArray(roles) ||
         !roles.length ||
-        !roles.every((r) => r === 'developer' || r === 'reviewer' || r === 'qa_author')
+        !roles.every(isCertificationRole)
       )
         throw new IntegrationError(400, 'invalid roles');
       targetRoles = [...new Set<Role>(roles)];
@@ -879,10 +882,22 @@ export class Integrations {
       });
     }
     const config = this.registry.get(row.id!);
-    await this.certifyRoles(config, row.roles, signal, (path) => {
-      row.stopProof = { kind: 'probe', path };
+    const record = (proof: Setup['stopProof']) => {
+      row.stopProof = proof;
       this.save(row);
-    });
+    };
+    const confirm = async () => {
+      const observed = await this.identify(config, row.command[0], signal, record);
+      if (observed.fingerprint !== config.fingerprint)
+        throw new CertificationError('integration_changed');
+    };
+    await this.certifyRoles(
+      config,
+      row.roles,
+      signal,
+      (path) => record({ kind: 'probe', path }),
+      row.roles.includes('qa_author') ? confirm : undefined,
+    );
     row.status = 'ready';
     this.save(row);
   }

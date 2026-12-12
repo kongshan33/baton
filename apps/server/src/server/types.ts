@@ -152,7 +152,7 @@ export interface AgentView {
   qaWriteScopeCertified: boolean;
   qaAuthor: { status: 'pending' | 'available' | 'quota_limited'; missing: string[] };
   filesystemSandboxCertified: boolean;
-  roles: ('developer' | 'reviewer')[];
+  roles: CertificationRole[];
   setupId?: string;
   name?: string;
   status?:

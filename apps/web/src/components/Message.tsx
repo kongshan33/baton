@@ -16,10 +16,3 @@ export function ErrorLine({
     </p>
   );
 }
-export function ResultLine({ text }: { text: string }) {
-  return (
-    <p role="status" className={s.result}>
-      {text}
-    </p>
-  );
-}

@@ -5,11 +5,7 @@
 .warn {
   composes: callout warn from './alert.module.css';
 }
-.result {
-  color: var(--ok-ink);
-}
 .error:empty,
-.warn:empty,
-.result:empty {
+.warn:empty {
   display: none;
 }

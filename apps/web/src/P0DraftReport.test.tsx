@@ -279,8 +279,12 @@ describe('P0 AgentFleet subtle coordinator readiness note', () => {
     expect(claudeCard.queryByText(/后台起草/)).toBeNull();
 
     const codexCard = within(screen.getByRole('article', { name: 'codex' }));
-    expect(codexCard.getByText('后台起草：随认证自动就绪')).toBeInTheDocument();
-    expect(codexCard.queryByRole('button', { name: /协调者|起草/ })).toBeNull();
+    expect(codexCard.queryByText(/后台起草/)).toBeNull();
+    await userEvent.click(codexCard.getByRole('button'));
+    const drawer = within(screen.getByRole('dialog', { name: 'codex' }));
+    expect(drawer.getByText('后台起草：随认证自动就绪')).toBeInTheDocument();
+    expect(drawer.queryByRole('button', { name: /协调者|起草/ })).toBeNull();
+    await userEvent.click(drawer.getByRole('button', { name: '关闭详情' }));
 
     const acpCard = within(screen.getByRole('article', { name: 'Antigravity' }));
     expect(acpCard.queryByText(/后台起草/)).toBeNull();

@@ -624,7 +624,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 
 #### Acceptance Criteria
 
-1. THE Command_Center（Agent 页）与本机 CLI SHALL 提供添加 ACP Agent 的流程，只要求以下输入：启动命令（必填）；声明角色（开发、审查）；名称（可选，未填时用 ACP 握手返回的名称自动填入）；环境变量名（可选，只填名称，值在运行时从本机环境读取）。
+1. THE Command_Center（Agent 页）与本机 CLI SHALL 提供添加 ACP Agent 的流程，只要求以下输入：启动命令（必填）；声明角色（指挥台可多选开发、独立审查、QA 撰写者）；名称（可选，未填时用 ACP 握手返回的名称自动填入）；环境变量名（可选，只填名称，值在运行时从本机环境读取）。
 2. THE Baton_Service SHALL NOT 请求、存储或显示 API key 或任何凭据值；登录由各 harness 自行管理。
 3. THE Command_Center 与本机 CLI SHALL 在添加流程中说明：该启动命令在本机以用户权限运行。
 4. WHEN 用户保存添加的 Agent，THE Baton_Service SHALL 自动运行连接检查（启动该命令、完成 ACP 握手、读取版本），设置有上限的超时并在结束后清理连接检查启动的全部进程。

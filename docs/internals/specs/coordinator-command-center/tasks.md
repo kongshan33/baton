@@ -1061,7 +1061,7 @@
     - 参照 `docs/prototypes/v2/05-merge-queue.html`
     - _Requirements: R10.12, R10.13, R10.16, R17.5, R17.6, R17.11, R18.12, R22.7, R25.5, R25.17, R25.18, R25.26, R25.27, R25.29, R25.32, R25.34, R25.35_
   - [x] 29.6 实现 Agent 舰队视图（2026-12-05，见[服务端状态与当前认证](../../../../apps/server/tests/unit/fleet.test.ts)、[舰队交互与刷新时限](../../../../apps/web/src/AgentFleet.test.tsx)和[窄屏 Chrome 接入失败流程](../../../../apps/server/tests/unit/web-e2e.test.ts)）
-    - `apps/web/src/` Agent 模块：每个 Integration 一张卡（运行状态 3 秒内更新、只列 verified+pass 角色、其余显示“未验证 · 不派单”或“声明支持 · 未验证 · 不派单”）；添加 ACP Agent 对话框（命令、角色、名称、变量名，`AGENT_PRIVILEGE_NOTICE`）、失败步骤与“重试”“移除 Agent”
+    - `apps/web/src/` Agent 模块：每个 Integration 一张卡（运行状态 3 秒内更新、只列 verified+pass 角色、其余在详情抽屉显示“未验证 · 不派单”或“声明支持 · 未验证 · 不派单”）；添加 ACP Agent 对话框（命令、角色多选含 QA 撰写者、名称、变量名，`AGENT_PRIVILEGE_NOTICE`）、失败步骤与“重试”“移除 Agent”
     - 参照 `docs/prototypes/v2/06-agents.html`
     - _Requirements: R13.2, R13.3, R21.1, R21.3, R21.6, R21.8_
   - [x] 29.7 实现设置视图（2026-12-03 实现，2026-12-06 6F 完成与 6A～6E 真实 RPC 联调并扩展 `SettingsView.test.tsx` 10/10 与 `web-e2e.test.ts` 新导入项目 Chrome E2E 零 CSP 违规）

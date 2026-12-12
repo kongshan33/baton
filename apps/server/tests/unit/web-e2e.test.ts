@@ -355,6 +355,14 @@ test(
     });
   },
 );
+async function openAgentDetails(page: Page, name: string) {
+  const summary = page.getByRole('article', { name, exact: true });
+  await summary.getByRole('button', { name: '查看 ' + name + ' 详情' }).click();
+  const details = page.getByRole('dialog', { name, exact: true });
+  await details.waitFor();
+  return details;
+}
+
 test('mobile fleet adds a missing ACP command and removes the failed setup', options, async () => {
   await withFixture('empty', async (f) => {
     const context = await browser.newContext({
@@ -379,15 +387,32 @@ test('mobile fleet adds a missing ACP command and removes the failed setup', opt
       const dialog = page.getByRole('dialog', { name: '添加 ACP Agent' });
       await dialog.getByLabel('启动命令').fill('/baton-no-such-fleet-command');
       await dialog.getByLabel('独立审查').check();
+      await dialog.getByLabel('QA 撰写者').check();
       await dialog.getByLabel('名称（可选）', { exact: true }).fill('连接测试');
-      await dialog.getByRole('button', { name: '保存并检查连接' }).click();
+      const [response] = await Promise.all([
+        page.waitForResponse(
+          (r) => r.request().postData()?.includes('"integrations_add"') === true,
+        ),
+        dialog.getByRole('button', { name: '保存并检查连接' }).click(),
+      ]);
+      assert.equal(response.ok(), true);
+      assert.deepEqual(response.request().postDataJSON().params.roles, ['reviewer', 'qa_author']);
       const card = page.getByRole('article', { name: '连接测试' });
-      await card.getByText('连接检查失败 · 命令未找到').waitFor();
-      assert.equal(await card.getByText('声明支持 · 未验证 · 不派单').count(), 1);
+      await card.getByText('未找到启动命令').waitFor();
       const bounds = await card.boundingBox();
       assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= 390);
-      await card.getByRole('button', { name: '移除 Agent' }).click();
-      await card.getByRole('button', { name: '确认移除' }).click();
+      const trigger = card.getByRole('button');
+      const panel = await openAgentDetails(page, '连接测试');
+      await panel.getByText('连接检查失败 · 命令未找到').waitFor();
+      assert.equal(await panel.getByText('声明支持 · 未验证 · 不派单').count(), 1);
+      const size = await panel.boundingBox();
+      assert.ok(size && size.width <= 390);
+      await page.keyboard.press('Escape');
+      await panel.waitFor({ state: 'detached' });
+      assert.ok(await trigger.evaluate((el) => el === document.activeElement));
+      await openAgentDetails(page, '连接测试');
+      await panel.getByRole('button', { name: '移除 Agent' }).click();
+      await panel.getByRole('button', { name: '确认移除' }).click();
       await card.waitFor({ state: 'detached' });
       assert.deepEqual(problems, []);
     } finally {
@@ -786,6 +811,102 @@ test(
     });
   },
 );
+test(
+  'motion follows the active phase, busy agent and executing queue head only',
+  options,
+  async () => {
+    await withFixture('busy', async (f) => {
+      const context = await browser.newContext({
+        locale: 'zh-CN',
+        viewport: { width: 390, height: 844 },
+        reducedMotion: 'no-preference',
+      });
+      try {
+        const { page, problems } = await open(context);
+        await page.goto(f.link());
+        const later = page.getByRole('button', { name: '稍后' });
+        await later.click();
+        assert.ok(await later.evaluate((el) => document.activeElement === el));
+        await page.locator('[aria-labelledby="h-needs"] [inert]').waitFor({ state: 'detached' });
+
+        const pipe = page.getByRole('list', { name: '阶段进度条' });
+        const loops = (el: Element) =>
+          el
+            .getAnimations({ subtree: true })
+            .filter((a) => a.effect?.getTiming().iterations === Infinity)
+            .map((a) => Number(a.effect!.getTiming().duration))
+            .sort((a, b) => a - b);
+        for (const status of ['RUNNING', 'PAUSED', 'WAITING_INPUT', 'QUEUED', 'DONE'] as const) {
+          const t = f.seed('p', '验证流水线 ' + status, {
+            status,
+            phase: 'VERIFY',
+            riskLevel: 'high',
+          });
+          await page.goto(f.host.url + '/?running=' + t.id);
+          await pipe.waitFor();
+          assert.deepEqual(await pipe.evaluate(loops), status === 'RUNNING' ? [700, 1000] : []);
+          if (status === 'RUNNING') {
+            const current = pipe.locator('[aria-current=step]');
+            assert.equal(await current.getAttribute('data-phase'), 'VERIFY');
+            assert.equal(
+              await current.evaluate((el) =>
+                getComputedStyle(el.previousElementSibling!)
+                  .getPropertyValue('--flow-offset')
+                  .trim(),
+              ),
+              '0 8px',
+            );
+            await page.emulateMedia({ reducedMotion: 'reduce' });
+            assert.deepEqual(await pipe.evaluate(loops), []);
+            await page.emulateMedia({ reducedMotion: 'no-preference' });
+          }
+        }
+
+        await page.route('**/api', async (route) => {
+          const { method } = route.request().postDataJSON();
+          if (method === 'merge_queue_list')
+            return route.fulfill({
+              json: {
+                targetBranch: 'main',
+                merged: [],
+                queue: ['verifying', 'queued'].map((state, i) => ({
+                  id: 'm' + i,
+                  taskId: 't' + i,
+                  state,
+                  title: '队列项 ' + i,
+                })),
+              },
+            });
+          if (method === 'agents_list') {
+            const response = await route.fetch();
+            const agents = (await response.json()) as Record<string, unknown>[];
+            return route.fulfill({
+              json: agents.map((agent, i) => ({
+                ...agent,
+                runtimeStatus: i === 0 ? 'busy' : 'idle',
+              })),
+            });
+          }
+          return route.continue();
+        });
+        for (const route of ['?view=merge', '?view=agents']) {
+          await page.goto(f.host.url + '/' + route);
+          const activity = page.getByRole('progressbar');
+          await activity.waitFor({ timeout: 10000 });
+          assert.equal(await activity.count(), 1);
+          assert.equal(await activity.getAttribute('aria-valuenow'), null);
+          assert.deepEqual(await activity.evaluate(loops), [1600]);
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          assert.deepEqual(await activity.evaluate(loops), []);
+          await page.emulateMedia({ reducedMotion: 'no-preference' });
+        }
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  },
+);
 test('with reduced motion requested, nothing keeps animating', options, async () => {
   await withFixture('busy', async (f) => {
     const context = await browser.newContext({ reducedMotion: 'reduce' });
@@ -1100,7 +1221,7 @@ for (const reason of [
         host = await serve(app);
         const { page } = await open(context);
         await page.goto(host.url + '/?project=p&view=agents');
-        const card = page.getByRole('article', { name: target.id, exact: true });
+        const card = await openAgentDetails(page, target.id);
         const response = page.waitForResponse(
           (r) =>
             r.request().method() === 'POST' &&
@@ -1174,6 +1295,7 @@ for (const reason of [
           assert.equal(registry.get(target.id).identityBlocked, true);
         }
         await page.reload();
+        await openAgentDetails(page, target.id);
         await card
           .getByText(
             {
@@ -1255,6 +1377,7 @@ for (const reason of [
           const before = allObservations(h.store, target.id).length;
           writeFileSync(resolve(h.dir, 'quota-restored'), '');
           await page.goto(host.url + '/?project=p&view=agents');
+          await openAgentDetails(page, target.id);
           async function clickRoleProbe(label: string, role: 'developer' | 'reviewer') {
             const [reply] = await Promise.all([
               page.waitForResponse(
@@ -1266,6 +1389,7 @@ for (const reason of [
             assert.deepEqual(reply.request().postDataJSON().params.roles, [role]);
             await app.integrations.drain();
             await page.reload();
+            await openAgentDetails(page, target.id);
           }
           await clickRoleProbe('重试独立审查', 'reviewer');
           await card.getByText('开发已通过｜独立审查已通过').waitFor();
@@ -1278,6 +1402,7 @@ for (const reason of [
           // A failed developer check revokes only the developer role.
           registry.observe(target.id, 'check', 'fail', 'fixture:developer-check-failed');
           await page.reload();
+          await openAgentDetails(page, target.id);
           await card.getByText('开发未通过｜独立审查已通过').waitFor();
           const reviewerProof = registry.latest(target.id, 'review_contract')!.id;
           const beforeDeveloperRetry = allObservations(h.store, target.id).length;
@@ -1295,6 +1420,7 @@ for (const reason of [
             readFileSync(fixture, 'utf8').replace("in sys.argv else '1'", "in sys.argv else '2'"),
           );
           await page.reload();
+          await openAgentDetails(page, target.id);
           await card
             .getByText(/开发 · 旧认证已过期.*执行、停写确认、工作区写入、候选检查/)
             .waitFor();
@@ -1355,7 +1481,7 @@ test(
       host = await serve(app);
       const { page, problems } = await open(context);
       await page.goto(host.url + '/?project=p&view=agents');
-      const card = page.getByRole('article', { name: 'author', exact: true });
+      const card = await openAgentDetails(page, 'author');
       const [reply] = await Promise.all([
         page.waitForResponse(
           (r) => r.request().postData()?.includes('"integrations_certify"') === true,
@@ -1365,6 +1491,7 @@ test(
       assert.equal(reply.ok(), true);
       await app.integrations.drain();
       await page.reload();
+      await openAgentDetails(page, 'author');
       const current = registry.get(old.id);
       assert.equal(current.version, '2.0.0');
       assert.equal(current.command[0], realpathSync(launcher));
@@ -1413,7 +1540,7 @@ test(
       host = await serve(app);
       const { page } = await open(context);
       await page.goto(host.url + '/?project=p&view=agents');
-      const card = page.getByRole('article', { name: target.id, exact: true });
+      const card = await openAgentDetails(page, target.id);
       async function click(label: string, role = 'developer') {
         const [response] = await Promise.all([
           page.waitForResponse(
@@ -1425,6 +1552,7 @@ test(
         assert.deepEqual(response.request().postDataJSON().params.roles, [role]);
         await app.integrations.drain();
         await page.reload();
+        await openAgentDetails(page, target.id);
       }
       await click('认证开发');
       const observed = registry.latest(target.id, 'check')!;
@@ -1452,6 +1580,7 @@ test(
         certification: { ...observed.certification, reason: 'unknown', authorization: undefined },
       });
       await page.reload();
+      await openAgentDetails(page, target.id);
       await expectGuidance();
       writeFileSync(resolve(home, 'fixture-authorized'), 'authorized by test');
       await click('重试开发');
@@ -1618,9 +1747,10 @@ test(
       host = await serve(app);
       const { page } = await open(context);
       await page.goto(host.url + '/?project=p&view=agents');
-      const qa = page
-        .getByRole('article', { name: target.id, exact: true })
-        .getByRole('group', { name: 'QA 撰写者', exact: true });
+      const qa = (await openAgentDetails(page, target.id)).getByRole('group', {
+        name: 'QA 撰写者',
+        exact: true,
+      });
       async function retry() {
         const [response] = await Promise.all([
           page.waitForResponse(
@@ -1632,6 +1762,7 @@ test(
         assert.equal(response.ok(), true);
         await app.integrations.drain();
         await page.reload();
+        await openAgentDetails(page, target.id);
       }
       await qa.getByText('身份认证受阻', { exact: true }).waitFor();
       assert.equal(await qa.getByText(/登录授权|角色 HOME/).count(), 0);
@@ -1707,9 +1838,10 @@ test(
       host = await serve(app);
       const { page } = await open(context);
       await page.goto(host.url + '/?project=p&view=agents');
-      const qa = page
-        .getByRole('article', { name: target.id, exact: true })
-        .getByRole('group', { name: 'QA 撰写者', exact: true });
+      const qa = (await openAgentDetails(page, target.id)).getByRole('group', {
+        name: 'QA 撰写者',
+        exact: true,
+      });
       assert.equal(selectQaAuthorForTask(h.store, 'author').chosen, null);
       async function certify(label: string) {
         const [response] = await Promise.all([
@@ -1722,6 +1854,7 @@ test(
         assert.deepEqual(response.request().postDataJSON().params.roles, ['qa_author']);
         await app.integrations.drain();
         await page.reload();
+        await openAgentDetails(page, target.id);
       }
       await certify('认证 QA 撰写者');
       assert.equal(
@@ -1737,6 +1870,7 @@ test(
         JSON.stringify(registry.latest(target.id, 'qa_write_scope')?.certification),
       );
       await page.reload();
+      await openAgentDetails(page, target.id);
       await qa.getByText('QA 撰写者可派单', { exact: true }).waitFor();
 
       const workspace = resolve(h.dir, 'workspaces/task');

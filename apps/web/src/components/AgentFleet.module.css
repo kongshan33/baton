@@ -1,93 +1,332 @@
-.top,
 .actions {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  justify-content: flex-end;
+  gap: 8px;
   flex-wrap: wrap;
-}
-.cardTop {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 10px;
-}
-.cardTop > div {
-  flex: 1;
-  min-width: 0;
-}
-.top h1 {
-  font-size: 20px;
-  font-weight: 600;
-  margin: 0;
 }
 .fleet {
   min-width: 0;
 }
-.grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 16px;
+.count {
+  display: inline-block;
+  min-width: 20px;
+  padding: 0 5px;
+  background: var(--fill);
+  border-radius: var(--radius-full);
+  text-align: center;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
 }
-@media (max-width: 620px) {
+.grid {
+  composes: stagger from '../styles/motion.module.css';
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-top: 20px;
+}
+@container workspace (width < 1030px) {
   .grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+@container workspace (width < 660px) {
+  .grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+    margin-top: 16px;
+  }
+  .fleet > header > div:first-child {
+    flex-basis: auto;
+  }
+  .fleet [role='tablist'] {
+    gap: 12px;
+  }
+}
+.empty {
+  grid-column: 1 / -1;
+  margin: 28px 0;
+  text-align: center;
+  color: var(--ink-2);
+}
 .card {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  min-height: 156px;
+  padding: 20px;
+  gap: 16px;
   background: var(--surface);
   border: 1px solid var(--line);
-  border-radius: 16px;
-  padding: 16px;
+  border-radius: var(--radius-card);
+  transition:
+    border-color var(--dur-fast),
+    background-color var(--dur-fast);
   overflow-wrap: anywhere;
 }
-.card > p {
+@media (hover: hover) {
+  .card:hover {
+    background: var(--gray-50);
+    border-color: var(--gray-alpha-300);
+  }
+}
+.cardTop,
+.drawerTop {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.logo {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  background: var(--gray-75);
+  border-radius: 9px;
+  font-size: var(--text-md);
+  color: var(--gray-700);
+  font-weight: 500;
+}
+.card h2,
+.name {
+  flex: 1;
+  min-width: 0;
+}
+.card h2,
+.name h2 {
+  margin: 0;
+  font: 500 var(--text-md) / 1.5rem var(--font-ui);
+}
+.card h2 button {
+  display: block;
+  text-align: start;
+  color: inherit;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+.card h2 button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--radius-card);
+  z-index: 1;
+}
+.card h2 button:focus-visible {
+  outline: none;
+}
+.card:has(button:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.state,
+.issue {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.state {
+  flex: none;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  line-height: 1.25rem;
+}
+.state::before,
+.issue::before {
+  content: '';
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--signal-warning);
+}
+.state[data-state='idle']::before {
+  background: var(--signal-success);
+}
+.state[data-state='busy']::before {
+  background: var(--signal-info);
+}
+.state[data-state='offline']::before {
+  background: var(--signal-neutral);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .state[data-state='busy']::before {
+    animation: pulse var(--dur-loop) ease-in-out infinite;
+  }
+  .badges li {
+    animation: appear var(--dur-base) var(--ease-drill);
+  }
+}
+@keyframes pulse {
+  50% {
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--signal-info) 13%, transparent);
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+}
+.badges {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
   margin: 0;
 }
-.card h3 {
-  margin: 0 0 2px;
-  font-size: 15px;
-  font-weight: 600;
-  line-height: 1.35;
+.badges li {
+  border-radius: var(--radius-full);
+  background: var(--fill);
+  padding: 2px 9px;
+  font-size: var(--text-xs);
+  line-height: 1.125rem;
 }
-.card small {
-  display: block;
+.footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: auto;
+  font-size: var(--text-sm);
+  line-height: 1.25rem;
   color: var(--ink-2);
-  font-size: 12px;
+}
+.footer svg {
+  flex: none;
+}
+.issue {
+  color: var(--ink);
+}
+.activity {
+  composes: activity from '../styles/motion.module.css';
+  height: 3px;
+  margin: -8px 0 -6px;
+}
+.drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(460px, 100vw);
+  height: 100dvh;
+  max-height: none;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-card) 0 0 var(--radius-card);
+  background: var(--surface);
+  color: var(--ink);
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow-natural-md);
+}
+.drawer[open] {
+  display: flex;
+  flex-direction: column;
+}
+.drawer::backdrop {
+  background: var(--gray-alpha-350);
+}
+:global(body):has(.drawer[open]) {
+  overflow: hidden;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .drawer[open] {
+    animation: slide var(--dur-base) var(--ease-drill);
+  }
+  .drawer[open]::backdrop {
+    animation: fade var(--dur-base) ease-out;
+  }
+}
+@keyframes slide {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+.drawerTop {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.drawerBody {
+  flex: 1;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.drawerBody > .details {
+  padding-top: 0;
+  border-top: 0;
+}
+.drawerBody > * {
+  flex: none;
+}
+.drawerBody p,
+.drawerBody h3 {
+  margin: 0;
+}
+.drawerBody h3:not(:first-child) {
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.drawerBody [role='group'] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-xl);
+  background: var(--gray-50);
+  border: 1px solid var(--line);
+}
+.drawerBody p + p,
+.drawerBody strong + p {
+  margin-top: 6px;
 }
 .homePath {
+  display: block;
+  margin-top: 8px;
+  user-select: all;
+  color: var(--ink);
   overflow-wrap: anywhere;
 }
 .hint {
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--text-sm);
 }
-.state {
-  flex: none;
-  font-size: 11px;
-  font-weight: 600;
-  background: var(--fill);
-  color: var(--ink-2);
-  padding: 2px 9px;
-  border-radius: 99px;
-  white-space: nowrap;
+@media (max-width: 460px) {
+  .drawer {
+    border-radius: 0;
+  }
+  .drawerTop,
+  .drawerBody {
+    padding: 16px;
+  }
 }
-.state[data-state='blocked'],
-.state[data-state='quota_limited'],
-.notice {
-  background: var(--warn-bg);
-  color: var(--warn-ink);
+@media (forced-colors: active) {
+  .card,
+  .drawer,
+  .badges li {
+    border: 1px solid CanvasText;
+  }
+  .card:has(button:focus-visible) {
+    outline-color: Highlight;
+  }
 }
 .details {
-  border-top: 1px solid var(--line);
+  border-top: 1px solid var(--gray-alpha-100);
   margin: 0;
-  padding-top: 10px;
+  padding-top: 12px;
   display: grid;
-  gap: 6px;
+  gap: 8px;
 }
 .details div {
   display: flex;
@@ -99,19 +338,23 @@
   flex-shrink: 0;
   white-space: nowrap;
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .details dd {
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--text-xs);
   text-align: end;
   margin: 0;
   color: var(--ink);
 }
 .verified {
-  font-weight: 600;
+  font-weight: 500;
 }
 .roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
   border: 0;
   margin: 16px 0;
   padding: 0;
@@ -123,29 +366,47 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  margin-right: 16px;
-  min-height: 32px;
+  min-height: 44px;
+  padding: 0 10px;
+  cursor: pointer;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+.roles label:has(:checked) {
+  border-color: var(--ink);
+  background: var(--gray-50);
+}
+.roles input {
+  margin: 0;
+  accent-color: var(--ink);
 }
 .notice {
-  font-size: 13px;
-  padding: 10px 12px;
-  border-radius: 8px;
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.25rem;
+  text-wrap: pretty;
+}
+.dialog .hint:empty {
+  display: none;
+}
+@media (max-width: 410px) {
+  .dialog {
+    padding: 16px;
+  }
+  .dialog .actions {
+    flex-wrap: nowrap;
+  }
+  .dialog .actions button:first-child {
+    flex: none;
+  }
+  .roles label {
+    flex: 1 0 auto;
+  }
 }
 .failure {
   color: var(--danger-ink);
-  font-size: 12px;
-}
-.actions {
-  justify-content: flex-end;
-  gap: 8px;
-}
-.card > .actions {
-  margin-top: auto;
-  padding-top: 4px;
-}
-.card > div > p {
-  margin: 0 0 8px;
-  font-size: 12px;
+  font-size: var(--text-xs);
 }
 .dialog:modal,
 .dialog::backdrop {
@@ -155,9 +416,101 @@
   overflow: hidden;
 }
 
-.identity code {
-  overflow-wrap: anywhere;
+.identity {
+  composes: disclosure from '../styles/motion.module.css';
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
 }
 .identity summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 10px 14px;
+  border-radius: inherit;
+  list-style: none;
   cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+.identity summary::-webkit-details-marker {
+  display: none;
+}
+.identity summary svg {
+  flex: none;
+  color: var(--ink-2);
+}
+.identityLabel {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-weight: 500;
+}
+.identityLabel span {
+  padding: 1px 8px;
+  border-radius: var(--radius-full);
+  background: var(--fill);
+  font: 400 var(--text-xs) / 1.25rem var(--font-ui);
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) {
+  .identity summary:hover {
+    background: var(--gray-50);
+  }
+  .card:hover .footer svg {
+    color: var(--ink);
+    transform: translateX(2px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chevron,
+  .footer svg {
+    transition: transform var(--dur-base) var(--ease-drill);
+  }
+}
+.identity[open] .chevron {
+  transform: rotate(180deg);
+}
+.fingerprints {
+  display: grid;
+  gap: 14px;
+  margin: 0 14px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  font-size: var(--text-xs);
+  overflow-wrap: anywhere;
+}
+.fingerprints dt {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  color: var(--ink-2);
+}
+.fingerprints dt span {
+  color: var(--ink);
+  font-weight: 500;
+}
+.fingerprints dd {
+  margin: 5px 0 0;
+  padding: 6px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--gray-50);
+  line-height: 1.25rem;
+}
+.fingerprints code {
+  font-family: var(--font-mono);
+  user-select: all;
+}
+.identity button {
+  display: flex;
+  max-width: calc(100% - 28px);
+  margin: 0 auto 12px;
+  white-space: normal;
+}
+.certify {
+  align-self: flex-start;
 }

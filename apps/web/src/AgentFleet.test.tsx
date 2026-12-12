@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { installService, renderApp, httpError } from './test-helpers';
@@ -24,7 +24,7 @@ const failed: AgentView = {
   qaWriteScopeCertified: false,
   qaAuthor: { status: 'pending', missing: ['qa_write_scope'] },
 };
-it('validates inputs, preserves the request key across a lost response, then retries and removes the setup', async () => {
+it('validates inputs and preserves the request key across a lost response', async () => {
   history.replaceState(null, '', '/?view=agents');
   let rows: AgentView[] = [];
   let attempts = 0;
@@ -35,6 +35,42 @@ it('validates inputs, preserves the request key across a lost response, then ret
       rows = [failed];
       return {};
     },
+  });
+  const user = userEvent.setup();
+  renderApp();
+  await user.click(await screen.findByRole('button', { name: '添加 ACP Agent' }));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByText(/以你的用户权限运行/)).toBeInTheDocument();
+  const save = dialog.getByRole('button', { name: '保存并检查连接' });
+  fireEvent.change(dialog.getByLabelText('启动命令'), { target: { value: 'fixture acp' } });
+  expect(save).toBeDisabled();
+  await user.click(dialog.getByRole('checkbox', { name: '独立审查' }));
+  const env = dialog.getByLabelText(/环境变量名/);
+  fireEvent.change(env, { target: { value: 'EXAMPLE_KEY=value' } });
+  expect(save).toBeDisabled();
+  fireEvent.change(env, { target: { value: 'EXAMPLE_KEY' } });
+  await user.click(save);
+  expect(await dialog.findByText('连接中断')).toBeInTheDocument();
+  await user.click(save);
+  const summary = within(await screen.findByRole('article', { name: 'Example' }));
+  expect(summary.getByText('连接超时')).toBeInTheDocument();
+  expect(summary.queryByText(/声明支持/)).toBeNull();
+  const adds = service.calls.filter((c) => c.method === 'integrations_add');
+  expect(adds).toHaveLength(2);
+  expect(adds[0].params).toEqual({
+    command: 'fixture acp',
+    roles: ['reviewer'],
+    envNames: ['EXAMPLE_KEY'],
+    idempotencyKey: expect.any(String),
+  });
+  expect(adds[1]).toEqual(adds[0]);
+});
+
+it('shows connection evidence, retries the setup and confirms removal in the drawer', async () => {
+  history.replaceState(null, '', '/?view=agents');
+  let rows: AgentView[] = [failed];
+  const service = installService({
+    agents_list: () => rows,
     integrations_retry: () => {
       rows = [{ ...failed, status: 'certifying', runtimeStatus: 'busy', failedStep: undefined }];
       return {};
@@ -46,34 +82,12 @@ it('validates inputs, preserves the request key across a lost response, then ret
   });
   const user = userEvent.setup();
   renderApp();
-  await user.click(await screen.findByRole('button', { name: '添加 ACP Agent' }));
-  const dialog = within(screen.getByRole('dialog'));
-  expect(dialog.getByText(/以你的用户权限运行/)).toBeInTheDocument();
-  const save = dialog.getByRole('button', { name: '保存并检查连接' });
-  await user.type(dialog.getByLabelText('启动命令'), 'fixture acp');
-  expect(save).toBeDisabled();
-  await user.click(dialog.getByRole('checkbox', { name: '独立审查' }));
-  const env = dialog.getByLabelText(/环境变量名/);
-  await user.type(env, 'EXAMPLE_KEY=value');
-  expect(save).toBeDisabled();
-  await user.clear(env);
-  await user.type(env, 'EXAMPLE_KEY');
-  await user.click(save);
-  expect(await dialog.findByText('连接中断')).toBeInTheDocument();
-  await user.click(save);
-  const card = within(await screen.findByRole('article', { name: 'Example' }));
+  const summary = within(await screen.findByRole('article', { name: 'Example' }));
+  await user.click(summary.getByRole('button'));
+  const card = within(screen.getByRole('dialog', { name: 'Example' }));
   expect(card.getByText(/连接检查失败 · 握手超时/)).toBeInTheDocument();
   expect(card.getByText('声明支持 · 未验证 · 不派单')).toBeInTheDocument();
   expect(card.getByText('未验证 · 不派单')).toBeInTheDocument();
-  const adds = service.calls.filter((c) => c.method === 'integrations_add');
-  expect(adds).toHaveLength(2);
-  expect(adds[0].params).toEqual({
-    command: 'fixture acp',
-    roles: ['reviewer'],
-    envNames: ['EXAMPLE_KEY'],
-    idempotencyKey: expect.any(String),
-  });
-  expect(adds[1]).toEqual(adds[0]);
   await user.click(card.getByRole('button', { name: '重试' }));
   expect(await card.findByText('正在认证角色')).toBeInTheDocument();
   await user.click(card.getByRole('button', { name: '移除 Agent' }));
@@ -83,6 +97,34 @@ it('validates inputs, preserves the request key across a lost response, then ret
   for (const method of ['integrations_retry', 'integrations_remove'])
     expect(service.calls).toContainEqual({ method, params: { integrationId: 'setup-1' } });
 });
+it('adds an ACP agent with just QA and keeps the badge hidden until verification', async () => {
+  history.replaceState(null, '', '/?view=agents');
+  let rows: AgentView[] = [];
+  const service = installService({
+    agents_list: () => rows,
+    integrations_add: () => {
+      rows = [{ ...failed, name: 'Antigravity', roles: ['qa_author'] }];
+      return {};
+    },
+  });
+  const user = userEvent.setup();
+  renderApp();
+  await user.click(await screen.findByRole('button', { name: '添加 ACP Agent' }));
+  const dialog = within(screen.getByRole('dialog'));
+  await user.type(dialog.getByLabelText('启动命令'), 'agy acp');
+  await user.click(dialog.getByRole('checkbox', { name: 'QA 撰写者' }));
+  await user.click(dialog.getByRole('button', { name: '保存并检查连接' }));
+  const card = await screen.findByRole('article', { name: 'Antigravity' });
+  expect(service.calls.find((c) => c.method === 'integrations_add')?.params.roles).toEqual([
+    'qa_author',
+  ]);
+  expect(card.querySelector('img')).toHaveAttribute(
+    'src',
+    expect.stringContaining('agent-antigravity'),
+  );
+  expect(within(card).queryByText('QA 撰写者')).toBeNull();
+});
+
 it('refreshes changed runtime and verification within three seconds, with read-only access', async () => {
   history.replaceState(null, '', '/?view=agents');
   let row = { ...failed };
@@ -106,11 +148,18 @@ it('refreshes changed runtime and verification within three seconds, with read-o
     failedStep: undefined,
   };
   await waitFor(() => expect(card.getByText('空闲')).toBeInTheDocument(), { timeout: 2950 });
-  expect(card.getByText('已验证')).toBeInTheDocument();
-  expect(card.getByText('example-family')).toBeInTheDocument();
-  expect(card.getByText('QA 撰写者可派单')).toBeInTheDocument();
+  expect(card.getByText('独立审查')).toBeInTheDocument();
+  expect(card.getByText('QA 撰写者')).toBeInTheDocument();
+  expect(card.queryByText('开发')).toBeNull();
+  expect(card.queryByText('example-family')).toBeNull();
+  await userEvent.click(card.getByRole('button'));
+  const drawer = within(screen.getByRole('dialog', { name: 'Example' }));
+  expect(drawer.queryByRole('button', { name: /移除|重试|认证/ })).toBeNull();
+  expect(drawer.getByText('已验证')).toBeInTheDocument();
+  expect(drawer.getByText('example-family')).toBeInTheDocument();
+  expect(drawer.getByText('QA 撰写者可派单')).toBeInTheDocument();
 });
-it('lets owners trigger certification for uncertified built-in agents directly from fleet cards', async () => {
+it('lets owners trigger certification for uncertified built-in agents from the fleet drawer', async () => {
   history.replaceState(null, '', '/?view=agents');
   let codex: AgentView = {
     id: 'codex',
@@ -151,7 +200,11 @@ it('lets owners trigger certification for uncertified built-in agents directly f
   });
   const user = userEvent.setup();
   renderApp();
-  const card = within(await screen.findByRole('article', { name: 'codex' }));
+  await user.click(await screen.findByRole('tab', { name: /需处理/ }));
+  const summary = within(screen.getByRole('article', { name: 'codex' }));
+  expect(summary.getByText('暂无已认证角色')).toBeInTheDocument();
+  await user.click(summary.getByRole('button'));
+  const card = within(screen.getByRole('dialog', { name: 'codex' }));
   await user.click(card.getByRole('button', { name: '认证开发' }));
   expect(service.calls).toContainEqual({
     method: 'integrations_certify',
@@ -159,4 +212,57 @@ it('lets owners trigger certification for uncertified built-in agents directly f
   });
   expect(await card.findByText(/开发认证中/)).toBeInTheDocument();
   expect(card.queryByRole('button', { name: '移除 Agent' })).toBeNull();
+  await user.click(card.getByRole('button', { name: '关闭详情' }));
+  expect(screen.getByRole('tab', { name: /需处理/ })).toHaveFocus();
+  expect(screen.queryByRole('article')).toBeNull();
+  await user.keyboard('{ArrowLeft}');
+  expect(screen.getByRole('article', { name: 'codex' })).toBeInTheDocument();
+  expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-valuenow');
+});
+
+it('keeps verified roles visible on partial failures and restores the card on close', async () => {
+  history.replaceState(null, '', '/?view=agents');
+  const { setupId, failedStep, ...base } = failed;
+  const agents: AgentView[] = [
+    {
+      ...base,
+      id: 'a',
+      name: 'Claude',
+      kind: 'claude',
+      developer: true,
+      runtimeStatus: 'idle',
+      status: 'ready',
+    },
+    {
+      ...base,
+      id: 'b',
+      name: 'Partially certified',
+      developer: true,
+      runtimeStatus: 'idle',
+      status: 'certification_blocked',
+      certifications: {
+        developer: { status: 'passed', missing: [], expired: false, canRetry: false },
+        reviewer: { status: 'blocked', missing: ['readonly'], expired: false, canRetry: true },
+      },
+    },
+    failed,
+  ];
+  installService({ agents_list: () => agents });
+  const user = userEvent.setup();
+  renderApp();
+  const all = await screen.findByRole('tab', { name: '全部 3' });
+  await user.click(all);
+  await user.keyboard('{End}');
+  expect(screen.getByRole('tab', { name: '需处理 2' })).toHaveFocus();
+  expect(screen.getAllByRole('article')).toHaveLength(2);
+  const summary = within(screen.getByRole('article', { name: 'Partially certified' }));
+  expect(summary.getByText('开发')).toBeInTheDocument();
+  expect(summary.getByText('独立审查认证受阻')).toBeInTheDocument();
+  expect(summary.queryByText('独立审查')).toBeNull();
+  const opener = summary.getByRole('button');
+  await user.click(opener);
+  await user.click(screen.getByRole('button', { name: '关闭详情' }));
+  expect(opener).toHaveFocus();
+  await user.click(screen.getByRole('tab', { name: '空闲 2' }));
+  expect(screen.getByRole('article', { name: 'Claude' })).toBeInTheDocument();
 });

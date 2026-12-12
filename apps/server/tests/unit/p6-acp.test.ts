@@ -83,6 +83,39 @@ test('restricted argv preserves quoted paths and rejects shell syntax', () => {
     assert.throws(() => parseCommand(command));
 });
 test(
+  'QA-only ACP setup verifies scoped writes without granting development or review',
+  { skip: process.platform !== 'darwin' },
+  async () => {
+    const h = scenario(),
+      app = new App(h.store, h.dir, h.factory);
+    try {
+      const params = {
+        command:
+          '/usr/bin/python3 "' +
+          resolve('apps/server/tests/fixtures/acp-fixture.py') +
+          '" --certify-add',
+        idempotencyKey: 'qa-only',
+      };
+      assert.throws(
+        () =>
+          app.integrations.add({ ...params, roles: ['qa_author', 'unknown'] }, 'command_center'),
+        { status: 400 },
+      );
+      app.integrations.add({ ...params, roles: ['qa_author'] }, 'command_center');
+      await app.finishBackgroundWork();
+      const row = app.integrations.list()[0],
+        registry = new Registry(h.store);
+      assert.deepEqual(row.roles, ['qa_author']);
+      assert.equal(row.status, 'ready', row.failedStep);
+      assert.equal(registry.eligible(row.integrationId, 'qa_author'), true);
+      assert.equal(registry.eligible(row.integrationId, 'developer'), false);
+      assert.equal(registry.eligible(row.integrationId, 'reviewer'), false);
+    } finally {
+      h.close();
+    }
+  },
+);
+test(
   'successful isolated developer probe enables only the certified role',
   { skip: process.platform !== 'darwin' },
   async () => {

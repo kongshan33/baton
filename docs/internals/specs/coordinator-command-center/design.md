@@ -1326,7 +1326,7 @@ Command_Center 的设置页“检查”分区与添加项目流程使用同一�
 
 | 方法 | 参数 | 渠道 | 行为 |
 | --- | --- | --- | --- |
-| `integrations_add` | `command`（字符串，按 15.1 的受限语法切成 argv，不经 shell 执行）、`roles ⊆ {developer, reviewer}`（非空）、`name?`、`envNames?: string[]`、`idempotencyKey` | HIGH_RISK `integration_change` | 校验，保存 setup 状态为 checking，后台运行连接检查与认证 |
+| `integrations_add` | `command`（字符串，按 15.1 的受限语法切成 argv，不经 shell 执行）、`roles ⊆ {developer, reviewer, qa_author}`（非空）、`name?`、`envNames?: string[]`、`idempotencyKey` | HIGH_RISK `integration_change` | 校验，保存 setup 状态为 checking，后台运行连接检查与认证 |
 | `integrations_retry` | `integrationId` | HIGH_RISK `integration_change` | 从失败的步骤重跑 |
 | `integrations_remove` | `integrationId` | HIGH_RISK `integration_change` | 有活动 run 或 ownership 时 409；否则中止进行中的检查或认证作业（回收进程组），置为 removed，Router 不再考虑它；观测与 RoutingDecision 保留 |
 
@@ -1349,7 +1349,7 @@ Command_Center 的设置页“检查”分区与添加项目流程使用同一�
 
 **认证（R21.5）：** 对每个声明角色，在 `work/p0/certify/<integrationId>/<ts>/` 新建的隔离仓库中运行现有认证：开发者角色用 `Registry.certify`，审查者角色用 `Reviews.certifyReviewer`（3.5 的只读边界、前后不变与契约实测）。每个角色有 10 分钟总时限与进程树清理，结果写入 `capability_observations`。能力观测绑定角色、阶段、版本、指纹和证据。未进入报告校验的额度、认证、运行故障或缺少独立开发者记 blocked，保留已完成步骤。实际返回的报告校验不符才记 review_contract fail，与连接检查失败一样显示“重试”与“移除 Agent”（R21.8）。
 
-舰队从当前身份与逐角色账本投影认证结果和待测能力。QA 撰写者与 AUTHOR_TESTS 共用候选资格和筛选逻辑；舰队为 QA 单独提交 qa_author 角色。私有控制器以普通 AUTHOR_TESTS 的执行配置启动一个会话，指定一个已跟踪的测试文件。worker 记录同一沙箱下两处越界写入的拒绝证据。控制器在停写后检查测试文件的精确内容（含本次随机标记）、Git 工作树和基线提交。身份复核通过后才发布 qa_write_scope；QA 登录目录取自该服务的持久角色槽位。Codex QA 以本任务 acceptanceTestPaths 生成原生具名权限，认证与普通任务共用启动路径；新建、恢复线程及后续回合显式选择该权限。线程回执须确认权限名称，越界拒写由同一 app-server 实测。Claude QA 保留专属 HOME、配置目录与沙箱，由监管进程按普通 Claude 的供应商白名单注入连接设置。Claude 可查询已分配工作区、HOME 和临时目录路径上各级父目录的元数据以解析绝对路径；禁止列举私有父目录或读写其余条目。精确文件范围内采用原位写入。认证错误只记录来源类别；供应商配置生效时提示检查代理或供应商配置。旧 Claude 记录中笼统的 HOME 标记不能证明需要登录。独立作者须通过当前开发认证、使用不同 harness 且可执行文件不同。角色按钮使用服务端给出的操作资格；提交时再次判断，已通过的角色跳过探测。连接握手重试仍以 setup 为单位。创建会话时 worker 识别出的角色 HOME 授权异常记为 auth；对使用独立 HOME 的 Antigravity 开发探测，观测另存 developer_home 标记。历史 unknown 只有在关联原生作业可核实同一错误时才显示专用授权指引。重认证按启动名或符号链接解析真实文件，在开始和发布通过证据前分别读取内置版本或 ACP 握手版本。两次读取覆盖可执行文件、文件参数和监管运行时指纹。身份核对与角色探测期间的派单锁写入账本，重启后沿用。核对发现变化时保留原身份下的阶段证据与结束身份，角色等待重测。
+舰队从当前身份与逐角色账本投影认证结果和待测能力。QA 撰写者与 AUTHOR_TESTS 共用候选资格和筛选逻辑；添加 ACP Agent 时可单选 QA 撰写者，也可和开发、独立审查一起声明。初次认证也要在发布 QA 证据前复核版本与指纹。详情内重试 QA 只提交 qa_author 角色。私有控制器以普通 AUTHOR_TESTS 的执行配置启动一个会话，指定一个已跟踪的测试文件。worker 记录同一沙箱下两处越界写入的拒绝证据。控制器在停写后检查测试文件的精确内容（含本次随机标记）、Git 工作树和基线提交。身份复核通过后才发布 qa_write_scope；QA 登录目录取自该服务的持久角色槽位。Codex QA 以本任务 acceptanceTestPaths 生成原生具名权限，认证与普通任务共用启动路径；新建、恢复线程及后续回合显式选择该权限。线程回执须确认权限名称，越界拒写由同一 app-server 实测。Claude QA 保留专属 HOME、配置目录与沙箱，由监管进程按普通 Claude 的供应商白名单注入连接设置。Claude 可查询已分配工作区、HOME 和临时目录路径上各级父目录的元数据以解析绝对路径；禁止列举私有父目录或读写其余条目。精确文件范围内采用原位写入。认证错误只记录来源类别；供应商配置生效时提示检查代理或供应商配置。旧 Claude 记录中笼统的 HOME 标记不能证明需要登录。独立作者须通过当前开发认证、使用不同 harness 且可执行文件不同。角色按钮使用服务端给出的操作资格；提交时再次判断，已通过的角色跳过探测。连接握手重试仍以 setup 为单位。创建会话时 worker 识别出的角色 HOME 授权异常记为 auth；对使用独立 HOME 的 Antigravity 开发探测，观测另存 developer_home 标记。历史 unknown 只有在关联原生作业可核实同一错误时才显示专用授权指引。重认证按启动名或符号链接解析真实文件，在开始和发布通过证据前分别读取内置版本或 ACP 握手版本。两次读取覆盖可执行文件、文件参数和监管运行时指纹。身份核对与角色探测期间的派单锁写入账本，重启后沿用。核对发现变化时保留原身份下的阶段证据与结束身份，角色等待重测。
 
 **显示与派单（R21.3、R21.6、R21.7）：** 添加对话框与 `baton agent add` 在提交前显示常量 `AGENT_PRIVILEGE_NOTICE`（“该启动命令会在本机以你的用户权限运行”）。Agent 页对 `roleVerified` 为假的声明角色显示“声明支持 · 未验证 · 不派单”。Router 的过滤条件已要求角色 verified（第 4 节），不需要新规则。
 

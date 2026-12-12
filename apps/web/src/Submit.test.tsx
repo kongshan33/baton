@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -76,12 +76,18 @@ describe('asking Baton', () => {
   });
 });
 describe('panels', () => {
-  it('opens the fleet from the sidebar', async () => {
+  it('opens the fleet from navigation and shows versions in agent details', async () => {
     service = installService();
+    const user = userEvent.setup();
     renderApp();
-    await userEvent.setup().click(await screen.findByRole('link', { name: 'Agent 舰队' }));
-    expect(await screen.findByRole('article', { name: 'codex' })).toHaveTextContent('0.169.0');
-    expect(screen.getByRole('article', { name: 'claude' })).toHaveTextContent('2.1.90');
+    await user.click(await screen.findByRole('link', { name: 'Agent 舰队' }));
+    for (const [name, version] of Object.entries({ codex: '0.169.0', claude: '2.1.90' })) {
+      const summary = await screen.findByRole('article', { name });
+      await user.click(within(summary).getByRole('button'));
+      const details = screen.getByRole('dialog', { name });
+      expect(details).toHaveTextContent(version);
+      await user.click(within(details).getByRole('button', { name: '关闭详情' }));
+    }
     expect(screen.getByRole('article', { name: 'other' })).toBeInTheDocument();
   });
   it('reports an agent lookup failure inside the panel', async () => {
