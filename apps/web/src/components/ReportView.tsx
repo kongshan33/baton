@@ -1,8 +1,10 @@
 import { DeliveryQuality } from './DeliveryQuality';
-import type { DeliveryAssurance, Task } from '../types';
+import { ExecutionStatus, isExecuting, type ExecutionSnapshot } from './ExecutionStatus';
+import { useTaskDelivery } from './deliveryStatus';
+import type { NeedsYouItem, DeliveryAssurance, Task } from '../types';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
 import { type Locale, tr as translate, useI18n } from '../i18n';
@@ -198,7 +200,10 @@ export interface ReportViewProps {
   /** Optional pre-loaded report; when omitted, fetches via `task_report_get`. */
   report?: TaskReportData | ServerReportCardPayload | null;
   onBack?: () => void;
-  onOpenMergeQueue?: () => void;
+  onOpenMergeQueue?: (entryId?: string) => void;
+  needs?: NeedsYouItem[] | null;
+  allowApproval?: boolean;
+  canWrite?: boolean;
   onOpenTask?: (taskId: string) => void;
   onLoadEvidence?: (taskId: string, category: ReportEvidenceCategory) => Promise<string>;
 }
@@ -478,6 +483,9 @@ export function ReportView({
   taskId,
   project,
   report: initialReport,
+  needs,
+  allowApproval = false,
+  canWrite = false,
   onBack,
   onOpenMergeQueue,
   onOpenTask,
@@ -493,26 +501,48 @@ export function ReportView({
 
   const taskDetailQuery = useQuery({
     queryKey: ['task-detail', taskId],
-    queryFn: async () => {
-      try {
-        return await api<{
-          task?: Task;
-          humanAcceptance?: { required: boolean; candidateId: string | null; approved: boolean };
-        }>('tasks_get', { taskId });
-      } catch {
-        return null;
-      }
-    },
+    queryFn: ({ signal }) =>
+      api<{
+        task?: Task;
+        execution?: ExecutionSnapshot | null;
+        requests?: Array<{
+          id: string;
+          taskId: string;
+          kind?: string;
+          status: string;
+          specVersion: number;
+        }>;
+        humanAcceptance?: { required: boolean; candidateId: string | null; approved: boolean };
+      }>('tasks_get', { taskId }, signal),
+    refetchInterval: (q) =>
+      isExecuting(q.state.data?.execution) || q.state.data?.task?.stopRequested === 'cancel'
+        ? 2000
+        : false,
     enabled: initialReport === undefined,
   });
 
   const rawReport = initialReport !== undefined ? initialReport : (reportQuery.data ?? null);
-  const report = useMemo(
+  const normalized = useMemo(
     () => (rawReport ? normalizeReportData(rawReport, locale) : null),
     [rawReport, locale],
   );
 
-  const task = taskDetailQuery.data?.task;
+  const task = taskDetailQuery.error ? undefined : taskDetailQuery.data?.task;
+  const wrongTask =
+    (task?.projectId && task.projectId !== project.id) ||
+    (task?.id && task.id !== taskId) ||
+    (normalized && normalized.taskId !== taskId);
+  const report = wrongTask || taskDetailQuery.error || reportQuery.error ? null : normalized;
+  const completed = !!report && task?.status === 'DONE';
+  const delivery = useTaskDelivery(project.id, taskId, completed, needs);
+  const canEnqueue =
+    canWrite &&
+    report?.canEnqueue === true &&
+    !!report.candidateId &&
+    (initialReport !== undefined || delivery?.unmerged === true);
+  const execution = taskDetailQuery.data?.execution;
+  const waitingForStop =
+    task?.stopRequested === 'cancel' && task.status !== 'CANCELLED' && !execution?.stopConfirmed;
   // Earlier report payloads contain only criterion IDs. Use the task contract's own IDs.
   const criteria = new Map(
     task?.acceptanceItems?.map(({ id, text }) => [id, text] as const) ??
@@ -520,7 +550,10 @@ export function ReportView({
         (text, index) => [task.acceptanceIds?.[index] ?? `AC-${index + 1}`, text] as const,
       ),
   );
-  const specVersion = report?.assurance?.specVersion ?? task?.specVersion ?? report?.specVersion;
+  const specVersion =
+    report?.assurance?.specVersion ??
+    task?.specVersion ??
+    (rawReport && isTaskReportData(rawReport) ? report?.specVersion : undefined);
   const title =
     (report?.title !== taskId && report?.title) ||
     task?.title ||
@@ -556,27 +589,70 @@ export function ReportView({
   const [reworkReason, setReworkReason] = useState('');
   const [enqueued, setEnqueued] = useState(false);
   const [reworked, setReworked] = useState(false);
-  const [approved, setApproved] = useState(false);
+  const [approvedId, setApprovedId] = useState<string | null>(null);
+  const request = taskDetailQuery.data?.requests?.find(
+    (r) =>
+      r.taskId === taskId &&
+      r.kind === 'acceptance' &&
+      r.status === 'open' &&
+      r.specVersion === task?.specVersion,
+  );
+  const approved = !!request && request.id === approvedId;
 
   const pendingHumanAcceptance =
-    taskDetailQuery.data?.humanAcceptance?.required &&
+    allowApproval &&
+    task?.status === 'WAITING_INPUT' &&
+    task.phase === 'FINALIZE' &&
+    !task.stopRequested &&
+    !isExecuting(execution) &&
+    request &&
+    taskDetailQuery.data?.humanAcceptance?.candidateId &&
+    taskDetailQuery.data.humanAcceptance.required &&
     !taskDetailQuery.data.humanAcceptance.approved &&
+    (!report?.candidateId ||
+      report.candidateId === taskDetailQuery.data.humanAcceptance.candidateId) &&
+    (!report?.assurance || report.assurance.specVersion === task.specVersion) &&
     !approved
       ? taskDetailQuery.data.humanAcceptance
       : null;
 
+  async function submitDecision<T>(method: string, params: object) {
+    try {
+      return await api<T>(method, params);
+    } catch (error) {
+      if (error instanceof ApiError && [403, 409].includes(error.status)) {
+        await Promise.all(
+          [
+            ['task-detail', taskId],
+            ['task-report', taskId],
+            ['merge-queue', project.id],
+            ['delivery-history', project.id],
+            ['needs-you'],
+            ['identity'],
+          ].map((queryKey) => client.invalidateQueries({ queryKey })),
+        );
+        throw new Error(
+          tr(
+            '权限、候选或请求已变化，请刷新后核对最新记录。',
+            'Access, candidate or request changed. Refresh and review current records.',
+          ),
+        );
+      }
+      throw error;
+    }
+  }
   const approveAction = useAction(
-    async () => {
-      if (!report || !pendingHumanAcceptance) return;
-      await api('tasks_approve', {
+    async (requestId: string) => {
+      if (!report || !pendingHumanAcceptance || request?.id !== requestId) return;
+      await submitDecision('tasks_approve', {
         taskId: report.taskId,
-        candidateId: pendingHumanAcceptance.candidateId ?? report.candidateId ?? '',
+        candidateId: pendingHumanAcceptance.candidateId,
         source: 'command_center',
       });
     },
     {
-      onSuccess: () => {
-        setApproved(true);
+      onSuccess: (requestId) => {
+        setApprovedId(requestId);
         void client.invalidateQueries({ queryKey: ['task-report', taskId] });
         void client.invalidateQueries({ queryKey: ['task-detail', taskId] });
         void client.invalidateQueries({ queryKey: ['today', project.id] });
@@ -607,12 +683,12 @@ export function ReportView({
 
   const enqueueAction = useAction(
     async () => {
-      if (!report) return;
-      await api('merge_enqueue', {
+      if (!report?.candidateId || !canEnqueue) return;
+      await submitDecision('merge_enqueue', {
         projectId: project.id,
         taskId: report.taskId,
-        candidateId: report.candidateId ?? '',
-        idempotencyKey: `enqueue-${report.taskId}-${report.candidateId ?? 'latest'}`,
+        candidateId: report.candidateId,
+        idempotencyKey: `enqueue-${report.taskId}-${report.candidateId}`,
         commitMessage: commitMessage.trim() || undefined,
       });
     },
@@ -629,7 +705,7 @@ export function ReportView({
   const reworkAction = useAction(
     async () => {
       if (!report) return;
-      const res = await api<{ taskId?: string; status?: string }>('task_rework', {
+      const res = await submitDecision<{ taskId?: string; status?: string }>('task_rework', {
         taskId: report.taskId,
         reason: reworkReason.trim(),
       });
@@ -721,8 +797,50 @@ export function ReportView({
   const failure = task?.status === 'FAILED' ? task.error : null;
   const errorSummary = failure && failureSummary(failure, locale);
   const showProcessAction = task?.status === 'FAILED' && !!report?.l2Phases.length;
+  const deliveryLabel = waitingForStop
+    ? tr('等待停写确认', 'Waiting for stop confirmation')
+    : enqueued && !delivery?.entryId
+      ? tr('已入队', 'Queued')
+      : canEnqueue && !report?.enqueueDisabledReason
+        ? tr('可入队', 'Ready to enqueue')
+        : (delivery?.label ??
+          (initialReport === undefined && !task
+            ? tr('正在核对任务', 'Checking task')
+            : report?.l0Parts?.action));
+  const gaps: string[] = [];
+  if (completed) {
+    const evidence = report.assurance;
+    if (report.evidencePurged) gaps.push(tr('原始证据已清除', 'Raw evidence purged'));
+    if (!report.candidateId) gaps.push(tr('候选未知', 'Unknown candidate'));
+    if (!report.reviewerIndependence) gaps.push(tr('独立性未知', 'Unknown review independence'));
+    if (evidence?.acceptance.some((ac) => ac.basis === 'review'))
+      gaps.push(tr('部分验收项仅有审查记录', 'Some criteria have review evidence only'));
+    if (!evidence?.acceptance.length) gaps.push(tr('缺少逐项验收证据', 'No criterion evidence'));
+    else {
+      const missing = evidence.acceptance.filter((ac) => ac.basis === 'unknown').map((ac) => ac.id);
+      if (missing.length) gaps.push(tr('缺少证据', 'No evidence') + ' · ' + missing.join(', '));
+    }
+    if (evidence?.checkLimits.length)
+      gaps.push(
+        tr(
+          `检查限制 ${evidence.checkLimits.length} 项`,
+          `Check limits: ${evidence.checkLimits.length}`,
+        ),
+      );
+    if (evidence && (!evidence.executionPlatforms?.length || evidence.unknownPlatforms?.length))
+      gaps.push(tr('检查平台未知', 'Unknown check platform'));
+    if (evidence && !evidence.baselineInventoryKnown)
+      gaps.push(tr('基线清单未知', 'Baseline inventory unknown'));
+    if (evidence?.waiverHistoryIncomplete)
+      gaps.push(tr('豁免记录不完整', 'Incomplete waiver history'));
+  }
   const needsAttention =
-    hasDeviations || pendingHumanAcceptance || task?.status === 'WAITING_INPUT' || independenceWarn;
+    gaps.length > 0 ||
+    !!delivery?.detail ||
+    hasDeviations ||
+    pendingHumanAcceptance ||
+    task?.status === 'WAITING_INPUT' ||
+    independenceWarn;
 
   return (
     <div className={s.page} data-testid="report-view">
@@ -732,7 +850,16 @@ export function ReportView({
         </button>
       )}
 
-      <ErrorLine text={reportQuery.error?.message} />
+      <ErrorLine
+        text={
+          wrongTask
+            ? tr(
+                '任务与当前项目不匹配，请从待办重新打开。',
+                'Task does not match this project. Reopen from your items.',
+              )
+            : (reportQuery.error?.message ?? taskDetailQuery.error?.message)
+        }
+      />
       {reportQuery.isLoading && (
         <Skeleton shape="page" label={tr('正在加载汇报…', 'Loading report…')} />
       )}
@@ -745,7 +872,11 @@ export function ReportView({
                 {title}
               </h1>
               <div className={s.statusBadges}>
-                <span className={s.pill}>{tr(`契约 v${specVersion}`, `Spec v${specVersion}`)}</span>
+                <span className={s.pill}>
+                  {specVersion == null
+                    ? tr('契约版本未知', 'Unknown spec version')
+                    : tr(`契约 v${specVersion}`, `Spec v${specVersion}`)}
+                </span>
                 {report.reviewerIndependence && (
                   <span
                     className={cx(s.pill, independenceWarn ? s.pillWarn : s.pillOk)}
@@ -790,23 +921,86 @@ export function ReportView({
                           .replaceAll('+', ' · ')
                           .replace(/检查(?=\d)/g, '检查 ')}
                       </span>
-                      {!showProcessAction && <span>{report.l0Parts.action}</span>}
+                      {!showProcessAction && <span>{deliveryLabel}</span>}
                     </>
+                  ) : completed ? (
+                    <>
+                      <strong>{tr('已完成', 'Completed')}</strong>
+                      <span>{deliveryLabel}</span>
+                    </>
+                  ) : waitingForStop || (initialReport === undefined && !task) ? (
+                    deliveryLabel
                   ) : (
                     report.l0
                   )}
                 </p>
+                <ExecutionStatus execution={completed ? delivery?.execution : execution} />
                 {errorSummary && <p className={s.failure}>{errorSummary}</p>}
+                {completed && (
+                  <div className={s.decision} data-testid="decision-summary">
+                    {delivery?.detail && <p role="status">{delivery.detail}</p>}
+                    {hasDeviations ? (
+                      <p>
+                        {tr('偏差', 'Deviation')} ·{' '}
+                        {report.deviations[0] ??
+                          report.l1Tags.find((tag) => tag.deviation)?.label ??
+                          tr('查看下方记录', 'See details below')}
+                      </p>
+                    ) : (
+                      <p>{tr('未记录偏差', 'No deviations recorded')}</p>
+                    )}
+                    {gaps.length > 0 && <p className={s.gap}>{gaps.join(' · ')}</p>}
+                    {report.assurance && (
+                      <a href="#delivery-assurance">
+                        {tr('核对候选、验收与豁免', 'Review candidate, evidence and waivers')}
+                        {report.candidateId && (
+                          <>
+                            {' '}
+                            · <code>{report.candidateId.slice(0, 8)}</code>
+                          </>
+                        )}
+                      </a>
+                    )}
+                    {!canEnqueue &&
+                      delivery?.unmerged &&
+                      !report.enqueueDisabledReason &&
+                      !enqueued && (
+                        <p>
+                          {tr(
+                            '未确认入队权限，请核对交付记录。',
+                            'Enqueue permission unconfirmed. Review delivery records.',
+                          )}
+                        </p>
+                      )}
+                  </div>
+                )}
 
+                {request &&
+                  !approved &&
+                  !pendingHumanAcceptance &&
+                  task?.status === 'WAITING_INPUT' &&
+                  !waitingForStop && (
+                    <p className={s.needLine}>
+                      {!allowApproval
+                        ? tr(
+                            '请由所有者在用户指挥台核对验收。',
+                            'Ask the owner to review acceptance in the Command Center.',
+                          )
+                        : tr(
+                            '当前候选或请求尚未核对，请刷新。',
+                            'Candidate or request not confirmed. Refresh to check.',
+                          )}
+                    </p>
+                  )}
                 {pendingHumanAcceptance && (
                   <p className={s.needLine} data-testid="report-human-acceptance-need">
                     {tr(
-                      '需要你：所有自动检查与审查已就绪，请确认验收通过',
-                      'Action needed: automated checks and reviews are ready for your sign-off',
+                      '请核对当前候选与证据，决定是否验收。',
+                      'Review the current candidate and evidence before signing off.',
                     )}
                   </p>
                 )}
-                {!pendingHumanAcceptance && report.canEnqueue && !enqueued && !reworked && (
+                {!pendingHumanAcceptance && canEnqueue && !enqueued && !reworked && (
                   <p className={s.needLine}>
                     {tr(
                       '需要你：决定是否加入合并队列',
@@ -814,17 +1008,18 @@ export function ReportView({
                     )}
                   </p>
                 )}
-                {enqueued && (
+                {enqueued && !delivery?.entryId && (
                   <p className={cx(s.needLine, s.needLineOk)}>
                     {tr('已入队，等待合并', 'Queued for merge')}
                   </p>
                 )}
 
-                {!pendingHumanAcceptance && !report.canEnqueue && report.enqueueDisabledReason && (
+                {!pendingHumanAcceptance && !canEnqueue && report.enqueueDisabledReason && (
                   <p className={s.needLine}>{report.enqueueDisabledReason}</p>
                 )}
                 {!pendingHumanAcceptance &&
-                  !report.canEnqueue &&
+                  !completed &&
+                  !canEnqueue &&
                   !report.enqueueDisabledReason &&
                   !failed &&
                   hasDeviations && (
@@ -853,12 +1048,12 @@ export function ReportView({
                     error={approveAction.error}
                     timedOut={approveAction.timedOut}
                     disabled={approved}
-                    onClick={() => void approveAction.run()}
+                    onClick={() => request && void approveAction.run(request.id)}
                   >
                     {tr('确认验收通过', 'Approve & Complete')}
                   </ActionButton>
                 )}
-                {!pendingHumanAcceptance && report.canEnqueue && !reworked && (
+                {!pendingHumanAcceptance && canEnqueue && !reworked && (
                   <ActionButton
                     type="button"
                     variant="primary"
@@ -877,7 +1072,7 @@ export function ReportView({
                   </ActionButton>
                 )}
 
-                {!pendingHumanAcceptance && report.canEnqueue && !enqueued && !reworked && (
+                {!pendingHumanAcceptance && canEnqueue && !enqueued && !reworked && (
                   <button
                     type="button"
                     className={b.ghost}
@@ -888,10 +1083,19 @@ export function ReportView({
                   </button>
                 )}
 
+                {delivery?.entryId && onOpenMergeQueue && (
+                  <button
+                    type="button"
+                    className={b.secondary}
+                    onClick={() => onOpenMergeQueue(delivery.entryId)}
+                  >
+                    {tr('查看合并条目', 'View merge entry')}
+                  </button>
+                )}
                 {!report.evidencePurged && (
                   <button
                     type="button"
-                    className={pendingHumanAcceptance || report.canEnqueue ? b.ghost : b.secondary}
+                    className={pendingHumanAcceptance || canEnqueue ? b.ghost : b.secondary}
                     onClick={() => handleOpenEvidence('diff')}
                   >
                     {tr('查看证据', 'View evidence')}
@@ -899,7 +1103,7 @@ export function ReportView({
                 )}
               </div>
             </div>
-            {reworkOpen && (
+            {canEnqueue && reworkOpen && (
               <div className={s.reworkBox}>
                 <p>
                   {tr('说明需要修改的问题。', 'Describe what needs to be fixed.')}
@@ -938,7 +1142,7 @@ export function ReportView({
               </div>
             )}
 
-            {enqueued && (
+            {enqueued && !delivery?.entryId && (
               <div className={s.queuedBanner} data-testid="report-enqueued-banner">
                 <span>
                   {tr(
@@ -947,7 +1151,7 @@ export function ReportView({
                   )}
                 </span>
                 {onOpenMergeQueue && (
-                  <button type="button" className={s.inlineLink} onClick={onOpenMergeQueue}>
+                  <button type="button" className={s.inlineLink} onClick={() => onOpenMergeQueue()}>
                     {tr('查看合并队列', 'View merge queue')}
                   </button>
                 )}
@@ -955,7 +1159,7 @@ export function ReportView({
             )}
 
             {/* Commit message preview & inline editor next to enqueue button */}
-            {report.commitMessage !== undefined && (
+            {canEnqueue && report.commitMessage !== undefined && (
               <div className={s.commitSection} data-testid="report-commit-section">
                 <p className={s.commitLine}>
                   <span>
@@ -970,7 +1174,10 @@ export function ReportView({
                       <>
                         {tr('，自动推送到 ', ', auto-push to ')}
                         <code>
-                          {report.commitRemote || 'origin'}/{report.commitTargetBranch || 'main'}
+                          {report.commitRemote || tr('项目远端', 'Project remote')}/
+                          {report.commitTargetBranch ||
+                            project.targetBranch ||
+                            tr('目标分支', 'Target branch')}
                         </code>
                       </>
                     ) : null}
@@ -1220,8 +1427,20 @@ export function ReportView({
           </article>
 
           {report.assurance && (
-            <section className={s.section} aria-label={tr('交付保证度声明', 'Delivery assurance')}>
+            <section
+              id="delivery-assurance"
+              tabIndex={-1}
+              className={s.section}
+              aria-label={tr('交付保证度声明', 'Delivery assurance')}
+            >
               <h2>{tr('交付保证度声明', 'Delivery assurance')}</h2>
+              <p>
+                {tr('完成候选', 'Completion candidate')} ·{' '}
+                <code>{report.assurance.candidateId ?? tr('未知', 'Unknown')}</code> ·{' '}
+                {report.reviewerIndependence
+                  ? tr(...INDEPENDENCE_LABELS[report.reviewerIndependence])
+                  : tr('独立性未知', 'Unknown review independence')}
+              </p>
               <h3>{tr('验收条件与证据', 'Acceptance criteria and evidence')}</h3>
               <ul className={s.traceList}>
                 {report.assurance.acceptance.map((ac) => (
@@ -1374,7 +1593,7 @@ export function ReportView({
                     )}
               </p>
               {initialReport === undefined && (
-                <DeliveryQuality taskId={taskId} onOpenTask={onOpenTask} />
+                <DeliveryQuality taskId={taskId} onOpenTask={onOpenTask} canWrite={canWrite} />
               )}
             </section>
           )}

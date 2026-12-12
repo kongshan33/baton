@@ -220,7 +220,10 @@ describe('needs you', () => {
     const user = userEvent.setup();
     renderApp();
     const link = await screen.findByRole('link', { name: '去处理' });
-    expect(link).toHaveAttribute('href', '/?project=p&draft=a');
+    expect(link).toHaveAttribute(
+      'href',
+      '/?project=p&draft=a&itemId=question-a&needKind=open_question&needAt=0',
+    );
     await user.click(link);
     expect(await screen.findByTestId('draft-view')).toBeInTheDocument();
   });

@@ -63,8 +63,9 @@ function summarize(a: AgentView, locale: Locale) {
   const roles = [
     a.developer && t('开发', 'Developer'),
     a.reviewer && t('独立审查', 'Reviewer'),
-    (a.qaAuthor?.status === 'available' || a.certifications?.qa_author?.status === 'passed') &&
-      t('QA 撰写者', 'QA Author'),
+    (a.certifications?.qa_author
+      ? a.certifications.qa_author.status === 'passed'
+      : a.qaAuthor?.status === 'available') && t('QA 撰写者', 'QA Author'),
   ].filter((name): name is string => !!name);
   const plans = a.certifications;
   const checks = [
@@ -82,8 +83,13 @@ function summarize(a: AgentView, locale: Locale) {
     }
     if (a.runtimeStatus === 'offline') return t('请检查本机连接', 'Check local connection');
     if (a.runtimeStatus === 'quota_limited') return t('等待额度恢复', 'Waiting for quota reset');
+    const expired = checks
+      .filter(([, plan]) => plan?.expired && plan.status !== 'undeclared')
+      .map(([role]) => role);
+    if (expired.length > 1)
+      return t(expired.join('、') + '认证已过期', expired.join(', ') + ' certification expired');
     for (const [role, plan] of checks) {
-      if (!plan) continue;
+      if (!plan || plan.status === 'undeclared') continue;
       if (plan.developerLoginHome || plan.qaLoginHome)
         return t(role + '需要登录', role + ' sign-in required');
       if (plan.expired) return t(role + '认证已过期', role + ' certification expired');
@@ -92,6 +98,8 @@ function summarize(a: AgentView, locale: Locale) {
       if (plan.status === 'prerequisite')
         return t(role + '待前置条件', role + ' prerequisites missing');
     }
+    const untested = checks.find(([, plan]) => plan?.status === 'pending');
+    if (untested) return t(untested[0] + '待认证', untested[0] + ' pending certification');
     if (a.runtimeStatus === 'blocked') return t('查看阻塞原因', 'Check blocker');
     if (a.status === 'certification_failed' || a.status === 'certification_blocked')
       return t('角色认证待处理', 'Check role certification');

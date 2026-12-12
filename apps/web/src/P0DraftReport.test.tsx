@@ -302,6 +302,7 @@ describe('P0 ReportView rework navigation & human approval', () => {
       <ReportView
         taskId="t-done-1"
         project={project}
+        canWrite
         report={makeReport()}
         onOpenTask={onOpenTask}
       />,
@@ -338,17 +339,53 @@ describe('P0 ReportView rework navigation & human approval', () => {
     expect(link).toHaveAttribute('href', '/?project=p&task=t-revert-7');
   });
 
+  it.each(['changed', 'readonly'])('withholds human approval for a %s report', async (mode) => {
+    const service = installService({
+      task_report_get: () => makeReport({ canEnqueue: false }),
+      tasks_get: () => ({
+        task: {
+          id: 't-done-1',
+          projectId: 'p',
+          status: 'WAITING_INPUT',
+          phase: 'FINALIZE',
+          specVersion: 1,
+        },
+        requests: [
+          { id: 'req-1', taskId: 't-done-1', kind: 'acceptance', status: 'open', specVersion: 1 },
+        ],
+        humanAcceptance: {
+          required: true,
+          candidateId: mode === 'changed' ? 'another-candidate' : 'c-1',
+          approved: false,
+        },
+      }),
+    });
+    renderWithQuery(
+      <ReportView allowApproval={mode !== 'readonly'} taskId="t-done-1" project={project} />,
+    );
+    expect(
+      await screen.findByText(
+        mode === 'changed' ? /当前候选或请求尚未核对/ : /请由所有者在用户指挥台/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole('button', { name: '确认验收通过' })).toBeNull();
+    expect(service.calls.some((c) => c.method === 'tasks_approve')).toBe(false);
+  });
+
   it('allows approving pending humanAcceptance from ReportView when loaded live', async () => {
     const service = installService({
       task_report_get: () => makeReport({ canEnqueue: false }),
       tasks_get: () => ({
-        task: { id: 't-done-1', status: 'WAITING_INPUT' },
+        task: { id: 't-done-1', status: 'WAITING_INPUT', phase: 'FINALIZE', specVersion: 1 },
+        requests: [
+          { id: 'req-1', taskId: 't-done-1', kind: 'acceptance', status: 'open', specVersion: 1 },
+        ],
         humanAcceptance: { required: true, candidateId: 'c-1', approved: false },
       }),
       tasks_approve: () => ({ approved: true }),
     });
     const user = userEvent.setup();
-    renderWithQuery(<ReportView taskId="t-done-1" project={project} />);
+    renderWithQuery(<ReportView allowApproval taskId="t-done-1" project={project} />);
 
     expect(await screen.findByTestId('report-human-acceptance-need')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '确认验收通过' }));

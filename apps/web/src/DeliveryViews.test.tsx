@@ -66,6 +66,11 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     let reason = '';
     const audit = { kind: 'sample', ref: 't-101', label: '', candidateId: 'c-81b2' };
     const service = installService({
+      tasks_get: () => ({ task: { id: 't-101', projectId: 'p', status: 'DONE', specVersion: 1 } }),
+      merge_queue_list: () => ({
+        queue: [],
+        merged: [{ id: 'merge-1', taskId: 't-101', state: 'merged', pushStatus: 'pushed' }],
+      }),
       task_report_get: () =>
         baseReport({
           assurance: {
@@ -132,7 +137,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
         return {};
       },
     });
-    renderWithQuery(<ReportView taskId="t-101" project={project} />);
+    renderWithQuery(<ReportView canWrite taskId="t-101" project={project} />);
     const area = await screen.findByRole('region', { name: '交付保证度声明' });
     expect(area).toHaveTextContent('legacy');
     expect(area).toHaveTextContent('darwin 24.6.0 / arm64');
@@ -155,7 +160,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
   it('collapses L1 as "未记录偏差" when zero deviations and expands on click', async () => {
     installService();
     const user = userEvent.setup();
-    renderWithQuery(<ReportView taskId="t-101" project={project} report={baseReport()} />);
+    renderWithQuery(<ReportView canWrite taskId="t-101" project={project} report={baseReport()} />);
 
     expect(screen.getByTestId('report-l0')).toHaveTextContent(
       '可以合并：检查 12/12 通过，独立审查通过',
@@ -214,7 +219,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
         escapedDefects: { affected: 1, merged: 4, rate: 0.25 },
       },
     });
-    renderWithQuery(<ReportView taskId="t-101" project={project} report={report} />);
+    renderWithQuery(<ReportView canWrite taskId="t-101" project={project} report={report} />);
     const declaration = screen.getByRole('region', { name: '交付保证度声明' });
     const enqueue = screen.getByRole('button', { name: '加入合并队列' });
     expect(enqueue).toBeDisabled();
@@ -338,7 +343,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       hookModifiedFiles: ['src/auth/redirect.ts', 'src/auth/session.ts'],
     });
 
-    renderWithQuery(<ReportView taskId="t-101" project={project} report={report} />);
+    renderWithQuery(<ReportView canWrite taskId="t-101" project={project} report={report} />);
 
     // Auto-expanded L1 + deviation styling
     const l1 = screen.getByTestId('report-l1-expanded');
@@ -391,7 +396,13 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
 
     const user = userEvent.setup();
     renderWithQuery(
-      <ReportView taskId="t-101" project={project} report={baseReport()} onLoadEvidence={loader} />,
+      <ReportView
+        canWrite
+        taskId="t-101"
+        project={project}
+        report={baseReport()}
+        onLoadEvidence={loader}
+      />,
     );
 
     // Not loaded on initial mount
@@ -422,12 +433,22 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(eventsAttempts).toBe(2);
   });
 
+  it('only labels a candidate ready when explicit permission is present', () => {
+    installService();
+    const report = baseReport({
+      l0Parts: { result: '已完成', evidence: '检查 1/1', action: '核对候选' },
+    });
+    renderWithQuery(<ReportView canWrite taskId="t-101" project={project} report={report} />);
+    expect(screen.getByTestId('report-l0')).toHaveTextContent('可入队');
+    expect(screen.getByRole('button', { name: '加入合并队列' })).toBeEnabled();
+  });
+
   it('edits commit message inline and submits merge_enqueue', async () => {
     const service = installService({
       merge_enqueue: () => ({ id: 'me-1', state: 'queued' }),
     });
     const user = userEvent.setup();
-    renderWithQuery(<ReportView taskId="t-101" project={project} report={baseReport()} />);
+    renderWithQuery(<ReportView canWrite taskId="t-101" project={project} report={baseReport()} />);
 
     await user.click(screen.getByRole('button', { name: '查看/编辑提交说明' }));
     const textarea = screen.getByLabelText('提交说明');
@@ -579,12 +600,11 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     });
 
     renderWithQuery(
-      <ReportView taskId="t-live-1" project={project} onLoadEvidence={loadEvidence} />,
+      <ReportView canWrite taskId="t-live-1" project={project} onLoadEvidence={loadEvidence} />,
     );
 
-    expect(await screen.findByTestId('report-l0')).toHaveTextContent(
-      '已完成 · 检查 4/4 · 可入队合并',
-    );
+    await waitFor(() => expect(screen.getByTestId('report-l0')).toHaveTextContent('已完成'));
+    expect(screen.getByTestId('report-l0')).not.toHaveTextContent('可入队合并');
     expect(screen.getByTestId('report-l1-expanded')).toBeInTheDocument();
     expect(screen.getByTestId('report-deviations')).toHaveTextContent('修复 1 轮');
     expect(screen.getByTestId('report-coordinator-summary')).toHaveTextContent(
@@ -695,13 +715,15 @@ describe('MergeQueueView (Tasks 29.5 & 37.4)', () => {
     installService();
     const data = sampleQueueData();
     data.queue[1].state = 'verifying';
-    renderWithQuery(<MergeQueueView project={project} data={data} />);
+    renderWithQuery(<MergeQueueView canWrite project={project} data={data} />);
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
     expect(screen.getByText('检查中')).toBeVisible();
   });
   it('renders all queue states, mission prompt, enqueue rejections, policy re-check, and 6 Baton-* trailers', () => {
     installService();
-    renderWithQuery(<MergeQueueView project={project} data={sampleQueueData()} entryId="me-4" />);
+    renderWithQuery(
+      <MergeQueueView canWrite project={project} data={sampleQueueData()} entryId="me-4" />,
+    );
     expect(screen.getByTestId('merge-entry-me-4')).toHaveFocus();
 
     // Sequential mission prompt & enqueue rejection reasons
@@ -724,9 +746,9 @@ describe('MergeQueueView (Tasks 29.5 & 37.4)', () => {
     // message_wait
     expect(screen.getByTestId('message-wait-me-3')).toHaveTextContent('commit-msg 钩子');
 
-    // pushing disables remove button
+    // Neither a state name nor an absent execution snapshot grants merge_cancel.
     const pushingRow = screen.getByTestId('merge-entry-me-4');
-    expect(within(pushingRow).getByRole('button', { name: '移出' })).toBeDisabled();
+    expect(within(pushingRow).queryByRole('button', { name: /移出|请求取消/ })).toBeNull();
 
     // v0.8 policy re-check & full 6 Baton-* trailers
     const rechecks = screen.getAllByTestId('merge-policy-recheck');
@@ -745,7 +767,8 @@ describe('MergeQueueView (Tasks 29.5 & 37.4)', () => {
   it('handles branch redirect, signing retry, commit_message_resolve, push/retry-push, revert confirmation, and older merges link', async () => {
     const service = installService({
       merge_redirect_branch: () => ({ ok: true }),
-      merge_process_next: () => ({ ok: true }),
+      merge_process_next: ({ entryId, autoPush }) =>
+        autoPush ? { id: entryId, pushStatus: 'pushed' } : { ok: true },
       commit_message_resolve: () => ({ ok: true }),
       merge_revert: () => ({ ok: true }),
     });
@@ -754,6 +777,7 @@ describe('MergeQueueView (Tasks 29.5 & 37.4)', () => {
 
     renderWithQuery(
       <MergeQueueView
+        canWrite
         project={project}
         data={sampleQueueData()}
         onOpenOlderMerges={onOpenOlderMerges}
@@ -809,7 +833,7 @@ describe('MergeQueueView (Tasks 29.5 & 37.4)', () => {
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'merge_process_next',
-        params: { entryId: 'me-10', autoPush: true, remoteName: undefined },
+        params: { entryId: 'me-10', autoPush: true },
       }),
     );
 
@@ -819,7 +843,7 @@ describe('MergeQueueView (Tasks 29.5 & 37.4)', () => {
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'merge_process_next',
-        params: { entryId: 'me-11', autoPush: true, remoteName: undefined },
+        params: { entryId: 'me-11', autoPush: true },
       }),
     );
 
@@ -841,5 +865,238 @@ describe('MergeQueueView (Tasks 29.5 & 37.4)', () => {
     // 7. Older merges link
     await user.click(screen.getByRole('button', { name: '更早的合并 →' }));
     expect(onOpenOlderMerges).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('41.4.4 delivery decisions', () => {
+  const row = { id: 'merge-1', taskId: 't', state: 'merged' as const, title: '修复导出' };
+  const notice = {
+    projectId: 'p',
+    taskId: 't',
+    itemId: 'task:t',
+    projectName: 'Libitu',
+    kind: 'local_sync_pending',
+    summary: '本地同步',
+    noticeSummary: '本地同步',
+    createdAt: 1,
+    link: '/?project=p&view=merge&entry=merge-1',
+  };
+  const live = {
+    taskId: 't',
+    l0: '已完成 · 可合并',
+    l0Parts: { result: '已完成', evidence: '检查 2/2', action: '可合并' },
+    l1: [],
+    expandedByDefault: true,
+    deviations: [{ kind: 'repair', label: '修复', detail: '修复一轮', sourceRef: null }],
+    l2: [],
+    summary: null,
+    evidencePurged: false,
+    assurance: {
+      candidateId: 'candidate-current',
+      specVersion: 1,
+      acceptance: [{ id: 'AC-3', text: '边界', basis: 'unknown', sourceRef: null }],
+      checkLimits: [{ id: 'blind_checks', reason: '未绑定' }],
+      waivers: [],
+      waiverHistoryIncomplete: true,
+      escapedDefects: { affected: 0, merged: 0, rate: null },
+    },
+  };
+  const handlers = {
+    tasks_get: () => ({ task: { id: 't', projectId: 'p', status: 'DONE', specVersion: 1 } }),
+    task_report_get: () => live,
+  };
+  it.each([
+    ['failed', false, '已合并 · 推送失败'],
+    ['unpushed', false, '本地已合并 · 未推送'],
+    ['pushed', false, '已合并 · 已推送'],
+    ['pushed', true, '本地待同步'],
+  ] as const)(
+    'shows the actual merge and evidence on first read (%s, sync pending %s)',
+    async (pushStatus, pending, label) => {
+      const service = installService({
+        ...handlers,
+        merge_queue_list: () => ({
+          queue: [],
+          merged: [
+            { ...row, pushStatus, pushError: pushStatus === 'failed' ? '远端拒绝' : undefined },
+          ],
+        }),
+      });
+      const open = vi.fn();
+      renderWithQuery(
+        <ReportView
+          project={project}
+          taskId="t"
+          canWrite
+          needs={pending ? [notice] : []}
+          onOpenMergeQueue={open}
+        />,
+      );
+      await waitFor(() => expect(screen.getByTestId('report-l0')).toHaveTextContent(label));
+      const summary = screen.getByTestId('decision-summary');
+      expect(summary).toHaveTextContent('修复一轮');
+      expect(summary).toHaveTextContent('AC-3');
+      expect(summary).toHaveTextContent('检查限制 1 项');
+      expect(summary).toHaveTextContent('豁免记录不完整');
+      expect(summary).toHaveTextContent('独立性未知');
+      if (pushStatus === 'failed') expect(summary).toHaveTextContent('远端拒绝');
+      if (pending) expect(summary).toHaveTextContent('远端已收到提交');
+      expect(within(summary).getByRole('link')).toHaveAttribute('href', '#delivery-assurance');
+      expect(screen.getByRole('region', { name: '交付保证度声明' })).toHaveTextContent(
+        'candidate-current',
+      );
+      expect(screen.getByTestId('report-l0')).not.toHaveTextContent('可合并');
+      expect(screen.queryByRole('button', { name: '加入合并队列' })).toBeNull();
+      await userEvent.setup().click(screen.getByRole('button', { name: '查看合并条目' }));
+      expect(open).toHaveBeenCalledWith('merge-1');
+      expect(service.calls.map((c) => c.method).sort()).toEqual([
+        'delivery_quality_get',
+        'merge_queue_list',
+        'task_report_get',
+        'tasks_get',
+      ]);
+    },
+  );
+
+  it.each([
+    [false, '完成未合并'],
+    [true, '已合并 · 推送状态未知'],
+    [undefined, '合并状态未知'],
+  ] as const)('checks paged history outside the queue window (%s)', async (merged, label) => {
+    installService({
+      ...handlers,
+      merge_queue_list: () => ({ queue: [], merged: [] }),
+      tasks_list: ({ cursor }) =>
+        cursor
+          ? { rows: merged == null ? [] : [{ taskId: 't', merged }], nextCursor: null }
+          : { rows: [], nextCursor: 'older' },
+    });
+    renderWithQuery(<ReportView project={project} taskId="t" canWrite />);
+    await waitFor(() => expect(screen.getByTestId('report-l0')).toHaveTextContent(label));
+    expect(screen.queryByRole('button', { name: '加入合并队列' })).toBeNull();
+    if (merged === false)
+      expect(screen.getByTestId('decision-summary')).toHaveTextContent('未确认入队权限');
+    else expect(screen.getByTestId('decision-summary')).not.toHaveTextContent('未确认入队权限');
+  });
+
+  it('keeps in-flight push acknowledgements separate from success and failure', async () => {
+    let pushing = false;
+    const service = installService({
+      merge_queue_list: () => ({
+        targetBranch: 'main',
+        queue: [],
+        merged: [{ ...row, pushStatus: pushing ? 'pushing' : 'failed' }],
+      }),
+      merge_process_next: () => {
+        pushing = true;
+        return { id: row.id, pushStatus: 'pushing' };
+      },
+    });
+    renderWithQuery(<MergeQueueView project={project} canWrite />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: '重试推送' }));
+    expect(await screen.findByText('已合并 · 推送中')).toBeVisible();
+    expect(screen.queryByText('服务已确认推送。')).toBeNull();
+    expect(screen.queryByText(/尚未确认推送成功/)).toBeNull();
+    expect(service.calls.filter((c) => c.method === 'merge_queue_list').length).toBeGreaterThan(1);
+  });
+
+  it('does not describe an HTTP success with a failed push as delivered', async () => {
+    installService({
+      merge_process_next: () => ({ id: row.id, pushStatus: 'failed', pushError: '远端已推进' }),
+    });
+    renderWithQuery(
+      <MergeQueueView
+        project={project}
+        canWrite
+        data={{ queue: [], merged: [{ ...row, pushStatus: 'failed' }], targetBranch: 'main' }}
+      />,
+    );
+    await userEvent.setup().click(screen.getByRole('button', { name: '重试推送' }));
+    expect(
+      await within(screen.getByTestId('merged-entry-merge-1')).findByRole('alert'),
+    ).toHaveTextContent('推送仍失败，本地提交已保留。 远端已推进');
+    expect(screen.queryByText('服务已确认推送。')).toBeNull();
+  });
+  it('does not push a synchronized remote again when the local copy is pending', () => {
+    renderWithQuery(
+      <MergeQueueView
+        project={project}
+        canWrite
+        needs={[notice]}
+        data={{ queue: [], merged: [{ ...row, pushStatus: 'pushed' }], targetBranch: 'main' }}
+      />,
+    );
+    expect(screen.getByTestId('merged-entry-merge-1')).toHaveTextContent('本地待同步');
+    expect(screen.queryByRole('button', { name: /推送/ })).toBeNull();
+  });
+  it('withholds queue actions when the selected entry belongs to a different task', () => {
+    const service = installService();
+    renderWithQuery(
+      <MergeQueueView
+        project={project}
+        originTaskId="previous"
+        entryId={row.id}
+        canWrite
+        data={{ queue: [], merged: [{ ...row, pushStatus: 'failed' }], targetBranch: 'main' }}
+      />,
+    );
+    expect(screen.getByText(/原条目已变化/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /推送|撤销合并/ })).toBeNull();
+    expect(service.calls).toHaveLength(0);
+  });
+
+  it('keeps writes out of a read-only queue', () => {
+    renderWithQuery(
+      <MergeQueueView
+        project={project}
+        data={{
+          queue: [{ ...row, state: 'queued' }],
+          merged: [{ ...row, id: 'other', pushStatus: 'failed' }],
+          targetBranch: 'main',
+        }}
+      />,
+    );
+    expect(screen.getByText(/当前仅可查看/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /移出|推送|撤销合并|请求取消/ })).toBeNull();
+  });
+  it('uses merge_cancel only when the server offers it and reads back an unknown outcome', async () => {
+    let requested = false;
+    const service = installService({
+      merge_queue_list: () => ({
+        queue: [
+          {
+            ...row,
+            state: 'rebasing',
+            execution: {
+              operationId: 'op',
+              attemptId: 'a1',
+              executor: 'git',
+              action: 'replay',
+              state: requested ? 'unknown' : 'running',
+              stopRequested: requested,
+              stopConfirmed: false,
+              allowedActions: requested ? [] : ['merge_cancel'],
+            },
+          },
+        ],
+        merged: [],
+        targetBranch: 'main',
+      }),
+      merge_cancel: () => {
+        requested = true;
+        return { cancelled: false, stopRequested: true, entry: { id: row.id } };
+      },
+    });
+    renderWithQuery(<MergeQueueView project={project} canWrite />);
+    await userEvent.setup().click(await screen.findByRole('button', { name: '请求取消' }));
+    expect(await screen.findByText(/仍保留占用/)).toBeVisible();
+    expect(screen.getByText('取消已受理，等待停写确认。')).toBeVisible();
+    expect(screen.queryByText(/已确认停写/)).toBeNull();
+    expect(screen.queryByText('已移出队列')).toBeNull();
+    expect(screen.queryByRole('button', { name: /请求取消|移出/ })).toBeNull();
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(service.calls.filter((c) => c.method === 'merge_cancel')).toEqual([
+      { method: 'merge_cancel', params: { entryId: row.id } },
+    ]);
   });
 });

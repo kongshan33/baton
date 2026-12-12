@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import type { AgentView, ProjectView } from '../types';
 import { cx } from '../cx';
 import b from '../styles/button.module.css';
@@ -61,8 +61,14 @@ const failures: Record<string, string> = {
   contract_mismatch: '契约不符',
   result_mismatch: '认证结果不符',
   cleanup_unconfirmed: '尚未确认进程已停止',
+  not_installed: '未安装',
+  auth_failed: '登录失效，请重新授权',
+  quota_limited: '额度受限',
+  coordinator_readonly: '协调者只读边界未通过',
+  coordinator_schema: '协调者输出契约未通过',
+  coordinator_wall_timeout: '协调者超时控制未通过',
   quota: '额度耗尽',
-  auth: '身份认证受阻',
+  auth: '身份认证受阻，请核对登录和授权',
   provider_auth: 'Claude 供应商认证受阻，请检查代理或供应商配置后重试 QA 撰写者。',
   infra: '运行故障',
   independent_developer_required: '缺少合格的独立开发者，审查尚未运行',
@@ -98,8 +104,14 @@ const failuresEn: Record<string, string> = {
   contract_mismatch: 'Contract mismatch',
   result_mismatch: 'Certification result mismatch',
   cleanup_unconfirmed: 'Process stop unconfirmed',
+  not_installed: 'Not installed',
+  auth_failed: 'Sign in and grant access again',
+  quota_limited: 'Quota limited',
+  coordinator_readonly: 'Coordinator read-only boundary failed',
+  coordinator_schema: 'Coordinator output contract failed',
+  coordinator_wall_timeout: 'Coordinator timeout control failed',
   quota: 'Quota exhausted',
-  auth: 'Authentication blocked',
+  auth: 'Authentication blocked. Check sign-in and permissions.',
   provider_auth:
     'Claude provider authentication failed. Check the proxy or provider configuration, then retry QA Author.',
   infra: 'Runtime failure',
@@ -313,14 +325,37 @@ function AgentDrawer({
     return () => panel.close();
   }, []);
   const [confirm, setConfirm] = useState(false);
+  const client = useQueryClient();
   const action = useAction<[method: FleetMethod, role?: Role]>(
-    (method, role) =>
-      api(method === 'identity_check' ? 'integrations_certify' : method, {
-        ...(method === 'identity_check' ? { identityOnly: true } : {}),
-        integrationId:
-          method === 'integrations_certify' || method === 'identity_check' ? a.id : a.setupId,
-        ...(role ? { roles: [role] } : {}),
-      }),
+    async (method, role) => {
+      try {
+        await api(method === 'identity_check' ? 'integrations_certify' : method, {
+          ...(method === 'identity_check' ? { identityOnly: true } : {}),
+          integrationId:
+            method === 'integrations_certify' || method === 'identity_check' ? a.id : a.setupId,
+          ...(role ? { roles: [role] } : {}),
+        });
+      } catch (error) {
+        if (error instanceof ApiError && [403, 409].includes(error.status)) {
+          await client.invalidateQueries({ queryKey: ['agents'] });
+          if (error.status === 403) await client.invalidateQueries({ queryKey: ['identity'] });
+          throw new Error(
+            tr(
+              '认证条件或权限已变化，请刷新后核对角色。',
+              'Certification or access changed. Refresh to review roles.',
+            ),
+          );
+        }
+        throw new Error(
+          error instanceof ApiError && Object.hasOwn(failures, error.message)
+            ? reasonText(error.message)
+            : tr(
+                '操作未完成，请重新读取认证状态。',
+                'Action not confirmed. Refresh certification status.',
+              ),
+        );
+      }
+    },
     {
       onSuccess: (method) => {
         setConfirm(false);
@@ -348,7 +383,21 @@ function AgentDrawer({
   const plans = a.certifications;
   const visibleRoles = roles.filter((role) => plans?.[role].status !== 'undeclared');
   const qa = plans?.qa_author;
-  const reasonText = (code: string) => (isEn ? failuresEn : failures)[code] ?? code;
+  const reasonText = (code: string) =>
+    Object.hasOwn(failures, code)
+      ? (isEn ? failuresEn : failures)[code]
+      : tr('未提供可识别的认证原因', 'No recognized certification reason');
+  const expiredRoles = setupRoles.filter(
+    (role) => plans?.[role]?.expired && plans[role]?.status !== 'undeclared',
+  );
+  const missingText = (missing: string[]) =>
+    missing
+      .map((code) =>
+        Object.hasOwn(capabilityNames, code)
+          ? capabilityNames[code][isEn ? 1 : 0]
+          : tr('未知能力', 'Unknown capability'),
+      )
+      .join(isEn ? ', ' : '、');
   const title = agentName(a, locale);
   return (
     <dialog
@@ -400,7 +449,16 @@ function AgentDrawer({
           <p className={s.hint} role="status">
             {tr('当前任务', 'Current task')} · {a.routing.phase} ·{' '}
             {rejectionLabel(a.routing) ||
-              (a.routing.selected ? tr('预选', 'Preferred') : tr('符合资格', 'Qualified'))}
+              (a.routing.selected
+                ? tr('预选，尚未派工', 'Selected in preview only')
+                : tr('未预选', 'Not selected in preview'))}
+            {a.routing.quotaResetsAt != null && (
+              <>
+                {' '}
+                · {tr('额度重置', 'Quota resets')}{' '}
+                {new Date(a.routing.quotaResetsAt).toLocaleString(locale)}
+              </>
+            )}
             {a.routing.queueWait && <> · {waitLabel(a.routing.queueWait)}</>}
           </p>
         )}
@@ -416,10 +474,31 @@ function AgentDrawer({
         {!plans && a.status && (
           <p className={failed ? s.failure : s.hint}>
             {(isEn ? stagesEn : stages)[a.status]}
-            {a.failedStep && ' · ' + ((isEn ? failuresEn : failures)[a.failedStep] ?? a.failedStep)}
+            {a.failedStep && ' · ' + reasonText(a.failedStep)}
           </p>
         )}
         <h3>{tr('角色认证', 'Role certification')}</h3>
+        {expiredRoles.length > 0 && (
+          <p className={s.hint}>
+            {tr(
+              expiredRoles.length > 1
+                ? '共用版本或指纹变化，以下角色的旧证据已失效'
+                : '版本或指纹变化，以下角色的旧证据已失效',
+              'Version or fingerprint changed. Expired evidence for',
+            )}{' '}
+            ·{' '}
+            <strong>
+              {expiredRoles
+                .map((role) => (isEn ? roleNamesEn : roleNames)[role])
+                .join(isEn ? ', ' : '、')}
+            </strong>
+          </p>
+        )}
+        {!manage && plans && (
+          <p className={s.hint}>
+            {tr('当前账号只可查看，请联系所有者复验。', 'View only. Ask the owner to retest.')}
+          </p>
+        )}
         {plans ? (
           <>
             {visibleRoles.length > 0 && (
@@ -466,16 +545,33 @@ function AgentDrawer({
                   )}
                   {reasons.map((code) => (
                     <p key={code} className={s.hint}>
-                      {name} · {reasonText(code)}
+                      {name} ·{' '}
+                      {plan.unavailableReason === code &&
+                        !plan.canRetry &&
+                        tr('暂不可复验 · ', 'Retest unavailable · ')}
+                      {reasonText(code)}
                     </p>
                   ))}
-                  {plan.expired && (
+                  {!plan.canRetry && !plan.unavailableReason && (
+                    <p className={s.hint}>
+                      {tr(
+                        '当前不可复验，请刷新认证状态。',
+                        'Retest unavailable. Refresh certification status.',
+                      )}
+                    </p>
+                  )}
+                  {plan.missing.length > 0 && (
                     <p className={s.hint}>
                       {name} ·{' '}
-                      {tr('旧认证已过期，待重测', 'Previous certification expired. Retest')} ·{' '}
-                      {plan.missing
-                        .map((c) => capabilityNames[c]?.[isEn ? 1 : 0] ?? c)
-                        .join(isEn ? ', ' : '、')}
+                      {plan.expired
+                        ? tr('旧认证已过期，待重测', 'Previous certification expired. Retest')
+                        : plan.status === 'pending'
+                          ? tr(
+                              '待验证，尚无有效实测证据',
+                              'Pending verification. No current evidence',
+                            )
+                          : tr('缺少有效证据', 'Missing valid evidence')}{' '}
+                      · {missingText(plan.missing)}
                     </p>
                   )}
                   {manage && (
@@ -516,7 +612,7 @@ function AgentDrawer({
           <div role="group" aria-label={tr('QA 撰写者', 'QA Author')}>
             <div role="status" aria-atomic="true">
               <p>
-                {a.qaAuthor.status === 'available'
+                {a.qaAuthor.status === 'available' && (!qa || qa.status === 'passed')
                   ? tr('QA 撰写者可派单', 'QA Author available')
                   : a.qaAuthor.status === 'quota_limited'
                     ? tr('QA 撰写者额度受限', 'QA Author quota limited')
@@ -532,11 +628,8 @@ function AgentDrawer({
                                 'QA Author certification expired. Retest',
                               )
                             : tr('QA 撰写者待认证', 'QA Author pending certification')}
-                {a.qaAuthor.missing.length > 0 &&
-                  tr(' · 缺少', ' · Missing ') +
-                    a.qaAuthor.missing
-                      .map((c) => capabilityNames[c]?.[isEn ? 1 : 0] ?? c)
-                      .join(isEn ? ', ' : '、')}
+                {(qa?.missing ?? a.qaAuthor.missing).length > 0 &&
+                  tr(' · 缺少', ' · Missing ') + missingText(qa?.missing ?? a.qaAuthor.missing)}
               </p>
               {qa?.qaLoginHome && (
                 <div className={s.hint}>
@@ -564,6 +657,9 @@ function AgentDrawer({
                   )
                   .map((code) => (
                     <p className={s.hint} key={code}>
+                      {qa.unavailableReason === code &&
+                        !qa.canRetry &&
+                        tr('暂不可复验 · ', 'Retest unavailable · ')}
                       {reasonText(code)}
                     </p>
                   ))}
@@ -712,7 +808,7 @@ function AgentDrawer({
           )}
         {manage && (a.setupId || plans) && (
           <>
-            <ErrorLine text={action.error && reasonText(action.error)} />
+            <ErrorLine text={action.error} />
             {confirm && a.setupId ? (
               <div>
                 <p>{tr(`确认移除「${title}」？`, `Remove "${title}"?`)}</p>
@@ -778,7 +874,7 @@ export function AgentFleet({
   const fleet = useRef<HTMLElement>(null);
   // Resolve against the entire latest snapshot. A status change can move the card
   // out of the selected filter while the user is reading its details.
-  const current = agents.data?.find((a) => agentKey(a) === selected);
+  const current = !agents.error && agents.data?.find((a) => agentKey(a) === selected);
   useLayoutEffect(() => {
     if (current || !opener.current) return;
     const trigger = opener.current;
@@ -821,7 +917,7 @@ export function AgentFleet({
         </div>
       )}
       {agents.error && <ErrorLine text={agents.error.message} />}
-      {!!agents.data?.length && (
+      {!agents.error && !!agents.data?.length && (
         <AgentOverview
           agents={agents.data}
           workflow={workflow}

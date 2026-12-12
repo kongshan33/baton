@@ -1,9 +1,11 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
+import { ExecutionStatus, isExecuting, type ExecutionSnapshot } from './ExecutionStatus';
+import { entryNeedsSync, useMergeQueue } from './deliveryStatus';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
-import type { ProjectView } from '../types';
+import type { ProjectView, NeedsYouItem } from '../types';
 import { Mascot } from './Mascot';
 import { ErrorLine } from './Message';
 import b from '../styles/button.module.css';
@@ -49,6 +51,7 @@ export interface MergeBatonTrailers {
 }
 
 export interface MergeQueueEntry {
+  execution?: ExecutionSnapshot | null;
   id: string;
   taskId: string;
   title: string;
@@ -106,6 +109,9 @@ export interface MergeQueueData {
 export interface MergeQueueViewProps {
   project: ProjectView;
   entryId?: string;
+  originTaskId?: string | null;
+  needs?: NeedsYouItem[] | null;
+  canWrite?: boolean;
   /** Optional pre-loaded queue data; when omitted, fetches via `merge_queue_list`. */
   data?: MergeQueueData | null;
   onBack?: () => void;
@@ -199,29 +205,29 @@ export function MergeQueueView({
   project,
   data: initialData,
   entryId,
+  originTaskId,
+  needs,
+  canWrite: sessionCanWrite = false,
   onBack,
   onOpenTask,
   onOpenOlderMerges,
 }: MergeQueueViewProps) {
   const { tr } = useI18n();
   const client = useQueryClient();
-  const queueQuery = useQuery({
-    queryKey: ['merge-queue', project.id],
-    queryFn: () => api<MergeQueueData>('merge_queue_list', { projectId: project.id }),
-    enabled: initialData === undefined,
-  });
+  const queueQuery = useMergeQueue(project.id, initialData === undefined);
 
-  const data = initialData !== undefined ? initialData : (queueQuery.data ?? null);
-  const hasTarget = Boolean(
-    entryId &&
-      (data?.queue.some((entry) => entry.id === entryId) ||
-        data?.merged?.some((entry) => entry.id === entryId)),
-  );
+  const data =
+    initialData !== undefined ? initialData : queueQuery.error ? null : (queueQuery.data ?? null);
+  const target =
+    entryId && data && [...data.queue, ...data.merged].find((entry) => entry.id === entryId);
+  const hasTarget = !!target && (!originTaskId || originTaskId === target.taskId);
+  const canWrite = sessionCanWrite && (!originTaskId || hasTarget);
   useEffect(() => {
     if (hasTarget) document.getElementById('merge-' + entryId)?.focus();
   }, [entryId, hasTarget]);
   const targetBranch = data?.targetBranch ?? project.targetBranch ?? 'main';
 
+  const [stopReceipts, setStopReceipts] = useState<Record<string, string>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<Record<string, string | null>>({});
   const [actionFeedback, setActionFeedback] = useState<Record<string, string | null>>({});
@@ -242,28 +248,111 @@ export function MergeQueueView({
       client.invalidateQueries({ queryKey: ['merge-queue', project.id] }),
       client.invalidateQueries({ queryKey: ['today', project.id] }),
       client.invalidateQueries({ queryKey: ['needs-you'] }),
+      client.invalidateQueries({ queryKey: ['delivery-history', project.id] }),
     ]);
 
-  async function runEntryAction(entryId: string, fn: () => Promise<unknown>, successMsg: string) {
+  async function runEntryAction(entryId: string, fn: () => Promise<unknown>, successMsg?: string) {
+    if (!canWrite || busyId) return;
+    setActionFeedback((prev) => ({ ...prev, [entryId]: null }));
     setBusyId(entryId);
     setActionError((prev) => ({ ...prev, [entryId]: null }));
     try {
       await fn();
-      setActionFeedback((prev) => ({ ...prev, [entryId]: successMsg }));
+      if (successMsg) setActionFeedback((prev) => ({ ...prev, [entryId]: successMsg }));
       await refresh();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : tr('操作失败', 'Action failed');
+      const stale = e instanceof ApiError && [403, 404, 409].includes(e.status);
+      if (stale && e.status === 403) void client.invalidateQueries({ queryKey: ['identity'] });
+      const msg = stale
+        ? tr('条目或权限已变化，请刷新后核对。', 'Entry or access changed. Refresh to review.')
+        : e instanceof Error
+          ? e.message
+          : tr('操作失败', 'Action failed');
       setActionError((prev) => ({ ...prev, [entryId]: msg }));
+      await refresh();
     } finally {
       setBusyId(null);
     }
   }
 
+  function push(entry: MergeQueueEntry) {
+    return runEntryAction(entry.id, async () => {
+      const result = await api<{ id: string; pushStatus?: string; pushError?: string }>(
+        'merge_process_next',
+        { entryId: entry.id, autoPush: true },
+      );
+      // A push can still be in progress when the service returns the entry.
+      if (result.id === entry.id && result.pushStatus === 'pushing') return;
+      if (result.id !== entry.id || result.pushStatus !== 'pushed') {
+        throw new Error(
+          result.id === entry.id && result.pushStatus === 'failed'
+            ? [
+                tr('推送仍失败，本地提交已保留。', 'Push still failed. Local commit retained.'),
+                result.pushError,
+              ]
+                .filter(Boolean)
+                .join(' ')
+            : tr(
+                '尚未确认推送成功，请核对项目远端及队列记录。',
+                'Push not confirmed. Check the project remote and queue.',
+              ),
+        );
+      }
+      setActionFeedback((prev) => ({
+        ...prev,
+        [entry.id]: tr('服务已确认推送。', 'Push confirmed by the service.'),
+      }));
+    });
+  }
+
+  function cancelExecution(entry: MergeQueueEntry) {
+    const execution = entry.execution;
+    if (!execution) return null;
+    if (stopReceipts[entry.id] === execution.operationId && !execution.stopConfirmed)
+      return (
+        <p role="status" className={s.warnLine}>
+          {tr('取消已受理，等待停写确认。', 'Cancellation accepted. Awaiting stop confirmation.')}
+        </p>
+      );
+    if (!canWrite || !execution.allowedActions.includes('merge_cancel')) return null;
+    return (
+      <button
+        type="button"
+        className={b.ghostCompact}
+        disabled={!!busyId}
+        onClick={() =>
+          void runEntryAction(entry.id, async () => {
+            const result = await api<{
+              cancelled: boolean;
+              stopRequested?: true;
+              entry: { id: string };
+            }>('merge_cancel', { entryId: entry.id });
+            if (result.entry.id === entry.id) {
+              if (result.cancelled === true) return;
+              if (result.cancelled === false && result.stopRequested === true) {
+                setStopReceipts((previous) => ({ ...previous, [entry.id]: execution.operationId }));
+                return;
+              }
+            }
+            throw new Error(
+              tr('未确认取消结果，请刷新队列。', 'Cancellation unconfirmed. Refresh the queue.'),
+            );
+          })
+        }
+      >
+        {tr('请求取消', 'Request cancellation')}
+      </button>
+    );
+  }
+
   const queue = data?.queue ?? [];
   const merged = data?.merged ?? [];
-  const needsAttention = queue.some((e) =>
-    ['waiting_clean_worktree', 'signing_wait', 'message_wait', 'conflict'].includes(e.state),
-  );
+  const needsAttention =
+    [...queue, ...merged].some((entry) => entry.execution?.state === 'unknown') ||
+    merged.some((entry) => entry.pushStatus === 'failed' || entryNeedsSync(entry, needs)) ||
+    queue.some((e) =>
+      ['waiting_clean_worktree', 'signing_wait', 'message_wait', 'conflict'].includes(e.state),
+    );
 
   // Derive mission prompt either from top-level data.missionPrompt or from first entry with nextMissionTaskTitle
   const sequentialEntry = queue.find((e) => Boolean(e.nextMissionTaskTitle));
@@ -303,11 +392,27 @@ export function MergeQueueView({
   return (
     <div className={s.page} data-testid="merge-queue-view">
       {header}
+      {!sessionCanWrite && (
+        <p className={s.sub}>
+          {tr(
+            '当前仅可查看。请在有权限的用户指挥台处理。',
+            'Read only. Use an authorized Command Center session.',
+          )}
+        </p>
+      )}
+      {entryId && data && !hasTarget && (
+        <p role="status" className={s.warnLine}>
+          {tr(
+            '原条目已变化或不在当前列表，请核对最新记录。',
+            'This entry changed or is outside the current list. Check current records.',
+          )}
+        </p>
+      )}
       {needsAttention && (
         <section className={p.intro}>
           <Mascot mood="need" />
           <div className={p.bubble} aria-live="polite">
-            {tr('有任务等待你处理。', 'Some tasks need your attention.')}
+            {tr('有合并记录需要核对。', 'Some merge records need review.')}
           </div>
         </section>
       )}
@@ -355,15 +460,15 @@ export function MergeQueueView({
       <ol className={s.list} data-testid="merge-queue-list">
         {queue.length === 0 ? (
           <li className={s.empty}>
-            {tr(
-              '队列是空的。可从任务汇报加入已通过门禁的任务。',
-              'The queue is empty. Add eligible tasks from their reports.',
-            )}
+            {tr('当前没有排队中的任务。', 'No tasks are currently queued.')}
           </li>
         ) : (
           queue.map((entry, idx) => {
             const st = STATE_LABEL[entry.state];
-            const isActive = ACTIVE_STAGES.includes(entry.state);
+            const executing = isExecuting(entry.execution);
+            const isActive =
+              ACTIVE_STAGES.includes(entry.state) &&
+              (!entry.execution || entry.execution.state === 'running');
             const stageIdx = ACTIVE_STAGES.indexOf(entry.state);
             const isNeed = [
               'waiting_clean_worktree',
@@ -371,8 +476,7 @@ export function MergeQueueView({
               'message_wait',
               'conflict',
             ].includes(entry.state);
-            const isBusy = busyId === entry.id;
-            const canRemove = entry.state !== 'merging' && entry.state !== 'pushing';
+            const isBusy = !!busyId || executing;
 
             return (
               <li
@@ -406,7 +510,11 @@ export function MergeQueueView({
                         st.tone === 'bad' && s.chipBad,
                       )}
                     >
-                      {tr(st.text, st.en)}
+                      {entry.execution?.state === 'unknown'
+                        ? tr('待核对', 'Check status')
+                        : entry.execution?.state === 'stopping'
+                          ? tr('等待停写确认', 'Waiting for stop confirmation')
+                          : tr(st.text, st.en)}
                     </span>
                     {entry.state === 'queued' && entry.previewStatus && (
                       <span
@@ -424,7 +532,8 @@ export function MergeQueueView({
 
                   {/* Subtitle / state explanation */}
                   <div className={s.sub}>
-                    {entry.state === 'queued' && (
+                    <ExecutionStatus execution={entry.execution} />
+                    {entry.state === 'queued' && !executing && (
                       <>
                         {entry.nextMissionTaskTitle
                           ? tr(
@@ -436,22 +545,25 @@ export function MergeQueueView({
                       </>
                     )}
                     {entry.state === 'rebasing' &&
+                      !entry.execution &&
                       tr(
                         '正在重放到最新主干并生成新候选…',
                         'Rebasing onto latest target branch and building new candidate…',
                       )}
                     {entry.state === 'verifying' &&
+                      !entry.execution &&
                       tr(
                         '正在新候选上重跑必需检查与门禁…',
                         'Re-running required checks and gates on the new candidate…',
                       )}
                     {entry.state === 'merging' &&
+                      !entry.execution &&
                       tr('正在生成压缩提交并签名…', 'Creating signed squash commit…')}
-                    {entry.state === 'pushing' && (
+                    {entry.state === 'pushing' && !entry.execution && (
                       <>
                         {tr('正在推送到 ', 'Pushing to ')}
                         <code>
-                          {entry.remoteName || 'origin'}/
+                          {entry.remoteName || tr('项目远端', 'Project remote')}/
                           {entry.redirectedBranch || entry.targetBranch || targetBranch}
                         </code>
                         {tr('（仅快进，不强制推送）', ' (fast-forward only, no force push)')}
@@ -489,7 +601,7 @@ export function MergeQueueView({
                   </div>
 
                   {/* Active progress bar */}
-                  {stageIdx >= 0 && (
+                  {stageIdx >= 0 && isActive && (
                     <>
                       {idx === 0 && (
                         <div
@@ -584,36 +696,38 @@ export function MergeQueueView({
                           'Baton will never automatically stash, reset, or overwrite your files.',
                         )}
                       </p>
-                      <div className={s.btnRow}>
-                        <button
-                          type="button"
-                          className={b.primaryCompact}
-                          disabled={isBusy}
-                          onClick={() =>
-                            void runEntryAction(
-                              entry.id,
-                              () => api('merge_process_next', { entryId: entry.id }),
-                              tr('已重新检查工作目录', 'Worktree re-checked'),
-                            )
-                          }
-                        >
-                          {tr('重新检查', 'Re-check')}
-                        </button>
-                        <button
-                          type="button"
-                          className={b.secondaryCompact}
-                          disabled={isBusy}
-                          onClick={() => {
-                            setBranchEditorId(branchEditorId === entry.id ? null : entry.id);
-                            setBranchInput(entry.suggestedBranch || `baton/${entry.taskId}`);
-                          }}
-                        >
-                          {tr(
-                            '合并到单独分支，不动 main',
-                            'Merge to separate branch (keep main untouched)',
-                          )}
-                        </button>
-                      </div>
+                      {canWrite && (
+                        <div className={s.btnRow}>
+                          <button
+                            type="button"
+                            className={b.primaryCompact}
+                            disabled={isBusy}
+                            onClick={() =>
+                              void runEntryAction(
+                                entry.id,
+                                () => api('merge_process_next', { entryId: entry.id }),
+                                tr('已重新检查工作目录', 'Worktree re-checked'),
+                              )
+                            }
+                          >
+                            {tr('重新检查', 'Re-check')}
+                          </button>
+                          <button
+                            type="button"
+                            className={b.secondaryCompact}
+                            disabled={isBusy}
+                            onClick={() => {
+                              setBranchEditorId(branchEditorId === entry.id ? null : entry.id);
+                              setBranchInput(entry.suggestedBranch || `baton/${entry.taskId}`);
+                            }}
+                          >
+                            {tr(
+                              '合并到单独分支，不动 main',
+                              'Merge to separate branch (keep main untouched)',
+                            )}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -628,26 +742,28 @@ export function MergeQueueView({
                             'Unlock your local GPG/SSH signing key to create the squash commit.',
                           )}
                       </p>
-                      <div className={s.btnRow}>
-                        <button
-                          type="button"
-                          className={b.primaryCompact}
-                          disabled={isBusy}
-                          onClick={() =>
-                            void runEntryAction(
-                              entry.id,
-                              () =>
-                                api('merge_process_next', {
-                                  entryId: entry.id,
-                                  requireSigning: true,
-                                }),
-                              tr('已重试签名', 'Signing retried'),
-                            )
-                          }
-                        >
-                          {tr('重试签名', 'Retry signing')}
-                        </button>
-                      </div>
+                      {canWrite && (
+                        <div className={s.btnRow}>
+                          <button
+                            type="button"
+                            className={b.primaryCompact}
+                            disabled={isBusy}
+                            onClick={() =>
+                              void runEntryAction(
+                                entry.id,
+                                () =>
+                                  api('merge_process_next', {
+                                    entryId: entry.id,
+                                    requireSigning: true,
+                                  }),
+                                tr('已重试签名', 'Signing retried'),
+                              )
+                            }
+                          >
+                            {tr('重试签名', 'Retry signing')}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -662,70 +778,71 @@ export function MergeQueueView({
                             'Commit message failed the commit-msg hook or repository convention check.',
                           )}
                       </p>
-                      {messageEditorId !== entry.id ? (
-                        <div className={s.btnRow}>
-                          <button
-                            type="button"
-                            className={b.primaryCompact}
-                            disabled={isBusy}
-                            onClick={() => {
-                              setMessageEditorId(entry.id);
-                              setMessageDraft(entry.commitMessage ?? '');
-                            }}
-                          >
-                            {tr('编辑提交说明', 'Edit commit message')}
-                          </button>
-                        </div>
-                      ) : (
-                        <div>
-                          <textarea
-                            className={s.msgTextarea}
-                            rows={6}
-                            aria-label={tr('编辑提交说明', 'Edit commit message')}
-                            spellCheck={false}
-                            value={messageDraft}
-                            onChange={(e) => setMessageDraft(e.target.value)}
-                          />
+                      {canWrite &&
+                        (messageEditorId !== entry.id ? (
                           <div className={s.btnRow}>
                             <button
                               type="button"
                               className={b.primaryCompact}
-                              disabled={isBusy || !messageDraft.trim()}
-                              onClick={() =>
-                                void runEntryAction(
-                                  entry.id,
-                                  async () => {
-                                    await api('commit_message_resolve', {
-                                      entryId: entry.id,
-                                      text: messageDraft,
-                                      idempotencyKey: `msg-${entry.id}-${Date.now()}`,
-                                    });
-                                    setMessageEditorId(null);
-                                  },
-                                  tr(
-                                    '已更新提交说明并继续合并',
-                                    'Commit message updated; resuming merge',
-                                  ),
-                                )
-                              }
+                              disabled={isBusy}
+                              onClick={() => {
+                                setMessageEditorId(entry.id);
+                                setMessageDraft(entry.commitMessage ?? '');
+                              }}
                             >
-                              {tr('保存并继续', 'Save & continue')}
-                            </button>
-                            <button
-                              type="button"
-                              className={b.secondaryCompact}
-                              onClick={() => setMessageEditorId(null)}
-                            >
-                              {tr('取消', 'Cancel')}
+                              {tr('编辑提交说明', 'Edit commit message')}
                             </button>
                           </div>
-                        </div>
-                      )}
+                        ) : (
+                          <div>
+                            <textarea
+                              className={s.msgTextarea}
+                              rows={6}
+                              aria-label={tr('编辑提交说明', 'Edit commit message')}
+                              spellCheck={false}
+                              value={messageDraft}
+                              onChange={(e) => setMessageDraft(e.target.value)}
+                            />
+                            <div className={s.btnRow}>
+                              <button
+                                type="button"
+                                className={b.primaryCompact}
+                                disabled={isBusy || !messageDraft.trim()}
+                                onClick={() =>
+                                  void runEntryAction(
+                                    entry.id,
+                                    async () => {
+                                      await api('commit_message_resolve', {
+                                        entryId: entry.id,
+                                        text: messageDraft,
+                                        idempotencyKey: `msg-${entry.id}-${Date.now()}`,
+                                      });
+                                      setMessageEditorId(null);
+                                    },
+                                    tr(
+                                      '已更新提交说明并继续合并',
+                                      'Commit message updated; resuming merge',
+                                    ),
+                                  )
+                                }
+                              >
+                                {tr('保存并继续', 'Save & continue')}
+                              </button>
+                              <button
+                                type="button"
+                                className={b.secondaryCompact}
+                                onClick={() => setMessageEditorId(null)}
+                              >
+                                {tr('取消', 'Cancel')}
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                     </div>
                   )}
 
                   {/* Redirect to separate branch form (available from waiting_clean_worktree or queued) */}
-                  {branchEditorId === entry.id && (
+                  {canWrite && branchEditorId === entry.id && (
                     <form
                       className={s.branchForm}
                       data-testid={`branch-redirect-form-${entry.id}`}
@@ -770,7 +887,7 @@ export function MergeQueueView({
                   )}
 
                   {/* Optional branch redirect trigger on queued entries too */}
-                  {entry.state === 'queued' && branchEditorId !== entry.id && (
+                  {canWrite && entry.state === 'queued' && branchEditorId !== entry.id && (
                     <div className={s.btnRow}>
                       <button
                         type="button"
@@ -807,25 +924,7 @@ export function MergeQueueView({
                   )}
                 </div>
 
-                <button
-                  type="button"
-                  className={b.ghostCompact}
-                  disabled={!canRemove || isBusy}
-                  title={
-                    !canRemove
-                      ? tr('正在签名或推送，不能移出', 'Cannot remove while signing or pushing')
-                      : undefined
-                  }
-                  onClick={() =>
-                    void runEntryAction(
-                      entry.id,
-                      () => api('merge_cancel', { entryId: entry.id }),
-                      tr('已移出队列', 'Removed from queue'),
-                    )
-                  }
-                >
-                  {tr('移出', 'Remove')}
-                </button>
+                {cancelExecution(entry)}
               </li>
             );
           })
@@ -834,7 +933,7 @@ export function MergeQueueView({
 
       {/* Merged entries */}
       <h2 className={s.sectionTitle}>
-        {tr('今天已合并', 'Merged today')} <span className={s.countPill}>{merged.length}</span>
+        {tr('近期合并', 'Recent merges')} <span className={s.countPill}>{merged.length}</span>
         {onOpenOlderMerges ? (
           <button type="button" className={s.olderLink} onClick={onOpenOlderMerges}>
             {tr('更早的合并 →', 'Older merges →')}
@@ -848,21 +947,28 @@ export function MergeQueueView({
 
       <ul className={s.list} data-testid="merge-merged-list">
         {merged.length === 0 ? (
-          <li className={s.empty}>{tr('今天还没有合并。', 'No merges today yet.')}</li>
+          <li className={s.empty}>{tr('暂无合并记录。', 'No merge records.')}</li>
         ) : (
           merged.map((m) => {
-            const isBusy = busyId === m.id;
+            const executing = isExecuting(m.execution);
+            const isBusy = !!busyId || executing;
+            const pendingSync = entryNeedsSync(m, needs);
             const isReverted = m.state === 'reverted' || Boolean(m.revertedByTaskId);
             const pushFailed = m.pushStatus === 'failed';
             const unpushed = m.pushStatus === 'unpushed';
-            const canUndo = !isReverted && !m.revertOfTaskIds?.length && !m.redirectedBranch;
+            const canUndo =
+              canWrite &&
+              !executing &&
+              !isReverted &&
+              !m.revertOfTaskIds?.length &&
+              !m.redirectedBranch;
 
             return (
               <li
                 key={m.id}
                 id={'merge-' + m.id}
                 tabIndex={-1}
-                className={cx(s.row, pushFailed && s.rowNeed)}
+                className={cx(s.row, (pushFailed || pendingSync) && s.rowNeed)}
                 data-testid={`merged-entry-${m.id}`}
               >
                 <span className={cx(s.pos, s.posDone)}>✓</span>
@@ -885,16 +991,25 @@ export function MergeQueueView({
                       <span className={cx(s.chip, s.chipBad)}>
                         {tr('已合并 · 推送失败', 'Merged · Push failed')}
                       </span>
+                    ) : pendingSync ? (
+                      <span className={cx(s.chip, s.chipWarn)}>
+                        {tr('本地待同步', 'Local sync pending')}
+                      </span>
                     ) : unpushed ? (
                       <span className={cx(s.chip, s.chipWarn)}>
                         {tr('已合并 · 未推送', 'Merged · Unpushed')}
                       </span>
                     ) : (
-                      <span className={cx(s.chip, s.chipOk)}>{tr('已合并', 'Merged')}</span>
+                      <span className={cx(s.chip, s.chipOk)}>
+                        {m.pushStatus === 'pushing'
+                          ? tr('已合并 · 推送中', 'Merged · Pushing')
+                          : tr('本地已合并', 'Merged locally')}
+                      </span>
                     )}
                   </div>
 
                   <div className={s.sub}>
+                    <ExecutionStatus execution={m.execution} />
                     {m.mergedAt ? `${m.mergedAt} · ` : ''}
                     {m.commitHash && (
                       <>
@@ -914,7 +1029,8 @@ export function MergeQueueView({
                         {' '}
                         · {tr('已推送到 ', 'Pushed to ')}
                         <code>
-                          {m.remoteName || 'origin'}/{m.redirectedBranch || targetBranch}
+                          {m.remoteName || tr('项目远端', 'Project remote')}/
+                          {m.redirectedBranch || targetBranch}
                         </code>
                       </>
                     )}
@@ -929,6 +1045,19 @@ export function MergeQueueView({
                     {isReverted && tr(' · 已被撤销任务撤回', ' · Reverted by revert task')}
                   </div>
 
+                  {pendingSync && (
+                    <p className={s.warnLine}>
+                      {m.pushStatus === 'pushed'
+                        ? tr(
+                            '远端已收到提交。请核对本地工作区，无需再次推送。',
+                            'The remote received the commit. Check your local workspace. No further push is needed.',
+                          )
+                        : tr(
+                            '请核对本地工作区的同步状态。',
+                            'Check the sync status of your local workspace.',
+                          )}
+                    </p>
+                  )}
                   {/* Push failed -> retry push */}
                   {pushFailed && (
                     <div className={cx(s.box, s.boxDanger)} data-testid={`push-failed-${m.id}`}>
@@ -940,32 +1069,23 @@ export function MergeQueueView({
                             'Remote push failed; local commit on target branch is preserved.',
                           )}
                       </p>
-                      <div className={s.btnRow}>
-                        <button
-                          type="button"
-                          className={b.primaryCompact}
-                          disabled={isBusy}
-                          onClick={() =>
-                            void runEntryAction(
-                              m.id,
-                              () =>
-                                api('merge_process_next', {
-                                  entryId: m.id,
-                                  autoPush: true,
-                                  remoteName: m.remoteName ?? undefined,
-                                }),
-                              tr('已重试推送', 'Push retried'),
-                            )
-                          }
-                        >
-                          {tr('重试推送', 'Retry push')}
-                        </button>
-                      </div>
+                      {canWrite && !pendingSync && (
+                        <div className={s.btnRow}>
+                          <button
+                            type="button"
+                            className={b.primaryCompact}
+                            disabled={isBusy}
+                            onClick={() => void push(m)}
+                          >
+                            {tr('重试推送', 'Retry push')}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {/* Unpushed -> push */}
-                  {unpushed && (
+                  {unpushed && !pendingSync && (
                     <div className={cx(s.box, s.boxPlain)} data-testid={`unpushed-${m.id}`}>
                       <p>
                         {tr(
@@ -973,36 +1093,28 @@ export function MergeQueueView({
                           'Local merge commit has not been pushed to remote ',
                         )}
                         <code>
-                          {m.remoteName || 'origin'}/{m.redirectedBranch || targetBranch}
+                          {m.remoteName || tr('项目远端', 'Project remote')}/
+                          {m.redirectedBranch || targetBranch}
                         </code>
                         {tr('。', '.')}
                       </p>
-                      <div className={s.btnRow}>
-                        <button
-                          type="button"
-                          className={b.primaryCompact}
-                          disabled={isBusy}
-                          onClick={() =>
-                            void runEntryAction(
-                              m.id,
-                              () =>
-                                api('merge_process_next', {
-                                  entryId: m.id,
-                                  autoPush: true,
-                                  remoteName: m.remoteName ?? undefined,
-                                }),
-                              tr('已触发推送', 'Push triggered'),
-                            )
-                          }
-                        >
-                          {tr('推送', 'Push')}
-                        </button>
-                      </div>
+                      {canWrite && !pendingSync && (
+                        <div className={s.btnRow}>
+                          <button
+                            type="button"
+                            className={b.primaryCompact}
+                            disabled={isBusy}
+                            onClick={() => void push(m)}
+                          >
+                            {tr('推送', 'Push')}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
                   {/* Revert merge confirmation dialog/details */}
-                  {revertConfirmId === m.id && (
+                  {canUndo && revertConfirmId === m.id && (
                     <div
                       className={s.box}
                       role="dialog"
@@ -1103,6 +1215,7 @@ export function MergeQueueView({
                   )}
                 </div>
 
+                {cancelExecution(m)}
                 {canUndo && revertConfirmId !== m.id && (
                   <button
                     type="button"

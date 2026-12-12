@@ -331,7 +331,14 @@ describe('cross-project NoticePanel and ProjectSwitcher (R23.1, R23.7, R23.8)', 
         projectId: 'q',
       }),
     );
-    expect(assign).toHaveBeenCalledWith('/?project=q&view=settings&proposal=prop-1');
+    const destination = new URL(assign.mock.calls[0][0], document.baseURI);
+    expect(Object.fromEntries(destination.searchParams)).toMatchObject({
+      project: 'q',
+      view: 'settings',
+      proposal: 'prop-1',
+      itemId: 'check_set_proposal:q::prop-1',
+      needKind: 'check_set_proposal',
+    });
   });
 
   it('opens same-project open_question, check_set_proposal, and dependency_cache_proposal in-page without full reload', async () => {

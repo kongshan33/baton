@@ -23,7 +23,18 @@ export const projectHref = (projectId: string) =>
 
 export type SettingsSection = 'checks' | 'deps' | 'policy' | 'git' | 'global';
 
-export type ConsolePage =
+// A task item can be reused for a later request. Keep the origin in the URL
+// so refresh, native links and round trips through the fleet preserve it.
+interface NeedOrigin {
+  projectId: string;
+  itemId: string;
+  requestId?: string;
+  decisionId?: string;
+  createdAt?: string;
+  kind?: string;
+}
+export type ConsolePage = Page & { need?: NeedOrigin };
+type Page =
   | { kind: 'home'; focusNeeds?: boolean }
   | { kind: 'agents'; routingTask?: string }
   | { kind: 'merge'; entry?: string }
@@ -63,6 +74,23 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
 
 export function readConsolePage(search: string = location.search): ConsolePage {
   const params = new URLSearchParams(search);
+  const page = parsePage(params);
+  const itemId = params.get('itemId');
+  if (!itemId) return page;
+  return {
+    ...page,
+    need: {
+      projectId: params.get('project') ?? '',
+      itemId,
+      requestId: params.get('requestId') ?? undefined,
+      decisionId: params.get('decisionId') ?? undefined,
+      createdAt: params.get('needAt') ?? undefined,
+      kind: params.get('needKind') ?? undefined,
+    },
+  };
+}
+
+function parsePage(params: URLSearchParams): Page {
   const draft = params.get('draft');
   if (draft) return { kind: 'draft', taskId: draft };
   const running = params.get('running');
@@ -135,6 +163,11 @@ export function buildConsolePageUrl(
     'view',
     'entry',
     'routingTask',
+    'itemId',
+    'requestId',
+    'decisionId',
+    'needKind',
+    'needAt',
     'task',
     'draft',
     'running',
@@ -173,6 +206,15 @@ export function buildConsolePageUrl(
   } else if (page.kind === 'all-tasks') {
     params.set('allTasks', '1');
     if (page.filter && page.filter !== 'all') params.set('f', page.filter);
+  }
+  if (page.need) {
+    const origin = page.need;
+    params.set('project', origin.projectId);
+    params.set('itemId', origin.itemId);
+    if (origin.kind) params.set('needKind', origin.kind);
+    if (origin.createdAt) params.set('needAt', origin.createdAt);
+    if (origin.requestId) params.set('requestId', origin.requestId);
+    if (origin.decisionId) params.set('decisionId', origin.decisionId);
   }
   const query = params.toString();
   return pathname + (query ? '?' + query : '');

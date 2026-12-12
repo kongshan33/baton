@@ -28,12 +28,16 @@ export function useNeedsYou(identity: IdentityView, projectId: string): NeedsYou
           },
           signal,
         );
-        for (const item of page.items) items.set(item.itemId, item);
+        for (const item of page.items) {
+          const key = JSON.stringify([item.projectId, item.itemId]);
+          const previous = items.get(key);
+          if (!previous || item.createdAt >= previous.createdAt) items.set(key, item);
+        }
         cursor = page.nextCursor;
       } while (cursor);
       return [...items.values()];
     },
     refetchInterval: NEEDS_POLL_MS,
   });
-  return { items: list.data ?? null, error: list.error?.message ?? null };
+  return { items: list.error ? null : (list.data ?? null), error: list.error?.message ?? null };
 }

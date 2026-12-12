@@ -68,7 +68,11 @@ export function NeedsYou({ needs, error, headingRef, onOpen }: Props) {
           />
         )}
         <div className={d.ct}>
-          <span className={d.kind}>{needKindLabel(card.kind, locale)}</span>
+          <span className={d.kind}>
+            {card.retry?.action === 'retry_routing'
+              ? tr('派工受阻', 'Dispatch blocked')
+              : needKindLabel(card.kind, locale)}
+          </span>
           <b className={d.title}>{card.taskTitle ?? card.summary}</b>
           {n > 1 && <span className={d.more}>{tr(`还有 ${n - 1} 项`, `${n - 1} more`)}</span>}
         </div>

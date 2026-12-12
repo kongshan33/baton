@@ -198,7 +198,26 @@ export function needKindLabel(kind: string, locale?: Locale): string {
  * Where a "needs you" item opens. Task items open the in-page DraftView, ReportView, or
  * RunningView; others follow the service link when it is a same-origin path (e.g. SettingsView).
  */
-export function needHref(item: Pick<NeedsYouItem, 'projectId' | 'taskId' | 'kind' | 'link'>) {
+type NeedTarget = Pick<NeedsYouItem, 'projectId' | 'taskId' | 'kind' | 'link'>;
+export function needHref(
+  item: NeedTarget & Partial<Pick<NeedsYouItem, 'itemId' | 'retry' | 'createdAt'>>,
+) {
+  const target = needTarget(item);
+  if (!item.itemId) return target;
+  const url = new URL(target, 'https://baton.invalid');
+  if (url.origin !== 'https://baton.invalid')
+    return '/?' + new URLSearchParams({ project: item.projectId });
+  url.searchParams.set('project', item.projectId);
+  url.searchParams.set('itemId', item.itemId);
+  url.searchParams.set('needKind', item.kind);
+  if (item.createdAt != null) url.searchParams.set('needAt', String(item.createdAt));
+  if (item.retry) {
+    url.searchParams.set('requestId', item.retry.requestId);
+    url.searchParams.set('decisionId', item.retry.decisionId);
+  }
+  return url.pathname + url.search + url.hash;
+}
+function needTarget(item: NeedTarget) {
   const merge = /[?&]view=merge(&|$)/.test(item.link);
   if (item.taskId && !merge) {
     const params = new URLSearchParams({ project: item.projectId });

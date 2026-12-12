@@ -110,6 +110,9 @@ function renderRunning(
   const view = render(
     <QueryClientProvider client={qc}>
       <RunningView
+        owner
+        manage
+        userConsole
         taskId={detail.task.id}
         project={project}
         onBack={onBack}
@@ -152,7 +155,9 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
 
   it('shows the checkout command and closes a manually handed-off task', async () => {
     const { service } = renderRunning(
-      makeDetail({ task: makeTask({ status: 'PAUSED', handedOffBranch: 'baton/manual' }) }),
+      makeDetail({
+        task: makeTask({ status: 'PAUSED', activeRun: null, handedOffBranch: 'baton/manual' }),
+      }),
       [],
       { tasks_cancel: () => ({}) },
     );

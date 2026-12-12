@@ -108,7 +108,13 @@ export function App() {
         }
       >
         {page.kind === 'agents' ? (
-          <AgentFleet manage={identity.data.role === 'owner'} />
+          <AgentFleet
+            manage={
+              identity.data.role === 'owner' &&
+              identity.data.identity === 'user' &&
+              identity.data.via === 'command_center'
+            }
+          />
         ) : (
           isWildcardOwner &&
           (pendingWizards.isPending ? (

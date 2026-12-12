@@ -787,3 +787,28 @@ button.chip:hover {
     min-height: 44px;
   }
 }
+
+.decision {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.decision p {
+  margin: 0;
+}
+
+.decision .gap {
+  color: var(--warn-ink);
+}
+
+.decision a {
+  width: fit-content;
+  max-width: 100%;
+  color: var(--ink);
+  text-underline-offset: 3px;
+}

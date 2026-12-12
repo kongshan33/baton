@@ -56,7 +56,11 @@ export function NeedsItems({ items, added, currentProjectId, onOpen, times = tru
                   {times && item.createdAt ? <span>{time(item.createdAt, locale)}</span> : null}
                 </span>
               </span>
-              <span className={s.kind}>{needKindLabel(item.kind, locale)}</span>
+              <span className={s.kind}>
+                {item.retry?.action === 'retry_routing'
+                  ? tr('派工受阻', 'Dispatch blocked')
+                  : needKindLabel(item.kind, locale)}
+              </span>
             </a>
           </li>
         );

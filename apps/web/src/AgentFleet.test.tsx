@@ -8,6 +8,14 @@ afterEach(() => {
   history.replaceState(null, '', '/');
   vi.unstubAllGlobals();
 });
+const consoleOwner = () => ({
+  id: 'owner',
+  role: 'owner',
+  projects: ['p'],
+  identity: 'user',
+  via: 'command_center',
+  channelClass: 'local',
+});
 const failed: AgentView = {
   id: 'acp-1',
   setupId: 'setup-1',
@@ -29,6 +37,7 @@ it('validates inputs and preserves the request key across a lost response', asyn
   let rows: AgentView[] = [];
   let attempts = 0;
   const service = installService({
+    identity: consoleOwner,
     agents_list: () => rows,
     integrations_add: () => {
       if (++attempts === 1) throw httpError(503, '连接中断');
@@ -70,6 +79,7 @@ it('shows connection evidence, retries the setup and confirms removal in the dra
   history.replaceState(null, '', '/?view=agents');
   let rows: AgentView[] = [failed];
   const service = installService({
+    identity: consoleOwner,
     agents_list: () => rows,
     integrations_retry: () => {
       rows = [{ ...failed, status: 'certifying', runtimeStatus: 'busy', failedStep: undefined }];
@@ -101,6 +111,7 @@ it('adds an ACP agent with just QA and keeps the badge hidden until verification
   history.replaceState(null, '', '/?view=agents');
   let rows: AgentView[] = [];
   const service = installService({
+    identity: consoleOwner,
     agents_list: () => rows,
     integrations_add: () => {
       rows = [{ ...failed, name: 'Antigravity', roles: ['qa_author'] }];
@@ -184,6 +195,7 @@ it('lets owners trigger certification for uncertified built-in agents from the f
     qaAuthor: { status: 'pending', missing: ['qa_write_scope'] },
   };
   const service = installService({
+    identity: consoleOwner,
     agents_list: () => [codex],
     integrations_certify: () => {
       codex = {
@@ -266,3 +278,88 @@ it('keeps verified roles visible on partial failures and restores the card on cl
   await user.click(screen.getByRole('tab', { name: '空闲 2' }));
   expect(screen.getByRole('article', { name: 'Claude' })).toBeInTheDocument();
 });
+
+const testAgent = (certifications: AgentView['certifications']): AgentView => ({
+  id: 'engine',
+  kind: 'codex',
+  name: 'Engine',
+  version: '1',
+  roles: ['developer', 'reviewer', 'qa_author'],
+  status: 'certification_blocked',
+  runtimeStatus: 'idle',
+  developer: certifications?.developer.status === 'passed',
+  reviewer: false,
+  certifications,
+  filesystemSandboxCertified: false,
+  qaWriteScopeCertified: false,
+  qaAuthor: { status: 'pending', missing: ['qa_write_scope'] },
+});
+
+it('lists only expired roles, scopes a retest to one role and refreshes on rejection', async () => {
+  history.replaceState(null, '', '/?project=p&view=agents');
+  const agent = testAgent({
+    developer: { status: 'expired', expired: true, canRetry: true, missing: ['execute', 'stop'] },
+    reviewer: {
+      status: 'prerequisite',
+      expired: true,
+      unavailableReason: 'independent_developer_required',
+      canRetry: false,
+      missing: ['readonly', 'review_contract'],
+    },
+    qa_author: { status: 'pending', expired: false, canRetry: false, missing: ['qa_write_scope'] },
+  });
+  const service = installService({
+    identity: consoleOwner,
+    agents_list: () => [agent],
+    integrations_certify: () => {
+      throw httpError(409, 'private provider detail');
+    },
+  });
+  const user = userEvent.setup();
+  renderApp();
+  const row = await screen.findByRole('article', { name: 'Engine' });
+  expect(row).toHaveTextContent('开发、独立审查认证已过期');
+  await user.click(within(row).getByRole('button'));
+  const drawer = within(screen.getByRole('dialog', { name: 'Engine' }));
+  expect(drawer.getByText(/版本或指纹变化/)).toHaveTextContent('开发、独立审查');
+  expect(drawer.getByText(/版本或指纹变化/)).not.toHaveTextContent('QA');
+  expect(drawer.getByRole('group', { name: '开发' })).toHaveTextContent('执行、停写确认');
+  expect(drawer.getByRole('button', { name: '重测独立审查' })).toBeDisabled();
+  await user.click(drawer.getByRole('button', { name: '重测开发' }));
+  expect(await drawer.findByText(/认证条件或权限已变化/)).toBeInTheDocument();
+  expect(screen.queryByText(/private provider detail/)).toBeNull();
+  expect(service.calls.filter((c) => c.method === 'integrations_certify')).toEqual([
+    { method: 'integrations_certify', params: { integrationId: 'engine', roles: ['developer'] } },
+  ]);
+  expect(service.calls.filter((c) => c.method === 'agents_list').length).toBeGreaterThan(1);
+});
+
+it.each([
+  ['failed', 'review_contract_invalid', '返回的审查报告未通过契约校验'],
+  ['blocked', 'auth', '身份认证受阻，请核对登录和授权'],
+  ['blocked', 'quota', '额度耗尽'],
+  ['pending', undefined, '待验证，尚无有效实测证据'],
+] as const)(
+  'keeps a passing developer separate from reviewer %s %s for a viewer',
+  async (status, reason, label) => {
+    history.replaceState(null, '', '/?project=p&view=agents');
+    const agent = testAgent({
+      developer: { status: 'passed', expired: false, canRetry: false, missing: [] },
+      reviewer: { status, reason, expired: false, canRetry: true, missing: ['review_contract'] },
+    });
+    installService({
+      identity: () => ({ ...consoleOwner(), role: 'coordinator' }),
+      agents_list: () => [agent],
+    });
+    renderApp();
+    const row = await screen.findByRole('article', { name: 'Engine' });
+    await userEvent.setup().click(within(row).getByRole('button'));
+    const drawer = within(screen.getByRole('dialog', { name: 'Engine' }));
+    expect(drawer.getByText(/开发已通过/)).toBeVisible();
+    expect(drawer.getByRole('group', { name: '独立审查' })).toHaveTextContent(label);
+    expect(drawer.getByRole('group', { name: '独立审查' })).toHaveTextContent('审查报告契约');
+    expect(drawer.queryByText(/版本或指纹变化/)).toBeNull();
+    expect(drawer.getByText(/当前账号只可查看/)).toBeVisible();
+    expect(drawer.queryByRole('button', { name: /重试独立审查|认证独立审查/ })).toBeNull();
+  },
+);

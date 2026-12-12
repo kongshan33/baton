@@ -28,8 +28,10 @@ import { NoticePanel } from './components/NoticePanel';
 import { useNeedsYou, canReadAllProjects } from './hooks/useNeedsYou';
 import { openIn, projectHref, readConsolePage, type ConsolePage } from './navigate';
 import { useI18n } from './i18n';
-import { deriveRows, greeting, mood } from './model';
-import type { IdentityView, PolicyStatusView, ProjectView, TodayView } from './types';
+import b from './styles/button.module.css';
+import { needEntryId } from './components/deliveryStatus';
+import { deriveRows, greeting, mood, needHref } from './model';
+import type { IdentityView, NeedsYouItem, PolicyStatusView, ProjectView, TodayView } from './types';
 
 interface Props {
   page: ConsolePage;
@@ -42,6 +44,27 @@ function pageKindForStatus(status: string | undefined): 'draft' | 'report' | 'ru
   if (status === 'DRAFT') return 'draft';
   if (status === 'DONE' || status === 'FAILED' || status === 'CANCELLED') return 'report';
   return 'running';
+}
+
+// The URL identifies a previous selection, never a grant to act on its replacement.
+function matchesNeed(page: ConsolePage, item: NeedsYouItem) {
+  const origin = page.need;
+  if (
+    !origin ||
+    origin.projectId !== item.projectId ||
+    origin.itemId !== item.itemId ||
+    (origin.requestId && origin.requestId !== item.retry?.requestId) ||
+    (origin.decisionId && origin.decisionId !== item.retry?.decisionId) ||
+    (origin.kind && origin.kind !== item.kind) ||
+    (origin.createdAt && origin.createdAt !== String(item.createdAt))
+  )
+    return false;
+  if (page.kind === 'agents') return !!page.routingTask && item.taskId === page.routingTask;
+  if (page.kind === 'merge') return !!page.entry && needEntryId(item) === page.entry;
+  if (page.kind === 'task') return item.taskId === page.taskId;
+  const target = readConsolePage(needHref(item).split('?')[1]);
+  if ('taskId' in page) return item.taskId === page.taskId && page.kind === target.kind;
+  return page.kind === target.kind;
 }
 
 /** The signed-in "today" page for one project. */
@@ -70,6 +93,7 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
       client.invalidateQueries({ queryKey: ['draft'], type: 'active' }),
       client.invalidateQueries({ queryKey: ['policy-status', project.id] }),
       client.invalidateQueries({ queryKey: ['merge-queue', project.id] }),
+      client.invalidateQueries({ queryKey: ['delivery-history', project.id] }),
       client.invalidateQueries({ queryKey: ['needs-you'] }),
       client.invalidateQueries({ queryKey: ['projects'] }),
       ...['task-detail', 'checkpoints', 'task-report', 'agents'].map((key) =>
@@ -89,6 +113,11 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
     () => items?.filter((item) => item.projectId === project.id) ?? null,
     [items, project.id],
   );
+  const originItem = page.need ? needs?.find((item) => matchesNeed(page, item)) : undefined;
+  const previousTaskId =
+    page.kind === 'agents' ? page.routingTask : 'taskId' in page ? page.taskId : undefined;
+  const isOwner = identity.role === 'owner';
+  const userConsole = identity.identity === 'user' && identity.via === 'command_center';
   const [hour] = useState(() => new Date().getHours());
   const hello = greeting(hour, locale);
   const [goal, setGoal] = useState('');
@@ -151,25 +180,37 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
   );
   useEffect(() => {
     if (page.kind !== 'task') return;
+    // A notification can open the generic task route. Resolve it against the
+    // current item, preserving the request even if today's task row is stale.
+    if (page.need) {
+      if (originItem) openPage(readConsolePage(needHref(originItem).split('?')[1]), true);
+      return;
+    }
     const found = data?.tasks.find((t) => t.id === page.taskId);
     if (found) {
-      openPage({ kind: pageKindForStatus(found.status), taskId: page.taskId }, true);
+      openPage(
+        { kind: pageKindForStatus(found.status), taskId: page.taskId, need: page.need },
+        true,
+      );
       return;
     }
     let cancelled = false;
     void api<{ task?: { status?: string } }>('tasks_get', { taskId: page.taskId })
       .then((res) => {
         if (cancelled) return;
-        openPage({ kind: pageKindForStatus(res?.task?.status), taskId: page.taskId }, true);
+        openPage(
+          { kind: pageKindForStatus(res?.task?.status), taskId: page.taskId, need: page.need },
+          true,
+        );
       })
       .catch(() => {
         if (cancelled) return;
-        openPage({ kind: 'running', taskId: page.taskId }, true);
+        openPage({ kind: 'running', taskId: page.taskId, need: page.need }, true);
       });
     return () => {
       cancelled = true;
     };
-  }, [data, page, openPage]);
+  }, [data, page, openPage, originItem]);
   const navigateLocalHref = useCallback(
     (href: string) => {
       if (href.startsWith('/?') || href.startsWith('?') || href === '/') {
@@ -293,7 +334,44 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
           </>
         }
       >
-        {page.kind === 'task' ? (
+        {page.need && !originItem ? (
+          <section role="status">
+            <p>
+              {needsQuery.error
+                ? tr(
+                    '无法核对当前事项，请刷新。',
+                    'Unable to verify this item. Refresh to try again.',
+                  )
+                : !needs
+                  ? tr('正在核对待办…', 'Checking this item…')
+                  : tr(
+                      '原事项已处理、已变化或不在当前权限范围内。请查看最新待办。',
+                      'This item was resolved, changed or is no longer available. Review current items.',
+                    )}
+            </p>
+            {needsQuery.error && (
+              <button type="button" className={b.secondary} onClick={() => void refresh()}>
+                {tr('刷新', 'Refresh')}
+              </button>
+            )}
+            {needs && previousTaskId && page.need.projectId === project.id && (
+              <button
+                type="button"
+                className={b.secondary}
+                onClick={() => openPage({ kind: 'task', taskId: previousTaskId }, true)}
+              >
+                {tr('查看任务现状', 'View current task')}
+              </button>
+            )}
+            <button
+              type="button"
+              className={b.ghost}
+              onClick={() => openPage({ kind: 'home', focusNeeds: true }, true)}
+            >
+              {tr('查看最新待办', 'View current items')}
+            </button>
+          </section>
+        ) : page.kind === 'task' ? (
           <p>{tr('正在打开任务…', 'Opening task…')}</p>
         ) : page.kind === 'draft' ? (
           <DraftView
@@ -323,7 +401,22 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
             project={project}
             onBack={() => openPage({ kind: 'home' })}
             onOpenReport={(id) => openPage({ kind: 'report', taskId: id })}
-            onOpenAgents={() => openPage({ kind: 'agents', routingTask: page.taskId })}
+            onOpenAgents={() =>
+              openPage({ kind: 'agents', routingTask: page.taskId, need: page.need })
+            }
+            routingItem={
+              page.need
+                ? originItem
+                : needs?.find(
+                    (item) => item.taskId === page.taskId && item.retry?.action === 'retry_routing',
+                  )
+            }
+            owner={isOwner}
+            manage={isOwner || identity.role === 'coordinator'}
+            userConsole={userConsole}
+            onRoutingResolved={() => {
+              if (page.need) openPage({ kind: 'running', taskId: page.taskId }, true);
+            }}
           />
         ) : page.kind === 'waiver' ? (
           <CircuitBreakWaiverView
@@ -338,20 +431,26 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
           />
         ) : page.kind === 'report' ? (
           <ReportView
+            key={page.taskId}
             taskId={page.taskId}
+            needs={needs}
+            allowApproval={isOwner && userConsole}
+            canWrite={userConsole}
             project={project}
             onBack={() => openPage({ kind: 'home' })}
-            onOpenMergeQueue={() => {
-              openPage({ kind: 'merge' });
+            onOpenMergeQueue={(entry) => {
+              openPage({ kind: 'merge', entry });
             }}
             onOpenTask={openTask}
           />
         ) : page.kind === 'agents' ? (
           <AgentFleet
             workflow={project.workflow}
-            manage={identity.role === 'owner'}
+            manage={isOwner && userConsole}
             routingTask={page.routingTask}
-            onOpenTask={openTask}
+            onOpenTask={(id) =>
+              page.need ? openPage({ kind: 'running', taskId: id, need: page.need }) : openTask(id)
+            }
           />
         ) : page.kind === 'settings' ? (
           <SettingsView
@@ -451,6 +550,9 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
               <MergeQueueView
                 project={project}
                 entryId={page.entry}
+                originTaskId={originItem?.taskId}
+                needs={needs}
+                canWrite={userConsole}
                 onOpenTask={openTask}
                 onOpenOlderMerges={() => openPage({ kind: 'all-tasks', filter: 'merged' })}
               />

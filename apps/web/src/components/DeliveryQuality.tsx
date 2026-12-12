@@ -53,7 +53,15 @@ const conclusions: Record<string, [string, string]> = {
   caught: ['审查已指出缺陷', 'Review caught defect'],
 };
 
-function ReceiptAudit({ taskId, target }: { taskId: string; target: Target }) {
+function ReceiptAudit({
+  taskId,
+  target,
+  canWrite,
+}: {
+  taskId: string;
+  target: Target;
+  canWrite: boolean;
+}) {
   const { tr } = useI18n();
   const client = useQueryClient();
   const [reason, setReason] = useState('');
@@ -109,50 +117,56 @@ function ReceiptAudit({ taskId, target }: { taskId: string; target: Target }) {
           · {target.decision.reason}
         </p>
       ) : (
-        <>
-          <label className={f.field}>
-            {tr('独立复核的证据和理由', 'Independent evidence and rationale')}
-            <textarea value={reason} onChange={(e) => setReason(e.target.value)} maxLength={2000} />
-          </label>
-          <div className={f.acts}>
-            <button
-              className={b.secondaryCompact}
-              type="button"
-              disabled={!reason.trim() || save.state === 'pending'}
-              onClick={() => void save.run(true, rejected)}
-            >
-              {target.kind === 'escape_path'
-                ? tr(
-                    '确认致因并将该路径升为高风险',
-                    'Confirm cause and raise this path to high risk',
-                  )
-                : rejected
-                  ? tr('审查指出了该缺陷', 'Review identified the defect')
-                  : tr('确认该范围存在缺陷', 'Confirm defect in scope')}
-            </button>
-            {rejected && (
+        canWrite && (
+          <>
+            <label className={f.field}>
+              {tr('独立复核的证据和理由', 'Independent evidence and rationale')}
+              <textarea
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                maxLength={2000}
+              />
+            </label>
+            <div className={f.acts}>
               <button
                 className={b.secondaryCompact}
                 type="button"
                 disabled={!reason.trim() || save.state === 'pending'}
-                onClick={() => void save.run(true, false)}
+                onClick={() => void save.run(true, rejected)}
               >
-                {tr('审查漏掉了该缺陷', 'Review missed this defect')}
+                {target.kind === 'escape_path'
+                  ? tr(
+                      '确认致因并将该路径升为高风险',
+                      'Confirm cause and raise this path to high risk',
+                    )
+                  : rejected
+                    ? tr('审查指出了该缺陷', 'Review identified the defect')
+                    : tr('确认该范围存在缺陷', 'Confirm defect in scope')}
               </button>
-            )}
-            <button
-              className={b.secondaryCompact}
-              type="button"
-              disabled={!reason.trim() || save.state === 'pending'}
-              onClick={() => void save.run(false)}
-            >
-              {target.kind === 'escape_path'
-                ? tr('排除该路径', 'Rule out this path')
-                : tr('确认该范围未发现缺陷', 'Found no defect in scope')}
-            </button>
-          </div>
-          {save.error && <p role="alert">{save.error}</p>}
-        </>
+              {rejected && (
+                <button
+                  className={b.secondaryCompact}
+                  type="button"
+                  disabled={!reason.trim() || save.state === 'pending'}
+                  onClick={() => void save.run(true, false)}
+                >
+                  {tr('审查漏掉了该缺陷', 'Review missed this defect')}
+                </button>
+              )}
+              <button
+                className={b.secondaryCompact}
+                type="button"
+                disabled={!reason.trim() || save.state === 'pending'}
+                onClick={() => void save.run(false)}
+              >
+                {target.kind === 'escape_path'
+                  ? tr('排除该路径', 'Rule out this path')
+                  : tr('确认该范围未发现缺陷', 'Found no defect in scope')}
+              </button>
+            </div>
+            {save.error && <p role="alert">{save.error}</p>}
+          </>
+        )
       )}
     </details>
   );
@@ -161,10 +175,12 @@ function ReceiptAudit({ taskId, target }: { taskId: string; target: Target }) {
 export function DeliveryQuality({
   taskId,
   summary = true,
+  canWrite = false,
   onOpenTask,
 }: {
   taskId: string;
   summary?: boolean;
+  canWrite?: boolean;
   onOpenTask?: (id: string) => void;
 }) {
   const { tr } = useI18n();
@@ -266,14 +282,14 @@ export function DeliveryQuality({
           {q.targets
             .filter((t) => t.gatePassed)
             .map((t) => (
-              <ReceiptAudit key={t.ref} taskId={taskId} target={t} />
+              <ReceiptAudit key={t.ref} taskId={taskId} target={t} canWrite={canWrite} />
             ))}
         </details>
       )}
       {q.targets
         .filter((t) => !t.gatePassed)
         .map((t) => (
-          <ReceiptAudit key={t.kind + t.ref} taskId={taskId} target={t} />
+          <ReceiptAudit key={t.kind + t.ref} taskId={taskId} target={t} canWrite={canWrite} />
         ))}
     </section>
   );
