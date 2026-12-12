@@ -5,7 +5,9 @@ import { delimiter, isAbsolute, join } from 'node:path';
 import { fileHash } from '../domain/file-hash.js';
 import { tr } from '../domain/i18n.js';
 import { Registry } from '../agents/registry.js';
-import type { Integration, IntegrationConfig } from '../domain/types.js';
+import { previewRouting } from '../workflow/routing-facts.js';
+import { routeBlock, routeFull } from '../workflow/router.js';
+import type { Task, Integration, IntegrationConfig } from '../domain/types.js';
 export const CERTIFY_QUOTA_NOTICE = '认证会调用真实模型并消耗额度';
 const kinds = ['claude', 'codex'] as const;
 export type HarnessKind = (typeof kinds)[number];
@@ -125,10 +127,24 @@ export async function discover(
     }),
   );
 }
-export function agentGate(registry: Registry) {
-  return registry.store
-    .all<Integration>('integrations')
-    .some((i) => registry.eligible(i.id, 'developer'))
+export function agentGate(registry: Registry, task?: Task) {
+  const decision = task
+    ? previewRouting(registry.store, task)
+    : routeFull({
+        task: { id: 'preview', phase: 'IMPLEMENT' },
+        integrations: registry.routingSnapshot(),
+      });
+  const reason = routeBlock(decision);
+  if (reason === 'quota_limited')
+    return {
+      ok: false as const,
+      reason: tr(
+        '开发 Agent 额度受限，恢复额度或添加其他开发者',
+        'Developer quota limited. Restore quota or add another developer.',
+      ),
+      link: '/agents',
+    };
+  return decision.chosen || reason === 'no_slot'
     ? { ok: true as const }
     : {
         ok: false as const,

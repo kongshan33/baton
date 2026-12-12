@@ -323,9 +323,7 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
             project={project}
             onBack={() => openPage({ kind: 'home' })}
             onOpenReport={(id) => openPage({ kind: 'report', taskId: id })}
-            onOpenAgents={() => {
-              openPage({ kind: 'agents' });
-            }}
+            onOpenAgents={() => openPage({ kind: 'agents', routingTask: page.taskId })}
           />
         ) : page.kind === 'waiver' ? (
           <CircuitBreakWaiverView
@@ -349,7 +347,12 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
             onOpenTask={openTask}
           />
         ) : page.kind === 'agents' ? (
-          <AgentFleet workflow={project.workflow} manage={identity.role === 'owner'} />
+          <AgentFleet
+            workflow={project.workflow}
+            manage={identity.role === 'owner'}
+            routingTask={page.routingTask}
+            onOpenTask={openTask}
+          />
         ) : page.kind === 'settings' ? (
           <SettingsView
             project={project}

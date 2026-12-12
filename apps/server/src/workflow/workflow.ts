@@ -27,32 +27,33 @@ import {
   type Review,
   type Task,
   type Attempt,
-  type Integration,
 } from '../domain/types.js';
 import { Registry } from '../agents/registry.js';
 import { Contexts, handoffFacts, validateHandoff } from '../knowledge/context.js';
 import { Workspaces, changedTreePaths, git } from '../workspace/workspace.js';
 import { R20_MAX_TIMEOUT_MS } from '../workspace/offline-check.js';
 import { dirname } from 'node:path';
+import { rmSync } from 'node:fs';
 import { contractTestEvidence } from '../domain/contract-test-evidence.js';
 import { runGate3BlindCheck } from '../gate/gate3.js';
 import { acceptancePairs } from '../domain/acceptance-pair.js';
 import { boundChecks, checkOptions, runPasses } from './bound-checks.js';
 import { Reviews } from './reviews.js';
+import { askRouting, blockRouting, launchPlanned } from './dispatch.js';
+import { Scheduler } from './scheduler.js';
+import { previewRouting, routingTask } from './routing-facts.js';
 import { effectiveSameSourceSetting } from './review-settings.js';
 import {
-  noQaAuthorQuestion,
-  noReviewerQuestion,
   reassignDecision,
   reassignQuestion,
   routeRepair,
-  selectReviewerV08,
+  routeFull,
+  routeBlock,
   type ExecutorOption,
 } from './router.js';
 import {
   buildQaAuthorContext,
   resolveTaskAcceptanceTestPaths,
-  selectQaAuthorForTask,
   shouldRunAuthorTests,
   verifyAndLockAuthorTests,
 } from './author-tests.js';
@@ -76,8 +77,6 @@ import {
 import { latestPolicySnapshot, listGateCheckResults, listTamperEvents } from '../store/v08.js';
 import { formatFailureQuestion } from './review-contract.js';
 import { recordOutcome } from './metrics.js';
-import { latestObservations } from '../store/observations.js';
-import { integrationEligible, missingCapabilities } from '../domain/integration.js';
 import { Experiences } from '../knowledge/experience.js';
 import type { DriverFactory, RunDriver } from '../agents/types.js';
 
@@ -386,52 +385,16 @@ export class Workflow {
     }
     return failures;
   }
-  /**
-   * Removes a newly chosen repair/reassigned developer from `p.reviewers` and ensures another
-   * verified independent reviewer is present if one is registered.
-   */
-  private reconcileReviewersAfterSwitch(
-    p: Pipeline,
-    chosenDeveloper: string,
-    projectReviewers?: string[],
-  ) {
-    p.reviewers = p.reviewers.filter((id) => id !== chosenDeveloper);
-    const authorIds = Array.from(
-      new Set([p.developer, ...(p.developerHistory ?? []).map((h) => h.integrationId)]),
+  /** Keep advisory preferences current. The same rules are rerun at review dispatch. */
+  private reconcileReviewersAfterSwitch(p: Pipeline, task: Task, projectReviewers: string[] = []) {
+    const integrations = new Registry(this.store).routingSnapshot(this.now());
+    p.reviewers = [...new Set([...p.reviewers, ...projectReviewers])].filter(
+      (id) => id !== p.developer,
     );
-    const authors = authorIds
-      .map((id) => this.store.get<Integration>('integrations', id))
-      .filter((r): r is Integration => Boolean(r));
-    const isAuthor = (r: Integration) =>
-      authors.some((a) => a.id === r.id || a.kind === r.kind || a.command[0] === r.command[0]);
-    const isVerifiedReviewer = (r: Integration) => {
-      try {
-        return integrationEligible(r, 'reviewer', latestObservations(this.store, r.id));
-      } catch {
-        return false;
-      }
-    };
-    const hasVerifiedIndependent = p.reviewers.some((id) => {
-      const r = this.store.get<Integration>('integrations', id);
-      return r ? !isAuthor(r) && isVerifiedReviewer(r) : false;
-    });
-    if (hasVerifiedIndependent) return;
-    const prefOrder = projectReviewers ?? [];
-    const candidates = this.store
-      .all<Integration>('integrations')
-      .filter((r) => !p.reviewers.includes(r.id) && !isAuthor(r) && isVerifiedReviewer(r))
-      .sort((a, b) => {
-        const aPref = prefOrder.indexOf(a.id);
-        const bPref = prefOrder.indexOf(b.id);
-        const aInPref = aPref >= 0 ? aPref : Number.MAX_SAFE_INTEGER;
-        const bInPref = bPref >= 0 ? bPref : Number.MAX_SAFE_INTEGER;
-        if (aInPref !== bInPref) return aInPref - bInPref;
-        const aFail = this.recentFailureCount(a.id);
-        const bFail = this.recentFailureCount(b.id);
-        if (aFail !== bFail) return aFail - bFail;
-        return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-      });
-    for (const c of candidates) p.reviewers.push(c.id);
+    const input = routingTask(this.store, { ...task, phase: 'REVIEW' }, integrations, p);
+    const decision = routeFull({ task: input, integrations });
+    if (decision.chosen && !p.reviewers.includes(decision.chosen))
+      p.reviewers.push(decision.chosen);
   }
   private repair(core: Core, p: Pipeline, blockingFingerprint?: string) {
     const t = core.task(p.id);
@@ -495,7 +458,7 @@ export class Workflow {
           at: this.now(),
         });
         p.developer = decision.targetHarness;
-        this.reconcileReviewersAfterSwitch(p, decision.targetHarness, proj?.workflow?.reviewers);
+        this.reconcileReviewersAfterSwitch(p, t, proj?.workflow?.reviewers);
         const cur = this.store.get<Task>('tasks', p.id)!;
         cur.repairSwitches = (cur.repairSwitches ?? 0) + 1;
         this.store.put('tasks', cur.id, cur);
@@ -506,93 +469,6 @@ export class Workflow {
       p.lastBlockingFingerprint = blockingFingerprint ?? null;
       this.put(p);
     });
-  }
-  private selection(p: Pipeline) {
-    const registry = new Registry(this.store),
-      author = registry.get(p.developer),
-      task = this.store.get<Task>('tasks', p.id),
-      effective = task
-        ? effectiveSameSourceSetting(this.store, task.projectId, task.id)
-        : { allowed: false, project: null, task: null, ref: null };
-    // Collect ALL harnesses that have ever written this candidate (initial dev + all repairs, R34.2).
-    const authorIds = Array.from(
-      new Set([p.developer, ...(p.developerHistory ?? []).map((h) => h.integrationId)]),
-    );
-    const first = p.firstReviewId && this.store.get<Review>('reviews', p.firstReviewId);
-    if (first && first.candidateId === p.candidateId) authorIds.push(first.integrationId);
-    const high = p.riskFloor === 'high';
-    const observed =
-      high && p.candidateId
-        ? this.store.db
-            .prepare(
-              "SELECT doc FROM reviews WHERE json_extract(doc,'$.candidateId')=? ORDER BY rowid",
-            )
-            .all(p.candidateId)
-            .map((row) => JSON.parse(String(row.doc)) as Review)
-            .filter(
-              (r) =>
-                r.taskId === p.id &&
-                r.specVersion === p.specVersion &&
-                r.valid &&
-                !r.purgedAt &&
-                r.output?.verdict === 'pass',
-            )
-        : [];
-    const authors = authorIds.map((id) => {
-      const r = registry.get(id);
-      return {
-        id: r.id,
-        kind: r.kind,
-        executable: r.command[0],
-        modelFamily: r.modelFamily ?? 'unknown',
-      };
-    });
-    const minLevel = task?.minReviewerIndependence ?? (effective.allowed ? 'L1' : 'L2');
-    const v08Sel = selectReviewerV08({
-      authors,
-      minReviewerIndependence: high && minLevel === 'L1' ? 'L2' : minLevel,
-      sameSourceAllowed: !high && task?.mergeFollowup?.kind !== 'conflict' && effective.allowed,
-      options: p.reviewers.map((id) => {
-        const r = registry.get(id),
-          latest = latestObservations(this.store, id);
-        let verified = false;
-        try {
-          verified = integrationEligible(r, 'reviewer', latest);
-        } catch {
-          // An unreadable executable means the fingerprint cannot be confirmed.
-        }
-        const configuredFamily = reviewFamily(r.modelFamily);
-        const prior = observed.findLast(
-          (v) => v.integrationId === id && v.fingerprint === r.fingerprint,
-        );
-        const family = prior ? reviewFamily(prior.model) : configuredFamily;
-        const unusable =
-          Boolean(prior && !family) ||
-          Boolean(high && first && family && family === reviewFamily(first.model));
-        return {
-          id,
-          kind: r.kind,
-          executable: r.command[0],
-          modelFamily: r.modelFamily ?? 'unknown',
-          verified: verified && !unusable,
-          missing: unusable
-            ? [family ? '与首审同模型族 ' + family : '缺少运行时模型族证据']
-            : missingCapabilities(r, 'reviewer', latest),
-        };
-      }),
-    });
-    return {
-      chosen: v08Sel.chosen,
-      independenceLevel: v08Sel.independenceLevel,
-      reviewKind: v08Sel.reviewKind,
-      excluded: v08Sel.excluded.map((e) => ({
-        id: e.id,
-        reason: e.reason === 'below_min_independence' ? ('same_harness' as const) : e.reason,
-        missing: e.missing,
-      })),
-      effective,
-      author,
-    };
   }
   private qualityReady(
     core: Core,
@@ -884,6 +760,7 @@ export class Workflow {
       );
       candidate.risk = { ...risk, policyHash: basePolicy.policyHash };
       p.riskFloor = risk.tier;
+      p.reviewerFloor = basePolicy.present ? basePolicy.policy.minReviewerIndependence : undefined;
       this.store.tx(() => {
         this.store.put('candidates', candidate.id, candidate);
         this.put(p);
@@ -1060,16 +937,19 @@ export class Workflow {
   /** One bounded controller action. Native supervisors continue independently between calls. */
   tick(taskId: string) {
     const p = this.get(taskId);
-    const selection = p.stage === 'review' ? this.selection(p) : null;
-    const qaSelection =
-      p.stage === 'author_tests' ? selectQaAuthorForTask(this.store, p.developer) : null;
-    // A running series keeps its reviewer even if the preference order or eligibility changes.
+    const initial = this.store.get<Task>('tasks', taskId)!;
+    const scheduler = new Scheduler(this.store, this.now);
+    const planned =
+      initial.status === 'QUEUED' && !initial.activeRun ? scheduler.allocation(initial) : undefined;
+    // An existing run is always reconciled with its original executor.
     const integration =
-      p.stage === 'review'
-        ? (p.series?.integrationId ?? selection?.chosen ?? p.developer)
-        : p.stage === 'author_tests'
-          ? (p.qaAuthor ?? qaSelection?.chosen ?? p.developer)
-          : p.developer;
+      (!initial.pendingReassign || p.handoff) && planned
+        ? planned.integrationId
+        : p.stage === 'review'
+          ? (p.series?.integrationId ?? p.developer)
+          : p.stage === 'author_tests'
+            ? (p.qaAuthor ?? p.developer)
+            : p.developer;
     const driver = this.drivers(integration),
       core = new Core(this.store, driver, this.now);
     try {
@@ -1080,11 +960,16 @@ export class Workflow {
         core.step();
         return t;
       }
-      if (t.activeRun && p.stage === 'develop') {
+      if (
+        t.activeRun &&
+        p.stage === 'develop' &&
+        (!t.stopRequested || t.stopRequested === 'reassign')
+      ) {
         const j = driver.job(t.activeRun);
         if (
           !t.pendingReassign &&
-          j?.success === false &&
+          j?.specVersion === t.specVersion &&
+          j.success === false &&
           (j.failureKind === 'quota' || j.failureKind === 'auth')
         )
           core.requestReassign(taskId, j.failureKind);
@@ -1098,7 +983,12 @@ export class Workflow {
         return core.task(taskId);
       }
       if (['WAITING_INPUT', 'PAUSED'].includes(t.status)) return t;
-      if (t.pendingReassign && p.stage === 'develop') return this.reassign(core, driver, p);
+      if (t.pendingReassign && !p.handoff && p.stage === 'develop')
+        return this.reassign(core, driver, p);
+      if (t.status === 'QUEUED' && (!planned || t.version !== initial.version)) {
+        blockRouting(core, t, scheduler);
+        return core.task(taskId);
+      }
       if (
         t.specVersion !== p.specVersion ||
         t.inputSeq !== p.inputSeq ||
@@ -1133,30 +1023,18 @@ export class Workflow {
           ? p.acceptanceTestPaths
           : resolveTaskAcceptanceTestPaths(this.store, t);
         if (!p.qaRunId) {
-          const chosenQa = p.qaAuthor
-            ? new Registry(this.store).eligible(p.qaAuthor, 'qa_author')
-              ? p.qaAuthor
-              : null
-            : (qaSelection?.chosen ?? null);
-          if (!chosenQa) {
-            core.ask(
-              taskId,
-              noQaAuthorQuestion(qaSelection ?? selectQaAuthorForTask(this.store, p.developer)),
-              'blocker',
-            );
-            return core.task(taskId);
-          }
+          if (!planned) return t;
+          const chosenQa = planned.integrationId;
           driver.context = buildQaAuthorContext(t, acceptanceTestPaths);
           driver.execution = { workspace: t.workspace, role: 'qa_author', acceptanceTestPaths };
-          this.store.tx(() => {
-            core.launch(taskId);
+          const launched = launchPlanned(core, t, p, planned, (runId) => {
             p.qaAuthor = chosenQa;
-            p.qaRunId = core.task(taskId).activeRun;
+            p.qaRunId = runId;
             p.runId = p.qaRunId;
             p.acceptanceTestPaths = acceptanceTestPaths;
             this.put(p);
           });
-          core.step();
+          if (launched) core.step();
           return core.task(taskId);
         }
         const j = driver.job(p.qaRunId);
@@ -1257,15 +1135,7 @@ export class Workflow {
           return core.task(taskId);
         }
         if (!p.runId) {
-          if (
-            !new Registry(this.store).eligible(
-              p.developer,
-              t.phase === 'REPAIR' ? 'fixer' : 'developer',
-            )
-          ) {
-            core.ask(taskId, 'No developer with current verified capabilities.', 'blocker');
-            return core.task(taskId);
-          }
+          if (!planned) return t;
           if (p.baselineIds.length < p.checks.length) {
             const ws = new Workspaces(core, this.artifacts);
             if (!p.baselineCandidateId) {
@@ -1313,7 +1183,7 @@ export class Workflow {
                 : null,
             advisoryExperiences: new Experiences(core).retrieve(
               taskId,
-              new Registry(this.store).get(p.developer).fingerprint,
+              new Registry(this.store).get(planned.integrationId).fingerprint,
             ),
             // After a reassignment the new executor gets the structured handoff, not the old session.
             handoff: p.handoff ? { header: p.handoff.header, content: p.handoff.content } : null,
@@ -1323,17 +1193,35 @@ export class Workflow {
             role: 'developer',
             lockedPaths: t.authorTestsLock?.acceptanceTestPaths,
           };
-          this.store.tx(() => {
-            core.launch(taskId);
-            p.runId = core.task(taskId).activeRun;
+          const launched = launchPlanned(core, t, p, planned, (runId, decision) => {
+            if (t.pendingReassign) {
+              const pending = t.pendingReassign;
+              (p.developerHistory ??= []).push({
+                integrationId: pending.failedIntegrationId,
+                runId: pending.runId,
+                failureKind: pending.failureKind,
+                replacedBy: planned.integrationId,
+                at: this.now(),
+              });
+            }
+            p.developer = planned.integrationId;
+            p.runId = runId;
             if (p.handoff) {
               const a = this.store.get<Attempt>('attempts', p.runId!)!;
-              this.store.put('attempts', a.runId, { ...a, routing: p.handoff.routing });
+              this.store.put('attempts', a.runId, {
+                ...a,
+                routing: {
+                  ...decision,
+                  decision: 'reassign',
+                  from: p.developerHistory?.at(-1)?.integrationId,
+                },
+                launchReason: 'reassign',
+              });
               p.handoff = null;
             }
             this.put(p);
           });
-          core.step();
+          if (launched) core.step();
           return core.task(taskId);
         }
         const j = driver.job(p.runId);
@@ -1584,35 +1472,16 @@ export class Workflow {
         const reviews = new Reviews(core, driver, this.artifacts);
         if (!p.runId) {
           if (p.series && p.series.candidateId !== p.candidateId) p.series = null;
-          // A correction in a new session goes to the same integration, never to a different one.
-          const reviewer = p.series
-            ? new Registry(this.store).eligible(p.series.integrationId, 'reviewer')
-              ? p.series.integrationId
-              : null
-            : (selection?.chosen ?? null);
-          if (!reviewer) {
-            core.ask(
-              taskId,
-              (p.firstReviewId ? '高危候选缺少第二份独立审查，须使用不同模型族。 ' : '') +
-                noReviewerQuestion(selection!),
-              'blocker',
-            );
+          if (!planned) {
+            if (t.status === 'RUNNING') core.retry(taskId);
             return core.task(taskId);
           }
+          const reviewer = planned.integrationId;
           const snapshot = reviews.prepare(p.candidateId!);
-          driver.context = reviews.packet(p.candidateId!, p.series?.relaunch ?? undefined);
-          let aborted = false;
-          this.store.tx(() => {
+          try {
+            driver.context = reviews.packet(p.candidateId!, p.series?.relaunch ?? undefined);
             const existingSeries = p.series;
-            const liveEffective = existingSeries
-              ? null
-              : effectiveSameSourceSetting(this.store, t.projectId, taskId);
-            const reviewKind = existingSeries?.reviewKind ?? selection?.reviewKind ?? 'independent';
-            if (!existingSeries && reviewKind === 'same_source' && !liveEffective?.allowed) {
-              core.ask(taskId, noReviewerQuestion(this.selection(p)), 'blocker');
-              aborted = true;
-              return;
-            }
+            const reviewKind = existingSeries?.reviewKind ?? planned.decision.reviewKind;
             driver.execution = {
               workspace: snapshot.workspace,
               role: 'reviewer',
@@ -1621,71 +1490,76 @@ export class Workflow {
                   ? reviews.nativeOutputSchema(reviewer, p.candidateId!)
                   : undefined,
             };
-            if (core.task(taskId).status === 'RUNNING') core.retry(taskId);
-            core.launch(taskId);
-            p.runId = core.task(taskId).activeRun;
-            p.reviewWorkspace = snapshot.workspace;
-            p.snapshotHash = snapshot.hash;
-            p.reviewRevision = reviews.revision(t.workspace);
-            const seriesId = existingSeries?.id ?? 'series:' + p.runId;
-            const sameSourceSettingAtStart = existingSeries
-              ? existingSeries.sameSourceSettingAtStart
-              : reviewKind === 'same_source'
-                ? liveEffective!.allowed
-                : undefined;
-            const sameSourceSettingRef = existingSeries
-              ? (existingSeries.sameSourceSettingRef ?? null)
-              : reviewKind === 'same_source'
-                ? (liveEffective?.ref ?? null)
-                : null;
-            const placeholderId = reviews.startPlaceholder({
-              runId: p.runId!,
-              previousPlaceholderId: existingSeries?.placeholderId,
-              candidateId: p.candidateId!,
-              snapshotHash: snapshot.hash,
-              integrationId: reviewer,
-              reviewKind,
-              sameSourceSettingAtStart,
-              sameSourceSettingRef,
-              seriesId,
+            const launched = launchPlanned(core, t, p, planned, (runId, decision) => {
+              const liveEffective = effectiveSameSourceSetting(this.store, t.projectId, taskId);
+              const independenceLevel = decision.candidates.find(
+                (c) => c.id === reviewer,
+              )?.independenceLevel;
+              p.runId = runId;
+              p.reviewWorkspace = snapshot.workspace;
+              p.snapshotHash = snapshot.hash;
+              p.reviewRevision = reviews.revision(t.workspace);
+              const seriesId = existingSeries?.id ?? 'series:' + p.runId;
+              const sameSourceSettingAtStart = existingSeries
+                ? existingSeries.sameSourceSettingAtStart
+                : reviewKind === 'same_source'
+                  ? liveEffective!.allowed
+                  : undefined;
+              const sameSourceSettingRef = existingSeries
+                ? (existingSeries.sameSourceSettingRef ?? null)
+                : reviewKind === 'same_source'
+                  ? (liveEffective?.ref ?? null)
+                  : null;
+              const placeholderId = reviews.startPlaceholder({
+                runId: p.runId!,
+                previousPlaceholderId: existingSeries?.placeholderId,
+                candidateId: p.candidateId!,
+                snapshotHash: snapshot.hash,
+                integrationId: reviewer,
+                reviewKind,
+                sameSourceSettingAtStart,
+                sameSourceSettingRef,
+                seriesId,
+              });
+              p.series = existingSeries
+                ? {
+                    ...existingSeries,
+                    runId: p.runId,
+                    runRounds: 0,
+                    relaunch: null,
+                    placeholderId,
+                  }
+                : {
+                    id: seriesId,
+                    candidateId: p.candidateId!,
+                    integrationId: reviewer,
+                    runId: p.runId,
+                    runRounds: 0,
+                    rounds: 0,
+                    corrections: 0,
+                    nextPath: 'initial',
+                    paths: [],
+                    firstRoundValid: null,
+                    outbox: null,
+                    relaunch: null,
+                    lastErrors: [],
+                    final: false,
+                    reviewKind,
+                    independenceLevel,
+                    ...(sameSourceSettingAtStart !== undefined
+                      ? { sameSourceSettingAtStart, sameSourceSettingRef }
+                      : {}),
+                    placeholderId,
+                  };
+              this.put(p);
             });
-            p.series = existingSeries
-              ? {
-                  ...existingSeries,
-                  runId: p.runId,
-                  runRounds: 0,
-                  relaunch: null,
-                  placeholderId,
-                }
-              : {
-                  id: seriesId,
-                  candidateId: p.candidateId!,
-                  integrationId: reviewer,
-                  runId: p.runId,
-                  runRounds: 0,
-                  rounds: 0,
-                  corrections: 0,
-                  nextPath: 'initial',
-                  paths: [],
-                  firstRoundValid: null,
-                  outbox: null,
-                  relaunch: null,
-                  lastErrors: [],
-                  final: false,
-                  reviewKind,
-                  ...(selection?.independenceLevel
-                    ? { independenceLevel: selection.independenceLevel }
-                    : {}),
-                  ...(sameSourceSettingAtStart !== undefined
-                    ? { sameSourceSettingAtStart, sameSourceSettingRef }
-                    : {}),
-                  placeholderId,
-                };
-            this.put(p);
-          });
-          if (aborted) return core.task(taskId);
-          core.step();
-          return core.task(taskId);
+            if (launched) core.step();
+            return core.task(taskId);
+          } finally {
+            // Keep committed review evidence, including an interrupted post-commit launch.
+            if (this.get(taskId).reviewWorkspace !== snapshot.workspace)
+              rmSync(snapshot.workspace, { recursive: true, force: true });
+          }
         }
         p.series ??= {
           id: 'series:' + p.runId,
@@ -1780,7 +1654,7 @@ export class Workflow {
               ? '首审缺少运行时模型族证据'
               : null;
           if (problem) {
-            const alternative = this.selection(p).chosen;
+            const alternative = previewRouting(this.store, core.task(taskId), this.now()).chosen;
             if (alternative && alternative !== r.integrationId) {
               core.retry(taskId);
               return core.task(taskId);
@@ -1919,24 +1793,16 @@ export class Workflow {
     }
   }
   private executorOptions(taskId: string, role: 'developer' | 'fixer'): ExecutorOption[] {
-    const attempts = this.store.all<Attempt>('attempts').filter((a) => a.taskId === taskId);
-    return this.store.all<Integration>('integrations').map((r) => {
-      const latest = latestObservations(this.store, r.id);
-      let verified = false;
-      try {
-        verified = integrationEligible(r, role, latest);
-      } catch {
-        // An unreadable executable means the fingerprint cannot be confirmed.
-      }
-      return {
-        id: r.id,
-        verified,
-        quota: attempts.some((a) => a.driver.name === r.id && a.failureKind === 'quota')
+    const pending = this.store.get<Task>('tasks', taskId)?.pendingReassign;
+    return new Registry(this.store).routingSnapshot(this.now()).map((i) => ({
+      id: i.id,
+      verified: i.roleVerified && !i.unavailable,
+      quota:
+        pending?.failedIntegrationId === i.id && pending.failureKind === 'quota'
           ? 'limited'
-          : 'unknown',
-        missing: missingCapabilities(r, role, latest),
-      };
-    });
+          : i.quota,
+      missing: i.missing?.[role === 'fixer' ? 'developer' : role] ?? [],
+    }));
   }
   /** After a quota or auth failure: wait for stop confirmation, then hand off or ask the user. */
   private reassign(core: Core, driver: RunDriver, p: Pipeline) {
@@ -1962,7 +1828,8 @@ export class Workflow {
       maxReassignments: t.maxReassignments ?? 2,
       failedIntegrationId: pending.failedIntegrationId,
       options: this.executorOptions(p.id, t.phase === 'REPAIR' ? 'fixer' : 'developer'),
-      developerPreference: preferredDev ? { integrationId: preferredDev } : null,
+      developerPreference:
+        t.developerPreference ?? (preferredDev ? { integrationId: preferredDev } : null),
     });
     const failed = {
       runId: pending.runId,
@@ -1982,8 +1849,17 @@ export class Workflow {
         this.store.tx(() => {
           p.runId = null;
           this.put(p);
+          const refused = previewRouting(this.store, t, this.now());
           core.resolveReassign(p.id, { kind: 'abandoned' });
-          core.ask(p.id, question, 'blocker');
+          if (decision.reason === 'no_eligible' && !refused.chosen)
+            askRouting(
+              core,
+              t,
+              refused,
+              routeBlock(refused) === 'quota_limited' ? 'quota_limited' : 'no_eligible',
+              question,
+            );
+          else core.ask(p.id, question, 'blocker');
         });
       return core.task(p.id);
     }
@@ -2013,29 +1889,17 @@ export class Workflow {
       });
       return core.task(p.id);
     }
+    // Keep the failed executor excluded. The scheduler allocates a replacement and records
+    // task.reassigned only when the launch, its slot and its decision commit together.
     this.store.tx(() => {
-      (p.developerHistory ??= []).push({
-        integrationId: p.developer,
-        runId: pending.runId,
-        failureKind: pending.failureKind,
-        replacedBy: decision.to,
-        at: this.now(),
-      });
-      p.developer = decision.to;
-      this.reconcileReviewersAfterSwitch(p, decision.to, proj?.workflow?.reviewers);
       p.runId = null;
       p.handoff = {
         header: handoff.header,
         content: handoff.content,
-        routing: { decision: 'reassign', from: pending.failedIntegrationId, ...decision.route },
+        routing: { decision: 'reassign', from: pending.failedIntegrationId },
       };
       this.put(p);
-      core.resolveReassign(p.id, {
-        kind: 'reassigned',
-        from: pending.failedIntegrationId,
-        to: decision.to,
-        failureKind: pending.failureKind,
-      });
+      if (t.status !== 'QUEUED') core.retry(p.id);
     });
     return core.task(p.id);
   }

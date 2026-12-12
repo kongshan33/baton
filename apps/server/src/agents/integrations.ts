@@ -7,6 +7,7 @@ import { hash } from '../domain/hash.js';
 import { fileHash } from '../domain/file-hash.js';
 import {
   CERTIFICATION_CAPABILITY,
+  integrationSignature,
   fingerprintMatches,
   launcherFor,
   resolveLauncher,
@@ -20,7 +21,7 @@ import { appendObservation, latestObservations } from '../store/observations.js'
 import type { CertificationRole as Role, RoleCertification, Integration } from '../domain/types.js';
 import { legacyDeveloperHomeAuth, qaHome } from './role-home-auth.js';
 import { CertificationError } from './certification-error.js';
-import { Registry } from './registry.js';
+import type { Registry } from './registry.js';
 
 type Status =
   | 'checking'
@@ -387,8 +388,7 @@ export class Integrations {
   ) {
     const setup = this.rows().find((row) => row.id === config.id && row.status !== 'removed');
     const current = fingerprintMatches(config);
-    const quota = (config as Integration & { quotaSnapshot?: { state: string; resetsAt?: number } })
-      .quotaSnapshot;
+    const quota = config.quotaSnapshot;
     let unavailable: string | undefined;
     if (this.draining()) unavailable = 'service_draining';
     else if (!resolveLauncher(setup?.command[0] ?? launcherFor(config)))
@@ -516,7 +516,7 @@ export class Integrations {
       launcher,
       command: [binary, ...base.command.slice(1)],
     };
-    const before = Registry.signature(config);
+    const before = integrationSignature(config);
     let version: string | undefined;
     if (base.kind === 'acp') {
       const envNames = base.envRefs ?? [];
@@ -540,10 +540,10 @@ export class Integrations {
     }
     signal.throwIfAborted();
     if (!version?.trim()) throw new CertificationError('version_unconfirmed');
-    if (resolveLauncher(launcher) !== binary || before !== Registry.signature(config))
+    if (resolveLauncher(launcher) !== binary || before !== integrationSignature(config))
       throw new CertificationError('integration_changed');
     config.version = version;
-    return { ...config, fingerprint: Registry.signature(config) };
+    return { ...config, fingerprint: integrationSignature(config) };
   }
 
   recertify(id: unknown, roles?: unknown, identityOnly = false) {

@@ -54,11 +54,9 @@ export function resolveTaskAcceptanceTestPaths(
   return resolveAcceptanceTestPaths(loaded.policy);
 }
 
-type QaIntegration = Integration & { quotaSnapshot?: { state: string; resetsAt?: number } };
-
 /** Build the same dispatch candidate for task routing and for the fleet card. */
 export function qaAuthorOption(
-  r: QaIntegration,
+  r: Integration,
   obs: ReturnType<typeof latestObservations>,
   now: number,
 ): QaAuthorOption {
@@ -72,7 +70,7 @@ export function qaAuthorOption(
     kind: r.kind,
     executable: r.command[0] ?? r.kind,
     qaWriteScopeVerified,
-    quota: limited ? 'limited' : ((r.quotaSnapshot?.state as 'ok' | 'unknown') ?? 'unknown'),
+    quota: limited ? 'limited' : r.quotaSnapshot?.state === 'ok' ? 'ok' : 'unknown',
     missing,
   };
 }
@@ -87,7 +85,7 @@ export function selectQaAuthorForTask(
   plannedDeveloperId: string | null,
   preferredOrder?: readonly string[],
 ): QaAuthorSelection {
-  const all = store.all<QaIntegration>('integrations');
+  const all = store.all<Integration>('integrations');
   const active = all.filter((r) => !r.removed);
   const order = preferredOrder ?? [];
   const sorted = [...active].sort((a, b) => {

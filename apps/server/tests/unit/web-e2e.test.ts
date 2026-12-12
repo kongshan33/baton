@@ -27,12 +27,14 @@ import {
   symlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { routingFixture, routingPeer, holdRun } from '../acceptance/trusted-delivery.js';
 import { scenario as deliveryFixture } from '../support/scenario.js';
 import { confirmFixtureCheck } from '../support/confirmed-check.js';
 import { App } from '../../src/server/app.js';
 import { serve } from '../../src/server/server.js';
 import { provision } from '../../src/server/auth.js';
-import type { Principal } from '../../src/server/types.js';
+import type { AgentView, NeedsYouListView, Principal } from '../../src/server/types.js';
+import type { InputRequest } from '../../src/domain/types.js';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { startWebFixture, type Scenario } from '../fixtures/web-fixture.js';
 const CHROME =
@@ -1363,10 +1365,42 @@ for (const reason of [
         }
         assert.equal(current.phase, 'REVIEW');
         for (let tick = 0; tick < 3; tick++) app.tick();
-        current = app.dispatch(owner, 'tasks_get', { taskId: task.id }, 'command_center').task;
+        const detail = app.dispatch(owner, 'tasks_get', { taskId: task.id }, 'command_center');
+        current = detail.task;
         assert.equal(current.phase, 'REVIEW');
-        assert.equal(current.status, 'QUEUED');
+        // A failed or inconclusive certification is an actionable gap, even for an idle tool.
+        assert.equal(current.status, 'WAITING_INPUT');
         assert.equal(current.activeRun, null);
+        const openRequests = (detail.requests as InputRequest[]).filter((r) => r.status === 'open');
+        assert.equal(openRequests.length, 1);
+        const refusal = detail.routingDecisions.at(-1);
+        assert.equal(refusal.phase, 'REVIEW');
+        assert.equal(refusal.chosen, null);
+        const excluded = refusal.candidates.find(
+          (c: { integrationId: string }) => c.integrationId === target.id,
+        );
+        assert.ok(excluded.rejected.includes('role_unverified'));
+        assert.ok(excluded.missing.includes('review_contract'));
+        const fleetView = () =>
+          (
+            app.dispatch(owner, 'agents_list', { taskId: task.id }, 'command_center') as AgentView[]
+          ).find((a) => a.id === target.id)!.routing!;
+        assert.deepEqual(fleetView().rejected, excluded.rejected);
+        const needs = app.dispatch(
+          owner,
+          'needs_you_list',
+          { projectId: 'p' },
+          'command_center',
+        ) as NeedsYouListView;
+        const pending = needs.items.filter((item) => item.taskId === task.id);
+        assert.equal(pending.length, 1);
+        assert.equal(pending[0].retry?.decisionId, refusal.id);
+        assert.equal(pending[0].retry?.requestId, openRequests[0].id);
+        await page.goto(host.url + '/?project=p&running=' + task.id);
+        const blocked = page.getByRole('region', { name: '派工受阻' });
+        await blocked.getByText(/review_contract/).waitFor();
+        assert.equal(await blocked.getAttribute('data-request-id'), openRequests[0].id);
+        assert.equal(await blocked.getByRole('button', { name: '重试派工' }).isEnabled(), true);
         const attempts = h.store
           .all<{ taskId: string; driver: { name: string } }>('attempts')
           .filter((a) => a.taskId === task.id);
@@ -1398,6 +1432,12 @@ for (const reason of [
           assert.equal(added.filter((o) => o.capability === 'probe_report').length, 3);
           assert.equal(registry.latest(target.id, 'check')!.id, developerProof);
           assert.equal(registry.get(target.id).fingerprint, target.fingerprint);
+          assert.deepEqual(fleetView().rejected, []);
+          assert.equal(fleetView().selected, true);
+          assert.equal(
+            app.dispatch(owner, 'tasks_get', { taskId: task.id }, 'command_center').task.status,
+            'WAITING_INPUT',
+          );
 
           // A failed developer check revokes only the developer role.
           registry.observe(target.id, 'check', 'fail', 'fixture:developer-check-failed');
@@ -1959,6 +1999,73 @@ test(
       await host?.close();
       await provider.close();
       h.close();
+    }
+  },
+);
+
+test(
+  '41.2 one task links Needs You, fleet, retry, busy reviewer and automatic recovery',
+  options,
+  async (t) => {
+    const f = await routingFixture(t);
+    const holder = await holdRun(f, 'reviewer');
+    const taskId = await routingPeer(f, 'p2');
+    const reg = new Registry(f.store);
+    reg.observe('reviewer', 'review_contract', 'fail', 'isolated fixture after authorization');
+    await f.until(() => f.task(taskId).status === 'WAITING_INPUT');
+    const view = () => f.rpc('tasks_get', { taskId });
+    const needs = () => f.rpc('needs_you_list', { projectId: 'p2' }).items;
+    const agent = () =>
+      f.rpc('agents_list', { taskId }).find((a: { id: string }) => a.id === 'reviewer');
+    const request = view().requests.find((r: { status: string }) => r.status === 'open');
+    assert.equal(needs()[0].retry.requestId, request.id);
+    assert.equal(view().routingDecisions.at(-1).id, request.meta.decisionId);
+    assert.ok(agent().routing.rejected.includes('role_unverified'));
+    assert.equal(agent().activeRuns, 1);
+    provision(f.dir, [{ id: f.owner.id, role: 'owner', projects: f.owner.projects }]);
+    const context = await browser.newContext({ locale: 'zh-CN' });
+    const host = await serve(f.app);
+    try {
+      const { page, problems } = await open(context);
+      page.setDefaultTimeout(12000);
+      await page.goto(host.createOpenLink(f.owner).url);
+      await page.goto(host.url + '/?project=p2&view=needs');
+      await page
+        .locator('article')
+        .filter({ hasText: 'Verify a second product' })
+        .getByRole('link', { name: '去处理' })
+        .click();
+      const card = page.getByRole('region', { name: '派工受阻' });
+      await card.getByText(/review_contract/).waitFor();
+      assert.equal(await card.getAttribute('data-request-id'), request.id);
+      assert.equal(await card.getByText(/允许同源/).count(), 0);
+      await card.getByRole('button', { name: '前往 Agent 舰队' }).click();
+      const panel = await openAgentDetails(page, 'reviewer');
+      await panel.getByText(/当前任务.*角色未通过认证.*review_contract/).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('routingTask'), taskId);
+      reg.observe('reviewer', 'review_contract', 'pass', 'isolated fixture recertification');
+      await panel.getByText(/当前任务.*槽位已满/).waitFor();
+      assert.deepEqual(agent().routing.rejected, ['no_slot']);
+      await page.keyboard.press('Escape');
+      await page.getByRole('button', { name: /返回任务/ }).click();
+      await card.getByRole('button', { name: '重试派工' }).click();
+      const busy = page.getByText(/合格的 Agent 正忙/);
+      await busy.waitFor();
+      assert.equal(view().queueWait.reason, 'no_slot');
+      assert.equal(needs().length, 0);
+      assert.equal(view().attempts.length, 1);
+      await page.reload();
+      await busy.waitFor();
+      f.release('reviewer', holder);
+      await page.getByText('已通过门禁', { exact: true }).first().waitFor({ timeout: 20000 });
+      assert.equal(view().task.status, 'DONE');
+      assert.equal(view().attempts.length, 2);
+      assert.equal(view().routingDecisions.at(-1).chosen, 'reviewer');
+      assert.equal(needs().length, 0);
+      assert.deepEqual(problems, []);
+    } finally {
+      await context.close();
+      await host.close();
     }
   },
 );

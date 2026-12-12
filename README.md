@@ -113,6 +113,8 @@ On first launch, follow the 4-step **Onboarding Wizard** in the browser to:
 
 On **Today**, select **+** to enter a contract manually, or enter a goal and select **Hand to Baton** for a repository investigation. The microphone fills in the goal using on-device speech recognition when supported. Review the text before submitting. Save the contract fields, review the start conditions, then select **Confirm & Start**.
 
+If a task is queued, open it to see what is busy and which tasks hold overlapping paths. Baton retries automatically when capacity opens up. For a missing role or exhausted quota, open **Needs You → Dispatch blocked → Open Agent Fleet**. Check the exclusions for that task, restore quota or certify an eligible agent, then choose **Return to task → Retry dispatch**. An independent review resumes with the same candidate and check results.
+
 To add an ACP agent, open **Agent Fleet** in the sidebar → **Add ACP Agent**, enter the launch command and any environment variable names (never values), then select one or more roles (Developer, Independent Reviewer, QA Author). Saving starts the local connection check and certification for the selected roles.
 
 For headless initialization and live harness certification workflows, see [packages/harness/SETUP.md](packages/harness/SETUP.md), [P3 Guide](docs/reports/p3/README.md), and [P4 Guide](docs/reports/p4/README.md).

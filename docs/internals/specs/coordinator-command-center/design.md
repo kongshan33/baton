@@ -111,7 +111,16 @@ flowchart TB
 
 #### 41.2 调度与资格判定
 
-目标节点 **CORE → S → DB → Q → A → R → CORE**。对应交付流程 02～04，详见第 3～5、10、26 节。当前 `planSchedule` 把多类原因汇为 `no_slot_or_eligible`，`App.tick` 可能在工作流创建请求前跳过该任务。目标是从同一时点的角色证据、作者历史、策略、额度、项目与全局占用，算出同一判定。接单只预览，派工事务再核对。调度器分配容量，路由器选择合格角色，工作流负责状态迁移。没有合适角色与角色暂时忙碌必须能区分。R3.5～6 与 R9 对全忙的边界先在主规格明确，禁止单改一个分支。无合格独立审查者遵循 R34.2，保留候选、说明原因、不得自审。
+目标节点 **CORE → S → DB → Q → A → R → CORE**。对应交付流程 02～04，详见第 3～5、10、26 节。接单预览、调度和恢复读取同一组角色证据、指纹、作者历史、策略、有效额度和全局占用。预览不写入。先保留前序依赖与 R9 范围阻塞，再判资格，最后核对容量。只处理当前需要启动 Agent 的阶段，活动执行和已有回执继续对账。
+
+| 条件 | 状态与证据 | 恢复 |
+| --- | --- | --- |
+| 同项目范围相交 | QUEUED，blocked_by 保存全部任务和相交路径 | 释放或授权调整范围后自动复评 |
+| 无合格角色，含指纹失效或独立性不足 | WAITING_INPUT，空选择、逐个排除原因、缺失能力和唯一待办，保留候选与检查 | 在舰队补齐认证后从待办重试 |
+| 具备所需资格者均被额度限制 | WAITING_INPUT，空选择、额度原因和已知重置时间 | 恢复额度或增加合格角色后重试 |
+| 有合格者，仅项目、全局槽或工作区忙 | QUEUED，显示占用原因，无人工待办，不因忙碌降低独立性 | 确认释放后按原队序自动推进 |
+
+重试绑定请求、契约和候选，关闭旧请求与重新排队原子提交。调度结果只作计划，实际派工事务复读任务版本、流水线、策略和容量，再把选择、RoutingDecision、Attempt、ownership 与 launch Effect 一起提交。无选择不派工，提交失败整体回滚。槽位从未释放的执行权读取，覆盖所有项目和未确认停写的执行。只读视图使用服务端记录，不自行选人。
 
 #### 41.3 慢操作与状态提交
 
@@ -565,14 +574,14 @@ route(input: {
 
 | 步骤 | 规则 |
 | --- | --- |
-| 过滤 | 角色已验证；`quota.state !== 'limited'`；`runtimeStatus === 'idle'` 或有空闲槽位；审查阶段排除作者 Session；改派时排除本次失败的 Integration |
+| 过滤 | 角色已验证；`quota.state !== 'limited'`；在线且有空闲槽位；审查阶段排除作者 Session；改派时排除本次失败的 Integration |
 | 拒绝原因 | `role_unverified`、`quota_limited`、`no_slot`、`author_session`、`failed_this_attempt`、`same_harness`（同源设置关闭或存在独立候选时），每个被排除者至少一条 |
-| 审查阶段 | 先按 3.4 的 `selectReviewer` 划分：存在合格独立审查者时只在其中排序，同 harness 候选记拒绝原因 `same_harness`；只有生效同源设置为开启且没有合格独立审查者时，同 harness 候选才进入排序，选中结果标 `reviewKind = same_source`；**完全忽略 `developerPreference`**（R3.9、R6.15） |
+| 审查阶段 | 按历次写入者与生效下限判定独立性。存在合格独立审查者时只在其中排序，即使满载也不降级。同 harness 候选记 `same_harness`。只有明确允许同源且下限允许 L1、没有合格独立审查者时，其他同源集成才可进入排序，选中结果标 `reviewKind = same_source`。**完全忽略 `developerPreference`**（R3.9、R6.15） |
 | 开发/修复模型解析 | 仅在开发与修复阶段生效：`developerPreference.integrationId` 置于偏好排序最前；若最终 `chosen === developerPreference.integrationId`，则 `effectiveModel = developerPreference.model ?? null`（`null` 表示沿用工具默认）；若指定工具因 `quota_limited`、`role_unverified` 或 `failed_this_attempt` 被排除而选中其他合格工具，则 **`effectiveModel = null`**（绝不跨工具透传模型名），并标记 `deviatedFromUserChoice = true` 与 `deviationReason`（R3.9） |
-| 排序键 | `[任务指定开发工具优先(仅开发/修复), 用户/项目偏好序号, Claude 作者时非 Claude 优先, runtimeStatus idle 优先, activeRuns 升序, recentVerifiedSuccesses 降序, integration_id 字典序]` |
+| 排序键 | `[审查独立性降序(仅审查), 任务指定开发工具优先(仅开发/修复), 用户/项目偏好序号, Claude 作者时非 Claude 优先, runtimeStatus idle 优先, activeRuns 升序, recentVerifiedSuccesses 降序, integration_id 字典序]` |
 | 输出 | `{ chosen: id \| null, effectiveModel: string \| null, requestedPreference?: { integrationId, model }, deviatedFromUserChoice: boolean, deviationReason?: string, candidates: [{ id, eligible, scoreParts, rejected: reason[] }], ruleVersion, inputDigest }` |
 
-`inputDigest` 是输入快照的哈希，RoutingDecision 同时保存完整输入快照，用于 R3.8 的重算比对。`Router.dispatch(taskId)` 在一个 `Store.tx` 中完成：调用 `route()`、写 `routing_decisions`、调用 `Core.launch()`（写 launch Effect）。事务失败则两者都不留下（R3.4）。`chosen === null` 时只写 RoutingDecision 并 `Core.ask()` 进入 WAITING_INPUT（R3.6）。
+`inputDigest` 是输入快照的哈希，RoutingDecision 同时保存完整输入快照，用于 R3.8 的重算比对。正常入口由 `App.tick` 调用 `Scheduler.evaluate()`。`Workflow.tick` 在准备执行上下文前取得计划，`launchPlanned` 在同一 `Store.tx` 内复读版本和全局容量，用 `routeFull` 复算并比对计划，调用 `Core.launch()`，写入 `routing_decisions`、尝试、执行权、启动意图与流水线。事务失败则整组回滚（R3.4）。`chosen === null` 时按 41.2 的矩阵区分资格缺口与暂时满载。只有资格缺口才调用 `Core.ask()`（R3.6）。
 
 ### 5. 改派与交接（R4）
 
@@ -819,7 +828,7 @@ covers(scope: string[], file: string): boolean
 
 **排队顺序键（R9.6、R9.7、R19.20，O-14 已决定）：** 每个任务持久化 `tasks.queue_key`（见 v6），值为任务首次进入 QUEUED 的时间（毫秒），由该转移所在的事务写入；之后任何路径都不改写，包括 7.1 的全部修订应用路径。等待任务按 `(queue_key, id)` 升序排列，`id` 只用于同一毫秒内的确定性排序。`queue_key` 在库中，重启后排队顺序与重启前一致（R9.6）。
 
-调度 `Scheduler.tick()` 在一个事务内（多项目时为全局一次，Integration 空闲槽位按全部项目计算，`project.max_parallel ?? 2` 按项目单独限制，见第 18 节）：按 `(queue_key, id)` 升序遍历 QUEUED 任务，跳过存在 waiting_merge 或 predecessor_terminated 记录的任务，与持有执行权的任务做 `overlap`，重叠则写 `blocked_by(reason='scope_overlap')`，否则 `Router.dispatch`。释放执行权的事务内重新评估（R9.7）；契约修订应用后任务进入或保持 QUEUED 的事务内同样调用 `Scheduler.evaluate()`（7.1 第 9 步），该任务以原 `queue_key` 参与排序。没有“强制并行”接口（R9.5）；`queue_key` 只决定先后，不跳过重叠检查。
+调度 `Scheduler.tick()` 在一个事务内（多项目时为全局一次，Integration 空闲槽位按全部项目计算，`project.max_parallel ?? 2` 按项目单独限制，见第 18 节）：按 `(queue_key, id)` 升序遍历 QUEUED 任务，跳过存在 waiting_merge 或 predecessor_terminated 记录的任务，与持有执行权的任务做 `overlap`，重叠则写 `blocked_by(reason='scope_overlap')`，否则按 41.2 的资格与容量矩阵调度。释放执行权的事务内重新评估（R9.7）；契约修订应用后任务进入或保持 QUEUED 的事务内同样调用 `Scheduler.evaluate()`（7.1 第 9 步），该任务以原 `queue_key` 参与排序。没有“强制并行”接口（R9.5）；`queue_key` 只决定先后，不跳过重叠检查。
 
 越界检测在 `Workspaces.freeze` 之后：`changedFiles = git diff --name-only base..tree`，不被 `covers` 覆盖的文件写入 `Candidate.scopeViolations`，任务 WAITING_INPUT，写 `scope_violation` 事件（R9.3）。“需要你”中的越界事项提供“扩大范围”与“拒绝扩大”：扩大范围创建 `origin = scope_violation` 的修订并按 7.1 确认（R9.4）。此时开发 run 已结束，没有未确认执行，按 `apply_now` 直接应用；新 scope_paths 覆盖全部越界文件时任务置 QUEUED 并重跑范围重叠检查，与持有执行权的任务重叠则保持 QUEUED 并写 blocked_by（R9.8）。之后的新 Attempt 在原 worktree 中以新 spec_version 重新冻结候选，越界检查通过后才进入 REVIEW。拒绝扩大写 `scope_reject` Decision，spec_version 与 scope_paths 不变（R9.9）。
 

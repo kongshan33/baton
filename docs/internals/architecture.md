@@ -50,7 +50,7 @@ flowchart TD
 | --- | --- | --- |
 | UI、API | `apps/web/`、`apps/macos/`、`cli/mcp.ts`、`server/server.ts`、`server/permissions.ts` | 41.4 保持同一项目范围，明确可操作原因，权限在服务端复核 |
 | CMD、CORE | `server/app.ts` 的 `dispatch` 与 `tick`、`workflow/contract.ts`、`workflow/workflow.ts`、`core/core.ts` | 41.2～3 收敛分散判断，逐步分离慢操作，保留恢复语义 |
-| S | `projects/discover.ts`、`agents/registry.ts`、`workflow/scheduler.ts`、`workflow/router.ts` | 41.2 统一接单、派工与恢复的资格判定，区分无资格与暂时满载 |
+| S | `projects/discover.ts`、`agents/registry.ts`、`workflow/routing-facts.ts`、`workflow/scheduler.ts`、`workflow/router.ts`、`workflow/dispatch.ts` | 41.2 共用资格判断与等待原因，实际派工复核版本和容量 |
 | G | `core/gate.ts`、`gate/`、`workflow/bound-checks.ts`、`workflow/reviews.ts` | 41.1、41.3 复用候选、验收与策略版本校验，拒绝过期证据 |
 | M | `workflow/merge.ts`、`workflow/merge-replay.ts` | 41.1 处理显式入队、目标前进、冲突、写前核对与本地同步 |
 | DB、Q | `store/store.ts`、`store/schema-v6.ts`、`core/core.ts`、合并条目与产物归档 | 41.3 业务状态与执行意图一致，跨进程执行可追溯，不增加第二个业务写者 |
@@ -408,12 +408,12 @@ Telegram 的特殊点：
 
 ### 路由与调度规则
 
-1. 过滤：目标角色能力已验证且通过、版本与环境匹配、runtime_status 为 idle 或有空闲槽位、额度不为 limited。
+1. 过滤：目标角色能力已验证且通过、版本与环境匹配、在线且额度不为 limited。资格与容量分别判断，按[调度矩阵](specs/coordinator-command-center/design.md#412-调度与资格判定)处理等待和恢复。
 2. 审查独立性划分为 `L0～L3`，项目默认下限 `L2`（异 harness 新会话，且审查者未曾写过该候选的任何轮次；`L3` 为异 harness 且异模型族）；没有满足下限的合格审查者则阻塞在 `WAITING_INPUT`，不静默降级。优先补齐内置 Codex 与经 ACP 接入的 Antigravity 的只读审查认证（决策 0023、0024）。
 3. 应用用户指定（草稿开发模型选择，决策 0021）与项目偏好。
 4. 平局按空闲优先、负载更低、近期已验证成功记录排序；这些只用于排序和展示，不做自学习。
 5. 检查 scope_paths 重叠，决定并行或排队。
-6. 写入 RoutingDecision，与派工 Effect 同一事务。
+6. 派工时复核版本和容量，RoutingDecision、Attempt、ownership 与派工 Effect 同事务。
 
 ### v0.8 可信交付门禁与策略信任根摘要（planned，决策 0022～0024）
 

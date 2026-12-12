@@ -11,6 +11,7 @@ import d from './Dialog.module.css';
 import { ErrorLine } from './Message';
 import { useToast } from './Toast';
 import s from './AgentFleet.module.css';
+import { rejectionLabel, waitLabel } from './routingLabels';
 import { AgentIcon, AgentOverview, Runtime, agentKey, agentName } from './AgentOverview';
 import { PageHeader } from './PageHeader';
 import { Skeleton } from './Skeleton';
@@ -395,6 +396,20 @@ function AgentDrawer({
         </button>
       </header>
       <div className={s.drawerBody}>
+        {a.routing && (
+          <p className={s.hint} role="status">
+            {tr('当前任务', 'Current task')} · {a.routing.phase} ·{' '}
+            {rejectionLabel(a.routing) ||
+              (a.routing.selected ? tr('预选', 'Preferred') : tr('符合资格', 'Qualified'))}
+            {a.routing.queueWait && <> · {waitLabel(a.routing.queueWait)}</>}
+          </p>
+        )}
+        {a.maxConcurrency !== undefined && (
+          <p className={s.hint}>
+            {tr('跨项目槽位占用', 'Slots in use across projects')} · {a.activeRuns} /{' '}
+            {a.maxConcurrency}
+          </p>
+        )}
         {assigned && (
           <p className={s.hint}>{tr('已配置到当前项目', 'Assigned to current project')}</p>
         )}
@@ -742,15 +757,19 @@ function AgentDrawer({
 export function AgentFleet({
   manage,
   workflow,
+  routingTask,
+  onOpenTask,
 }: {
+  routingTask?: string;
+  onOpenTask?: (id: string) => void;
   manage: boolean;
   workflow?: ProjectView['workflow'];
 }) {
   const { tr } = useI18n();
   const client = useQueryClient();
   const agents = useQuery({
-    queryKey: ['agents'],
-    queryFn: () => api<AgentView[]>('agents_list'),
+    queryKey: routingTask ? ['agents', routingTask] : ['agents'],
+    queryFn: () => api<AgentView[]>('agents_list', routingTask ? { taskId: routingTask } : {}),
     refetchInterval: 2000,
   });
   const [adding, setAdding] = useState(false);
@@ -794,6 +813,13 @@ export function AgentFleet({
           )
         }
       />
+      {routingTask && onOpenTask && (
+        <div>
+          <button className={b.ghostCompact} onClick={() => onOpenTask(routingTask)}>
+            {tr('返回任务', 'Return to task')} · {routingTask.slice(0, 8)}
+          </button>
+        </div>
+      )}
       {agents.error && <ErrorLine text={agents.error.message} />}
       {!!agents.data?.length && (
         <AgentOverview

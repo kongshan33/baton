@@ -167,7 +167,9 @@ import { prepareTaskRework } from '../workflow/rework.js';
 import { resolveCommitMessageWait } from '../git/message-wait.js';
 import { checkpointRollback, diffCheckpoints, listCheckpoints } from '../workspace/checkpoints.js';
 import { Scheduler } from '../workflow/scheduler.js';
-import type { IntegrationSnapshot } from '../workflow/router.js';
+import { routeBlock } from '../workflow/router.js';
+import { previewRouting } from '../workflow/routing-facts.js';
+import { blockRouting, DispatchCommitError } from '../workflow/dispatch.js';
 import { decodeFeedEvent } from './schemas.js';
 import { MemoryAdmin, retention } from './memory.js';
 import { parseStatsRange, statsExport } from '../workflow/metrics.js';
@@ -566,13 +568,13 @@ export class App {
     }
   }
   /**
-   * Start-availability gates shared by `tasks_get` and `tasks_draft_start` (R24.14): a missing
+   * Start-availability gates shared by `draft_get` and `tasks_draft_start` (R24.14): a missing
    * verified developer integration or missing Git identity disables both start buttons, and the
    * authorization transaction applies the same predicate.
    */
-  private startGates(projectId: string) {
+  private startGates(projectId: string, task: Task) {
     const row = readProjectRow(this.store, projectId);
-    const agent = agentGate(new Registry(this.store));
+    const agent = agentGate(new Registry(this.store), task);
     const identity = row?.repoPath ? gitIdentityGate(row.repoPath) : undefined;
     return {
       agent: agent.ok
@@ -2055,7 +2057,7 @@ export class App {
           throw error;
         }
       },
-      agents_list: ({ principal: p, via }) => {
+      agents_list: ({ principal: p, via }, a) => {
         const allowed =
           p.role === 'owner'
             ? undefined
@@ -2069,7 +2071,28 @@ export class App {
           via === 'command_center' && p.role === 'owner' ? this.integrations.list() : [];
         const certStates =
           via === 'command_center' && p.role === 'owner' ? this.integrations.certifyStates() : [];
-        return fleetAgents(this.store, this.integrations, setups, allowed, certStates);
+        const task = a.taskId ? this.task(p, text(a.taskId, 'taskId', 200)) : undefined;
+        const agents = fleetAgents(this.store, this.integrations, setups, allowed, certStates);
+        if (!task || !['DRAFT', 'QUEUED', 'WAITING_INPUT'].includes(task.status)) return agents;
+        const preview = previewRouting(this.store, task);
+        const queueWait =
+          task.status === 'QUEUED' ? new Scheduler(this.store).queueWait(task, p.taskIds) : null;
+        return agents.map((agent) => {
+          const candidate = preview.candidates.find((c) => c.id === agent.id);
+          if (!candidate) return agent;
+          return {
+            ...agent,
+            routing: {
+              taskId: task.id,
+              phase: task.phase,
+              rejected: candidate.rejected,
+              missing: candidate.missing,
+              queueWait,
+              quotaResetsAt: candidate.quotaResetsAt,
+              selected: !queueWait && preview.chosen === agent.id,
+            },
+          };
+        });
       },
       project_purge: ({ principal: p }, a) => {
         owner(p);
@@ -2331,7 +2354,7 @@ export class App {
           const baseCommit = latestNonBaseline?.base ?? baselineCandidate?.tree ?? null;
           const routingRows = this.store.db
             .prepare(
-              'SELECT id, phase, chosen_integration_id, doc, created_at FROM routing_decisions WHERE task_id=? ORDER BY created_at',
+              'SELECT id, phase, chosen_integration_id, doc, created_at FROM routing_decisions WHERE task_id=? ORDER BY created_at, rowid',
             )
             .all(t.id) as {
             id: string;
@@ -2382,12 +2405,25 @@ export class App {
                   : Array.isArray(rec.rejected) && rec.rejected.length > 0
                     ? rec.rejected.join(', ')
                     : null;
-              return { integrationId, selected, reason };
+              return {
+                integrationId,
+                selected,
+                reason,
+                ...(Array.isArray(rec.rejected) ? { rejected: rec.rejected } : {}),
+                ...(Array.isArray(rec.missing) ? { missing: rec.missing } : {}),
+                ...(typeof rec.quotaResetsAt === 'number'
+                  ? { quotaResetsAt: rec.quotaResetsAt }
+                  : {}),
+                ...(typeof rec.independenceLevel === 'string'
+                  ? { independenceLevel: rec.independenceLevel }
+                  : {}),
+              };
             });
             return {
               id: r.id,
               phase: r.phase,
               chosen: r.chosen_integration_id ?? null,
+              ...(typeof parsed.runId === 'string' ? { runId: parsed.runId } : {}),
               effectiveModel:
                 typeof parsed.effectiveModel === 'string' ? parsed.effectiveModel : null,
               requestedPreference: reqPref,
@@ -2487,6 +2523,7 @@ export class App {
             requests: f.requests,
             attempts: f.attempts.map((x) => ({
               runId: x.runId,
+              routingDecisionId: x.routingDecisionId,
               phase: x.phase,
               status: x.status,
               driver: x.driver,
@@ -2534,6 +2571,9 @@ export class App {
               }),
             ),
             routingDecisions,
+            ...(t.status === 'QUEUED'
+              ? { queueWait: new Scheduler(this.store).queueWait(t, p.taskIds) }
+              : {}),
             repairRouting:
               (pipeline as { repairRouting?: unknown[] } | undefined)?.repairRouting ?? [],
             developerHistory: pipeline?.developerHistory ?? [],
@@ -2685,10 +2725,52 @@ export class App {
       tasks_resume: ({ principal: p }, a) => {
         manage(p);
         const t = this.task(p, a.taskId);
-        if (t.status === 'PAUSED' && !this.store.get('pipelines', t.id))
-          this.withCore(t.projectId, (core) => core.resumeBeforeDispatch(t.id));
-        else this.flow.resume(t.id);
-        return { resumed: true };
+        const resume = () => {
+          if (!this.store.get('pipelines', t.id))
+            this.withCore(t.projectId, (core) => core.resumeBeforeDispatch(t.id));
+          else this.flow.resume(t.id);
+          return { resumed: true };
+        };
+        if (a.requestId === undefined) return resume();
+        // Closing a routing request and requeueing it is a single owner action.
+        owner(p);
+        return this.store.tx(() => {
+          const request = this.store.get<InputRequest>(
+            'requests',
+            text(a.requestId, 'requestId', 200),
+          );
+          if (!request || request.taskId !== t.id || request.meta?.action !== 'retry_routing')
+            throw new ApiError(409, 'routing request not found');
+          if (request.status === 'answered' && request.answer === 'retry_routing')
+            return { resumed: true, duplicate: true };
+          const task = this.task(p, t.id);
+          const pipeline = this.store.get<Pipeline>('pipelines', t.id);
+          if (
+            request.status !== 'open' ||
+            task.status !== 'WAITING_INPUT' ||
+            task.activeRun ||
+            task.stopRequested ||
+            task.specVersion !== request.specVersion ||
+            task.phase !== request.meta.phase ||
+            task.inputSeq !== request.meta.inputSeq ||
+            (pipeline?.candidateId ?? null) !== request.meta.candidateId ||
+            pipeline?.policyVersion !== request.meta.policyVersion ||
+            this.store.db.prepare('SELECT 1 FROM ownership WHERE task_id=?').get(t.id)
+          )
+            throw new ApiError(409, 'routing request is stale or execution is still active');
+          const reason = routeBlock(previewRouting(this.store, task));
+          if (reason && reason !== 'no_slot')
+            throw new ApiError(
+              409,
+              tr(
+                '仍无合格的 Agent，请检查认证和额度。',
+                'No qualified agent. Check certification and quota.',
+              ),
+              reason,
+            );
+          this.withCore(t.projectId, (core) => core.answer(request.id, 'retry_routing'));
+          return resume();
+        });
       },
       tasks_approve: ({ principal: p }, a) => {
         owner(p);
@@ -2763,7 +2845,7 @@ export class App {
               parentId: t.id,
               needsDefinition: false,
             } satisfies Relation);
-            const gates = this.startGates(t.projectId);
+            const gates = this.startGates(t.projectId, draft);
             const avail = this.contracts.availability(draft.id, gates);
             let finalTask = this.store.get<Task>('tasks', draft.id)!;
             if (avail.confirm.available) {
@@ -2839,7 +2921,7 @@ export class App {
         const latestRound = this.store.db
           .prepare('SELECT round FROM coordinator_runs WHERE task_id=? ORDER BY round DESC LIMIT 1')
           .get(t.id);
-        const avail = this.contracts.availability(t.id, this.startGates(t.projectId));
+        const avail = this.contracts.availability(t.id, this.startGates(t.projectId, t));
         return {
           task: t,
           fieldSources: t.fieldSources ?? {},
@@ -3037,7 +3119,7 @@ export class App {
           decidedBy: p.id,
           via: via as 'command_center' | 'cli',
           idempotencyKey: typeof a.idempotencyKey === 'string' ? a.idempotencyKey : undefined,
-          extraGates: this.startGates(t.projectId),
+          extraGates: this.startGates(t.projectId, t),
         });
         closeDraftSession(this.store, t.id);
         return res;
@@ -3448,50 +3530,24 @@ export class App {
         }>
       ).map((r) => r.id),
     );
-    const activeRunsByInt = new Map<string, number>();
-    for (const p of this.store.all<Pipeline>('pipelines')) {
-      const t = this.store.get<Task>('tasks', p.id);
-      if (t?.activeRun && activeProjectIds.has(t.projectId)) {
-        const activeInt =
-          p.stage === 'review' ? (p.series?.integrationId ?? p.developer) : p.developer;
-        activeRunsByInt.set(activeInt, (activeRunsByInt.get(activeInt) ?? 0) + 1);
-      }
+    const scheduler = new Scheduler(this.store);
+    const schedulePlan = this.draining ? null : scheduler.evaluate();
+    const allowedQueued = new Map(schedulePlan?.dispatches.map((d) => [d.taskId, d]));
+    for (const skip of schedulePlan?.skipped ?? []) {
+      if (skip.reason !== 'no_eligible' && skip.reason !== 'quota_limited') continue;
+      const task = this.store.get<Task>('tasks', skip.taskId)!;
+      if (blocked.has(task.projectId)) continue;
+      this.withCore(task.projectId, (core) => blockRouting(core, task, scheduler));
     }
-    const registry = new Registry(this.store);
-    const liveIntegrations: IntegrationSnapshot[] = this.store
-      .all<Integration>('integrations')
-      .map((i) => {
-        const active = activeRunsByInt.get(i.id) ?? 0;
-        return {
-          id: i.id,
-          kind: i.kind,
-          executable: i.command[0],
-          roleVerified: registry.eligible(i.id, 'developer'),
-          reviewerVerified: registry.eligible(i.id, 'reviewer'),
-          quota: 'ok',
-          runtimeStatus: active > 0 ? 'busy' : 'idle',
-          maxConcurrency: 4,
-          activeRuns: active,
-          recentVerifiedSuccesses: 0,
-        };
-      });
-    const schedulePlan =
-      !this.draining && liveIntegrations.length > 0
-        ? new Scheduler(this.store).evaluate(liveIntegrations)
-        : null;
-    const allowedQueued = schedulePlan
-      ? new Set(schedulePlan.dispatches.map((d) => d.taskId))
-      : null;
 
     // Lazily materialize worktree + Pipeline for QUEUED tasks started via tasks_draft_start.
     if (!this.draining) {
-      const allIntegrations = this.store.all<Integration>('integrations');
       for (const t of this.store.all<Task>('tasks')) {
         if (t.status !== 'QUEUED' || t.activeRun) continue;
         if (this.store.get<Pipeline>('pipelines', t.id)) continue;
         if (blocked.has(t.projectId)) continue;
         if (!isProjectSchedulable(this.store, t.projectId)) continue;
-        if (allowedQueued && !allowedQueued.has(t.id)) continue;
+        if (!allowedQueued.has(t.id)) continue;
         try {
           const project = this.store.get<Project>('projects', t.projectId);
           if (!project) throw new Error(`Project missing: ${t.projectId}`);
@@ -3535,23 +3591,8 @@ export class App {
             }
             this.authorizeWorkspaces(c, t.projectId, ws, { id: 'scheduler' });
           });
-          const dispatch = schedulePlan?.dispatches.find((d) => d.taskId === t.id);
-          const developer =
-            (dispatch?.integrationId && registry.eligible(dispatch.integrationId, 'developer')
-              ? dispatch.integrationId
-              : null) ||
-            project.workflow?.developer ||
-            dispatch?.integrationId;
-          if (!developer) {
-            throw new Error('No developer integration available for queued task');
-          }
-          const certifiedReviewers = allIntegrations
-            .filter((i) => i.id !== developer && registry.eligible(i.id, 'reviewer'))
-            .map((i) => i.id);
-          const reviewers =
-            certifiedReviewers.length > 0
-              ? certifiedReviewers
-              : (project.workflow?.reviewers ?? []);
+          const developer = allowedQueued.get(t.id)!.integrationId;
+          const reviewers = (project.workflow?.reviewers ?? []).filter((id) => id !== developer);
           this.flow.configure(t.id, {
             developer,
             reviewers,
@@ -3580,13 +3621,14 @@ export class App {
       if (blocked.has(t.projectId)) continue;
       if (this.draining && !t.activeRun) continue;
       if (!t.activeRun && !isProjectSchedulable(this.store, t.projectId)) continue;
-      if (t.status === 'QUEUED' && !t.activeRun && allowedQueued && !allowedQueued.has(t.id)) {
+      if (t.status === 'QUEUED' && !t.activeRun && !allowedQueued.has(t.id)) {
         continue;
       }
       if (!terminal.has(t.status) || t.activeRun) {
         try {
           this.flow.tick(t.id);
-        } catch {
+        } catch (error) {
+          if (error instanceof DispatchCommitError) throw error;
           this.withCore(t.projectId, (c) => {
             if (
               !terminal.has(c.task(t.id).status) &&

@@ -11,6 +11,7 @@ import {
   terminal,
   type Approval,
   type InputRequest,
+  type RoutingRetry,
   type Pipeline,
   type Task,
 } from '../domain/types.js';
@@ -255,11 +256,17 @@ export function readAllProjectRows(store: Store): ProjectRow[] {
 
 export function buildNeedsYouContext(store: Store): {
   ctx: NeedsYouContext;
-  requestInfoByTask: Map<string, { id: string; question: string; createdAt: number }>;
+  requestInfoByTask: Map<
+    string,
+    { id: string; question: string; createdAt: number; retry?: RoutingRetry }
+  >;
   questionInfoByTask: Map<string, { id: string; createdAt: number; summary: string }>;
 } {
   const openRequestTaskIds = new Set<string>();
-  const requestInfoByTask = new Map<string, { id: string; question: string; createdAt: number }>();
+  const requestInfoByTask = new Map<
+    string,
+    { id: string; question: string; createdAt: number; retry?: RoutingRetry }
+  >();
   for (const r of store.all<InputRequest & { createdAt?: number }>('requests')) {
     if (r.status === 'open') {
       openRequestTaskIds.add(r.taskId);
@@ -269,6 +276,18 @@ export function buildNeedsYouContext(store: Store): {
         requestInfoByTask.set(r.taskId, {
           id: r.id,
           question: r.question,
+          ...(r.meta?.action === 'retry_routing' &&
+          typeof r.meta.decisionId === 'string' &&
+          (r.meta.reason === 'no_eligible' || r.meta.reason === 'quota_limited')
+            ? {
+                retry: {
+                  action: 'retry_routing',
+                  requestId: r.id,
+                  decisionId: r.meta.decisionId,
+                  reason: r.meta.reason,
+                },
+              }
+            : {}),
           createdAt: rAt,
         });
       }
@@ -443,6 +462,7 @@ export function listProjects(
 }
 
 export interface NeedsYouListItem {
+  retry?: RoutingRetry;
   itemId: string;
   projectId: string;
   projectName: string;
@@ -703,6 +723,7 @@ export function listNeedsYou(
 
     allItems.push({
       itemId: `task:${t.id}`,
+      ...(!terminal.has(t.status) && req?.retry ? { retry: req.retry } : {}),
       projectId: project.id,
       projectName: project.name,
       taskId: t.id,

@@ -221,8 +221,8 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 2. THE Capability_Registry SHALL 仅在某角色所需的全部能力的最新观测均为 verified 且 pass，且观测记录的 harness 版本与执行环境指纹与 Integration 当前值一致时，将该角色判定为已验证通过；declared、unknown、fail 或 inconclusive 任一出现时，该角色均判定为未验证通过。
 3. WHEN Integration 的 harness 版本或执行环境指纹改变，THE Capability_Registry SHALL 在下一次路由计算之前，将依赖该版本或指纹的全部角色置为待验证，并保留原有观测记录；在新的观测为 verified 且 pass 之前，Router SHALL 不为这些角色向该 Integration 创建新的派工 Effect。
 4. WHEN Router 为一个阶段选择执行者，THE Router SHALL 在派工 Effect 的同一数据库事务内写入 RoutingDecision，内容包括 task_id、阶段、rule_version、选中的 Integration，以及每个候选 Integration 的资格、排序因素与拒绝原因；IF 该事务提交失败，THEN THE Router SHALL 让 RoutingDecision 与派工 Effect 都不留下记录，任务保持原状态。
-5. IF Integration 的额度状态为 limited、目标角色未按第 2 条验证通过，或运行状态不是 idle 且没有空闲槽位，THEN THE Router SHALL 将该 Integration 排除在候选之外，并在 RoutingDecision 中为每个被排除的 Integration 记录至少一条对应的排除原因（额度受限、角色未验证、无空闲槽位）。
-6. IF 过滤后没有任何合格候选 Integration，THEN THE Router SHALL 不创建派工 Effect，写入 chosen 为空且包含全部候选拒绝原因的 RoutingDecision，并将任务置为 WAITING_INPUT，给出缺少的认证项或受限原因；对审查阶段，Router SHALL 不改选作者 Session 作为审查者。
+5. THE Router SHALL 先按当前角色证据、版本与指纹、可用性、历次写入者与审查策略、失败记录和有效额度筛选资格，再核对槽位。每个被排除者须记录具体原因及缺失能力。仅空闲槽不足的合格者仍算具备资格，按 R9 等待。接单预览使用相同规则，不占槽。
+6. IF 没有符合第 5 条资格的 Integration（包括仅因额度受限而无人可选），THEN THE Router SHALL 写入 chosen 为空的 RoutingDecision，保留候选和证据，进入 WAITING_INPUT，给出各项排除原因、补充认证或恢复额度后重试的动作。相同阻塞只开一条请求，不派工，不自审。重试须核对请求和版本，经调度器重新竞争容量。若有合格者只因容量不足，保持 QUEUED，不创建人工请求或派工 Effect。
 7. WHEN 用户在 Command_Center 查看任务的某个阶段，THE Command_Center SHALL 显示该阶段最新 RoutingDecision 中的选中者、每个被拒绝 Integration 及其拒绝原因；IF 该阶段没有 RoutingDecision，THEN THE Command_Center SHALL 显示该阶段无路由记录，而不是显示推断的理由。
 8. FOR ALL 相同的 Integration 快照、任务输入与 rule_version，Router 的选择结果 SHALL 与用 RoutingDecision 中记录的输入重新计算的结果完全一致，包括选中者与候选排序；排序因素完全相同时，Router SHALL 按 integration_id 的固定顺序打破平局（确定性属性）。
 9. WHERE 任务在 DRAFT 阶段记录了用户指定的开发工具或模型（`developer_preference`，见 Requirement 6 第 14 至 18 条），THE Router SHALL 在开发与修复阶段将该工具列为最高偏好；IF 该工具因 `quota_limited`、`role_unverified` 或 `failed_this_attempt` 被排除（包括首次派工或 Requirement 4 的自动改派），THEN THE Router SHALL 按既有规则自动选择另一合格开发 Integration，清除原指定的模型覆盖（改用接替工具的本机默认模型，不向其他工具透传原模型名），并在 RoutingDecision 中记录原指定与偏离原因；审查阶段（REVIEW）SHALL 忽略 `developer_preference`，保持独立审查与同源审查规则不变（2026-11-23，决策 0021）。
@@ -351,7 +351,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 
 #### Acceptance Criteria
 
-1. THE Router SHALL 将同时持有执行权的任务数限制为两个值中的较小值：一是全部合格 Integration 的空闲槽位之和（每个 Integration 的 max_concurrency 减 active_runs），二是项目 max_parallel（不小于 1 的整数，未设置时为 2）。
+1. THE Router SHALL 将同时持有执行权的任务数限制为两个值中的较小值：一是全部合格 Integration 的空闲槽位之和（每个 Integration 的 max_concurrency 减 active_runs），二是项目 max_parallel（不小于 1 的整数，未设置时为 2）。有合格者但项目满载、跨项目共享槽用尽或工作区被占用时保持 QUEUED，显示原因，释放后按原顺序自动复评。停写未确认的执行仍占用资源。
 2. WHEN 待调度任务在调度事务内获取执行权前，其 scope_paths 与任一持有执行权任务的 scope_paths 重叠，THE Router SHALL 保持该任务为 QUEUED，并在 blocked_by 中记录全部重叠任务的 task_id 与每个重叠路径。两组 scope_paths 满足以下任一条件即视为重叠：至少一个文件路径同时被双方覆盖；一方路径是另一方路径的目录前缀；无法确定双方 glob 是否相交。
 3. IF 冻结候选时，Candidate 的 changed_files（base_revision 到 candidate_revision 之间改动的文件）中至少有一个文件不在任务当前 spec_version 的 scope_paths 覆盖范围内，THEN THE Baton_Service SHALL 将任务置为 WAITING_INPUT 且不进入 REVIEW，在 Candidate 的 scope_violations 中逐个列出越界文件路径，写入 scope_violation 事件，并保留该 Candidate 与工作区内容不变。
 4. WHEN 用户在 Command_Center 或本机 CLI 通过 Requirement 19 的契约修改流程确认扩大范围，THE Contract_Builder SHALL 将越界文件并入 scope_paths，并按 Requirement 19 第 7 条的应用步骤（适用时按第 11 条）把 spec_version 加 1、写入 Decision、生成绑定新 spec_version 的授权快照，并将绑定旧 spec_version 的全部 CheckRun、Review 与人工验收证据标记为不具备门禁资格。
@@ -995,7 +995,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 #### Acceptance Criteria
 
 1. THE Capability_Registry 与 Router SHALL 为每个已注册 Integration 记录底层模型族标识（可核验时记录模型族，未知时标 `unknown`），并将审查独立性划分为四个等级：`L0`（同会话）、`L1`（同 harness 新会话，即同源审查）、`L2`（异 harness 新会话，且审查者未曾写入该候选的任何历史轮次）、`L3`（异 harness 且异模型族的新会话，且未曾写入该候选）。
-2. THE Baton_Service SHALL 将项目审查独立性下限 `minReviewerIndependence` 默认设为 `L2`；审查者不得是写过该候选（含初次开发与历次修复）的任何 harness；当不存在满足项目下限的已认证审查者时，THE Router SHALL 将任务置入 `WAITING_INPUT` 并列出缺失认证项，不静默降级；实际审查独立性等级写入汇报卡，低于项目下限（仅在用户于 Command_Center 显式调整项目策略后）计为偏差。
+2. THE Baton_Service SHALL 将项目审查独立性下限 `minReviewerIndependence` 默认设为 `L2`；审查者不得是写过该候选（含初次开发与历次修复）的任何 harness；当不存在满足项目下限的已认证审查者时，THE Router SHALL 将任务置入 `WAITING_INPUT` 并列出缺失认证项，不静默降级。已满足独立性和资格、仅暂时满载的审查者适用 R9，等待期间不得改用同源审查。实际审查独立性等级写入汇报卡，低于项目下限（仅在用户于 Command_Center 显式调整项目策略后）计为偏差。
 3. THE Capability_Registry SHALL 支持在 `work/p0` 隔离仓库中对内置 **Codex** 适配器及经 ACP 协议注册的 **Antigravity** 执行开发角色与只读审查角色（只读边界金丝雀 + 连续 3 次首轮有效审查契约）的实测认证，认证通过后纳入 `L2 / L3` 异构开发与审查路由池。
 4. THE Baton_Service SHALL 在构造独立审查上下文时注入 4 条强制防雷红线清单（反需求外加戏、反硬编码与假实现、最小改动反顺手重构、资源与并发安全），并校验结构化 JSON 审查报告中每条红线均给出明确 `verdict`；判定不通过时必须附带候选 diff 中真实存在的 `file:line` 引用，缺失引用或空白通过按契约无效（Requirement 2 第 4 条）处理。
 5. WHEN 门禁代码检查失败（`FAIL`）或独立审查返回 `changes_requested` 时，THE Router SHALL 执行两轮修复路由并把“修复换人”与“额度/认证故障改派（Requirement 4）”分开计数：（a）第 1 轮修复（`round = 1`）保留原开发者（原会话未超 60% 上下文且健康则续接，否则以完整事实记录在同 harness 重建会话）；（b）第 2 轮修复（`round = 2`）检查阻断问题是否与上一轮为同一未解决问题——若是则确认停写后以结构化交接包改派给异构开发者（排除所有已担任本任务审查者的 harness，每任务最多修复换人 1 次），若为新引入的局部问题则保留原开发者。

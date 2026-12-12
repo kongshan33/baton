@@ -1,11 +1,7 @@
+import { Registry } from '../agents/registry.js';
 import type { CertifyState, Integrations } from '../agents/integrations.js';
 import { COORDINATOR_REQUIRED_CAPABILITIES } from '../coordinator/select.js';
-import {
-  fingerprintMatches,
-  launcherFor,
-  resolveLauncher,
-  REQUIRED_CAPABILITIES,
-} from '../domain/integration.js';
+import { fingerprintMatches, REQUIRED_CAPABILITIES } from '../domain/integration.js';
 import type { Integration, Task } from '../domain/types.js';
 import { latestObservations } from '../store/observations.js';
 import type { Store } from '../store/store.js';
@@ -23,6 +19,7 @@ export function fleetAgents(
   allowed?: Set<string>,
   certifyStates: CertifyState[] = [],
 ): AgentView[] {
+  const facts = new Map(new Registry(store).routingSnapshot().map((i) => [i.id, i]));
   const runs = store.db
     .prepare(
       `SELECT json_extract(a.doc,'$.driver.name') AS integrationId,
@@ -32,9 +29,10 @@ export function fleetAgents(
     .all() as Run[];
   const supportedKinds = new Set(['codex', 'claude', 'acp']);
   const agents = store
-    .all<Integration & { quotaSnapshot?: { state: string; resetsAt?: number } }>('integrations')
+    .all<Integration>('integrations')
     .filter((i) => !i.removed && supportedKinds.has(i.kind) && (!allowed || allowed.has(i.id)));
   const registered = agents.map((i): AgentView => {
+    const slot = facts.get(i.id)!;
     const observations = latestObservations(store, i.id);
     const current = !i.identityBlocked && fingerprintMatches(i);
     const certified = (cap: string) =>
@@ -72,19 +70,16 @@ export function fleetAgents(
           o.certification?.probeId === contract?.certification?.probeId,
       );
     let runtimeStatus: AgentView['runtimeStatus'] = 'idle';
-    if (!resolveLauncher(launcherFor(i))) runtimeStatus = 'offline';
-    else if (
-      active.some((run) => run.failure === 'quota') ||
-      (i.quotaSnapshot?.state === 'limited' &&
-        (!i.quotaSnapshot.resetsAt || i.quotaSnapshot.resetsAt > Date.now()))
-    )
-      runtimeStatus = 'quota_limited';
+    if (slot.runtimeStatus === 'offline') runtimeStatus = 'offline';
+    else if (slot.quota === 'limited') runtimeStatus = 'quota_limited';
+    else if (slot.unavailable) runtimeStatus = 'blocked';
     else if (
       active.some((run) => ['WAITING_INPUT', 'RECOVERING', 'PAUSED'].includes(run.taskStatus)) ||
       effectiveFailedStep === 'cleanup_unconfirmed'
     )
       runtimeStatus = 'blocked';
-    else if (active.length || effectiveStatus === 'certifying') runtimeStatus = 'busy';
+    else if (slot.runtimeStatus === 'busy' || effectiveStatus === 'certifying')
+      runtimeStatus = 'busy';
     const coordinator: AgentView['coordinator'] =
       i.kind === 'claude' || i.kind === 'codex'
         ? (() => {
@@ -129,6 +124,8 @@ export function fleetAgents(
       version: i.version,
       modelFamily: i.modelFamily,
       runtimeStatus,
+      activeRuns: slot.activeRuns,
+      maxConcurrency: slot.maxConcurrency,
       ...setup,
       status: effectiveStatus,
       failedStep: effectiveFailedStep,

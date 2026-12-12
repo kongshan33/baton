@@ -1,0 +1,208 @@
+{
+  "base": "cb16fdf7cc1a5e1d3f824d84e26bba351b5da54d",
+  "date": "2026-12-12",
+  "stage": "41.2",
+  "environment": "Local macOS x64, Git fixtures, SQLite, scripted integrations. No provider calls.",
+  "baseline": {
+    "command": "sh tools/test-delivery.sh --test-name-pattern=\"^41[.]2 \"",
+    "exit": 1,
+    "observation": "Additional read-only observation on baseline after reviewer revocation",
+    "task": "d597ab2a-20a8-4440-a3d2-6b055ab11370",
+    "candidate": "1f0dc13c-6aeb-4383-8b85-c5740800a2ce",
+    "phase": "REVIEW",
+    "status": "QUEUED",
+    "queueObservations": 40,
+    "allowedQueued": [],
+    "skipped": "no_slot_or_eligible",
+    "reviewerVerified": false,
+    "review_contract": "fail",
+    "requests": 0,
+    "needs": 0,
+    "routingDecisions": 0,
+    "attempts": [
+      [
+        "IMPLEMENT",
+        "author"
+      ]
+    ]
+  },
+  "retest": {
+    "command": "sh tools/test-delivery.sh --test-name-pattern=\"^41[.]2 reviewer disqualified\"",
+    "exit": 0,
+    "observation": {
+      "task": "cded2d29-1b8a-4eb4-bf71-49319382d776",
+      "candidate": "a85034fb-a0a0-44cd-9e51-63930b07de1b",
+      "checks": [
+        "01402937-6460-40a7-8d2c-5f7e4292a891"
+      ],
+      "request": "ee5708cf-1c96-453d-b249-340e2826a81b",
+      "rejected": [
+        {
+          "integrationId": "author",
+          "rejected": [
+            "same_harness"
+          ],
+          "missing": []
+        },
+        {
+          "integrationId": "reviewer",
+          "rejected": [
+            "role_unverified"
+          ],
+          "missing": [
+            "review_contract"
+          ]
+        }
+      ],
+      "routing": [
+        {
+          "decisionId": "96749d09-4770-43f7-9468-080439fcf8ba",
+          "chosen": "author",
+          "runId": "c945a755-1ead-4bcf-80a0-47c16e9e0b5c"
+        },
+        {
+          "decisionId": "2396b55a-60e7-4808-bdb9-934a545de950",
+          "chosen": null,
+          "runId": null
+        },
+        {
+          "decisionId": "8e212d28-fb58-4d26-9e1e-2950a52749d6",
+          "chosen": "reviewer",
+          "runId": "ea3b4758-7225-4edd-ab21-3ae7f443a983"
+        }
+      ],
+      "effects": [
+        "launch:c945a755-1ead-4bcf-80a0-47c16e9e0b5c",
+        "launch:ea3b4758-7225-4edd-ab21-3ae7f443a983"
+      ],
+      "status": "DONE",
+      "open": 0,
+      "needs": 0
+    }
+  },
+  "codeSha256": {
+    "apps/server/src/agents/integrations.ts": "b2b849303f9e034cdc1128ff5010a5e3a3ffd09afcb4a727fd219f1ce856b53d",
+    "apps/server/src/agents/registry.ts": "9603bf499174083ef4caa9c9201d269c11bdd0cee944c9bfacb4f2a14b0797ca",
+    "apps/server/src/core/core.ts": "4fe727559d0b38049a4e7e306d5b0fe17607f7aa532192c1aeaa36d8aead4374",
+    "apps/server/src/domain/types.ts": "522798b207905a0c5489dee9c5e3c3d1152b6bc609bfc6f844562d9a5afa2cad",
+    "apps/server/src/knowledge/context.ts": "88d6d17f4187bc1aae379f6b7c89fa64ce84afb7cd1d359fd2eb5f4000046bb8",
+    "apps/server/src/projects/discover.ts": "5bbb2b73662ac751b9edb5445cd547031e4d8fd0cfc164e0dcf81a05e9f5803d",
+    "apps/server/src/projects/projects.ts": "b19277bae5dc04d55618ec2e6c48f19170ffab76780645a221d24814b721935d",
+    "apps/server/src/server/app.ts": "9ab7831acc9140d7c8ab6147eb368e6b894291285cbadf077865c43eb51972e2",
+    "apps/server/src/server/fleet.ts": "9f9979f9f9a0e3f2c5272d05d38e0c662b6c132756b8d3e22a6eaeb760f9c7e4",
+    "apps/server/src/server/types.ts": "389ac76ffb5d1ae443569d9ed85f9b70cbb29640ccbe3d3c6cd9f8b141e69150",
+    "apps/server/src/workflow/author-tests.ts": "58ce711084b9ef0ab5f4f73bf00c724cf835cdfddca753702e3861e926dec9fa",
+    "apps/server/src/workflow/contract.ts": "d023f18dcf9f8c583fffcbcbccb0235f88b018f302e533c7f3de0cdfc192f715",
+    "apps/server/src/workflow/dispatch.ts": "3d292c464aa05e668a9a2578e25aaf708a44e4ec381b66f1970a034385f3ae1c",
+    "apps/server/src/workflow/router.ts": "9d9b0ed7903485054239badcacf751039a69e9735928ed27fad34c17865e0631",
+    "apps/server/src/workflow/routing-facts.ts": "9500b0ba217ac8f3999462d1f38a2946fd056a2af655f615fdcd7b8529ebee32",
+    "apps/server/src/workflow/scheduler.ts": "5ec4c7e09f0b39f5d096d5d15d89020a5c8abeffd97e8ab263ee9c3d4cc2629f",
+    "apps/server/src/workflow/workflow.ts": "2b11207150a4c9f68ca63de8c8aa4e9cbc2d32d34738b6a47510f2d19f2e1b9e",
+    "apps/server/tests/acceptance/trusted-delivery.ts": "39e1a5a9ffa6ed1f6975132df4ea3db3410cba8e3bc21a40a115ffcaac82f0c0",
+    "apps/server/tests/support/scenario.ts": "6eef3fca66b3ea744ce165755282a7376d4f1e3764acf234cf59e23b6232f2cc",
+    "apps/server/tests/unit/delivery-handoff.test.ts": "9ef7dabe7b2b233fe9032b629a9fc081a20016d316fee5dce4e58b52df604447",
+    "apps/server/tests/unit/web-e2e.test.ts": "8f55b7fda980140cb938aa3aa5374768d0991b46fa2c4de3733d41f3e9da180a",
+    "apps/web/src/Console.tsx": "74fe384ff8a50e218703bb5d3b671e02bd819a56769181d69ec38f7c113fcb5e",
+    "apps/web/src/components/AgentFleet.tsx": "64396f119481b21e28f779c028c2dca61974ce0567ec146aba5d6c46f3e0bc1e",
+    "apps/web/src/components/RunningView.tsx": "ff4f902836cedf1baa1c1a129dcc3df3752025aea110b56ffef808d5576c8ade",
+    "apps/web/src/components/routingLabels.ts": "2815c52653f86efad34fa506553bbd593c1f09fb231ab1c754474f035d82f258",
+    "apps/web/src/navigate.ts": "2f402161cf509fdc5729d2b6bb913c8fb5faa2188eb4a83353b1df7dcbe85042",
+    "apps/web/src/types.ts": "bb21776a7fa2e9bfdcea40c9d352d04b8a964ed19fc09b75882c66a9014cf36f"
+  },
+  "originalSuiteWebTestSha256": "81df8a003296b8cab1de18dc187815642817d3f3070d4a80dce06b66cb4e468a",
+  "validation": {
+    "npm run check": {
+      "exit": 0
+    },
+    "routingSpecialized": {
+      "tests": 11,
+      "pass": 10,
+      "fail": 1,
+      "cancelled": 0,
+      "skipped": 0,
+      "exit": 1,
+      "failure": "post-DONE needs count",
+      "followup": "see retest and default suite"
+    },
+    "npm test": {
+      "tests": 571,
+      "pass": 564,
+      "fail": 7,
+      "cancelled": 0,
+      "skipped": 0,
+      "exit": 1,
+      "failedFleetCases": [
+        "quota",
+        "infra",
+        "auth",
+        "independent_developer_required",
+        "report_missing",
+        "review_contract_invalid",
+        "integration_changed"
+      ],
+      "assertion": {
+        "expected": "QUEUED",
+        "actual": "WAITING_INPUT"
+      },
+      "passingDeliveryCases": [
+        "41.1 unchanged target merges the reviewed tree",
+        "41.1 replay must recheck the new candidate with limit 5",
+        "41.1 replay must recheck the new candidate with limit 7",
+        "41.1 automatic push with clean local history",
+        "41.1 automatic push with unpublished local history",
+        "41.1 a second target move invalidates verification, including across restart",
+        "41.1 replay binds all items of the current version and rejects an old receipt by ID",
+        "41.1 competing requests keep FIFO and both contracts on a queue conflict",
+        "41.1 conflict requires a new independently reviewed task and explicit enqueue",
+        "41.1 a crash before push cannot authorize a stale replay receipt",
+        "41.1 remote fast-forward cannot overwrite ignored files in a checked-out branch",
+        "41.1 remote advance during push replays before retry and keeps local unchanged until then",
+        "41.1 rejected push preserves the squash on retry, remote advanced = false",
+        "41.1 rejected push preserves the squash on retry, remote advanced = true",
+        "41.1 restart between local ref CAS and checkout preserves edits and finishes once",
+        "41.1 restart after remote success recovers the exact squash and pending local sync",
+        "41.1 replay commit-msg rejection waits for user edit and preserves the target",
+        "41.2 reviewer disqualified after authorization surfaces an actionable block",
+        "41.2 developer certification, quota reset, fingerprint and cancellation before launch",
+        "41.2 substitute uses its own model and a new reviewer can qualify after authorization",
+        "41.2 dispatch transaction rollback leaves no allocation, effect, decision or slot",
+        "41.2 scope links outlive restart, project and workspace limits release automatically",
+        "41.2 cross-project slot stays reserved until stop, then the queued task runs without a retry",
+        "41.2 review quota recovers from its request, duplicates cannot dispatch after cancellation",
+        "41.2 unconfirmed quota failure keeps ownership through restart and late stop after cancel",
+        "41.2 rechecks task version and quota between context preparation and dispatch",
+        "41.2 confirmed takeover commits once and excludes every writer despite a late old receipt",
+        "41.2 reviewer fingerprint and L3 floor both survive certification changes",
+        "41.2 one task links Needs You, fleet, retry, busy reviewer and automatic recovery"
+      ]
+    },
+    "fleetRetest": {
+      "tests": 7,
+      "pass": 7,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "exit": 0,
+      "passingFleetCases": [
+        "quota",
+        "infra",
+        "auth",
+        "independent_developer_required",
+        "report_missing",
+        "review_contract_invalid",
+        "integration_changed"
+      ]
+    },
+    "npm run test:web": {
+      "exit": 0,
+      "files": 18,
+      "tests": 154,
+      "pass": 154
+    },
+    "handoff": {
+      "tests": 4,
+      "pass": 4,
+      "exit": 0
+    }
+  }
+}

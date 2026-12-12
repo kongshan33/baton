@@ -2,6 +2,8 @@ import type {
   AcceptanceItem,
   CertificationRole,
   RoleCertification,
+  RoutingRetry,
+  QueueWait,
   Assumption,
   BlindCheckRef,
   Decision,
@@ -128,6 +130,7 @@ export interface ProjectView {
   lastSelected?: boolean;
 }
 export interface NeedsYouItem {
+  retry?: RoutingRetry;
   itemId: string;
   projectId: string;
   projectName: string;
@@ -144,6 +147,17 @@ export interface NeedsYouListView {
   nextCursor: string | null;
 }
 export interface AgentView {
+  activeRuns?: number;
+  maxConcurrency?: number;
+  routing?: {
+    taskId: string;
+    phase: Phase;
+    rejected: string[];
+    missing: string[];
+    selected: boolean;
+    queueWait?: QueueWait | null;
+    quotaResetsAt?: number;
+  };
   id: string;
   kind: string;
   version?: string;

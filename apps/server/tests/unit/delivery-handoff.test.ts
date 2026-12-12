@@ -56,7 +56,6 @@ test('delivery handoff rejects a skipped stage, missing evidence or stale pointe
 });
 
 // Keep repaired regressions running even if live evidence is still pending.
-const signed = new Set(rows.filter((row) => row.done).map((row) => row.id));
 const checks = await import('../acceptance/trusted-delivery.js');
 checks.mergeAcceptance();
-if (signed.has('41.2')) checks.routingAcceptance();
+checks.routingAcceptance();

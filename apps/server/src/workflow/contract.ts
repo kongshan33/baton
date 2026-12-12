@@ -5,6 +5,7 @@ import { resolve } from 'node:path';
 import { hash } from '../domain/hash.js';
 import { tr } from '../domain/i18n.js';
 import { shortAcceptanceIds } from '../domain/acceptance.js';
+import { Registry } from '../agents/registry.js';
 import { roleVerified } from '../store/observations.js';
 import { recordIntervention } from '../store/interventions.js';
 import { checkSetGate, checkSetState } from '../checks/sets.js';
@@ -1424,60 +1425,64 @@ export class ContractBuilder {
       .prepare('SELECT id, doc, model_options_json FROM integrations ORDER BY id ASC')
       .all() as { id: string; doc: string; model_options_json?: string | null }[];
 
-    return rows.map((row) => {
-      const integration = JSON.parse(String(row.doc)) as Integration & {
-        quotaSnapshot?: { state?: 'ok' | 'limited' | 'unknown'; resetsAt?: number | null };
-      };
-      const developerVerified = roleVerified(this.store, integration, 'developer');
-      const cachedRaw = row.model_options_json ? JSON.parse(String(row.model_options_json)) : [];
-      const cached: { id: string; label: string }[] = Array.isArray(cachedRaw)
-        ? cachedRaw
-            .map((item) =>
-              typeof item === 'string'
-                ? { id: item, label: item }
-                : item &&
-                    typeof item === 'object' &&
-                    typeof (item as { id?: unknown }).id === 'string'
-                  ? {
-                      id: (item as { id: string }).id,
-                      label:
-                        typeof (item as { label?: unknown }).label === 'string'
-                          ? (item as { label: string }).label
-                          : (item as { id: string }).id,
-                    }
-                  : null,
-            )
-            .filter((x): x is { id: string; label: string } => x !== null)
-        : [];
+    const snapshot = new Map(
+      new Registry(this.store).routingSnapshot(this.now()).map((i) => [i.id, i]),
+    );
+    return rows
+      .filter((row) => snapshot.has(row.id))
+      .map((row) => {
+        const integration = JSON.parse(String(row.doc)) as Integration;
+        const facts = snapshot.get(row.id)!;
+        const developerVerified = facts.roleVerified;
+        const cachedRaw = row.model_options_json ? JSON.parse(String(row.model_options_json)) : [];
+        const cached: { id: string; label: string }[] = Array.isArray(cachedRaw)
+          ? cachedRaw
+              .map((item) =>
+                typeof item === 'string'
+                  ? { id: item, label: item }
+                  : item &&
+                      typeof item === 'object' &&
+                      typeof (item as { id?: unknown }).id === 'string'
+                    ? {
+                        id: (item as { id: string }).id,
+                        label:
+                          typeof (item as { label?: unknown }).label === 'string'
+                            ? (item as { label: string }).label
+                            : (item as { id: string }).id,
+                      }
+                    : null,
+              )
+              .filter((x): x is { id: string; label: string } => x !== null)
+          : [];
 
-      const seen = new Set<string>();
-      const models: IntegrationModelListEntry['models'] = [
-        { id: null, label: tr('跟随工具默认', 'Use tool default'), source: 'default' },
-      ];
-      for (const m of cached) {
-        if (!seen.has(m.id)) {
-          seen.add(m.id);
-          models.push({ id: m.id, label: m.label, source: 'cached' });
+        const seen = new Set<string>();
+        const models: IntegrationModelListEntry['models'] = [
+          { id: null, label: tr('跟随工具默认', 'Use tool default'), source: 'default' },
+        ];
+        for (const m of cached) {
+          if (!seen.has(m.id)) {
+            seen.add(m.id);
+            models.push({ id: m.id, label: m.label, source: 'cached' });
+          }
         }
-      }
-      for (const m of BUILTIN_MODEL_PRESETS[integration.kind] ?? []) {
-        if (!seen.has(m.id)) {
-          seen.add(m.id);
-          models.push({ id: m.id, label: m.label, source: 'preset' });
+        for (const m of BUILTIN_MODEL_PRESETS[integration.kind] ?? []) {
+          if (!seen.has(m.id)) {
+            seen.add(m.id);
+            models.push({ id: m.id, label: m.label, source: 'preset' });
+          }
         }
-      }
 
-      return {
-        id: integration.id,
-        kind: integration.kind,
-        developerVerified,
-        quota: {
-          state: integration.quotaSnapshot?.state ?? 'unknown',
-          resetsAt: integration.quotaSnapshot?.resetsAt ?? null,
-        },
-        models,
-      };
-    });
+        return {
+          id: integration.id,
+          kind: integration.kind,
+          developerVerified,
+          quota: {
+            state: facts.quota,
+            resetsAt: facts.quotaResetsAt ?? null,
+          },
+          models,
+        };
+      });
   }
 
   /**

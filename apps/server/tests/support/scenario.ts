@@ -12,6 +12,7 @@ import {
 import { Registry } from '../../src/agents/registry.js';
 import type { Job } from '../../src/agents/native-driver.js';
 import { git } from '../../src/workspace/workspace.js';
+import { REVIEW_REDLINE_IDS } from '../../src/workflow/review-contract.js';
 import { Workflow } from '../../src/workflow/workflow.js';
 
 export type Mode =
@@ -32,6 +33,7 @@ export type Mode =
   | 'mt-always-invalid'
   | 'mt-session-gone';
 export class ScriptedDriver extends FakeDriver {
+  includeRedlines = false;
   afterFixtureWrite?: (workspace: string) => void;
   context = '';
   execution?: { workspace: string; role: 'developer' | 'reviewer' };
@@ -202,6 +204,12 @@ export class ScriptedDriver extends FakeDriver {
         evidence: 'calc.py:4 now uses multiplication',
       })),
     };
+    if (this.includeRedlines)
+      output.redlines = REVIEW_REDLINE_IDS.map((id) => ({
+        id,
+        verdict: 'pass',
+        evidence: 'calc.py:4 changes only the product expression.',
+      }));
     return JSON.stringify(output);
   }
   /** Same-session correction: appends a round to the open reviewer session. */

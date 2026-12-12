@@ -25,7 +25,7 @@ export type SettingsSection = 'checks' | 'deps' | 'policy' | 'git' | 'global';
 
 export type ConsolePage =
   | { kind: 'home'; focusNeeds?: boolean }
-  | { kind: 'agents' }
+  | { kind: 'agents'; routingTask?: string }
   | { kind: 'merge'; entry?: string }
   | { kind: 'task'; taskId: string }
   | { kind: 'draft'; taskId: string }
@@ -110,7 +110,10 @@ export function readConsolePage(search: string = location.search): ConsolePage {
   }
   switch (params.get('view')) {
     case 'agents':
-      return { kind: 'agents' };
+      return {
+        kind: 'agents',
+        ...(params.get('routingTask') ? { routingTask: params.get('routingTask')! } : {}),
+      };
     case 'needs':
       return { kind: 'home', focusNeeds: true };
     case 'report':
@@ -131,6 +134,7 @@ export function buildConsolePageUrl(
   for (const key of [
     'view',
     'entry',
+    'routingTask',
     'task',
     'draft',
     'running',
@@ -149,6 +153,7 @@ export function buildConsolePageUrl(
     params.delete(key);
   }
   if (page.kind === 'agents' || page.kind === 'merge') params.set('view', page.kind);
+  if (page.kind === 'agents' && page.routingTask) params.set('routingTask', page.routingTask);
   if (page.kind === 'merge' && page.entry) params.set('entry', page.entry);
   if (page.kind === 'home' && page.focusNeeds) params.set('view', 'needs');
   if (page.kind === 'task') params.set('task', page.taskId);

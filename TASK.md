@@ -1,4 +1,4 @@
-# 当前交接 · 41.2 调度与阻塞
+# 当前交接 · 41.3 响应与恢复
 
 **目标**　在保证实际交付可信的前提下，降低每个用户接受结果的人工时间。目标和取舍见 [0027](docs/decisions/0027-delivery-first.md)，验收逐条对照[任务 41](docs/internals/specs/coordinator-command-center/tasks.md#41-可信交付收口)。本页是唯一执行断点，旧对话无需恢复。
 
@@ -8,10 +8,10 @@
 
 ## 下一次从这里开始
 
-- **已完成**　2026-12-12，[41.1 合并与推送](docs/reports/p6/merge-delivery-20261212.md)通过。目标前进后重放并重新验证，冲突解决须独立审查和显式入队，自动推送与重试都核对提交范围，中断后按 SHA 对账。见[原始反例](docs/reports/p6/delivery-baseline-20261212.json)和[本次证据](docs/reports/p6/merge-delivery-20261212.json)。
-- **验证范围**　`sh tools/test-delivery.sh --test-name-pattern="^41[.]1 "` 17/17，`npm run check` 通过，`npm test` 服务端与 Chrome 557/557、Vitest 154/154，`npm run test:harness` 37/37。阶段切换后[交接测试](apps/server/tests/unit/delivery-handoff.test.ts) 19/19。21.18 实测 SSH、pre-push 与裸仓库，25.7 实测同名忽略文件覆盖及回滚拦截。本机缺少 gpg，OpenPGP 未运行。开发和审查使用模拟执行者，未验证生产交付。
-- **当前阻塞**　41.2 尚未实现。授权后撤销审查者资格，任务仍停在 `QUEUED`，预期进入 `WAITING_INPUT`。在最终构建上单独复现，见[入口用例](apps/server/tests/acceptance/trusted-delivery.ts)与[本次观测](docs/reports/p6/merge-delivery-20261212.md#412-交接反例)。
-- **下一步**　从 [41.2.1](docs/internals/specs/coordinator-command-center/tasks.md#task-41-2) 开始，先运行 `sh tools/test-delivery.sh --test-name-pattern="^41[.]2 "`，核对[需求](docs/internals/specs/coordinator-command-center/requirements.md) R2.1～2、R3.2～6、R9、R34.2，先统一临时满载规则，再让接单、派工、恢复与界面共用资格判断。用 `App.tick` 验证无合格开发者、审查失效、额度与槽位满载。容量释放后自动恢复，缺独立审查者须保留候选、列明原因与可执行动作，禁止自审，补齐资格只派发一次。
+- **已完成**　2026-12-12，[41.2 调度与阻塞](docs/reports/p6/routing-20261212.md)通过。41.2.1 复现并统一规则，41.2.2 共用资格与写入历史，41.2.3 区分容量和范围，41.2.4 保留候选并开唯一待办，41.2.5 复核并原子派工，41.2.6 重试、重启、取消和旧回执交错验证，41.2.7 贯通舰队与 Web 并接入默认回归。[41.1 保证](docs/reports/p6/merge-delivery-20261212.md)保留。
+- **验证范围**　`npm run check` 通过。`npm test` 中 41.1 为 17/17、41.2 入口为 11/11，同一任务的 Chrome 对照通过。服务端与 Chrome 564/571，7 个舰队场景仍断言无审查者时 `QUEUED`。按新规则补强断言后定向 7/7，补跑 Vitest 154/154，未重跑全量。模拟执行者与本地检查，真实模型及生产效果未验。
+- **支线交接**　参见[阻塞矩阵](docs/reports/p6/routing-20261212.md#支线交接用阻塞矩阵)、[恢复动作与字段](docs/reports/p6/routing-20261212.md#4127-同一任务的页面与服务端)和[派工唯一性证据](docs/reports/p6/routing-20261212.json)。从原待办重试只会重新排队，实际派工须经过调度器。未确认停写时保留原执行权。
+- **当前阻塞与下一步**　41.2 必需项无遗留。41.3 尚未开始，慢检查期间请求延迟见[原始观测](docs/reports/p6/delivery-baseline-20261212.json)。收到继续指令后从 [41.3.1](docs/internals/specs/coordinator-command-center/tasks.md#task-41-3) 建立可控复现，保留前两阶段回归。
 
 ## 交接与遗留事项
 

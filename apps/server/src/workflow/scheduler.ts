@@ -1,8 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import type { Phase, Task } from '../domain/types.js';
+import { Registry } from '../agents/registry.js';
+import { routingTask } from './routing-facts.js';
+import type { Phase, Task, QueueWait } from '../domain/types.js';
 import type { Store } from '../store/store.js';
 import {
   routeFull,
+  routeBlock,
+  type FullRouteInput,
   type DeveloperPreference,
   type FullRoutingDecision,
   type IntegrationSnapshot,
@@ -31,6 +35,7 @@ export interface SchedulerQueuedTask {
   projectId: string;
   phase: Phase;
   queueKey: number;
+  routing?: FullRouteInput['task'];
   scopePaths: string[];
   workspace?: string | null;
   developerPreference?: DeveloperPreference | null;
@@ -66,15 +71,8 @@ export interface SchedulePlan {
   scopeOverlapBlocks: ScopeOverlapBlock[];
   skipped: Array<{
     taskId: string;
-    reason:
-      | 'project_inactive'
-      | 'repo_unavailable'
-      | 'waiting_merge'
-      | 'predecessor_terminated'
-      | 'project_max_parallel'
-      | 'workspace_busy'
-      | 'scope_overlap'
-      | 'no_slot_or_eligible';
+    reason: QueueWait['reason'];
+    decision?: FullRoutingDecision;
   }>;
 }
 
@@ -97,8 +95,7 @@ export function planSchedule(snapshot: SchedulerSnapshot): SchedulePlan {
   const holdersByProject = new Map<string, SchedulerHolderTask[]>();
   const busyWorkspaces = new Set<string>();
   for (const r of snapshot.runningTasks) {
-    const proj = snapshot.projects[r.projectId];
-    if (!proj || proj.lifecycle !== 'active') continue;
+    // Workspace ownership survives project removal and stop timeouts.
     const list = holdersByProject.get(r.projectId) ?? [];
     list.push({ ...r });
     holdersByProject.set(r.projectId, list);
@@ -156,23 +153,13 @@ export function planSchedule(snapshot: SchedulerSnapshot): SchedulePlan {
       continue;
     }
 
-    if (projectHolders.length >= projectCap) {
-      skipped.push({ taskId: task.id, reason: 'project_max_parallel' });
-      continue;
-    }
-
-    if (task.workspace && busyWorkspaces.has(task.workspace)) {
-      skipped.push({ taskId: task.id, reason: 'workspace_busy' });
-      continue;
-    }
-
     const projectPreference =
       !task.developerPreference && task.phase !== 'REVIEW' && proj.defaultDeveloper
         ? [proj.defaultDeveloper]
         : undefined;
 
     const decision = routeFull({
-      task: {
+      task: task.routing ?? {
         id: task.id,
         phase: task.phase,
         preference: projectPreference,
@@ -184,16 +171,24 @@ export function planSchedule(snapshot: SchedulerSnapshot): SchedulePlan {
     });
 
     if (!decision.chosen) {
-      skipped.push({ taskId: task.id, reason: 'no_slot_or_eligible' });
+      skipped.push({ taskId: task.id, reason: routeBlock(decision)!, decision });
+      continue;
+    }
+
+    if (projectHolders.length >= projectCap) {
+      skipped.push({ taskId: task.id, reason: 'project_max_parallel' });
+      continue;
+    }
+
+    if (task.workspace && busyWorkspaces.has(task.workspace)) {
+      skipped.push({ taskId: task.id, reason: 'workspace_busy' });
       continue;
     }
 
     // Reserve slot & project holder for remaining queued tasks in this pass.
     const chosenInt = integrations.find((i) => i.id === decision.chosen)!;
     chosenInt.activeRuns += 1;
-    if (chosenInt.activeRuns >= chosenInt.maxConcurrency) {
-      chosenInt.runtimeStatus = 'busy';
-    }
+    chosenInt.runtimeStatus = 'busy';
     projectHolders.push({
       id: task.id,
       projectId: task.projectId,
@@ -223,17 +218,19 @@ export function syncScopeOverlapBlocks(
   blocks: readonly ScopeOverlapBlock[],
   now = Date.now(),
 ) {
-  const activeKey = new Set(blocks.map((b) => `${b.taskId}::${b.refTaskId}`));
+  const activeKey = new Map(
+    blocks.map((b) => [`${b.taskId}::${b.refTaskId}`, JSON.stringify(b.paths)]),
+  );
   const existing = store.db
     .prepare(
-      "SELECT id, task_id, ref_task_id FROM blocked_by WHERE reason_type='scope_overlap' AND cleared_at IS NULL",
+      "SELECT id, task_id, ref_task_id, paths FROM blocked_by WHERE reason_type='scope_overlap' AND cleared_at IS NULL",
     )
-    .all() as Array<{ id: string; task_id: string; ref_task_id: string }>;
+    .all() as Array<{ id: string; task_id: string; ref_task_id: string; paths: string }>;
 
   const existingKeys = new Set<string>();
   for (const row of existing) {
     const k = `${row.task_id}::${row.ref_task_id}`;
-    if (!activeKey.has(k)) {
+    if (activeKey.get(k) !== row.paths) {
       store.sql('UPDATE blocked_by SET cleared_at=? WHERE id=?', now, row.id);
     } else {
       existingKeys.add(k);
@@ -266,7 +263,36 @@ export class Scheduler {
     readonly now: () => number = Date.now,
   ) {}
 
-  snapshot(integrations: IntegrationSnapshot[]): SchedulerSnapshot {
+  queueWait(task: Task, visibleTasks?: string[]): QueueWait | null {
+    const plan = this.plan();
+    const reason = plan.skipped.find((s) => s.taskId === task.id)?.reason;
+    if (!reason) return null;
+    const blockedBy = plan.scopeOverlapBlocks
+      .filter((b) => b.taskId === task.id && (!visibleTasks || visibleTasks.includes(b.refTaskId)))
+      .map(({ refTaskId, paths }) => ({ taskId: refTaskId, paths }));
+    return { reason, blockedBy };
+  }
+
+  /** Read-only planning. Standalone workflows predate project import and have a pipeline and local policy. */
+  plan(standalone?: Task): SchedulePlan {
+    return planSchedule(
+      this.snapshot(new Registry(this.store).routingSnapshot(this.now()), standalone),
+    );
+  }
+
+  /** Keep the global turn order, but never persist the speculative slots of earlier plans. */
+  allocation(task: Task): PlannedDispatch | undefined {
+    const snapshot = this.snapshot(new Registry(this.store).routingSnapshot(this.now()), task);
+    const turn = planSchedule(snapshot).dispatches.find((d) => d.taskId === task.id);
+    if (!turn) return;
+    const actual = planSchedule({
+      ...snapshot,
+      queuedTasks: snapshot.queuedTasks.filter((t) => t.id === task.id),
+    }).dispatches[0];
+    return actual?.integrationId === turn.integrationId ? actual : undefined;
+  }
+
+  snapshot(integrations: IntegrationSnapshot[], standalone?: Task): SchedulerSnapshot {
     const projects: Record<string, SchedulerProjectState> = {};
     const projectRows = this.store.db
       .prepare('SELECT id, lifecycle, repo_status, max_parallel, doc FROM projects')
@@ -298,6 +324,20 @@ export class Scheduler {
       };
     }
 
+    if (
+      !projectRows.length &&
+      standalone &&
+      this.store.get('pipelines', standalone.id) &&
+      this.store.get('policies', standalone.projectId)
+    ) {
+      projects[standalone.projectId] = {
+        id: standalone.projectId,
+        lifecycle: 'active',
+        repoStatus: 'ok',
+        maxParallel: null,
+      };
+    }
+
     const activeBlocks = this.store.db
       .prepare(
         "SELECT task_id, reason_type FROM blocked_by WHERE cleared_at IS NULL AND reason_type IN ('waiting_merge','predecessor_terminated')",
@@ -316,10 +356,11 @@ export class Scheduler {
     }>;
     const queueKeys = new Map(qKeyRows.map((r) => [r.id, r.queue_key]));
 
-    const ownershipTasks = new Set(
-      (
-        this.store.db.prepare('SELECT task_id FROM ownership').all() as Array<{ task_id: string }>
-      ).map((r) => r.task_id),
+    const ownershipTasks = new Map(
+      this.store.db
+        .prepare('SELECT task_id, workspace FROM ownership')
+        .all()
+        .map((r) => [String(r.task_id), String(r.workspace)]),
     );
 
     const runningTasks: SchedulerHolderTask[] = [];
@@ -327,20 +368,23 @@ export class Scheduler {
 
     for (const t of this.store.all<Task>('tasks')) {
       const proj = projects[t.projectId];
-      if (!proj || proj.lifecycle !== 'active') continue;
+      // Certification fixtures may leave orphan task rows. A durable owner, however, still blocks its workspace.
+      if (t.status !== 'QUEUED' && proj?.lifecycle !== 'active' && !ownershipTasks.has(t.id))
+        continue;
       const scopePaths = t.scopePaths ?? [];
       if (t.status === 'RUNNING' || t.activeRun || ownershipTasks.has(t.id)) {
         runningTasks.push({
           id: t.id,
           projectId: t.projectId,
           scopePaths,
-          workspace: t.workspace || null,
+          workspace: ownershipTasks.get(t.id) ?? (t.workspace || null),
         });
-      } else if (t.status === 'QUEUED') {
+      } else if (t.status === 'QUEUED' && proj && !t.stopRequested) {
         queuedTasks.push({
           id: t.id,
           projectId: t.projectId,
           phase: t.phase,
+          routing: routingTask(this.store, t, integrations),
           queueKey: queueKeys.get(t.id) ?? t.queueKey ?? t.createdAt ?? 0,
           scopePaths,
           workspace: t.workspace || null,
@@ -355,12 +399,14 @@ export class Scheduler {
   }
 
   evaluate(
-    integrations: IntegrationSnapshot[],
+    integrations?: IntegrationSnapshot[],
     onDispatch?: (dispatch: PlannedDispatch) => void,
   ): SchedulePlan {
     let plan!: SchedulePlan;
     this.store.tx(() => {
-      const snap = this.snapshot(integrations);
+      const snap = this.snapshot(
+        integrations ?? new Registry(this.store).routingSnapshot(this.now()),
+      );
       plan = planSchedule(snap);
       syncScopeOverlapBlocks(this.store, plan.scopeOverlapBlocks, this.now());
       if (onDispatch) {

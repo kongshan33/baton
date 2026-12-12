@@ -1,3 +1,4 @@
+import { rejectionLabel, waitLabel } from './routingLabels';
 import { DeliveryQuality } from './DeliveryQuality';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useRef, useState } from 'react';
@@ -8,7 +9,7 @@ import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
 import { type Locale, tr as trLocale, useI18n } from '../i18n';
 import b from '../styles/button.module.css';
-import type { IntegrationModelsView, Phase, ProjectView, Status, Task } from '../types';
+import type { IntegrationModelsView, Phase, ProjectView, QueueWait, Status, Task } from '../types';
 import { ActionButton } from './ActionButton';
 import {
   CircuitBreakWaiverView,
@@ -37,6 +38,8 @@ export interface RunningRoutingDecision {
   candidates?: Array<{
     integrationId: string;
     selected?: boolean;
+    rejected?: string[];
+    missing?: string[];
     reason?: string | null;
   }>;
   createdAt?: number;
@@ -109,6 +112,7 @@ export interface RevisionPreviewData {
 }
 
 export interface RunningTaskDetail {
+  queueWait?: QueueWait | null;
   candidateRisk?: { tier: 'docs' | 'standard' | 'high'; sensitivePaths: string[] };
   task: Task;
   branch?: string | null;
@@ -631,6 +635,8 @@ export function RunningView({
   const detailQuery = useQuery({
     queryKey: ['task-detail', taskId],
     queryFn: () => api<RunningTaskDetail>('tasks_get', { taskId }),
+    // A slot in a different project can be released without emitting a local task event.
+    refetchInterval: (query) => (query.state.data?.task.status === 'QUEUED' ? 2000 : false),
   });
 
   const checkpointsQuery = useQuery({
@@ -724,6 +730,11 @@ export function RunningView({
 
   const pauseTask = useAction(async () => {
     await api('tasks_pause', { taskId });
+    await refreshAll();
+  });
+
+  const retryRouting = useAction(async (requestId: string) => {
+    await api('tasks_resume', { taskId, requestId });
     await refreshAll();
   });
 
@@ -974,8 +985,10 @@ export function RunningView({
   const gateChecks = detail.gateChecks ?? [];
   // Unified "Needs You" decision cards (P0-2)
   const openRequests = detail.requests.filter((r) => r.status === 'open');
+  const routingRequest = openRequests.find((r) => r.meta?.action === 'retry_routing');
   const unhandledOpenRequests = openRequests.filter(
     (r) =>
+      r !== routingRequest &&
       !(stopNeedsDecision && r.kind === 'revision_stop_unconfirmed') &&
       !(r.kind && SPECIALIZED_REQUEST_KINDS.has(r.kind)) &&
       !(isInvalidModel && r.meta?.failureKind === 'invalid_model'),
@@ -993,6 +1006,7 @@ export function RunningView({
     null;
   const showHumanAcceptanceCard = Boolean(
     !isTerminal &&
+      !routingRequest &&
       (acceptanceRequest ||
         (detail.humanAcceptance?.required &&
           !detail.humanAcceptance.approved &&
@@ -1003,7 +1017,8 @@ export function RunningView({
           openRequests.length === 0)),
   );
   const hasAnyNeedsCard = Boolean(
-    stopNeedsDecision ||
+    routingRequest ||
+      stopNeedsDecision ||
       isInvalidModel ||
       hasScopeViolation ||
       circuitBreakCtx ||
@@ -1071,7 +1086,9 @@ export function RunningView({
 
   // Routing decisions per phase
   const routingMap = latestRoutingByPhase(detail.routingDecisions ?? []);
-  const routingPhases: Phase[] = ['IMPLEMENT', 'REPAIR', 'REVIEW'];
+  const routingPhases: Phase[] = (
+    ['PLAN', 'AUTHOR_TESTS', 'IMPLEMENT', 'REPAIR', 'REVIEW'] as Phase[]
+  ).filter((phase) => routingMap.has(phase) || (phase !== 'PLAN' && phase !== 'AUTHOR_TESTS'));
 
   // Gate 1/2/3 summaries
   const gateLevels: RunningGateCheck['gateLevel'][] = [
@@ -1282,6 +1299,55 @@ export function RunningView({
             </div>
           )}
 
+          {task.status === 'QUEUED' && detail.queueWait && (
+            <section className={s.banner} role="status">
+              <div>
+                {waitLabel(detail.queueWait)}
+                {detail.queueWait.blockedBy.map((link) => (
+                  <div key={link.taskId}>
+                    <code>{link.taskId}</code> · {link.paths.join(', ')}
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+          {routingRequest && (
+            <section
+              className={s.needCard}
+              aria-label={tr('派工受阻', 'Dispatch blocked')}
+              data-request-id={routingRequest.id}
+            >
+              <div className={s.needHead}>
+                <span className={cx(s.tag, s.tagWarn)}>{tr('派工受阻', 'Dispatch blocked')}</span>
+                <strong>
+                  {routingRequest.meta?.reason === 'quota_limited'
+                    ? tr('额度受限', 'Quota limited')
+                    : task.phase === 'REVIEW'
+                      ? tr('缺少独立审查者', 'No independent reviewer')
+                      : tr('缺少合格的 Agent', 'No qualified agent')}
+                </strong>
+              </div>
+              <p className={s.needQuestion}>{routingRequest.question}</p>
+              <div className={s.needBtns}>
+                {onOpenAgents && (
+                  <button type="button" className={b.secondary} onClick={onOpenAgents}>
+                    {tr('前往 Agent 舰队', 'Open Agent Fleet')}
+                  </button>
+                )}
+                <ActionButton
+                  type="button"
+                  variant="primary"
+                  state={retryRouting.state}
+                  error={retryRouting.error}
+                  timedOut={retryRouting.timedOut}
+                  pendingLabel={tr('正在核对资格…', 'Checking eligibility…')}
+                  onClick={() => void retryRouting.run(routingRequest.id)}
+                >
+                  {tr('重试派工', 'Retry dispatch')}
+                </ActionButton>
+              </div>
+            </section>
+          )}
           {/* invalid_model recovery card (R6.18, Task 29.3) */}
           {isInvalidModel && (
             <section
@@ -2073,6 +2139,13 @@ export function RunningView({
                           <span className={s.subNote}>{tr('无路由记录', 'No routing record')}</span>
                         )}
                       </div>
+                      {rec?.candidates
+                        ?.filter((c) => c.rejected?.length)
+                        .map((c) => (
+                          <div className={s.subNote} key={c.integrationId}>
+                            {c.integrationId} · {rejectionLabel(c)}
+                          </div>
+                        ))}
                       {rec?.deviatedFromUserChoice && (
                         <div className={s.subNote}>
                           {tr('原指定：', 'Requested: ')}

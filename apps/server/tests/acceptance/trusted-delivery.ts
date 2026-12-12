@@ -5,8 +5,20 @@ import { chmodSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
+import { Contexts } from '../../src/knowledge/context.js';
 import { Registry } from '../../src/agents/registry.js';
-import type { Candidate, CheckRun, Task, Review } from '../../src/domain/types.js';
+import { routeFull, type FullRoutingDecision } from '../../src/workflow/router.js';
+import type {
+  Candidate,
+  CheckRun,
+  Task,
+  Review,
+  Attempt,
+  Effect,
+  Pipeline,
+  Integration,
+  InputRequest,
+} from '../../src/domain/types.js';
 import { App } from '../../src/server/app.js';
 import type { Principal } from '../../src/server/types.js';
 import { git } from '../../src/workspace/workspace.js';
@@ -28,17 +40,27 @@ async function advance(app: App, settled: () => boolean) {
   assert.fail('scheduler did not settle within the fixture time limit');
 }
 
-export async function start(t: TestContext, push?: 'clean' | 'unpublished', fixtureRoot?: string) {
+interface RoutingFixture {
+  floor?: 'L3';
+  preference?: boolean;
+  mode?: 'normal' | 'quota-unconfirmed' | 'quota-once';
+}
+export async function start(
+  t: TestContext,
+  push?: 'clean' | 'unpublished',
+  fixtureRoot?: string,
+  routing?: RoutingFixture,
+) {
   const previous = process.env.GIT_ALLOW_PROTOCOL;
   process.env.GIT_ALLOW_PROTOCOL = 'file';
   t.after(() => {
     if (previous === undefined) delete process.env.GIT_ALLOW_PROTOCOL;
     else process.env.GIT_ALLOW_PROTOCOL = previous;
   });
-  const h = scenario('normal', { soloDeveloper: true, fixtureRoot });
+  const h = scenario(routing?.mode ?? 'normal', { soloDeveloper: true, fixtureRoot });
   t.after(() => h.close());
   // Finish the fixture's seed task before submitting a new task via the command center.
-  assert.equal(h.run().status, 'DONE');
+  if (!routing) assert.equal(h.run().status, 'DONE');
   const repo = h.workspace;
   const g = (args: string[]) => git(repo, args);
   const head = () => g(['rev-parse', 'HEAD']);
@@ -79,10 +101,24 @@ export async function start(t: TestContext, push?: 'clean' | 'unpublished', fixt
     repo,
     workflow: { developer: 'author', reviewers: ['reviewer'], checks: [], humanRequired: false },
   });
-  let app = new App(h.store, h.dir, h.factory);
+  // Hold only the simulated process receipt. Task ownership and release are always handled by App.tick.
+  const held = new Set<string>();
+  const factory = (id: string) => {
+    const d = h.factory(id);
+    d.includeRedlines = !!routing;
+    const finish = d.finish.bind(d);
+    d.finish = (run) => {
+      if (!held.has(id)) finish(run);
+    };
+    return d;
+  };
+  // Keep the independent post-DONE audit draw deterministic when counting routing requests.
+  const createApp = () => new App(h.store, h.dir, factory, routing ? { auditDraw: () => 99 } : {});
+  let app = createApp();
   const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
   const rpc = (method: string, params: Record<string, unknown>) =>
     app.dispatch(owner, method, params, 'command_center');
+  if (routing) rpc('tasks_cancel', { taskId: h.id });
   rpc('target_branch_set', { projectId: 'p', branch: g(['branch', '--show-current']) });
   if (push)
     rpc('git_settings_set', { projectId: 'p', pushRemote: 'receiver', pushAfterMerge: true });
@@ -99,12 +135,21 @@ export async function start(t: TestContext, push?: 'clean' | 'unpublished', fixt
   rpc('draft_edit', {
     taskId,
     patch: {
+      ...(routing
+        ? { scopePaths: ['calc.py'], minReviewerIndependence: routing.floor ?? 'L2' }
+        : {}),
       acceptanceItems: [
         { id: 'AC-1', text: 'multiplies', verify: { kind: 'review' } },
         { id: 'AC-2', text: 'respects cap', verify: { kind: 'command', checkId: 'user:fixture' } },
       ],
     },
   });
+  if (routing?.preference)
+    rpc('draft_developer_preference_set', {
+      taskId,
+      integrationId: 'author',
+      model: 'author-only',
+    });
   rpc('tasks_draft_start', { taskId, mode: 'confirm' });
   const current = () => h.store.get<Task>('tasks', taskId)!;
   const run = (observeReviewQueue = false) => {
@@ -152,7 +197,7 @@ export async function start(t: TestContext, push?: 'clean' | 'unpublished', fixt
   };
   function restart() {
     h.restart();
-    app = new App(h.store, h.dir, h.factory);
+    app = createApp();
   }
   const branch = g(['branch', '--show-current']);
   async function competingTask() {
@@ -223,6 +268,21 @@ export async function start(t: TestContext, push?: 'clean' | 'unpublished', fixt
     repo,
     g,
     branch,
+    get app() {
+      return app;
+    },
+    owner,
+    dir: h.dir,
+    held,
+    release(id: string, runId: string) {
+      held.delete(id);
+      const d = h.factory(id);
+      try {
+        d.finish(runId);
+      } finally {
+        d.close();
+      }
+    },
     tick: () => app.tick(),
     until: (predicate: () => boolean) => advance(app, predicate),
     enqueue,
@@ -661,18 +721,604 @@ export function mergeAcceptance() {
   });
 }
 
+export async function routingFixture(t: TestContext, opts: RoutingFixture = {}) {
+  return start(t, undefined, undefined, opts);
+}
+type Fixture = Awaited<ReturnType<typeof routingFixture>>;
+function routingFacts(f: Fixture, id = f.taskId) {
+  const view = f.rpc('tasks_get', { taskId: id });
+  const needs = f
+    .rpc('needs_you_list', { projectId: view.task.projectId })
+    .items.filter((n: { taskId: string }) => n.taskId === id);
+  const fleet = f.rpc('agents_list', { taskId: id });
+  const launches = f.store
+    .all<Effect>('effects')
+    .filter((e) => e.taskId === id && e.kind === 'launch');
+  const attempts = f.store.all<Attempt>('attempts').filter((a) => a.taskId === id);
+  const decisions = f.store.db
+    .prepare('SELECT doc FROM routing_decisions WHERE task_id=? ORDER BY rowid')
+    .all(id)
+    .map(
+      (row) =>
+        JSON.parse(String(row.doc)) as FullRoutingDecision & { id: string; runId: string | null },
+    );
+  const open = (view.requests as InputRequest[]).filter((r) => r.status === 'open');
+  return { view, needs, fleet, launches, attempts, decisions, open };
+}
+
+function assertAllocation(f: Fixture, id: string, phase: Task['phase'], chosen: string) {
+  const { attempts, launches, decisions } = routingFacts(f, id);
+  const a = attempts.filter((a) => a.phase === phase);
+  assert.equal(a.length, 1);
+  const runId = a[0].runId;
+  const launch = launches.filter((e) => e.runId === runId);
+  const d = decisions.filter((d) => d.runId === runId);
+  assert.equal(launch.length, 1);
+  assert.equal(d.length, 1);
+  assert.equal(a[0].driver.name, chosen);
+  assert.equal(a[0].routingDecisionId, d[0].id);
+  assert.equal(launch[0].payload.routingDecisionId, d[0].id);
+  assert.equal(launch[0].payload.integrationId, chosen);
+  assert.equal((launch[0].payload.driverConfig as Integration).id, chosen);
+  assert.equal(d[0].chosen, chosen);
+  assert.equal(d[0].inputSnapshot.task.phase, phase);
+  const replay = routeFull(d[0].inputSnapshot);
+  assert.equal(replay.chosen, chosen);
+  assert.equal(replay.inputDigest, d[0].inputDigest);
+  assert.deepEqual(replay.candidates, d[0].candidates);
+  const slot = d[0].inputSnapshot.integrations.find((i) => i.id === chosen)!;
+  assert.ok(slot.activeRuns < slot.maxConcurrency);
+  if (a[0].status !== 'stopped') {
+    assert.equal(
+      f.store.db.prepare('SELECT run_id FROM ownership WHERE task_id=?').get(id)?.run_id,
+      runId,
+    );
+    assert.equal(f.task(id).activeRun, runId);
+  }
+  return { launch: launch[0], decision: d[0] };
+}
+
+function assertBlocked(
+  f: Fixture,
+  reason: 'no_eligible' | 'quota_limited',
+  integration: string,
+  code: string,
+) {
+  const { view, needs, open, decisions, attempts, launches, fleet } = routingFacts(f);
+  const phase = view.task.phase;
+  assert.equal(view.task.status, 'WAITING_INPUT');
+  assert.equal(view.task.activeRun, null);
+  assert.equal(open.length, 1);
+  assert.equal(needs.length, 1);
+  const refusal = decisions.at(-1)!;
+  assert.equal(refusal.chosen, null);
+  assert.equal(refusal.runId, null);
+  assert.equal(refusal.inputSnapshot.task.phase, phase);
+  assert.equal(routeFull(refusal.inputSnapshot).chosen, null);
+  assert.equal(view.routingDecisions.at(-1).id, refusal.id);
+  assert.equal(open[0].meta?.decisionId, refusal.id);
+  assert.equal(open[0].meta?.reason, reason);
+  assert.equal(needs[0].summary, open[0].question);
+  assert.deepEqual(needs[0].retry, {
+    requestId: open[0].id,
+    action: 'retry_routing',
+    decisionId: refusal.id,
+    reason,
+  });
+  const c = refusal.candidates.find((c) => c.id === integration)!;
+  assert.ok(c.rejected.some((r) => r === code));
+  const agent = fleet.find((a: { id: string }) => a.id === integration);
+  assert.deepEqual(agent.routing.rejected, c.rejected);
+  assert.deepEqual(agent.routing.missing, c.missing);
+  assert.equal(agent.routing.selected, false);
+  assert.equal(attempts.length, launches.length);
+  assert.equal(attempts.filter((a) => a.phase === phase).length, 0);
+  assert.equal(
+    f.store.db.prepare('SELECT 1 FROM ownership WHERE task_id=?').get(f.taskId),
+    undefined,
+  );
+  assert.match(open[0].question, /重试/);
+  return { taskId: f.taskId, requestId: needs[0].retry.requestId };
+}
+
+export async function routingPeer(
+  f: Fixture,
+  projectId: string,
+  path = 'calc.py',
+  beforeStart?: (id: string) => void,
+) {
+  if (projectId !== 'p' && !f.store.get('projects', projectId)) {
+    const repo = join(f.dir, projectId);
+    f.g(['clone', '--quiet', '--no-hardlinks', f.repo, repo]);
+    git(repo, ['config', 'user.name', 'Baton fixture']);
+    git(repo, ['config', 'user.email', 'test@example.invalid']);
+    f.owner.projects.push(projectId);
+    f.store.put('projects', projectId, {
+      ...f.store.get<object>('projects', 'p'),
+      id: projectId,
+      name: 'Other project',
+      repo,
+    });
+    f.app.withCore(projectId, (core) =>
+      core.policy(projectId, 'isolated acceptance fixture', [repo], ['launch', 'deliver']),
+    );
+    f.rpc('target_branch_set', { projectId, branch: f.branch });
+    f.rpc('checks_detect', { projectId });
+    await confirmFixtureCheck(f.app, f.owner, projectId, python + " -B -c '" + rule + "'");
+  }
+  const id: string = f.rpc('tasks_submit', {
+    projectId,
+    inputId: 'peer-' + path,
+    goal: 'Verify a second product',
+    scope: path,
+    acceptance: ['multiplies', 'respects cap'],
+    start: false,
+  }).id;
+  f.rpc('draft_edit', {
+    taskId: id,
+    patch: { scopePaths: [path], acceptanceItems: f.task(f.taskId).acceptanceItems },
+  });
+  beforeStart?.(id);
+  f.rpc('tasks_draft_start', { taskId: id, mode: 'confirm' });
+  return id;
+}
+
+export async function holdRun(f: Fixture, integration: string) {
+  f.held.add(integration);
+  const agent = new Registry(f.store).get(integration);
+  f.store.put('integrations', integration, { ...agent, maxConcurrency: 1 });
+  await f.until(() =>
+    f.store
+      .all<Effect>('effects')
+      .some(
+        (e) =>
+          e.taskId === f.taskId &&
+          e.kind === 'launch' &&
+          e.status === 'done' &&
+          e.payload.integrationId === integration &&
+          f.task(f.taskId).activeRun === e.runId,
+      ),
+  );
+  return f.task(f.taskId).activeRun!;
+}
+function assertQueued(f: Fixture, id: string, reason: string) {
+  const { view, open, needs, launches } = routingFacts(f, id);
+  assert.equal(view.task.status, 'QUEUED');
+  assert.equal(view.queueWait?.reason, reason);
+  const fleet = routingFacts(f, id).fleet.find((i: Integration) => i.id === 'author');
+  assert.deepEqual(fleet.routing.queueWait, view.queueWait);
+  assert.equal(fleet.routing.selected, false);
+  assert.equal(open.length + needs.length + launches.length, 0);
+  return view.queueWait;
+}
+
 export function routingAcceptance() {
   test('41.2 reviewer disqualified after authorization surfaces an actionable block', async (t) => {
-    const f = await start(t);
+    const f = await routingFixture(t, { preference: true });
     const registry = new Registry(f.store);
     assert.equal(registry.eligible('reviewer', 'reviewer'), true);
     registry.observe('reviewer', 'review_contract', 'fail', 'isolated acceptance fixture');
     assert.equal(registry.eligible('reviewer', 'reviewer'), false);
+    for (const cap of ['readonly', 'review_contract'])
+      registry.observe('author', cap, 'pass', 'self review control');
     await f.run(true);
-    const view = f.rpc('tasks_get', { taskId: f.taskId });
-    assert.equal(view.task.status, 'WAITING_INPUT');
-    assert.ok(view.requests.some((r: { status: string }) => r.status === 'open'));
-    const needs = f.rpc('needs_you_list', { projectId: 'p' });
-    assert.ok(needs.items.some((r: { taskId: string | null }) => r.taskId === f.taskId));
+    const request = assertBlocked(f, 'no_eligible', 'reviewer', 'role_unverified');
+    const before = routingFacts(f);
+    const pipeline = f.store.get<Pipeline>('pipelines', f.taskId)!;
+    assert.ok(pipeline.candidateId && pipeline.checkIds.length);
+    const candidate = f.store.get<Candidate>('candidates', pipeline.candidateId)!;
+    const checks = pipeline.checkIds.map((id) => f.store.get<CheckRun>('checks', id));
+    assert.ok(checks.every((c) => c?.passed && c.candidateId === candidate.id));
+    assert.match(before.open[0].question, /review_contract/);
+    assert.ok(
+      before.decisions
+        .at(-1)!
+        .candidates.find((c) => c.id === 'author')!
+        .rejected.includes('same_harness'),
+    );
+    assert.equal(before.open[0].meta?.candidateId, candidate.id);
+    assert.equal(
+      assertAllocation(f, f.taskId, 'IMPLEMENT', 'author').launch.payload.effectiveModel,
+      'author-only',
+    );
+    assert.throws(() => f.rpc('tasks_resume', request), { status: 409 });
+    for (let i = 0; i < 5; i++) f.tick();
+    f.restart();
+    f.tick();
+    assert.deepEqual(assertBlocked(f, 'no_eligible', 'reviewer', 'role_unverified'), request);
+    assert.deepEqual(routingFacts(f).decisions, before.decisions);
+    assert.deepEqual(f.store.get('candidates', candidate.id), candidate);
+    assert.deepEqual(
+      pipeline.checkIds.map((id) => f.store.get('checks', id)),
+      checks,
+    );
+    assert.equal(f.store.all('reviews').length, 0);
+    new Registry(f.store).observe('reviewer', 'review_contract', 'pass', 'fixture recertification');
+    assert.deepEqual(f.rpc('tasks_resume', request), { resumed: true });
+    assert.equal(f.task(f.taskId).status, 'QUEUED');
+    assert.equal(routingFacts(f).launches.length, 1);
+    f.restart();
+    assert.equal(f.rpc('tasks_resume', request).duplicate, true);
+    await f.until(() => !!f.task(f.taskId).activeRun);
+    assert.equal(f.rpc('tasks_resume', request).duplicate, true);
+    const { decision, launch } = assertAllocation(f, f.taskId, 'REVIEW', 'reviewer');
+    assert.equal(decision.requestedPreference, null);
+    assert.equal(decision.effectiveModel, null);
+    assert.ok(!JSON.stringify(launch.payload).includes('author-only'));
+    assert.equal(decision.inputSnapshot.task.candidateId, candidate.id);
+    f.restart();
+    await f.run();
+    assert.equal(f.task(f.taskId).status, 'DONE');
+    const after = routingFacts(f);
+    assert.equal(after.needs.length, 0);
+    assert.equal(after.open.length, 0);
+    assert.equal(after.view.requests[0].status, 'answered');
+    assert.equal(after.launches.length, 2);
+    t.diagnostic(
+      JSON.stringify({
+        task: f.taskId,
+        candidate: candidate.id,
+        checks: pipeline.checkIds,
+        request: request.requestId,
+        rejected: before.decisions.at(-1)!.candidates.map((c) => [c.id, c.rejected, c.missing]),
+        routing: after.decisions.map((d) => [d.id, d.chosen, d.runId]),
+        effects: after.launches.map((l) => l.key),
+        status: after.view.task.status,
+        open: after.open.length,
+        needs: after.needs.length,
+      }),
+    );
+    assert.equal(
+      f.store.all<Review>('reviews').filter((r) => r.candidateId === candidate.id && r.independent)
+        .length,
+      1,
+    );
+  });
+
+  test('41.2 developer certification, quota reset, fingerprint and cancellation before launch', async (t) => {
+    const f = await routingFixture(t);
+    const registry = new Registry(f.store);
+    const author = registry.get('author');
+    registry.observe('author', 'check', 'fail', 'revoked');
+    f.tick();
+    const first = assertBlocked(f, 'no_eligible', 'author', 'role_unverified');
+    assert.throws(() => f.rpc('tasks_resume', first), { status: 409 });
+    assert.equal(f.store.get('pipelines', f.taskId), undefined);
+    registry.observe('author', 'check', 'pass', 'renewed');
+    f.rpc('tasks_resume', first);
+    const reset = Date.now() + 60000;
+    f.store.put('integrations', 'author', {
+      ...author,
+      quotaSnapshot: { state: 'limited', resetsAt: reset },
+    });
+    f.tick();
+    const second = assertBlocked(f, 'quota_limited', 'author', 'quota_limited');
+    assert.notEqual(second.requestId, first.requestId);
+    assert.ok(routingFacts(f).open[0].question.includes(new Date(reset).toISOString()));
+    assert.equal(f.rpc('tasks_resume', first).duplicate, true);
+    assert.throws(() => f.rpc('tasks_resume', second), { status: 409 });
+    f.store.put('integrations', 'author', {
+      ...author,
+      quotaSnapshot: { state: 'limited', resetsAt: Date.now() - 1 },
+    });
+    f.rpc('tasks_resume', second);
+    f.store.put('integrations', 'author', { ...author, fingerprint: 'stale' });
+    f.tick();
+    const third = assertBlocked(f, 'no_eligible', 'author', 'identity_changed');
+    assert.equal(registry.latest('author', 'check')?.result, 'pass');
+    f.rpc('tasks_cancel', { taskId: f.taskId });
+    f.restart();
+    f.tick();
+    assert.throws(() => f.rpc('tasks_resume', third), { status: 409 });
+    const after = routingFacts(f);
+    assert.equal(after.view.task.status, 'CANCELLED');
+    assert.equal(after.open.length + after.needs.length + after.launches.length, 0);
+  });
+
+  test('41.2 substitute uses its own model and a new reviewer can qualify after authorization', async (t) => {
+    const f = await routingFixture(t, { preference: true });
+    const reg = new Registry(f.store);
+    for (const cap of ['workspace_write', 'check'])
+      reg.observe('reviewer', cap, 'pass', 'substitute');
+    reg.observe('author', 'check', 'fail', 'revoked');
+    await f.run(true);
+    const { decision, launch } = assertAllocation(f, f.taskId, 'IMPLEMENT', 'reviewer');
+    assert.equal(decision.effectiveModel, null);
+    assert.equal(decision.requestedPreference?.model, 'author-only');
+    assert.equal(decision.deviatedFromUserChoice, true);
+    assert.ok(!JSON.stringify(launch.payload).includes('author-only'));
+    const request = assertBlocked(f, 'no_eligible', 'reviewer', 'same_harness');
+    for (const cap of ['readonly', 'review_contract'])
+      reg.observe('author', cap, 'pass', 'newly qualified');
+    f.rpc('tasks_resume', request);
+    await f.run();
+    assert.equal(f.task(f.taskId).status, 'DONE');
+    const review = assertAllocation(f, f.taskId, 'REVIEW', 'author');
+    assert.equal(review.decision.requestedPreference, null);
+    assert.ok(!JSON.stringify(review.launch.payload).includes('author-only'));
+  });
+
+  test('41.2 dispatch transaction rollback leaves no allocation, effect, decision or slot', async (t) => {
+    const f = await routingFixture(t);
+    const id = f.taskId;
+    await f.until(() => !!f.store.get<Pipeline>('pipelines', id)?.baselineIds.length);
+    let injected = false;
+    f.store.fault = (point) => {
+      if (point === 'before_commit' && f.task(id).activeRun) {
+        injected = true;
+        assert.equal(
+          f.store.db.prepare('SELECT count(*) n FROM routing_decisions WHERE task_id=?').get(id)?.n,
+          1,
+        );
+        throw new Error('injected rollback');
+      }
+    };
+    const before = f.task(id);
+    assert.throws(() => f.tick(), /dispatch transaction failed/);
+    f.store.fault = undefined;
+    assert.ok(injected);
+    assert.deepEqual(f.task(id), before);
+    const { attempts, launches, decisions, open } = routingFacts(f);
+    assert.equal(attempts.length + launches.length + decisions.length + open.length, 0);
+    assert.equal(f.store.db.prepare('SELECT count(*) n FROM ownership').get()?.n, 0);
+    f.restart();
+    await f.until(() => !!f.task(id).activeRun);
+    assertAllocation(f, id, 'IMPLEMENT', 'author');
+  });
+
+  test('41.2 scope links outlive restart, project and workspace limits release automatically', async (t) => {
+    const f = await routingFixture(t);
+    f.held.add('author');
+    await f.until(() => !!f.task(f.taskId).activeRun);
+    const primary = f.task(f.taskId);
+    const overlap = await routingPeer(f, 'p');
+    const other = await routingPeer(f, 'p', 'limits.py');
+    f.store.sql("UPDATE projects SET max_parallel=1 WHERE id='p'");
+    f.tick();
+    const links = assertQueued(f, overlap, 'scope_overlap').blockedBy;
+    assert.deepEqual(links, [{ taskId: primary.id, paths: ['calc.py'] }]);
+    const rows = () =>
+      f.store.db
+        .prepare(
+          "SELECT id,ref_task_id,paths FROM blocked_by WHERE task_id=? AND reason_type='scope_overlap' AND cleared_at IS NULL",
+        )
+        .all(overlap);
+    const saved = rows();
+    assert.equal(saved.length, 1);
+    assert.equal(saved[0].ref_task_id, primary.id);
+    assert.deepEqual(JSON.parse(String(saved[0].paths)), links[0].paths);
+    assertQueued(f, other, 'project_max_parallel');
+    f.restart();
+    f.tick();
+    assert.deepEqual(rows(), saved);
+    assertQueued(f, other, 'project_max_parallel');
+    f.store.sql("UPDATE projects SET max_parallel=2 WHERE id='p'");
+    const queued = f.task(other);
+    // Simulate a colliding reservation. Restore the distinct workspace before allowing a real write.
+    f.store.put('tasks', other, { ...queued, workspace: primary.workspace });
+    f.tick();
+    assertQueued(f, other, 'workspace_busy');
+    f.store.put('tasks', other, queued);
+    f.release('author', primary.activeRun!);
+    await f.until(() =>
+      [overlap, other].every((id) => f.store.all<Attempt>('attempts').some((a) => a.taskId === id)),
+    );
+    for (const id of [overlap, other]) assertAllocation(f, id, 'IMPLEMENT', 'author');
+    assert.equal(rows().length, 0);
+  });
+
+  test('41.2 cross-project slot stays reserved until stop, then the queued task runs without a retry', async (t) => {
+    const f = await routingFixture(t);
+    const original = await holdRun(f, 'author');
+    const id = await routingPeer(f, 'p2', 'calc.py', (taskId) => {
+      const preview = () => f.rpc('draft_get', { taskId }).startAvailability.confirm;
+      const developer = new Registry(f.store).get('author');
+      assert.equal(preview().available, true);
+      f.store.put('integrations', 'author', { ...developer, quotaSnapshot: { state: 'limited' } });
+      assert.equal(preview().available, false);
+      assert.throws(() => f.rpc('tasks_draft_start', { taskId, mode: 'confirm' }));
+      f.store.put('integrations', 'author', developer);
+      assert.equal(preview().available, true);
+      assert.equal(f.task(taskId).status, 'DRAFT');
+      assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM ownership').get()?.n, 1);
+    });
+    // Authorization and fleet previews must never reserve the busy slot.
+    assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM ownership').get()?.n, 1);
+    f.tick();
+    f.restart();
+    f.tick();
+    assertQueued(f, id, 'no_slot');
+    assert.equal(f.store.db.prepare('SELECT count(*) AS n FROM ownership').get()?.n, 1);
+    const fleet = routingFacts(f, id).fleet.find((a: Integration) => a.id === 'author');
+    assert.deepEqual(fleet.routing.rejected, ['no_slot']);
+    // Simulate capacity being withdrawn after selection, before launch commits.
+    const agent = new Registry(f.store).get('author');
+    f.store.put('integrations', agent.id, { ...agent, maxConcurrency: 2 });
+    await f.until(() => !!f.store.get<Pipeline>('pipelines', id)?.baselineIds.length);
+    const assemble = Contexts.prototype.assemble;
+    const race = t.mock.method(
+      Contexts.prototype,
+      'assemble',
+      function (this: Contexts, ...args: Parameters<typeof assemble>) {
+        const result = assemble.apply(this, args);
+        f.store.put('integrations', agent.id, agent);
+        return result;
+      },
+    );
+    f.tick();
+    race.mock.restore();
+    assert.equal(race.mock.callCount(), 1);
+    assertQueued(f, id, 'no_slot');
+    assert.equal(routingFacts(f, id).decisions.length, 0);
+    f.release('author', original);
+    await f.until(() => !!f.task(id).activeRun);
+    const { decision } = assertAllocation(f, id, 'IMPLEMENT', 'author');
+    assert.equal(decision.inputSnapshot.integrations.find((i) => i.id === 'author')!.activeRuns, 0);
+    assert.equal(
+      f.store.db.prepare('SELECT 1 FROM ownership WHERE run_id=?').get(original),
+      undefined,
+    );
+  });
+
+  test('41.2 review quota recovers from its request, duplicates cannot dispatch after cancellation', async (t) => {
+    const f = await routingFixture(t);
+    const agent = new Registry(f.store).get('reviewer');
+    f.store.put('integrations', agent.id, {
+      ...agent,
+      quotaSnapshot: { state: 'limited', resetsAt: null },
+    });
+    await f.run(true);
+    const req = assertBlocked(f, 'quota_limited', 'reviewer', 'quota_limited');
+    f.store.put('integrations', agent.id, agent);
+    f.rpc('tasks_resume', req);
+    f.rpc('tasks_cancel', { taskId: f.taskId });
+    f.restart();
+    assert.equal(f.rpc('tasks_resume', req).duplicate, true);
+    f.tick();
+    const after = routingFacts(f);
+    assert.equal(after.view.task.status, 'CANCELLED');
+    assert.equal(after.needs.length + after.open.length, 0);
+    assert.equal(after.launches.length, 1);
+  });
+
+  test('41.2 unconfirmed quota failure keeps ownership through restart and late stop after cancel', async (t) => {
+    const f = await routingFixture(t, { mode: 'quota-unconfirmed' });
+    for (const cap of ['workspace_write', 'check'])
+      new Registry(f.store).observe('reviewer', cap, 'pass', 'replacement available');
+    const id = f.taskId;
+    await f.until(() => !!f.task(id).pendingReassign);
+    const runId = f.task(id).activeRun!;
+    assert.ok(runId);
+    f.restart();
+    f.tick();
+    assertAllocation(f, id, 'IMPLEMENT', 'author');
+    assert.equal(f.task(id).activeRun, runId);
+    assert.equal(f.store.get<Pipeline>('pipelines', id)?.candidateId, null);
+    f.rpc('tasks_cancel', { taskId: id });
+    f.tick();
+    assert.equal(
+      f.store.db.prepare('SELECT run_id FROM ownership WHERE task_id=?').get(id)?.run_id,
+      runId,
+    );
+    f.release('author', runId);
+    f.restart();
+    await f.until(() => f.task(id).status === 'CANCELLED');
+    f.tick();
+    assert.equal(routingFacts(f).launches.length, 1);
+    assert.equal(f.store.db.prepare('SELECT 1 FROM ownership WHERE task_id=?').get(id), undefined);
+    assert.equal(f.store.get<Pipeline>('pipelines', id)?.candidateId, null);
+  });
+
+  test('41.2 rechecks task version and quota between context preparation and dispatch', async (t) => {
+    const f = await routingFixture(t);
+    const id = f.taskId;
+    await f.until(() => !!f.store.get<Pipeline>('pipelines', id)?.baselineIds.length);
+    const agent = new Registry(f.store).get('author');
+    const assemble = Contexts.prototype.assemble;
+    let calls = 0;
+    const mock = t.mock.method(
+      Contexts.prototype,
+      'assemble',
+      function (this: Contexts, ...args: Parameters<typeof assemble>) {
+        const result = assemble.apply(this, args);
+        if (++calls === 1)
+          f.store.put('tasks', id, { ...f.task(id), version: f.task(id).version + 1 });
+        else
+          f.store.put('integrations', agent.id, { ...agent, quotaSnapshot: { state: 'limited' } });
+        return result;
+      },
+    );
+    f.tick();
+    f.tick();
+    mock.mock.restore();
+    assert.equal(calls, 2);
+    assert.equal(routingFacts(f).launches.length, 0);
+    f.tick();
+    const req = assertBlocked(f, 'quota_limited', 'author', 'quota_limited');
+    f.store.put('integrations', agent.id, agent);
+    f.rpc('tasks_resume', req);
+    assert.equal(f.rpc('tasks_resume', req).duplicate, true);
+    await f.until(() => !!f.task(id).activeRun);
+    assertAllocation(f, id, 'IMPLEMENT', 'author');
+  });
+
+  test('41.2 confirmed takeover commits once and excludes every writer despite a late old receipt', async (t) => {
+    const f = await routingFixture(t, { mode: 'quota-once', preference: true });
+    const reg = new Registry(f.store);
+    for (const cap of ['workspace_write', 'check'])
+      reg.observe('reviewer', cap, 'pass', 'replacement');
+    for (const cap of ['readonly', 'review_contract'])
+      reg.observe('author', cap, 'pass', 'former writer');
+    const id = f.taskId;
+    await f.until(() => !!f.store.get<Pipeline>('pipelines', id)?.handoff);
+    assert.equal(f.task(id).activeRun, null);
+    assert.equal(f.store.db.prepare('SELECT 1 FROM ownership WHERE task_id=?').get(id), undefined);
+    assert.equal(f.task(id).reassignments, 0);
+    f.restart();
+    await f.until(() => !!f.task(id).activeRun);
+    const { launches, attempts, decisions } = routingFacts(f);
+    assert.equal(launches.length, 2);
+    const old = launches.find((l) => l.payload.integrationId === 'author')!;
+    const second = launches.find((l) => l.payload.integrationId === 'reviewer')!;
+    const a = attempts.find((a) => a.runId === second.runId)!;
+    const d = decisions.find((d) => d.runId === second.runId)!;
+    assert.equal(a.routingDecisionId, d.id);
+    assert.equal(second.payload.routingDecisionId, d.id);
+    assert.equal(d.chosen, 'reviewer');
+    assert.equal(d.effectiveModel, null);
+    assert.equal(d.inputSnapshot.task.failedIntegrationId, 'author');
+    assert.equal(f.task(id).reassignments, 1);
+    assert.ok(!JSON.stringify(second.payload).includes('author-only'));
+    const before = f.task(id);
+    f.app.withCore('p', (core) => {
+      assert.equal(core.ack(old.key, old.generation, { proof: 'late-duplicate' }), false);
+      assert.equal(core.ack(old.key, old.generation - 1, { proof: 'late-generation' }), false);
+    });
+    assert.deepEqual(f.task(id), before);
+    assert.equal(
+      f.store.db.prepare('SELECT run_id FROM ownership WHERE task_id=?').get(id)?.run_id,
+      second.runId,
+    );
+    f.restart();
+    await f.run(true);
+    assertBlocked(f, 'no_eligible', 'reviewer', 'same_harness');
+    const after = routingFacts(f);
+    assert.equal(after.launches.length, 2);
+    assert.ok(
+      after.decisions
+        .at(-1)!
+        .candidates.find((c) => c.id === 'author')!
+        .rejected.includes('same_harness'),
+    );
+    assert.equal(
+      f.store.db
+        .prepare("SELECT count(*) AS n FROM events WHERE task_id=? AND kind='task.reassigned'")
+        .get(id)?.n,
+      1,
+    );
+  });
+
+  test('41.2 reviewer fingerprint and L3 floor both survive certification changes', async (t) => {
+    const f = await routingFixture(t, { floor: 'L3' });
+    const registry = new Registry(f.store);
+    const reviewer = registry.get('reviewer');
+    f.store.put('integrations', 'author', { ...registry.get('author'), modelFamily: 'gpt' });
+    f.store.put('integrations', 'reviewer', {
+      ...reviewer,
+      modelFamily: 'gpt',
+      fingerprint: 'changed',
+    });
+    await f.run(true);
+    const req = assertBlocked(f, 'no_eligible', 'reviewer', 'identity_changed');
+    f.store.put('integrations', 'reviewer', { ...reviewer, modelFamily: 'gpt' });
+    const same = routingFacts(f).fleet.find((i: Integration) => i.id === 'reviewer');
+    assert.deepEqual(same.routing.rejected, ['below_min_independence']);
+    assert.throws(() => f.rpc('tasks_resume', req), { status: 409 });
+    f.store.put('integrations', 'reviewer', { ...reviewer, modelFamily: 'claude' });
+    f.rpc('tasks_resume', req);
+    await f.run();
+    assert.equal(f.task(f.taskId).status, 'DONE');
+    const { decision } = assertAllocation(f, f.taskId, 'REVIEW', 'reviewer');
+    assert.equal(decision.candidates.find((c) => c.id === 'reviewer')!.independenceLevel, 'L3');
   });
 }

@@ -1,4 +1,5 @@
 import { readFileSync, realpathSync } from 'node:fs';
+import { certificationSlotBlocker } from './integrations.js';
 import type { Job } from './native-driver.js';
 import { Store } from '../store/store.js';
 import {
@@ -9,14 +10,46 @@ import {
   type IntegrationConfig,
   type ObservationResult,
 } from '../domain/types.js';
-import { appendObservation, latestObservation, roleVerified } from '../store/observations.js';
+import {
+  appendObservation,
+  latestObservation,
+  latestObservations,
+  roleVerified,
+} from '../store/observations.js';
 import { hash } from '../domain/hash.js';
 import {
   integrationSignature,
+  fingerprintMatches,
+  missingCapabilities,
+  launcherFor,
   resolveLauncher,
   validEnvironmentReference,
   type Role,
 } from '../domain/integration.js';
+export interface IntegrationSnapshot {
+  id: string;
+  kind: Integration['kind'] | string;
+  executable?: string;
+  version?: string;
+  fingerprint?: string;
+  modelFamily?: string;
+  identityChanged?: boolean;
+  unavailable?: 'auth_failed' | 'cleanup_unconfirmed' | 'offline';
+  missing?: Partial<Record<Role, string[]>>;
+  quotaResetsAt?: number | null;
+  certificationBusy?: boolean;
+  qaVerified?: boolean;
+  roleVerified: boolean;
+  reviewerVerified?: boolean;
+  quota: 'ok' | 'limited' | 'unknown';
+  runtimeStatus: 'idle' | 'busy' | 'offline';
+  maxConcurrency: number;
+  activeRuns: number;
+  recentVerifiedSuccesses: number;
+  /** Optional active session ids owned by this integration for author_session filtering. */
+  sessionId?: string | null;
+}
+
 export class Registry {
   constructor(readonly store: Store) {}
   register(config: IntegrationConfig): Integration {
@@ -148,6 +181,68 @@ export class Registry {
           author.command[0] !== reviewer.command[0] &&
           this.eligible(author.id, 'developer'),
       );
+  }
+  /** Read-only facts. Ownership, including unconfirmed stops, survives service restart. */
+  routingSnapshot(now = Date.now()): IntegrationSnapshot[] {
+    const runs = this.store.db
+      .prepare(
+        `SELECT json_extract(a.doc,'$.driver.name') AS id,
+        count(*) AS n, max(json_extract(a.doc,'$.failureKind')='quota') AS limited
+      FROM ownership o JOIN attempts a ON a.id=o.run_id GROUP BY 1`,
+      )
+      .all();
+    const occupied = new Map(runs.map((row) => [String(row.id), row]));
+    return this.store
+      .all<Integration>('integrations')
+      .filter((i) => !i.removed && ['codex', 'claude', 'acp'].includes(i.kind))
+      .map((i) => {
+        const latest = latestObservations(this.store, i.id);
+        const missing = {
+          developer: missingCapabilities(i, 'developer', latest),
+          reviewer: missingCapabilities(i, 'reviewer', latest),
+          qa_author: missingCapabilities(i, 'qa_author', latest),
+        };
+        const blocker = certificationSlotBlocker(this.store, i.id);
+        const active = occupied.get(i.id);
+        const maxConcurrency =
+          Number.isSafeInteger(i.maxConcurrency) && i.maxConcurrency! > 0 ? i.maxConcurrency! : 4;
+        const activeRuns = Number(active?.n ?? 0);
+        const q = i.quotaSnapshot;
+        const limited =
+          active?.limited || (q?.state === 'limited' && (!q.resetsAt || q.resetsAt > now));
+        const offline = q?.state === 'offline' || !resolveLauncher(launcherFor(i));
+        return {
+          id: i.id,
+          kind: i.kind,
+          executable: i.command[0],
+          version: i.version,
+          modelFamily: i.modelFamily,
+          fingerprint: i.fingerprint,
+          identityChanged: Boolean(i.identityBlocked || !fingerprintMatches(i)),
+          unavailable: offline
+            ? 'offline'
+            : q?.state === 'auth_failed'
+              ? 'auth_failed'
+              : blocker === 'cleanup_unconfirmed'
+                ? 'cleanup_unconfirmed'
+                : undefined,
+          certificationBusy: blocker === 'certification_busy',
+          missing,
+          roleVerified: !missing.developer.length,
+          reviewerVerified: !missing.reviewer.length,
+          qaVerified: !missing.qa_author.length,
+          quota: limited ? 'limited' : q?.state === 'ok' ? 'ok' : 'unknown',
+          quotaResetsAt: limited ? (q?.resetsAt ?? null) : null,
+          runtimeStatus: offline
+            ? 'offline'
+            : activeRuns || blocker === 'certification_busy'
+              ? 'busy'
+              : 'idle',
+          activeRuns,
+          maxConcurrency,
+          recentVerifiedSuccesses: 0,
+        };
+      });
   }
   eligible(id: string, role: Role) {
     return roleVerified(this.store, this.get(id), role);

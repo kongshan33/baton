@@ -652,6 +652,27 @@ export interface Delivery {
   receipt: Receipt | null;
   reconciliation: null | { outcome: 'satisfied' | 'superseded'; evidence: string };
 }
+export interface RoutingRetry {
+  action: 'retry_routing';
+  requestId: string;
+  reason: 'quota_limited' | 'no_eligible';
+  decisionId: string;
+}
+export interface QueueWait {
+  reason:
+    | 'project_max_parallel'
+    | 'workspace_busy'
+    | 'scope_overlap'
+    | 'no_slot'
+    | 'waiting_merge'
+    | 'predecessor_terminated'
+    | 'project_inactive'
+    | 'repo_unavailable'
+    | 'quota_limited'
+    | 'no_eligible';
+  blockedBy: { taskId: string; paths: string[] }[];
+}
+
 export interface InputRequest {
   id: string;
   taskId: string;
@@ -738,6 +759,12 @@ export type Integration = {
   envRefs?: string[];
   declared: string[];
   fingerprint: string;
+  /** Scheduler limit across projects. Legacy registrations default to four slots. */
+  maxConcurrency?: number;
+  quotaSnapshot?: {
+    state: 'ok' | 'limited' | 'unknown' | 'auth_failed' | 'offline';
+    resetsAt?: number | null;
+  };
   protectedAcpTransport?: true;
   removed?: true;
   /** Model family identifier for L3 reviewer independence (R34.1); defaults to 'unknown'. */
@@ -900,6 +927,7 @@ export interface Pipeline {
   knownFailures?: Record<string, string[] | null>;
   validationBase?: string;
   riskFloor?: RiskTier;
+  reviewerFloor?: ReviewerIndependence;
   firstReviewId?: string | null;
   pendingGateCandidateId?: string | null;
   humanRequired: boolean;

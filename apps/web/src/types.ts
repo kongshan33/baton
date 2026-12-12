@@ -45,6 +45,7 @@ export type {
   OpenQuestion,
   OpenQuestionOption,
   Phase,
+  QueueWait,
   ReviewerIndependence,
   RiskLevel,
   Status,

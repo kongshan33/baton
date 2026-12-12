@@ -467,7 +467,7 @@ export class Core {
     this.store.tx(() => {
       const t = this.task(id);
       if (
-        t.status !== 'PAUSED' ||
+        !['PAUSED', 'WAITING_INPUT'].includes(t.status) ||
         t.activeRun ||
         t.stopRequested ||
         this.unresolvedRequests(t).length ||
@@ -480,9 +480,12 @@ export class Core {
       this.change(t, 'QUEUED', 'task.queued');
     });
   }
-  launch(id: string) {
+  launch(
+    id: string,
+    routing?: { decisionId: string; integrationId: string; effectiveModel: string | null },
+  ) {
     this.store.tx(() => {
-      const t = this.task(id);
+      let t = this.task(id);
       if (t.status !== 'QUEUED' || t.activeRun) throw new Conflict('task is not launchable');
       if (!this.allowed(t, 'launch') || !this.allowed(t, 'deliver')) {
         this.hold(t, 'policy', 'Execution needs current authorization');
@@ -506,6 +509,16 @@ export class Core {
       }
       if (this.store.db.prepare('SELECT run_id FROM ownership WHERE workspace=?').get(t.workspace))
         throw new Conflict('workspace still owned; lease expiry is not stop evidence');
+      // Complete a switch only after every authorization, budget and workspace check passed.
+      if (routing && t.pendingReassign) {
+        this.resolveReassign(id, {
+          kind: 'reassigned',
+          from: t.pendingReassign.failedIntegrationId,
+          to: routing.integrationId,
+          failureKind: t.pendingReassign.failureKind,
+        });
+        t = this.task(id);
+      }
       const runId = randomUUID();
       t.activeRun = runId;
       t.accountedAt = this.now();
@@ -521,6 +534,7 @@ export class Core {
         endedAt: null,
         outcome: null,
         driver: this.driver.identity,
+        ...(routing ? { routingDecisionId: routing.decisionId } : {}),
         deadline: this.now() + t.phaseMs,
         units: 0,
         sessionId: null,
@@ -541,6 +555,13 @@ export class Core {
         acceptance: t.acceptance,
         context: this.driver.context ?? '',
         driverConfig: this.driver.launchConfig ?? null,
+        ...(routing
+          ? {
+              routingDecisionId: routing.decisionId,
+              integrationId: routing.integrationId,
+              ...(routing.effectiveModel ? { effectiveModel: routing.effectiveModel } : {}),
+            }
+          : {}),
         execution: this.driver.execution ?? null,
         deadline: Math.min(this.now() + t.phaseMs, this.now() + t.maxMs - t.spentMs),
       });
@@ -686,6 +707,10 @@ export class Core {
     this.store.tx(() => {
       const t = this.task(id);
       if (terminal.has(t.status)) return;
+      for (const r of this.unresolvedRequests(t)) {
+        r.status = 'superseded';
+        this.store.put('requests', r.id, r);
+      }
       this.stop(t, 'cancel');
     });
   }
@@ -965,6 +990,12 @@ export class Core {
         .sort((a, b) => Number(b.kind === 'cancel') - Number(a.kind === 'cancel'));
       for (const e of due) {
         const t = this.task(e.taskId);
+        if (
+          e.kind === 'launch' &&
+          e.payload.integrationId &&
+          e.payload.integrationId !== this.driver.identity.name
+        )
+          continue;
         if (['launch', 'deliver'].includes(e.kind)) {
           const attempt = e.runId ? this.store.get<Attempt>('attempts', e.runId) : undefined;
           const payloadSpecMismatch =
@@ -1237,7 +1268,14 @@ export class Core {
               a.driver = completion.identity;
               this.store.put('attempts', a.runId, a);
             }
-            if (!success && completion && reassignable(completion.failureKind))
+            if (
+              !success &&
+              completion &&
+              completion.specVersion === t.specVersion &&
+              (!t.stopRequested || t.stopRequested === 'reassign') &&
+              (t.phase === 'IMPLEMENT' || t.phase === 'REPAIR') &&
+              reassignable(completion.failureKind)
+            )
               this.markReassign(t, t.activeRun!, completion.failureKind!);
             this.stopped(t, success ? 'completed' : 'recovered_stop');
           }

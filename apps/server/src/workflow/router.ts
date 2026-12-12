@@ -1,3 +1,5 @@
+import type { IntegrationSnapshot } from '../agents/registry.js';
+export type { IntegrationSnapshot } from '../agents/registry.js';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -139,6 +141,16 @@ export function computeReviewerIndependence(
   return 'L3';
 }
 
+function independenceRejection(
+  level: ReviewerIndependenceLevel,
+  minimum: ReviewerIndependence,
+  sameSourceAllowed?: boolean,
+) {
+  if (level === 'L1' && (minimum !== 'L1' || !sameSourceAllowed)) return 'same_harness';
+  if (INDEPENDENCE_RANK[level] < INDEPENDENCE_RANK[minimum]) return 'below_min_independence';
+  return null;
+}
+
 /**
  * v0.8 reviewer selection (R34.1, R34.2, Property 120):
  * - Excludes every harness that has written this candidate (initial developer + all repair authors).
@@ -148,7 +160,6 @@ export function computeReviewerIndependence(
  */
 export function selectReviewerV08(snapshot: V08ReviewerSnapshot): V08ReviewerSelection {
   const minLevel: ReviewerIndependence = snapshot.minReviewerIndependence ?? 'L2';
-  const minRank = INDEPENDENCE_RANK[minLevel];
   const excluded: V08ReviewerSelection['excluded'] = [];
   const eligible: Array<{
     option: V08ReviewerOption;
@@ -167,24 +178,9 @@ export function selectReviewerV08(snapshot: V08ReviewerSnapshot): V08ReviewerSel
       });
       return;
     }
-    if (level === 'L1') {
-      if (minRank > INDEPENDENCE_RANK.L1 || !snapshot.sameSourceAllowed) {
-        excluded.push({
-          id: o.id,
-          reason: 'same_harness',
-          independenceLevel: level,
-          missing: o.missing,
-        });
-        return;
-      }
-    }
-    if (INDEPENDENCE_RANK[level] < minRank) {
-      excluded.push({
-        id: o.id,
-        reason: 'below_min_independence',
-        independenceLevel: level,
-        missing: o.missing,
-      });
+    const reason = independenceRejection(level, minLevel, snapshot.sameSourceAllowed);
+    if (reason) {
+      excluded.push({ id: o.id, reason, independenceLevel: level, missing: o.missing });
       return;
     }
     eligible.push({ option: o, level, idx });
@@ -540,7 +536,7 @@ export interface RoutingDecisionRecord {
   createdAt: number;
 }
 
-export const ROUTER_RULE_VERSION = 'p6-router.v1';
+export const ROUTER_RULE_VERSION = 'p6-router.v2';
 
 export type FullRejectionReason =
   | 'role_unverified'
@@ -548,27 +544,27 @@ export type FullRejectionReason =
   | 'no_slot'
   | 'author_session'
   | 'failed_this_attempt'
-  | 'same_harness';
-
-export interface IntegrationSnapshot {
-  id: string;
-  kind: Integration['kind'] | string;
-  executable?: string;
-  roleVerified: boolean;
-  reviewerVerified?: boolean;
-  quota: 'ok' | 'limited' | 'unknown';
-  runtimeStatus: 'idle' | 'busy' | 'offline';
-  maxConcurrency: number;
-  activeRuns: number;
-  recentVerifiedSuccesses: number;
-  /** Optional active session ids owned by this integration for author_session filtering. */
-  sessionId?: string | null;
-}
+  | 'same_harness'
+  | 'below_min_independence'
+  | 'model_family'
+  | 'pinned_role'
+  | 'identity_changed'
+  | 'offline'
+  | 'auth_failed'
+  | 'cleanup_unconfirmed';
 
 export interface FullRouteInput {
   task: {
     id: string;
     phase: Phase;
+    taskVersion?: number;
+    specVersion?: number;
+    candidateId?: string | null;
+    policyVersion?: number;
+    authors?: V08ReviewerSnapshot['authors'];
+    minReviewerIndependence?: ReviewerIndependence;
+    familyExclusions?: Record<string, string>;
+    requiredIntegrationId?: string | null;
     authorIntegrationId?: string | null;
     authorKind?: string | null;
     authorExecutable?: string | null;
@@ -586,6 +582,7 @@ export interface FullRouteCandidate {
   id: string;
   eligible: boolean;
   scoreParts: {
+    independenceRank: number;
     preferredDevTool: number;
     preferenceRank: number;
     nonClaudeForClaudeAuthor: number;
@@ -595,6 +592,9 @@ export interface FullRouteCandidate {
     integrationId: string;
   };
   rejected: FullRejectionReason[];
+  missing: string[];
+  independenceLevel?: ReviewerIndependenceLevel;
+  quotaResetsAt?: number | null;
 }
 
 export interface FullRoutingDecision {
@@ -620,7 +620,8 @@ export interface FullRoutingDecision {
 export function routeFull(input: FullRouteInput): FullRoutingDecision {
   const ruleVersion = input.ruleVersion ?? ROUTER_RULE_VERSION;
   const isReview = input.task.phase === 'REVIEW';
-  const devPref = isReview ? null : (input.task.developerPreference ?? null);
+  const isQa = input.task.phase === 'AUTHOR_TESTS';
+  const devPref = isReview || isQa ? null : (input.task.developerPreference ?? null);
   const prefList = input.task.preference ?? [];
 
   // Canonicalize input snapshot by sorting integrations by id so digest & result are order-invariant.
@@ -629,6 +630,7 @@ export function routeFull(input: FullRouteInput): FullRoutingDecision {
   );
   const canonicalSnapshot: FullRouteInput = {
     task: {
+      ...input.task,
       id: input.task.id,
       phase: input.task.phase,
       authorIntegrationId: input.task.authorIntegrationId ?? null,
@@ -653,21 +655,29 @@ export function routeFull(input: FullRouteInput): FullRoutingDecision {
   const authorIsClaude =
     authorKind === 'claude' || authorExec === 'claude' || (authorId?.includes('claude') ?? false);
 
-  const isSameHarness = (i: IntegrationSnapshot): boolean =>
-    (authorId !== null && i.id === authorId) ||
-    (authorKind !== null && i.kind === authorKind) ||
-    (authorExec !== null && i.executable !== undefined && i.executable === authorExec);
+  const authors =
+    input.task.authors ??
+    (authorId || authorKind || authorExec
+      ? [{ id: authorId ?? '', kind: authorKind ?? '', executable: authorExec ?? '' }]
+      : []);
+  const levels = new Map<string, ReviewerIndependenceLevel>();
+  const role = isReview ? 'reviewer' : isQa ? 'qa_author' : 'developer';
 
   // Base filter pass (everything except same_harness, which depends on whether an independent reviewer exists).
   const baseRejected = new Map<string, FullRejectionReason[]>();
   for (const i of sortedIntegrations) {
     const reasons: FullRejectionReason[] = [];
-    if (!(isReview ? (i.reviewerVerified ?? i.roleVerified) : i.roleVerified))
+    if (!(isReview ? (i.reviewerVerified ?? i.roleVerified) : isQa ? i.qaVerified : i.roleVerified))
       reasons.push('role_unverified');
+    if (i.identityChanged) reasons.push('identity_changed');
+    if (i.unavailable) reasons.push(i.unavailable);
+    else if (i.runtimeStatus === 'offline') reasons.push('offline');
+    if (input.task.requiredIntegrationId && input.task.requiredIntegrationId !== i.id)
+      reasons.push('pinned_role');
+    if (isReview && Object.hasOwn(input.task.familyExclusions ?? {}, i.id))
+      reasons.push('model_family');
     if (i.quota === 'limited') reasons.push('quota_limited');
-    if (i.runtimeStatus === 'offline' || i.activeRuns >= i.maxConcurrency) {
-      reasons.push('no_slot');
-    }
+    if (i.certificationBusy || i.activeRuns >= i.maxConcurrency) reasons.push('no_slot');
     if (isReview && input.task.authorSessionId && i.sessionId === input.task.authorSessionId) {
       reasons.push('author_session');
     }
@@ -679,28 +689,35 @@ export function routeFull(input: FullRouteInput): FullRoutingDecision {
 
   let reviewKind: 'independent' | 'same_source' = 'independent';
   if (isReview) {
-    const hasIndependent = sortedIntegrations.some(
-      (i) => (baseRejected.get(i.id)?.length ?? 0) === 0 && !isSameHarness(i),
+    // Independence is a qualification test. A busy independent reviewer still precludes L1.
+    const options = sortedIntegrations;
+    const minimum =
+      input.task.minReviewerIndependence ?? (input.task.sameSourceAllowed ? 'L1' : 'L2');
+    for (const i of options) {
+      const level = computeReviewerIndependence(authors, {
+        ...i,
+        executable: i.executable ?? i.id,
+      });
+      levels.set(i.id, level);
+      const reason = independenceRejection(level, minimum, input.task.sameSourceAllowed);
+      if (reason) baseRejected.get(i.id)!.push(reason);
+    }
+    const independent = options.some(
+      (o) => levels.get(o.id) !== 'L1' && baseRejected.get(o.id)!.every((r) => r === 'no_slot'),
     );
-    if (hasIndependent || !input.task.sameSourceAllowed) {
-      for (const i of sortedIntegrations) {
-        if (isSameHarness(i)) {
-          baseRejected.get(i.id)!.push('same_harness');
-        }
-      }
-      reviewKind = 'independent';
-    } else {
-      // No independent reviewer available and sameSourceAllowed is true -> allow verified same-harness fresh session.
-      const hasSameSource = sortedIntegrations.some(
-        (i) => (baseRejected.get(i.id)?.length ?? 0) === 0 && isSameHarness(i),
-      );
-      reviewKind = hasSameSource ? 'same_source' : 'independent';
+    for (const o of options) {
+      const reasons = baseRejected.get(o.id)!;
+      if (levels.get(o.id) !== 'L1' || reasons.includes('same_harness')) continue;
+      if (independent || input.task.authors?.some((a) => a.id === o.id))
+        reasons.push('same_harness');
+      else if (!reasons.length) reviewKind = 'same_source';
     }
   }
 
   const scoreFor = (i: IntegrationSnapshot): FullRouteCandidate['scoreParts'] => {
     const prefIdx = prefList.indexOf(i.id);
     return {
+      independenceRank: isReview ? INDEPENDENCE_RANK[levels.get(i.id)!] : 0,
       preferredDevTool: devPref && i.id === devPref.integrationId ? 0 : 1,
       preferenceRank: prefIdx >= 0 ? prefIdx : Number.MAX_SAFE_INTEGER,
       nonClaudeForClaudeAuthor: isReview && authorIsClaude && i.kind === 'claude' ? 1 : 0,
@@ -715,6 +732,7 @@ export function routeFull(input: FullRouteInput): FullRoutingDecision {
     a: FullRouteCandidate['scoreParts'],
     b: FullRouteCandidate['scoreParts'],
   ): number => {
+    if (a.independenceRank !== b.independenceRank) return b.independenceRank - a.independenceRank;
     if (a.preferredDevTool !== b.preferredDevTool) return a.preferredDevTool - b.preferredDevTool;
     if (a.preferenceRank !== b.preferenceRank) return a.preferenceRank - b.preferenceRank;
     if (a.nonClaudeForClaudeAuthor !== b.nonClaudeForClaudeAuthor)
@@ -732,6 +750,12 @@ export function routeFull(input: FullRouteInput): FullRoutingDecision {
       id: i.id,
       eligible: rejected.length === 0,
       scoreParts: scoreFor(i),
+      missing: [
+        ...(i.missing?.[role] ?? []),
+        ...(rejected.includes('model_family') ? [input.task.familyExclusions![i.id]] : []),
+      ],
+      ...(isReview ? { independenceLevel: levels.get(i.id) } : {}),
+      ...(i.quotaResetsAt ? { quotaResetsAt: i.quotaResetsAt } : {}),
       rejected,
     };
   });
@@ -771,6 +795,18 @@ export function routeFull(input: FullRouteInput): FullRoutingDecision {
     inputDigest,
     inputSnapshot: canonicalSnapshot,
   };
+}
+
+export function routeBlock(decision: FullRoutingDecision) {
+  if (decision.chosen) return null;
+  const only = (reason: FullRejectionReason) =>
+    decision.candidates.some(
+      (c) =>
+        c.rejected.includes(reason) && c.rejected.every((r) => r === 'no_slot' || r === reason),
+    );
+  if (only('no_slot')) return 'no_slot';
+  if (only('quota_limited')) return 'quota_limited';
+  return 'no_eligible';
 }
 
 /** Pure routing decision with full input digest and candidate breakdown (design §4, R3.8, R3.9). */
