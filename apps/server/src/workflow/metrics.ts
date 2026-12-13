@@ -325,10 +325,15 @@ function abGroup(store: Store, ids: string[]): ABGroup {
     repeatedErrors: repeated,
   };
 }
-/** Compares finished tasks run with project knowledge against tasks run without it. */
+/** Callers match benchmark cases and versions. A completed run can contribute to only one arm. */
 export function memoryAB(store: Store, groups: { with: string[]; without: string[] }): MemoryAB {
-  const a = abGroup(store, groups.with),
-    b = abGroup(store, groups.without);
+  const withKnowledge = new Set(groups.with);
+  const factsOnly = new Set(groups.without);
+  for (const id of withKnowledge) {
+    if (factsOnly.has(id)) throw new RangeError('A task cannot belong to both knowledge groups');
+  }
+  const a = abGroup(store, [...withKnowledge]);
+  const b = abGroup(store, [...factsOnly]);
   const insufficient = a.n < MIN_AB_SAMPLES || b.n < MIN_AB_SAMPLES;
   // A benefit is claimed only when the whole interval of the knowledge group lies above the other.
   const better = !!a.success.ci && !!b.success.ci && a.success.ci[0] > b.success.ci[1];

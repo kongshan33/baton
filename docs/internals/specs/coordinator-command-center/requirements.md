@@ -311,6 +311,7 @@ Baton 提供自己完整的入口（Command_Center、CLI 与 MCP），不以与�
 6. WHERE 用户为知识条目设置有效期（1 到 365 天），THE Memory_Store SHALL 在到期时刻之后、下一次组装启动上下文之前将条目置为 expired 并移出默认上下文。条目只有在用户重新验证后才恢复为 active。
 7. WHEN 用户在 Command_Center 或本机 CLI 确认对某个 project_id 执行项目级数据清除，THE Baton_Service SHALL 删除该项目的知识、索引、快照与证据正文，保持其他项目的数据不变，并保留删除标记。删除标记只包含 project_id、清除时间与各类数据的删除数量，不含被删内容。
 8. WHEN 在相同基准快照与相同任务集上对比仅任务事实与启用知识两组任务，THE Baton_Service SHALL 按已结束的任务输出每组的样本数、验收成功率及其置信区间（Clopper-Pearson 双侧 95%）、人工介入次数、耗时、用量与重复错误；展示成功率时 SHALL 同时显示样本数与区间上下限，不单独显示点估计。
+   - 同一任务 ID 在同组重复提交只计一次，所有统计量使用同一去重集合。同一任务 ID 出现在两组时拒绝此次对比。同一基准题的两种运行须各自有独立任务记录。
 9. WHEN 用户在 Command_Center 或本机 CLI 验证一条 proposed、invalid 或 expired 条目，THE Memory_Store SHALL 写入包含验证者、时间与当前依赖值的验证记录，并将条目置为 active。IF 验证请求针对 retired 或 deleted 条目，THEN THE Memory_Store SHALL 拒绝该请求，保持条目状态不变，并返回指明条目处于终态的错误。
 10. IF 通过 MCP_Gateway 提交的知识缺少来源引用或 project_id，THEN THE Memory_Store SHALL 拒绝写入、不创建条目，并向调用方返回指明缺失字段的错误。
 11. IF 删除知识条目或项目级数据清除时有任一部分（正文、索引、快照或派生启动上下文）清理失败，THEN THE Baton_Service SHALL 保持相关条目为 deleted 且不可检索，在 Command_Center 与本机 CLI 中列出未完成清理的部分，并提供重试入口。

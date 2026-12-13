@@ -5,7 +5,12 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import fc from 'fast-check';
 import { Store } from '../../src/store/store.js';
-import { parseStatsRange, statsExport, type TaskMetrics } from '../../src/workflow/metrics.js';
+import {
+  memoryAB,
+  parseStatsRange,
+  statsExport,
+  type TaskMetrics,
+} from '../../src/workflow/metrics.js';
 import { App } from '../../src/server/app.js';
 import { ApiError } from '../../src/server/types.js';
 import type { Principal } from '../../src/server/types.js';
@@ -143,4 +148,57 @@ test('stats_export rejects a project outside the caller identity and returns not
     store.close();
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('P5-02 counts each finished task once and refuses overlapping knowledge groups', (t) => {
+  const { dir, store } = open();
+  t.after(() => {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  function run(id: string, status: TaskMetrics['status']) {
+    store.put('task_metrics', id, {
+      id,
+      projectId: 'p',
+      status,
+      finishedAt: T0,
+      interventions: 2,
+      totalSeconds: status === 'DONE' ? 45 : null,
+      repairRounds: 0,
+      reassignments: 0,
+      failureKind: status === 'DONE' ? null : 'quota',
+    } satisfies TaskMetrics);
+    return id;
+  }
+  const withKnowledge = Array.from({ length: 10 }, (_, i) => run('with-' + i, 'DONE'));
+  const factsOnly = Array.from({ length: 10 }, (_, i) => run('without-' + i, 'FAILED'));
+  const a = withKnowledge[0];
+  const b = factsOnly[0];
+  const single = memoryAB(store, { with: [a], without: [b] });
+  const repeated = memoryAB(store, {
+    with: [...Array(10).fill(a), 'unfinished'],
+    without: Array(10).fill(b),
+  });
+  assert.deepEqual(repeated, single);
+  assert.equal(repeated.with.n, 1);
+  assert.equal(repeated.without.n, 1);
+  assert.equal(repeated.with.interventions.sum, 2);
+  assert.equal(repeated.without.seconds.unknown, 1);
+  assert.equal(repeated.without.usage.unknown, 1);
+  assert.equal(repeated.insufficientSamples, true);
+  assert.equal(repeated.claim, 'no_claim');
+  assert.throws(() => memoryAB(store, { with: [a], without: [b, a] }), /both knowledge groups/);
+
+  const compare = (without: string[]) => memoryAB(store, { with: withKnowledge, without });
+  assert.equal(compare(factsOnly.slice(0, 9)).claim, 'no_claim');
+  const distinct = compare(factsOnly);
+  assert.equal(distinct.insufficientSamples, false);
+  assert.ok(distinct.with.success.ci![0] > distinct.without.success.ci![1]);
+  assert.equal(distinct.claim, 'benefit');
+  const overlap = compare([
+    ...factsOnly.slice(0, 2),
+    ...Array.from({ length: 8 }, (_, i) => run('successful-control-' + i, 'DONE')),
+  ]);
+  assert.ok(overlap.with.success.ci![0] <= overlap.without.success.ci![1]);
+  assert.equal(overlap.claim, 'no_claim');
 });
