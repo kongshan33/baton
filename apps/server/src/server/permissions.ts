@@ -97,6 +97,7 @@ export const HIGH_RISK = {
   draft_edit: 'command_center_only',
   draft_invariant_confirm: 'command_center_only',
   draft_lookup: 'command_center_only',
+  draft_import_read: 'command_center_only',
   draft_resolve: 'command_center_only',
   draft_prefill_take: 'command_center_only',
 } as const;

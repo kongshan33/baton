@@ -55,7 +55,20 @@ test('42.2.1 MCP keeps the original authorized task through merge, timeout and r
   const call = async (name: string, args: Record<string, unknown>) =>
     read(await callMcpTool(base, 'p', name, args, send));
   assert.deepEqual(await call(status, lookup), { found: false, pending: false });
-  const created = await call(propose, proposal);
+  const created = await call(propose, {
+    ...proposal,
+    open_questions: [
+      {
+        target: 'authorization',
+        text: 'Allow a new dependency?',
+        options: [
+          { text: 'Do not install', recommended: true },
+          { text: 'Install', recommended: false },
+        ],
+      },
+    ],
+    rejected_alternatives: [{ option: 'Rewrite', reason: 'Too broad' }],
+  });
   const { taskId, handoff } = created;
   assert.equal(created.merged, false);
   assert.equal(created.status, 'DRAFT');
@@ -71,6 +84,41 @@ test('42.2.1 MCP keeps the original authorized task through merge, timeout and r
     app.dispatch(web, 'draft_resolve', locator, 'command_center', cookie);
   assert.throws(() => open(), { status: 403 });
   assert.equal(open('session').handoff.taskId, taskId);
+  const view = app.dispatch(
+    web,
+    'draft_get',
+    { taskId, projectId: 'p', expectedRevision: handoff.revision },
+    'command_center',
+    'session',
+  );
+  assert.equal(view.openQuestion.prompt, 'Allow a new dependency?');
+  assert.equal(view.openQuestion.options[0].label, 'Do not install');
+  assert.equal(view.openQuestion.taskId, taskId);
+  assert.equal(view.openQuestion.blocking, true);
+  assert.deepEqual(view.openQuestion.fixedOptions, []);
+  assert.equal(view.decisions[0].kind, 'rejected_alternative');
+  assert.equal(view.startAvailability.defaults.available, false);
+  const readSource = {
+    projectId: 'p',
+    taskId,
+    expectedRevision: handoff.revision,
+    importId: view.importedDiscussion.id,
+  };
+  const source = () =>
+    app.dispatch(web, 'draft_import_read', readSource, 'command_center', 'session');
+  assert.match(source().text, /Private goal/);
+  assert.throws(() => app.dispatch(user, 'draft_import_read', readSource, 'mcp'), { status: 403 });
+  assert.throws(
+    () =>
+      app.dispatch(
+        { ...web, taskIds: [] },
+        'draft_import_read',
+        readSource,
+        'command_center',
+        'session',
+      ),
+    { status: 403 },
+  );
   assert.equal(app.task(user, taskId).status, 'DRAFT');
   app.dispatch(
     web,
@@ -86,6 +134,7 @@ test('42.2.1 MCP keeps the original authorized task through merge, timeout and r
     'session',
   );
   assert.throws(() => open('session'), { status: 409 });
+  assert.throws(source, { status: 409 });
   const merge = { ...proposal, inputId: 'discussion:2', draftRef: 'draft:' + taskId };
   let sends = 0;
   const timeout = await callMcpTool(base, 'p', propose, merge, async (name, args) => {

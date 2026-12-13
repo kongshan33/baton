@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 import { tickAndWait } from '../support/tick.js';
 import { spawn } from 'node:child_process';
 import { resolve } from 'node:path';
@@ -107,7 +108,7 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
       let app = startApp();
       const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
       const rpc = (method: string, args: Record<string, unknown>) =>
-        app.dispatch(owner, method, args, 'command_center');
+        commandCenterRpc(app, owner, method, args);
       rpc('target_branch_set', { projectId: 'p', branch: git(repo, ['branch', '--show-current']) });
       rpc('checks_detect', { projectId: 'p' });
       await confirmFixtureCheck(

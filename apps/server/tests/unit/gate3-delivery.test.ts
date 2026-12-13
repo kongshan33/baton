@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -32,7 +33,7 @@ for (const required of ['acceptance test', 'blind check'] as const) {
       const app = new App(h.store, h.dir, h.factory);
       const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
       const rpc = (name: string, args: Record<string, unknown>) =>
-        app.dispatch(owner, name, args, 'command_center');
+        commandCenterRpc(app, owner, name, args);
       // Preserve the behavior on base and candidate while exercising both changed expressions.
       writeFileSync(
         join(h.workspace, 'calc.py'),

@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 /** Standalone 41.4 browser checks. No production data, stubbed HTTP responses or human results. */
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
@@ -303,7 +304,7 @@ async function shippingTask(t: TestContext, sample: ShippingSample | 'regression
   );
   const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
   const rpc = (name: string, args: Record<string, unknown>) =>
-    app.dispatch(owner, name, args, 'command_center');
+    commandCenterRpc(app, owner, name, args);
   rpc('tasks_cancel', { taskId: fixture.id });
   rpc('target_branch_set', { projectId: 'p', branch: g(['branch', '--show-current']) });
   rpc('checks_detect', { projectId: 'p' });

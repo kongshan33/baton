@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 // Covers design.md Property 67: 未确认的检查集合阻止授权，过期预览拒绝，缓存就绪只恢复同项目同 lockfileHash 的任务 (Tasks 16.15, 16.18, 16.21).
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -24,6 +25,8 @@ function createRepo(root: string, name: string) {
   const git = (...args: string[]) =>
     execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim();
   git('init', '-q', '-b', 'main');
+  git('config', 'user.name', 'Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
   writeFileSync(
     join(repo, 'package.json'),
     JSON.stringify({ name, scripts: { test: 'node --test a.test.js' } }),
@@ -71,7 +74,7 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
       id: 'p',
       name: 'P',
       repo,
-      workflow: { developer: 'dev', reviewers: [], checks: [], humanRequired: false },
+      workflow: { developer: 'dev', reviewers: ['review'], checks: [], humanRequired: false },
     });
     store.sql("UPDATE projects SET repo_path=?, target_branch='main' WHERE id='p'", repo);
   });
@@ -87,7 +90,17 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
   for (const cap of ['execute', 'stop', 'workspace_write', 'check'] as const)
     reg.observe('dev', cap, 'pass', 'fixture');
   const app = new App(store, state, noDriver);
-  app.withCore('p', (c) => c.policy('p', 'initialized project', [], []));
+  reg.register({
+    id: 'review',
+    kind: 'claude',
+    command: ['/bin/cat'],
+    version: 'fixture-1',
+    environment: 'builtin',
+    declared: [],
+  });
+  for (const cap of ['execute', 'stop', 'readonly', 'review_contract'])
+    reg.observe('review', cap, 'pass', 'fixture');
+  app.withCore('p', (c) => c.policy('p', 'initialized project', [], ['launch', 'deliver']));
   try {
     // 1. Missing check set blocks start: true with zero side effects.
     assert.throws(
@@ -209,8 +222,12 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
       'command_center',
     );
 
-    // 5. Now tasks_start succeeds and binds check_set_version = 1!
-    app.dispatch(owner, 'tasks_start', { taskId: draft.id }, 'command_center');
+    // Only an explicit Web confirmation can bind v1, even with a confirmed check set.
+    assert.throws(
+      () => app.dispatch(owner, 'tasks_start', { taskId: draft.id }, 'command_center', 'session'),
+      { status: 409, code: 'draft_binding_required' },
+    );
+    commandCenterRpc(app, owner, 'tasks_draft_start', { taskId: draft.id, mode: 'confirm' });
     assert.equal(
       store.db.prepare('SELECT check_set_version AS v FROM tasks WHERE id=?').get(draft.id)?.v,
       1,

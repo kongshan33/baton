@@ -1051,10 +1051,18 @@ export class ContractBuilder {
   listImportedDiscussions(taskId: string): ImportedDiscussionDoc[] {
     const rows = this.store.db
       .prepare(
-        'SELECT doc FROM imported_discussions WHERE task_id=? ORDER BY imported_at ASC, id ASC',
+        'SELECT * FROM imported_discussions WHERE task_id=? ORDER BY imported_at ASC, id ASC',
       )
-      .all(taskId) as { doc: string }[];
-    return rows.map((r) => JSON.parse(String(r.doc)) as ImportedDiscussionDoc);
+      .all(taskId);
+    return rows.map((r) => ({
+      ...JSON.parse(String(r.doc)),
+      id: String(r.id),
+      taskId,
+      importedAt: Number(r.imported_at),
+      kind: r.kind,
+      contentRef: r.content_ref,
+      sha256: r.sha256,
+    }));
   }
 
   /**

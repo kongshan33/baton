@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -80,12 +81,7 @@ test('tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and a
     assert.equal(h.store.get<Pipeline>('pipelines', draft.id), undefined);
 
     // Start via tasks_draft_start: transitions DRAFT -> QUEUED, binds check_set_version, still no Pipeline.
-    app.dispatch(
-      owner,
-      'tasks_draft_start',
-      { taskId: draft.id, mode: 'confirm' },
-      'command_center',
-    );
+    commandCenterRpc(app, owner, 'tasks_draft_start', { taskId: draft.id, mode: 'confirm' });
     const queued = h.store.get<Task>('tasks', draft.id)!;
     assert.equal(queued.status, 'QUEUED');
     assert.equal(queued.workspace, '');
@@ -272,12 +268,7 @@ test('App.tick() catches lazy worktree/pipeline failure and records a blocker in
       undefined,
       'command_center',
     );
-    app.dispatch(
-      owner,
-      'tasks_draft_start',
-      { taskId: draft.id, mode: 'confirm' },
-      'command_center',
-    );
+    commandCenterRpc(app, owner, 'tasks_draft_start', { taskId: draft.id, mode: 'confirm' });
     // Remove certified reviewer status and point project workflow to a nonexistent reviewer so
     // flow.configure() fails inside tick()'s lazy dispatch try/catch.
     h.store.sql("DELETE FROM capability_observations WHERE integration_id = 'reviewer'");
@@ -362,12 +353,7 @@ test('Scheduler.evaluate() and App.tick() respect project.workflow.developer whe
       undefined,
       'command_center',
     );
-    app.dispatch(
-      owner,
-      'tasks_draft_start',
-      { taskId: draft.id, mode: 'confirm' },
-      'command_center',
-    );
+    commandCenterRpc(app, owner, 'tasks_draft_start', { taskId: draft.id, mode: 'confirm' });
 
     const antigravitySnap: IntegrationSnapshot = {
       id: 'antigravity',
@@ -393,8 +379,16 @@ test('Scheduler.evaluate() and App.tick() respect project.workflow.developer whe
     };
 
     const sched = new Scheduler(h.store);
-    const planAB = sched.evaluate([antigravitySnap, codexSnap]);
-    const planBA = sched.evaluate([codexSnap, antigravitySnap]);
+    const reviewerSnap: IntegrationSnapshot = {
+      ...codexSnap,
+      id: 'independent',
+      kind: 'claude',
+      executable: '/bin/cat',
+      roleVerified: false,
+      reviewerVerified: true,
+    };
+    const planAB = sched.evaluate([antigravitySnap, codexSnap, reviewerSnap]);
+    const planBA = sched.evaluate([reviewerSnap, codexSnap, antigravitySnap]);
 
     assert.equal(planAB.dispatches.length, 1);
     assert.equal(planAB.dispatches[0].taskId, draft.id);
@@ -412,6 +406,7 @@ test('Scheduler.evaluate() and App.tick() respect project.workflow.developer whe
 
     // Fallback when project default developer is unavailable does not flag user-choice deviation (Property 113).
     const fallbackPlan = sched.evaluate([
+      reviewerSnap,
       antigravitySnap,
       { ...codexSnap, runtimeStatus: 'offline' },
     ]);

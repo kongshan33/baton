@@ -120,7 +120,7 @@ export function inputSchema(name: string) {
     return object(
       {
         projectId: string,
-        inputId: string,
+        inputId: { ...string, minLength: 1, maxLength: 200 },
         title: string,
         goal: string,
         draftRef: string,

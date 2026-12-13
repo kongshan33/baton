@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 // Decision 0027. Stage checks run on demand and join the default suite on sign-off.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -118,7 +119,7 @@ export async function start(
   let app = createApp();
   const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
   const rpc = (method: string, params: Record<string, unknown>) =>
-    app.dispatch(owner, method, params, 'command_center');
+    commandCenterRpc(app, owner, method, params);
   if (routing) rpc('tasks_cancel', { taskId: h.id });
   rpc('target_branch_set', { projectId: 'p', branch: g(['branch', '--show-current']) });
   if (push)
@@ -145,6 +146,14 @@ export async function start(
       ],
     },
   });
+  if (routing?.floor === 'L3') {
+    const registry = new Registry(h.store);
+    for (const [id, modelFamily] of [
+      ['author', 'gpt'],
+      ['reviewer', 'claude'],
+    ] as const)
+      h.store.put('integrations', id, { ...registry.get(id), modelFamily });
+  }
   if (routing?.preference)
     rpc('draft_developer_preference_set', {
       taskId,
@@ -938,6 +947,8 @@ export function routingAcceptance() {
     const f = await routingFixture(t, { preference: true });
     const registry = new Registry(f.store);
     assert.equal(registry.eligible('reviewer', 'reviewer'), true);
+    // Exercise loss after the writer actually starts. Earlier loss must prevent launch.
+    await f.until(() => !!f.task(f.taskId).activeRun);
     registry.observe('reviewer', 'review_contract', 'fail', 'isolated acceptance fixture');
     assert.equal(registry.eligible('reviewer', 'reviewer'), false);
     for (const cap of ['readonly', 'review_contract'])
@@ -1063,16 +1074,17 @@ export function routingAcceptance() {
       reg.observe('reviewer', cap, 'pass', 'substitute');
     reg.observe('author', 'check', 'fail', 'revoked');
     await f.run(true);
+    const request = assertBlocked(f, 'no_eligible', 'reviewer', 'no_independent_reviewer');
+    assert.equal(routingFacts(f).launches.length, 0);
+    for (const cap of ['readonly', 'review_contract'])
+      reg.observe('author', cap, 'pass', 'newly qualified');
+    f.rpc('tasks_resume', request);
+    await f.run();
     const { decision, launch } = assertAllocation(f, f.taskId, 'IMPLEMENT', 'reviewer');
     assert.equal(decision.effectiveModel, null);
     assert.equal(decision.requestedPreference?.model, 'author-only');
     assert.equal(decision.deviatedFromUserChoice, true);
     assert.ok(!JSON.stringify(launch.payload).includes('author-only'));
-    const request = assertBlocked(f, 'no_eligible', 'reviewer', 'same_harness');
-    for (const cap of ['readonly', 'review_contract'])
-      reg.observe('author', cap, 'pass', 'newly qualified');
-    f.rpc('tasks_resume', request);
-    await f.run();
     assert.equal(f.task(f.taskId).status, 'DONE');
     const review = assertAllocation(f, f.taskId, 'REVIEW', 'author');
     assert.equal(review.decision.requestedPreference, null);
@@ -1203,6 +1215,7 @@ export function routingAcceptance() {
 
   test('41.2 review quota recovers from its request, duplicates cannot dispatch after cancellation', async (t) => {
     const f = await routingFixture(t);
+    await f.until(() => !!f.task(f.taskId).activeRun);
     const agent = new Registry(f.store).get('reviewer');
     f.store.put('integrations', agent.id, {
       ...agent,
@@ -1286,6 +1299,17 @@ export function routingAcceptance() {
   test('41.2 confirmed takeover commits once and excludes every writer despite a late old receipt', async (t) => {
     const f = await routingFixture(t, { mode: 'quota-once', preference: true });
     const reg = new Registry(f.store);
+    // A replacement may only be dispatched while a non-writer can still review it.
+    reg.register({
+      id: 'backup',
+      kind: 'acp',
+      command: ['/bin/cat'],
+      version: '1',
+      environment: 'builtin',
+      declared: [],
+    });
+    for (const cap of ['execute', 'stop', 'readonly', 'review_contract'])
+      reg.observe('backup', cap, 'pass', 'independent standby reviewer');
     for (const cap of ['workspace_write', 'check'])
       reg.observe('reviewer', cap, 'pass', 'replacement');
     for (const cap of ['readonly', 'review_contract'])
@@ -1299,6 +1323,7 @@ export function routingAcceptance() {
     await f.until(() => !!f.task(id).activeRun);
     const { launches, attempts, decisions } = routingFacts(f);
     assert.equal(launches.length, 2);
+    new Registry(f.store).observe('backup', 'readonly', 'fail', 'lost after replacement launch');
     const old = launches.find((l) => l.payload.integrationId === 'author')!;
     const second = launches.find((l) => l.payload.integrationId === 'reviewer')!;
     const a = attempts.find((a) => a.runId === second.runId)!;
@@ -1342,6 +1367,7 @@ export function routingAcceptance() {
   test('41.2 reviewer fingerprint and L3 floor both survive certification changes', async (t) => {
     const f = await routingFixture(t, { floor: 'L3' });
     const registry = new Registry(f.store);
+    await f.until(() => !!f.task(f.taskId).activeRun);
     const reviewer = registry.get('reviewer');
     f.store.put('integrations', 'author', { ...registry.get('author'), modelFamily: 'gpt' });
     f.store.put('integrations', 'reviewer', {

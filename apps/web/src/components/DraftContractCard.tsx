@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { api } from '../api';
 import { cx } from '../cx';
 import { fieldSourceLabel, riskLevelLabel } from '../draft-model';
 import { questionText } from '../draft-question';
@@ -52,6 +53,55 @@ function alternative(decision: Decision) {
   };
 }
 
+function ImportText({ draft, importId }: { draft: DraftViewData; importId: string }) {
+  const { tr } = useI18n();
+  const [text, setText] = useState<string>();
+  const [busy, setBusy] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  async function read() {
+    if (busy || !draft.revision) return;
+    setBusy(true);
+    try {
+      const result = await api<{ importId: string; text: string }>('draft_import_read', {
+        projectId: draft.task.projectId,
+        taskId: draft.task.id,
+        expectedRevision: draft.revision,
+        importId,
+      });
+      if (result.importId !== importId || typeof result.text !== 'string') throw new Error();
+      setText(result.text);
+    } catch {
+      setUnavailable(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!importId || !draft.revision || unavailable)
+    return (
+      <span className={s.fine}>
+        {tr(
+          '未能读取导入记录，请回原讨论核对。',
+          'Open the original discussion to verify this import.',
+        )}
+      </span>
+    );
+  return (
+    <div>
+      <button
+        type="button"
+        className={b.ghost}
+        disabled={busy}
+        onClick={() => (text === undefined ? void read() : setText(undefined))}
+      >
+        {text === undefined
+          ? tr('核对脱敏原文', 'Review redacted source')
+          : tr('收起原文', 'Hide source')}
+      </button>
+      {text !== undefined && <pre className={s.importText}>{text}</pre>}
+    </div>
+  );
+}
+
 function Provenance({ draft }: { draft: DraftViewData }) {
   const { tr } = useI18n();
   const imports = draft.importedDiscussions?.length
@@ -96,14 +146,9 @@ function Provenance({ draft }: { draft: DraftViewData }) {
                     ))}
                   </details>
                 )}
+              <ImportText key={draft.revision} draft={draft} importId={record.id} />
             </div>
           ))}
-          <p className={s.fine}>
-            {tr(
-              '草稿不含导入全文。请在原讨论中核对。',
-              'The draft omits the full import. See the original discussion for the complete text.',
-            )}
-          </p>
         </div>
       )}
       {ignored.length > 0 && (

@@ -113,6 +113,12 @@ On first launch, follow the 4-step **Onboarding Wizard** in the browser to:
 
 On **Today**, select **+** to enter a contract manually, or enter a goal and select **Hand to Baton** for a repository investigation. The microphone fills in the goal using on-device speech recognition when supported. Review the text before submitting. Save the contract fields, review the start conditions, then select **Confirm & Start**.
 
+From an MCP conversation, use the **View draft** link returned by `baton_propose_task`. If the session has expired, open Baton from the menu and enter the four-character code in the same project. When several drafts match, check the full task ID. After an uncertain submission, use `baton_task_status` with the original project and input ID before deciding what to do.
+
+On macOS, use **Quick Input** in the menu or press **Option+B**. Choose the project, add a goal and optionally select plain text files. Review what will be sent in the browser. You can change or disable the shortcut in the menu. [Desktop instructions](apps/macos/README.md)
+
+Saving and starting are separate decisions. If the draft has changed, compare it with your edits before saving again. A missing independent reviewer prevents a start. When all qualifications are met but slots are busy, the task can queue.
+
 If a task is queued, open it to see what is busy and which tasks hold overlapping paths. Baton retries automatically when capacity opens up. For a missing role or exhausted quota, open **Needs You → Dispatch blocked → Open Agent Fleet**. Check the exclusions for that task, restore quota or certify an eligible agent, then choose **Return to task → Retry dispatch**. An independent review resumes with the same candidate and check results.
 
 To add an ACP agent, open **Agent Fleet** in the sidebar → **Add ACP Agent**, enter the launch command and any environment variable names (never values), then select one or more roles (Developer, Independent Reviewer, QA Author). Saving starts the local connection check and certification for the selected roles.

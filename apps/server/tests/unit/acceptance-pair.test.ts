@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -84,7 +85,7 @@ for (const mode of [
           : h.factory,
       );
       const rpc = (name: string, args: Record<string, unknown>) =>
-        app.dispatch(owner, name, args, 'command_center');
+        commandCenterRpc(app, owner, name, args);
       const predicate =
         mode === 'high-survivor'
           ? 'multiply(2,2)==4'
@@ -159,10 +160,10 @@ for (const mode of [
         },
       });
       if (mode === 'incomplete-contract') {
-        assert.throws(
-          () => rpc('tasks_draft_start', { taskId, mode: 'confirm' }),
-          /draft_not_ready/,
-        );
+        assert.throws(() => rpc('tasks_draft_start', { taskId, mode: 'confirm' }), {
+          status: 409,
+          code: 'draft_preflight_unavailable',
+        });
         assert.equal(rpc('tasks_get', { taskId }).task.status, 'DRAFT');
         return;
       }

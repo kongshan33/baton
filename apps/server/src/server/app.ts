@@ -73,6 +73,7 @@ import { tr } from '../domain/i18n.js';
 import { Workspaces, changedTreePaths, git } from '../workspace/workspace.js';
 import {
   draftHandoff,
+  readDraftImport,
   draftShortId,
   draftRevision,
   requireDraftReadiness,
@@ -302,6 +303,7 @@ export const mcpMethods = [
 
 const boundDraftWrites = new Set([
   'draft_edit',
+  'tasks_define',
   'draft_answer',
   'draft_inferred_confirm',
   'draft_suggestion_accept',
@@ -889,16 +891,15 @@ export class App {
         };
       });
   }
-  /**
-   * Creates a DRAFT task. Only Command Center (`identity=user`, `via=command_center`) may also
-   * start it (`start: true`); from other channels `start` is ignored and a field warning returned
-   * (C-1, R12.5, Decision 0022). DRAFT tasks do not create a git worktree until started (R12.5).
-   */
+  /** Submitting can only create a draft. Starting requires a reviewed revision (R38). */
   submit(p: Principal, a: Record<string, any>, parent?: Task, via: Via = defaultVia(p)) {
     manage(p);
     const startRequested = a.start === true;
-    const start = startRequested && via === 'command_center' && identityOf(p) === 'user' && !parent;
     const project = this.project(p, text(a.projectId, 'projectId'));
+    if (startRequested && via === 'command_center' && identityOf(p) === 'user' && !parent) {
+      this.requiredVersion(project.id);
+      throw new ApiError(409, 'review the draft before starting', 'draft_binding_required');
+    }
     if (!startRequested && !parent && a.scope === undefined && a.acceptance === undefined) {
       return this.store.tx(() => {
         const task = this.contracts.submitDraft({
@@ -949,7 +950,7 @@ export class App {
     if (old && old.hash !== payloadHash)
       throw new ApiError(409, 'submission identity reused with different content');
     const warn = <T extends object>(t: T) =>
-      startRequested && !start && !parent
+      startRequested && !parent
         ? {
             ...t,
             warnings: [
@@ -963,40 +964,17 @@ export class App {
     if (old?.taskId) return warn(this.task(p, old.taskId));
     return this.withCore(project.id, (core) => {
       const workspace = resolve(this.directory, 'workspaces', project.id, key);
-      // Keep the reservation durable before git changes the filesystem. The second gate and
-      // workspace creation share the binding transaction, so a new proposal cannot interleave.
-      this.store.tx(() => {
-        const reservation = this.store.get<{ hash: string }>('submissions', key);
-        if (reservation && reservation.hash !== payloadHash)
-          throw new ApiError(409, 'submission identity reused with different content');
-        if (!reservation) {
-          if (start) this.requiredVersion(project.id);
-          this.store.put('submissions', key, { hash: payloadHash, workspace });
-        }
-      });
       return this.store.tx(() => {
-        const existing = this.store.get<{ taskId?: string }>('submissions', key);
+        const existing = this.store.get<{ taskId?: string; hash: string }>('submissions', key);
+        if (existing && existing.hash !== payloadHash)
+          throw new ApiError(409, 'submission identity reused with different content');
         if (existing?.taskId) return warn(core.task(existing.taskId));
-        const version = start ? this.requiredVersion(project.id) : null;
-        if (start) {
-          mkdirSync(resolve(workspace, '..'), { recursive: true });
-          if (!existsSync(workspace))
-            new Workspaces(core, resolve(this.directory, 'artifacts')).create(
-              project.repo,
-              workspace,
-            );
-          const common = (cwd: string) =>
-            realpathSync(resolve(cwd, git(cwd, ['rev-parse', '--git-common-dir'])));
-          if (common(workspace) !== common(project.repo))
-            throw new ApiError(409, 'workspace is not the reserved project worktree');
-          this.authorizeWorkspaces(core, project.id, workspace, p);
-        }
         const t = core.create({
           projectId: project.id,
           goal,
           scope,
           acceptance: a.acceptance,
-          workspace: start ? workspace : '',
+          workspace: '',
         });
         if (!startRequested && !parent) {
           this.store.put('tasks', t.id, {
@@ -1012,10 +990,6 @@ export class App {
             parentId: parent.id,
             needsDefinition: true,
           } satisfies Relation);
-        if (version !== null) {
-          this.store.sql('UPDATE tasks SET check_set_version=? WHERE id=?', version, t.id);
-          this.flow.configure(t.id, project.workflow);
-        }
         this.emit(
           project.id,
           'task.submitted',
@@ -1026,10 +1000,7 @@ export class App {
       });
     });
   }
-  /**
-   * Grants the project's Baton-managed workspace directory to launches. Called only on the local
-   * start path (after `requireHighRisk` for `tasks_start`) and by `ui init`.
-   */
+  /** Keep check-set diagnostics on retired start routes, without authorizing a launch. */
   private requiredVersion(projectId: string): number {
     const state = checkSetState(this.store, projectId);
     const gate = checkSetGate(state);
@@ -1279,10 +1250,16 @@ export class App {
         a.intent !== 'complete'
       )
         throw new ApiError(409, 'unsupported draft intent', 'intent_unavailable');
-      if (boundDraftWrites.has(method) && Object.hasOwn(a, 'expectedRevision')) {
+      if (boundDraftWrites.has(method) || (method === 'draft_import' && a.taskId !== undefined)) {
         if (!isCommandCenterUser(ctx)) throw new ApiError(403, 'command center user required');
         requireCookieSession(cookieSession);
         if (this.draining) throw new ApiError(409, 'service is draining');
+        if (!Object.hasOwn(a, 'expectedRevision') || !Object.hasOwn(a, 'idempotencyKey'))
+          throw new ApiError(
+            409,
+            'review the current draft before writing',
+            'draft_binding_required',
+          );
         if (
           method === 'draft_edit' &&
           (!a.patch || Array.isArray(a.patch) || typeof a.patch !== 'object')
@@ -2800,7 +2777,7 @@ export class App {
         manage(p);
         const t = this.task(p, a.taskId);
         return this.store.tx(() => {
-          const version = this.requiredVersion(t.projectId);
+          this.requiredVersion(t.projectId);
           if (this.store.get<Relation>('relations', t.id)?.needsDefinition)
             throw new ApiError(409, 'define follow-up acceptance first');
           const missingField = this.contracts
@@ -2808,22 +2785,7 @@ export class App {
             .confirm.reasons.find((reason) => reason.code === 'missing_field');
           if (missingField) throw new ApiError(409, missingField.message, 'incomplete_contract');
 
-          const project = this.project(p, t.projectId);
-          this.store.sql('UPDATE tasks SET check_set_version=? WHERE id=?', version, t.id);
-          this.withCore(t.projectId, (c) => {
-            let ws = t.workspace;
-            if (!ws || !existsSync(ws)) {
-              ws = ws || resolve(this.directory, 'workspaces', project.id, t.id);
-              mkdirSync(resolve(ws, '..'), { recursive: true });
-              if (!existsSync(ws))
-                new Workspaces(c, resolve(this.directory, 'artifacts')).create(project.repo, ws);
-              const fresh = c.task(t.id);
-              fresh.workspace = ws;
-              this.store.put('tasks', t.id, fresh);
-            }
-            this.authorizeWorkspaces(c, t.projectId, ws, p);
-          });
-          return this.flow.configure(t.id, project.workflow);
+          throw new ApiError(409, 'review the draft before starting', 'draft_binding_required');
         });
       },
       tasks_define: ({ principal: p }, a) => {
@@ -3075,6 +3037,20 @@ export class App {
   }
   private contractRevisionHandlers(): RpcHandlerMap {
     return {
+      draft_import_read: ({ principal: p, cookieSession }, a) => {
+        requireCookieSession(cookieSession);
+        const task = this.task(p, text(a.taskId, 'taskId', 200));
+        if (task.projectId !== a.projectId) throw new ApiError(403, 'task access denied');
+        this.requireDraftProject(p, task.projectId);
+        if (task.status !== 'DRAFT' || draftRevision(this.store, task) !== a.expectedRevision)
+          staleDraft();
+        return readDraftImport(
+          this.store,
+          this.directory,
+          task.id,
+          text(a.importId, 'importId', 200),
+        );
+      },
       draft_prefill_take: ({ principal: p, cookieSession }, a) => {
         const projectId = text(a.projectId, 'projectId', 200);
         this.requireDraftProject(p, projectId);
@@ -3145,25 +3121,11 @@ export class App {
           if (!a.projectId) throw new ApiError(400, 'projectId required');
         }
         const t = this.task(p, text(a.taskId, 'taskId', 200));
-        const openQuestions = this.store.db
-          .prepare('SELECT doc FROM open_questions WHERE task_id=? ORDER BY created_at, rowid')
-          .all(t.id)
-          .map((r) => JSON.parse(String(r.doc)));
+        const openQuestions = this.contracts.listOpenQuestions(t.id);
         const openQuestion = nextBlockingQuestion(openQuestions);
-        const assumptions = this.store.db
-          .prepare('SELECT doc FROM assumptions WHERE task_id=? ORDER BY rowid')
-          .all(t.id)
-          .map((r) => JSON.parse(String(r.doc)));
-        const decisions = this.store.db
-          .prepare('SELECT doc FROM decisions WHERE task_id=? ORDER BY created_at, rowid')
-          .all(t.id)
-          .map((r) => JSON.parse(String(r.doc)));
-        const importedDiscussions = this.store.db
-          .prepare(
-            'SELECT doc FROM imported_discussions WHERE task_id=? ORDER BY imported_at, rowid',
-          )
-          .all(t.id)
-          .map((r) => JSON.parse(String(r.doc)));
+        const assumptions = this.contracts.listAssumptions(t.id);
+        const decisions = this.contracts.listDecisions(t.id);
+        const importedDiscussions = this.contracts.listImportedDiscussions(t.id);
         const messages = this.store.db
           .prepare('SELECT seq, author, text, at FROM draft_messages WHERE task_id=? ORDER BY seq')
           .all(t.id)
@@ -3293,7 +3255,7 @@ export class App {
       },
       draft_edit: ({ principal: p, via }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
-        const patch = (a.patch ?? a) as Record<string, unknown>;
+        const patch = a.patch as Record<string, unknown>;
         if (Array.isArray(patch.blindChecks) && patch.blindChecks.length > 0) {
           const effectiveRisk =
             patch.riskLevel === 'standard' || patch.riskLevel === 'high'
@@ -3311,12 +3273,21 @@ export class App {
             });
           }
         }
-        return this.contracts.updateDraftFields({
+        const result = this.contracts.updateDraftFields({
           taskId: t.id,
           patch,
           ...(via === 'command_center' && p.role === 'owner' ? { authorizingUser: p.id } : {}),
           source: 'user',
         });
+        const relation = this.store.get<Relation>('relations', t.id);
+        if (
+          relation?.needsDefinition &&
+          Array.isArray(patch.acceptance) &&
+          patch.acceptance.length &&
+          (result.task.scope?.trim() || result.task.scopePaths?.length)
+        )
+          this.store.put('relations', t.id, { ...relation, needsDefinition: false });
+        return result;
       },
       draft_invariant_confirm: ({ principal: p, via }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));
@@ -3386,13 +3357,13 @@ export class App {
           }
         }
         const extraGates = this.startGates(t.projectId, t);
-        if (a.expectedRevision !== undefined) {
-          if (draftRevision(this.store, t, extraGates.facts) !== a.expectedRevision) staleDraft();
-          requireDraftReadiness(this.contracts.availability(t.id, extraGates), a.mode);
-        }
+        if (draftRevision(this.store, t, extraGates.facts) !== a.expectedRevision) staleDraft();
+        if (this.store.get<Relation>('relations', t.id)?.needsDefinition)
+          throw new ApiError(409, 'define follow-up acceptance first');
+        requireDraftReadiness(this.contracts.availability(t.id, extraGates), a.mode);
         const res = this.contracts.startDraft({
           taskId: t.id,
-          mode: a.mode ?? 'confirm',
+          mode: a.mode,
           decidedBy: p.id,
           via: via as 'command_center' | 'cli',
           idempotencyKey: typeof a.idempotencyKey === 'string' ? a.idempotencyKey : undefined,

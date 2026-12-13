@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { writeFileSync, readFileSync } from 'node:fs';
@@ -14,7 +15,7 @@ test('draft RPCs dispatch one bounded CLI at a time and return its validated fie
   const app = new App(h.store, h.dir, h.factory);
   const user: Principal = { id: 'user.local', role: 'owner', projects: ['p'], tokenHash: '' };
   const rpc = (method: string, args: Record<string, unknown>) =>
-    app.dispatch(user, method, args, 'command_center');
+    commandCenterRpc(app, user, method, args);
   const view = (taskId: string) => rpc('draft_get', { taskId });
   const complete = async () => {
     app.tick();

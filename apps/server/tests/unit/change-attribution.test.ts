@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 import { tickAndWait } from '../support/tick.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -160,7 +161,7 @@ for (const mode of [
       );
       const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
       const rpc = (name: string, args: Record<string, unknown>) =>
-        app.dispatch(owner, name, args, 'command_center');
+        commandCenterRpc(app, owner, name, args);
       await confirmFixtureCheck(
         app,
         owner,
@@ -185,7 +186,7 @@ for (const mode of [
               { taskId, patch: { changePlan: { maintenance: [], surfaces: [] } } },
               'cli',
             ),
-          /change_plan_requires_user/,
+          { status: 403 },
         );
       }
       rpc('draft_edit', {

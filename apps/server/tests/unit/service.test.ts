@@ -121,6 +121,30 @@ test('42.2.2 quick input is versioned, tab-bound, single-use and cannot launch a
       });
       assert.equal(store.all('tasks').length, 0);
       assert.equal(store.all('submissions').length, 0);
+      // An explicit confirmation binds the visible input to the session that took it.
+      const submit = { projectId: 'p', inputId: query.inputId, goal: 'Reviewed playback goal' };
+      const foreign = other.headers.get('set-cookie')!.split(';')[0];
+      assert.equal((await rpc(foreign, 'tasks_submit', submit)).status, 403);
+      assert.equal((await rpc(cookie, 'tasks_submit', { ...submit, start: true })).status, 400);
+      const first = (await (await rpc(cookie, 'tasks_submit', submit)).json()) as {
+        id: string;
+        status: string;
+      };
+      assert.equal(first.status, 'DRAFT');
+      const receipt = (await (await rpc('', 'baton_task_status', query)).json()) as {
+        found: boolean;
+        handoff: { taskId: string };
+      };
+      assert.equal(receipt.found, true);
+      assert.equal(receipt.handoff.taskId, first.id);
+      assert.equal((await rpc(cookie, 'tasks_submit', submit)).status, 200);
+      assert.equal(
+        (await rpc(cookie, 'tasks_submit', { ...submit, goal: 'different' })).status,
+        409,
+      );
+      assert.equal((await issue(exchange)).status, 409);
+      assert.equal(store.all('tasks').length, 1);
+      assert.equal(store.db.prepare('SELECT count(*) AS n FROM authorizations').get()?.n, 0);
     },
     { now: () => now },
   );

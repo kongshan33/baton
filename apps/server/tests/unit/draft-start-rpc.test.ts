@@ -70,6 +70,31 @@ test('42.3.3 Web confirmation accepts racing retries once and fences a second de
     status: 403,
   });
   assert.throws(() => app.dispatch(owner, 'tasks_draft_start', request, 'mcp'), { status: 403 });
+  for (const method of [
+    'draft_edit',
+    'draft_message_send',
+    'draft_answer',
+    'draft_inferred_confirm',
+    'draft_suggestion_accept',
+    'draft_invariant_confirm',
+    'draft_developer_preference_set',
+    'tasks_draft_start',
+    'tasks_define',
+    'draft_import',
+  ]) {
+    assert.throws(() => rpc(method, { taskId, mode: 'confirm', projectId: 'p' }), {
+      status: 409,
+      code: 'draft_binding_required',
+    });
+  }
+  assert.throws(() => rpc('tasks_start', { taskId }), {
+    status: 409,
+    code: 'draft_binding_required',
+  });
+  assert.throws(() => rpc('tasks_submit', { projectId: 'p', inputId: 'skip', start: true }), {
+    status: 409,
+    code: 'draft_binding_required',
+  });
   assert.equal(authorizations(), 0);
 
   // Two callers submit the same displayed version before either processes its receipt.

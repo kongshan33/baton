@@ -1,3 +1,6 @@
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { redactText } from '../workflow/propose.js';
 import { hash } from '../domain/hash.js';
 import type { DraftAssessment, DraftStartFacts, Task } from '../domain/types.js';
 import { checkSetState } from '../checks/sets.js';
@@ -85,7 +88,7 @@ export function draftRevision(store: Store, t: Task, facts?: DraftStartFacts) {
     return hash(JSON.stringify([t.projectId, t.id, t.status, t.version, t.specVersion]));
   const { coordinatorStatus: _progress, coordinatorPending: _pending, ...draft } = t;
   const docs = ['open_questions', 'assumptions', 'decisions', 'imported_discussions'].map((table) =>
-    store.db.prepare('SELECT doc FROM ' + table + ' WHERE task_id=? ORDER BY rowid').all(t.id),
+    store.db.prepare('SELECT * FROM ' + table + ' WHERE task_id=? ORDER BY rowid').all(t.id),
   );
   const messages = store.db
     .prepare('SELECT seq,author,text FROM draft_messages WHERE task_id=? ORDER BY seq')
@@ -96,6 +99,7 @@ export function draftRevision(store: Store, t: Task, facts?: DraftStartFacts) {
       docs,
       messages,
       store.get('policies', t.projectId),
+      store.get('relations', t.id),
       facts ?? draftStartFacts(store, t.projectId),
     ]),
   );
@@ -107,6 +111,36 @@ export function draftHandoff(store: Store, task: Task, facts?: DraftStartFacts):
   const shortId = draftShortId(projectId, taskId);
   const path = '/?' + new URLSearchParams({ project: projectId, handoff: taskId, revision });
   return { projectId, taskId, state, revision, shortId, path };
+}
+
+/** Only serve the digest-bound redacted record owned by this task. Never accept a client path. */
+export function readDraftImport(store: Store, directory: string, taskId: string, importId: string) {
+  const row = store.db
+    .prepare('SELECT content_ref, sha256 FROM imported_discussions WHERE task_id=? AND id=?')
+    .get(taskId, importId);
+  const unavailable = () =>
+    new ApiError(410, 'draft record unavailable', 'draft_import_unavailable');
+  if (!row || !/^[a-zA-Z0-9_-]+$/.test(taskId)) throw unavailable();
+  const ref = String(row.content_ref);
+  const prefix = 'drafts/' + taskId + '/';
+  if (!ref.startsWith(prefix) || !/^import-[0-9]+[.]md$/.test(ref.slice(prefix.length)))
+    throw unavailable();
+  try {
+    const path = resolve(realpathSync(directory), ref);
+    if (realpathSync(path) !== path) throw unavailable();
+    const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    try {
+      const stat = fstatSync(fd);
+      if (!stat.isFile() || stat.size > 2_000_000) throw unavailable();
+      const body = readFileSync(fd, 'utf8');
+      if (hash(body) !== row.sha256) throw unavailable();
+      return { importId, text: redactText(body) };
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    throw unavailable();
+  }
 }
 
 export function staleDraft(): never {

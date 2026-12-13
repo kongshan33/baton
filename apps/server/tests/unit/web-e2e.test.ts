@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 // Covers real-Chrome end-to-end for the Web console (was tests/web.test.ts).
 /**
  * End-to-end checks of the Web console in a real Chrome against the real service and a seeded store.
@@ -289,13 +290,16 @@ test(
       await form.getByLabel('目标').fill('补充字幕导出');
       await form.getByLabel('修改范围').fill('README.md');
       await form.getByLabel(/验收条件/).fill('测试通过\n构建通过');
+      for (const ac of ['AC-1', 'AC-2'])
+        await form.getByLabel(ac + ' 验证方式').selectOption('review');
       await form.getByRole('button', { name: '保存契约字段' }).click();
       await form.waitFor({ state: 'hidden' });
       await page.reload();
       await page.getByRole('button', { name: '手工编辑' }).click();
       assert.equal(await form.getByLabel('目标').inputValue(), '补充字幕导出');
       assert.equal(await form.getByLabel(/验收条件/).inputValue(), '测试通过\n构建通过');
-      await page.getByRole('button', { name: '丢弃草稿' }).click();
+      await page.getByRole('button', { name: '丢弃草稿', exact: true }).click();
+      await page.getByRole('button', { name: '确认丢弃草稿和未保存内容' }).click();
       await page.getByLabel('用一句话描述目标').waitFor();
       assert.deepEqual(problems, []);
       await context.close();
@@ -628,13 +632,13 @@ test(
         );
         const draft = f.seed('p', '已准备的草稿', { status: 'DRAFT', phase: 'PLAN' });
         await page.goto(f.host.url + '/?draft=' + draft.id);
-        const ready = page.getByText('草稿 · 可启动');
-        assert.deepEqual(
-          await ready.evaluate((el) => {
-            const mark = getComputedStyle(el, '::before');
-            return [mark.content.includes('✓'), mark.backgroundColor];
-          }),
-          [true, 'rgba(0, 0, 0, 0)'],
+        const preview = page.getByRole('complementary', { name: '启动前核对' });
+        await preview.getByText('独立审查', { exact: false }).first().waitFor();
+        const start = page.getByRole('button', { name: '确认并启动', exact: true });
+        const verdict = await preview.getByRole('status').locator('strong').innerText();
+        assert.equal(
+          await start.isEnabled(),
+          ['满足启动条件', '当前繁忙，启动后排队'].includes(verdict),
         );
         await page.goto(f.host.url + '/?onboarding=1');
         const path = page.getByLabel('仓库路径', { exact: true });
@@ -749,9 +753,12 @@ test(
         }
         await page.getByRole('button', { name: 'Edit manually' }).click();
         const form = page.getByTestId('manual-edit-form');
-        await form.locator('textarea').focus();
+        const goal = form.getByLabel('Goal', { exact: true });
+        assert.ok(await goal.evaluate((el) => el === document.activeElement));
+        await goal.fill('Review calculator');
+        await form.getByRole('button', { name: 'Cancel edit' }).focus();
         await page.keyboard.press('Tab');
-        const save = form.getByRole('button', { name: 'Save contract fields' });
+        const save = form.getByRole('button', { name: 'Save contract fields and review' });
         assert.ok(await save.evaluate((el) => el === document.activeElement));
         const bar = await page.getByTestId('draft-action-bar').boundingBox();
         assert.ok((await save.evaluate((el) => el.getBoundingClientRect().bottom)) <= bar!.y);
@@ -1080,7 +1087,7 @@ test(
       provision(h.dir, [{ id: owner.id, role: 'owner', projects: ['p'] }]);
       const app = new App(h.store, h.dir, h.factory, { auditDraw: () => 5 });
       const rpc = (name: string, args: Record<string, unknown>) =>
-        app.dispatch(owner, name, args, 'command_center');
+        commandCenterRpc(app, owner, name, args);
       await confirmFixtureCheck(
         app,
         owner,
@@ -1356,20 +1363,54 @@ for (const reason of [
         const form = page.getByTestId('manual-edit-form');
         await form.getByLabel('修改范围').fill('calc.py');
         await form.getByLabel(/验收条件/).fill('adds');
+        await form.getByLabel('AC-1 验证方式').selectOption('review');
         await form.getByRole('button', { name: '保存契约字段' }).click();
         await form.waitFor({ state: 'hidden' });
+        const button = page.getByRole('button', { name: '确认并启动', exact: true });
+        await page
+          .getByRole('complementary', { name: '启动前核对' })
+          .getByText('目前只能起草')
+          .waitFor();
+        assert.equal(await button.isEnabled(), false);
+        // Keep the original dispatch-loss case. Give this launch a valid independent
+        // alternative, then withdraw that proof only after the developer starts.
+        registry.register({
+          id: 'standby',
+          kind: 'claude',
+          command: ['/bin/cat'],
+          version: '1',
+          environment: 'builtin',
+          declared: [],
+        });
+        for (const cap of REQUIRED_CAPABILITIES.reviewer)
+          registry.observe('standby', cap, 'pass', 'synthetic standby reviewer');
+        await page.reload();
         const submitted = page.waitForResponse(
           (r) => r.request().postData()?.includes('"tasks_draft_start"') === true,
         );
         await page.getByRole('button', { name: '确认并启动' }).click();
         const reply = await submitted;
         assert.equal(reply.ok(), true);
-        const { task } = await reply.json();
+        const receipt = await reply.json();
+        assert.equal(receipt.accepted, true);
+        assert.equal(receipt.duplicate, false);
+        const task = app.dispatch(
+          owner,
+          'tasks_get',
+          { taskId: receipt.taskId },
+          'command_center',
+        ).task;
         let current = task;
+        let revoked = false;
         for (let step = 0; step < 80 && current.phase !== 'REVIEW'; step++) {
+          if (!revoked && current.activeRun) {
+            registry.observe('standby', 'readonly', 'fail', 'lost after launch');
+            revoked = true;
+          }
           await tickAndWait(app);
           current = app.dispatch(owner, 'tasks_get', { taskId: task.id }, 'command_center').task;
         }
+        assert.equal(revoked, true);
         assert.equal(current.phase, 'REVIEW');
         for (let tick = 0; tick < 3; tick++) app.tick();
         const detail = app.dispatch(owner, 'tasks_get', { taskId: task.id }, 'command_center');

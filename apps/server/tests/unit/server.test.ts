@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 import { tickAndWait } from '../support/tick.js';
 // Covers P4 (was tests/p4.test.ts).
 import { test } from 'node:test';
@@ -138,7 +139,7 @@ test('P4 terminal messages become linked drafts with a new contract', async () =
       () => h.app.dispatch(h.owner, 'tasks_start', { taskId: t.id }, 'command_center'),
       /define/,
     );
-    h.app.dispatch(h.owner, 'tasks_define', {
+    commandCenterRpc(h.app, h.owner, 'tasks_define', {
       taskId: t.id,
       scope: 'calc.py',
       acceptance: ['adds', 'multiplies'],
@@ -315,7 +316,15 @@ test('P4 submit idempotency and new workspace policy do not interrupt existing t
     assert.equal(h.store.all('submissions').length, 0);
     assert.equal(existsSync(resolve(h.dir, 'workspaces', 'p')), false);
     await confirmFixtureCheck(h.app, h.owner, 'p', 'test -f calc.py');
+    assert.throws(() => h.app.submit(h.owner, args, undefined, 'command_center'), {
+      status: 409,
+      code: 'draft_binding_required',
+    });
+    args.start = false;
     const t = h.app.submit(h.owner, args, undefined, 'command_center');
+    const confirm = (taskId: string) =>
+      commandCenterRpc(h.app, h.owner, 'tasks_draft_start', { taskId, mode: 'confirm' });
+    confirm(t.id);
     assert.equal(
       h.store.db.prepare('SELECT check_set_version FROM tasks WHERE id=?').get(t.id)
         ?.check_set_version,
@@ -326,7 +335,7 @@ test('P4 submit idempotency and new workspace policy do not interrupt existing t
       h.app.submit(h.owner, { ...args, goal: 'other' }, undefined, 'command_center'),
     );
     const before = h.store.get<{ version: number }>('policies', 'p')!.version;
-    h.app.submit(h.owner, { ...args, inputId: 'another' }, undefined, 'command_center');
+    confirm(h.app.submit(h.owner, { ...args, inputId: 'another' }, undefined, 'command_center').id);
     assert.equal(h.store.get<{ version: number }>('policies', 'p')!.version, before);
     for (
       let i = 0;

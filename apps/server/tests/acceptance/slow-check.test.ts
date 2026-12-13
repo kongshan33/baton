@@ -1,3 +1,4 @@
+import { commandCenterRpc } from '../support/draft-rpc.js';
 // 41.3.1. Standalone until the normal service can pass this test.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -99,7 +100,7 @@ async function runService(root: string) {
   provision(h.dir, [{ id: 'owner', role: 'owner', projects: ['p', 'peer'] }]);
   const owner: Principal = { id: 'owner', role: 'owner', projects: ['p', 'peer'], tokenHash: '' };
   const rpc = (method: string, params: Record<string, unknown>) =>
-    app.dispatch(owner, method, params, 'command_center');
+    commandCenterRpc(app, owner, method, params);
   const other = join(h.dir, 'peer');
   git(h.workspace, ['clone', '-q', '--no-hardlinks', h.workspace, other]);
   const { core, driver } = h.core();
@@ -241,13 +242,27 @@ async function observe(
     );
     const owners = () => db.prepare('SELECT count(*) AS n FROM ownership').get()!.n;
     const headers = { Origin: url, Cookie: cookie, 'Content-Type': 'application/json' };
+    const draft = await fetch(url + '/api', {
+      method: 'POST',
+      headers,
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({ method: 'draft_get', params: { projectId: 'p', taskId: slow } }),
+    });
+    assert.equal(draft.status, 200);
+    const { revision } = (await draft.json()) as { revision: string };
     const start = await fetch(url + '/api', {
       method: 'POST',
       headers,
       signal: AbortSignal.timeout(5000),
       body: JSON.stringify({
         method: 'tasks_draft_start',
-        params: { taskId: slow, mode: 'confirm' },
+        params: {
+          projectId: 'p',
+          taskId: slow,
+          mode: 'confirm',
+          expectedRevision: revision,
+          idempotencyKey: 'start-slow',
+        },
       }),
     });
     assert.equal(start.status, 200);
