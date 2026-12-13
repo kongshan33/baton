@@ -4,6 +4,8 @@
 
 **状态**　主线停在 41.4。原版有 1 位真人、3 次首次选择，2 次判断正确，1 次误判，无一次超过 10 秒。改版已更新门禁和人工审查重点。参与者选择暂不计时，改版的 41.4.6 与 P6-11 未验证，不签收阶段，不转入 41.5。
 
+**第三轮整合**　原始主线记录保存在 `40cab7e`。[整合报告](round-3-integration-20261213.md)列出两版用例与产品的对应关系。此次只补充证据入口。原版真人 CSV、截图、首次失败和定向复测结果均保留。
+
 ## 版本和证据界限
 
 | 版本 | 用途 |
@@ -78,13 +80,13 @@ A 的隔离乘法任务 `e2a5684b`、候选 `f6e40001` 经过正式调度和检�
 
 ## 41.4.5 自动化与原生入口
 
-C 支线 `codex/41-ui-acceptance` 的原版记录在 `docs/reports/p6/decision-browser-20261212.md`（SHA-256 `1bb3d48c09497bd93c070c32006b21a080831bf66f14263b876df802ef460cad`），用例 `apps/server/tests/acceptance/decision-browser.test.ts` 的 SHA-256 为 `9a422439f06c40957d9bfd53862efc97e70bab0ca2d13391139cc0e8dbb4a0c2`。主线核对源码、运行记录和版本，未合并分支或重复执行这些专项。
+C 支线 `codex/41-ui-acceptance` 的[原版报告](decision-browser-20261212.md)（SHA-256 `1bb3d48c09497bd93c070c32006b21a080831bf66f14263b876df802ef460cad`）对应产品 `8f9d939`。原版用例取自 `b067bec:apps/server/tests/acceptance/decision-browser.test.ts`，SHA-256 为 `9a422439f06c40957d9bfd53862efc97e70bab0ca2d13391139cc0e8dbb4a0c2`。主线核对源码、运行记录和版本，未重复执行这些专项。
 
 - Chrome 中文 375 × 812。运行 `node --test apps/server/build/tests/acceptance/decision-browser.test.js` 初次 7/8。舰队焦点实际画在整卡，校正观测后定向 D9 和 N1～N3 为 1/2。待抽屉滑入结束再量边界，定向 R4 和 N1～N3 为 2/2。共 9 个独立用例有通过记录，未重跑全套。
 - 原版 H7、K4、D9 覆盖首屏、键盘下钻、刷新和授权。复用未变化的 R1～R4 的动作矩阵及 S1 的停止窗口。N1～N3 同任务 `bbb84e57` 的项目从 p 切到 p2，请求 `ce99e4a1`、决定 `13c8c14b`，重复打开保持一条待办。离线时由另一客户端取消，重连后原链接不再显示重试。各测点文档宽度和视口均为 375。
 - A 执行 `swift test --package-path apps/macos`，12/12 通过。[原生探针](../../../tools/decision-menu.swift)仅连接本次测试父进程的隔离服务，创建临时 AppKit 状态菜单并以程序触发菜单动作。使用正式 Swift 客户端、状态、服务事件、通知 userInfo、一次性兑换和站内重定向，浏览器沿返回地址进入真实 Web。没有触发系统通知授权、安装 LaunchAgent 或接管用户的日常服务。未手点已打包应用，未测试 macOS 通知中心实际横幅。
 
-改版专项见 C 工作树的 `docs/reports/p6/decision-report-review-20261213.md`。独立快照的 528 个原文件与主线 `ec51c41` 一致，新增用例保留在支线。Chrome 158.0.8127.108 中文 375 × 812，只运行 `^41[.]4[.]5 shipping `，未打开真人展示。
+[改版专项](decision-report-review-20261213.md)独立快照的 528 个原文件与主线 `ec51c41` 一致。[改版用例](../../../apps/server/tests/acceptance/decision-browser.test.ts)已随 `5bb53c3` 接入。Chrome 158.0.8127.108 中文 375 × 812，只运行 `^41[.]4[.]5 shipping `，未打开真人展示。
 
 首次准备 0/4，隔离环境未配置目标，正式服务返回 `target_branch_unset`。用例通过正式入口设置目标分支并发现检查后为 3/4。B8 在刚展开复核时读取的标题为空。用例改为逐组等待可见并按 Tab 聚焦后读取，单跑 B8 为 1/1。复用另外三项原结果。未改产品。四项运行和 B8 复测的编译脚本 SHA-256 分别为 `9c3456c1140d4e2907b23c97b5ba522d14fa5a6485366841096fa255c124596e` 和 `335cb24ff98edadc1703cccd3ff208739caec8f2ddddbb2926b1cb9310c54173`，复测源码 SHA-256 为 `aa87f156b0ac832c7da1ae8b068dd3f4e04507035c29e8038f47b6414cf707ed`。
 
@@ -123,7 +125,7 @@ BATON_MENU_PROBE="$probe" node --test --test-name-pattern='^41[.]2 one task link
 
 参与者第一张点开核对后，依据项目质量统计与审查红线决定合并，未识别独立性不满足本次要求。第二张提及审查红线，第三张指出证据缺失。事后反馈还包括复核门禁认知负荷偏大、需要分类，以及应清楚说明结果和人工应检查的行为与文件。事后反馈不改变首次选择。
 
-**改版未验证。** C 已另备 `decision-timing-20261213/` 的未展示样本和空表。参与者明确选择先不计时，未启动新一轮真人展示。原版误判如实保留。后续只有在参与者愿意时，才可按新版本、独立样本和预先固定的依据另行记录。不能用旧版结果或 Chrome 自动化签收改版与 P6-11。
+**改版未验证。** [原版材料](decision-timing-20261212/facilitator.md)与[改版材料](decision-timing-20261213/facilitator.md)分别保留，改版[计时表](decision-timing-20261213/timing.csv)只有表头。参与者明确选择先不计时，未启动新一轮真人展示。原版误判如实保留。后续只有在参与者愿意时，才可按新版本、独立样本和预先固定的依据另行记录。不能用旧版结果或 Chrome 自动化签收改版与 P6-11。
 
 ## 集成验证与复测
 
@@ -138,4 +140,4 @@ BATON_MENU_PROBE="$probe" node --test --test-name-pattern='^41[.]2 one task link
 
 改版产物 `npm run build:web` 完成。Vite 提示 PostCSS 未指定来源和包体积较大。按测试名筛选交接、服务端分层、Web 依赖与构建边界 6/6 通过。`node tools/task-41.mjs 41.4` 仍指向未签收的 41.4。
 
-未调用日常模型或变更监管指纹，未合并支线、推送或部署。B 的统计准备与两批隔离样本都不计入日常交付效果。
+截至主线开发提交 `40cab7e`，未调用日常模型或变更监管指纹，未合并支线、推送或部署。B 的统计准备与两批隔离样本都不计入日常交付效果。
