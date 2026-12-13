@@ -8,13 +8,13 @@
 
 ## 任务 42 并行交接
 
-**42 调度**　r1.2
+**42 调度**　i1.2
 
 [任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。42.8.1 尚未演练。
 
-**第一轮**　[A1 接口、用例与分工](docs/reports/p6/42/round-1.md)已发布，基线取 `git rev-parse codex/42-r1.2-base`。B1 先复现 42.1.1，再做 42.1.2～3 的状态与同步。C1 负责 Web 22～27，D1 负责 42.1.2 的原事项定位与通知。各自先运行 `node tools/task-42.mjs B1 --ready`，替换为本线编号。收齐后 A 执行 I1，按 B1 → D1 → C1 接入。
+**第一轮**　[I1 接入与回验](docs/reports/p6/42/round-1.md#i1-接入--i12)已完成，产品提交 `96e0b2fe6737e251fbec73576b76a42df0698866`。42.1.1～3 还未签收。下一步由 A 发布 A2。
 
-**验证**　A0、A1 产品测试 0 组。B1 仅预排修改前的最小复现，C1、D1 默认不跑，I1 接入后同组回验。迁移与入口均未验证。只有 A 更新此节。保留 41.4.6 暂停与日常样本断点。
+**验证**　旧版两条反例均失败。接入后队列回验首次 4/5，测试助手分开核对随机抽检和合并待办后，失败项复测 1/1。迁移专项、通知专项、Web、原生端和默认回归留待 V。保留 41.4.6 暂停与日常样本断点。
 
 ## 下一次从这里开始
 
