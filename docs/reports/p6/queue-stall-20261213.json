@@ -1,0 +1,119 @@
+{
+  "version": "875759ae094f81f26fa3cd5e0cbc055a1d2764b9",
+  "metricsGitBlob": "105c8d2fe50aff3e218608d806add346a2cfd1b5",
+  "fixture": "apps/server/tests/acceptance/trusted-delivery.ts",
+  "scope": "isolated, scripted agents, one goal, local Git with no remote",
+  "observations": "Each item in steps had exactly the fields in snapshot. The manual RPC ran just before after_manual.",
+  "taskId": "19318c55-5e06-4875-8aa0-72fd7c9c4bc5",
+  "candidateId": "a0116dea-cb9f-49be-a088-38a2327bd3a9",
+  "entryId": "c363f951-dc0b-43e6-a79c-dd751431b9ff",
+  "target": "ea00c78afdc4791118109fccfeb67fe2bd13b28c",
+  "before": {
+    "condition": "baseline",
+    "step": "enqueued",
+    "state": "queued",
+    "status": "DONE",
+    "count": 1,
+    "position": 1,
+    "branchPresent": true,
+    "waitDetail": null,
+    "blockingReasonText": null,
+    "preview": null,
+    "note": null,
+    "canCancel": true,
+    "execution": null,
+    "needs": [],
+    "ops": 0,
+    "headIntact": true,
+    "squash": null
+  },
+  "seen": [
+    {
+      "condition": "target_missing",
+      "manual": {
+        "status": 409,
+        "message": "target branch missing"
+      },
+      "steps": [
+        "initial_1",
+        "initial_2",
+        "initial_3",
+        "initial_4",
+        "initial_5",
+        "after_restart_1",
+        "after_restart_2",
+        "after_restart_3",
+        "after_restart_4",
+        "after_restart_5",
+        "after_manual"
+      ],
+      "snapshot": {
+        "condition": "target_missing",
+        "state": "queued",
+        "status": "DONE",
+        "count": 1,
+        "position": 1,
+        "branchPresent": false,
+        "waitDetail": null,
+        "blockingReasonText": null,
+        "preview": null,
+        "note": null,
+        "canCancel": true,
+        "execution": null,
+        "needs": [],
+        "ops": 0,
+        "headIntact": true,
+        "squash": null
+      }
+    },
+    {
+      "condition": "identity_missing",
+      "manual": {
+        "status": 409,
+        "message": "git identity missing"
+      },
+      "steps": [
+        "initial_1",
+        "initial_2",
+        "initial_3",
+        "initial_4",
+        "initial_5",
+        "after_restart_1",
+        "after_restart_2",
+        "after_restart_3",
+        "after_restart_4",
+        "after_restart_5",
+        "after_manual"
+      ],
+      "snapshot": {
+        "condition": "identity_missing",
+        "state": "queued",
+        "status": "DONE",
+        "count": 1,
+        "position": 1,
+        "branchPresent": true,
+        "waitDetail": null,
+        "blockingReasonText": null,
+        "preview": null,
+        "note": null,
+        "canCancel": true,
+        "execution": null,
+        "needs": [],
+        "ops": 0,
+        "headIntact": true,
+        "squash": null
+      }
+    }
+  ],
+  "last": {
+    "state": "cancelled",
+    "cancelled": true,
+    "headIntact": true,
+    "remoteCount": 0
+  },
+  "ticksPerCondition": {
+    "initial": 5,
+    "after_restart": 5,
+    "delayMsBetweenTickAndRead": 25
+  }
+}

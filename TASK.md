@@ -13,6 +13,7 @@
 - **恢复真人验收时**　用户同意后，运行 `node tools/task-41.mjs 41.4.6`。主持人按[改版操作说明](docs/reports/p6/decision-timing-20261213/facilitator.md)核对版本、隔离展示，另存[空表](docs/reports/p6/decision-timing-20261213/timing.csv)逐张记录。参与者只看[参与说明](docs/reports/p6/decision-timing-20261213/participant.md)与当次卡片。保留首次动作、秒数、正误、是否超过 10 秒和追问。
 - **指定范围 41.5.1～6**　[逐项核对与未测项](docs/reports/p6/user-impact-20261213.md)。已确定 [daily_v1 采样方法](docs/reports/p6/sampling-v1/README.md)，复算 B 的合成输入，修复知识对照的重复计数。41.4 未签收，继续保留主线断点。41.5 缺真实证据，未转入 41.6。
 - **日常记录尚未入组**　Baton **0/30**，单 Agent 对照 0，真实人工分钟与质量均未知。取得获准的脱敏来源后再登记起点和项目范围，按[筛选流水](docs/reports/p6/sampling-v1/screening.csv)连续记录，另存[主表](docs/reports/p6/sampling-template-20261212.csv)。[P5-02/03](docs/reports/p6/user-impact-20261213.md#p5)另核同版知识对照与四类日常问题。不得用演练、合成样例或计时题补样。
+- **指定评估 41.6.1～5**　[14 个节点、风险、人工投入、四案比较与阶段验收](docs/reports/p6/delivery-assessment-20261213.md)。默认检查和回归通过（611/611、196/196）。[新增隔离反例](docs/reports/p6/queue-stall-20261213.json)显示入队后目标分支消失或 Git 身份缺失时，重启前后队首仍排队且无待办，显式推进才报 409。建议优先修复。获准后先明确 R10、R20、R25 与待办的阻塞及恢复语义，再把两种条件写成入口回归。真人与日常缺口不变，41.4～6 均未签收。未批准试点或改变 0026。
 
 ### 已有实现与验证
 
