@@ -94,6 +94,11 @@ export const HIGH_RISK = {
   repo_pick_folder: 'command_center_only',
   repo_scan_recent: 'command_center_only',
   draft_suggestion_accept: 'command_center_only',
+  draft_edit: 'command_center_only',
+  draft_invariant_confirm: 'command_center_only',
+  draft_lookup: 'command_center_only',
+  draft_resolve: 'command_center_only',
+  draft_prefill_take: 'command_center_only',
 } as const;
 export type HighRiskMethod = keyof typeof HIGH_RISK;
 export type Operation = (typeof HIGH_RISK)[HighRiskMethod] | 'check_set_relax';

@@ -475,6 +475,74 @@ export interface MergeRecoveryView {
   allowedActions: MergeRecoveryAction[];
 }
 
+/** The native shell may negotiate future intents but cannot authorize them. */
+export type DraftIntent = 'complete' | 'inspect' | 'repair';
+export type DraftStartMode = 'confirm' | 'defaults';
+export interface DraftStartFacts {
+  intent: DraftIntent;
+  projectId: string;
+  active: boolean;
+  repoAvailable: boolean;
+  targetRef: string | null;
+  targetHead: string | null;
+  pushAfterMerge: boolean;
+  pushRemote: string | null;
+  requireSigning: boolean;
+  currentPolicyHash: string | null;
+  trustedPolicyHash: string | null;
+  policyState: 'absent' | 'trusted' | 'untrusted' | 'unknown';
+  checkSetVersion: number | null;
+  openProposalId: string | null;
+  missingIdentity: ('user.name' | 'user.email')[] | null;
+}
+export interface DraftSummaryRow {
+  field:
+    | TaskFieldName
+    | 'scopePaths'
+    | 'excluded'
+    | 'assumptions'
+    | 'expectedFiles'
+    | 'targetRef'
+    | 'push'
+    | 'checks'
+    | 'developerPreference'
+    | 'notes'
+    | 'rejectedAlternatives';
+  source: FieldSource | 'project' | 'unknown';
+  text: string | null;
+  /** Field name, assumption ID or decision ID that the user can inspect. */
+  ref: string;
+}
+export interface DraftReadinessItem {
+  gate:
+    | 'draft'
+    | 'contract'
+    | 'target'
+    | 'identity'
+    | 'policy'
+    | 'checks'
+    | 'developer'
+    | 'reviewer'
+    | 'qa'
+    | 'capacity';
+  state:
+    | 'ready'
+    | 'missing'
+    | 'unknown'
+    | 'approval_required'
+    | 'unavailable'
+    | 'busy'
+    | 'not_required';
+  code: string;
+  text: string;
+  blocks: DraftStartMode[];
+  link?: string;
+}
+export interface DraftAssessment {
+  summary: DraftSummaryRow[];
+  readiness: DraftReadinessItem[];
+}
+
 export interface Task {
   mergeFollowup?: {
     entryId: string;

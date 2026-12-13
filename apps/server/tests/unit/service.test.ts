@@ -7,6 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSy
 import { resolve } from 'node:path';
 import { Store } from '../../src/store/store.js';
 import { App } from '../../src/server/app.js';
+import { draftExamples } from '../fixtures/draft-handoff.js';
 import { serve } from '../../src/server/server.js';
 import { provision } from '../../src/server/auth.js';
 import {
@@ -32,14 +33,14 @@ const noDriver = () => {
   throw new Error('no driver in service tests');
 };
 async function withService(
-  fn: (h: { dir: string; host: Awaited<ReturnType<typeof serve>> }) => Promise<void>,
+  fn: (h: { dir: string; store: Store; host: Awaited<ReturnType<typeof serve>> }) => Promise<void>,
   options: Parameters<typeof serve>[2] = {},
 ) {
   const dir = stateDir(),
     store = new Store(resolve(dir, 'control.sqlite')),
     host = await serve(new App(store, dir, noDriver), 0, options);
   try {
-    await fn({ dir, host });
+    await fn({ dir, host, store });
   } finally {
     await host.close();
     store.close();
@@ -55,6 +56,76 @@ const mint = (url: string, bearer?: string, cookie?: string) =>
     body: '{}',
   });
 const visit = (link: string) => fetch(link, { redirect: 'manual' });
+test('42.2.2 quick input is versioned, tab-bound, single-use and cannot launch a task', async () => {
+  let now = Date.now();
+  await withService(
+    async ({ dir, host, store }) => {
+      store.put('projects', 'p', { id: 'p', name: 'Demo', repo: dir });
+      const { exchange, unsupported } = draftExamples;
+      const bearer = { Authorization: 'Bearer ' + token(dir, 'owner') };
+      const issue = (payload: unknown) =>
+        fetch(host.url + '/exchange', {
+          method: 'POST',
+          headers: bearer,
+          body: JSON.stringify(payload),
+        });
+      const rpc = (cookie: string, method: string, params: unknown) =>
+        fetch(host.url + '/api', {
+          method: 'POST',
+          headers: cookie ? { Cookie: cookie, Origin: host.url } : bearer,
+          body: JSON.stringify({ method, params }),
+        });
+      for (const payload of [
+        unsupported,
+        { ...exchange, draftPrefillVersion: 2 },
+        { ...exchange, protocolVersion: 1 },
+      ])
+        assert.equal((await issue(payload)).status, 409);
+      assert.equal((await issue({ ...exchange, target: '/?view=tasks' })).status, 400);
+      assert.equal(
+        (await issue({ ...exchange, prefill: { ...exchange.prefill, projectId: 'foreign' } }))
+          .status,
+        403,
+      );
+      const link = (await (await issue(exchange)).json()) as { url: string };
+      const query = { projectId: 'p', source: 'quick', inputId: exchange.prefill.inputId };
+      assert.deepEqual(await (await rpc('', 'baton_task_status', query)).json(), {
+        found: false,
+        pending: true,
+      });
+      assert.equal((await issue(exchange)).status, 409);
+      const opened = await visit(link.url);
+      assert.equal(opened.status, 302);
+      assert.equal((await visit(link.url)).status, 401);
+      const redirect = opened.headers.get('location')!;
+      assert.match(redirect, /^\/\?project=p&prefill=[0-9a-f]{64}$/);
+      assert.ok(!link.url.includes(exchange.prefill.inputId));
+      const cookie = opened.headers.get('set-cookie')!.split(';')[0];
+      const marker = new URL(redirect, host.url).searchParams.get('prefill')!;
+      const take = (key: string, tab = marker) =>
+        rpc(key, 'draft_prefill_take', { projectId: 'p', marker: tab });
+      const other = await visit(
+        ((await (await mint(host.url, token(dir, 'owner'))).json()) as { url: string }).url,
+      );
+      assert.equal((await take(other.headers.get('set-cookie')!.split(';')[0])).status, 410);
+      assert.equal((await take(cookie, 'wrong-tab')).status, 410);
+      assert.equal((await take('')).status, 403);
+      assert.deepEqual(await (await take(cookie)).json(), exchange.prefill);
+      assert.equal((await take(cookie)).status, 410);
+      const another = (await (await issue(exchange)).json()) as { url: string };
+      now += 61000;
+      assert.equal((await visit(another.url)).status, 401);
+      assert.deepEqual(await (await rpc('', 'baton_task_status', query)).json(), {
+        found: false,
+        pending: false,
+      });
+      assert.equal(store.all('tasks').length, 0);
+      assert.equal(store.all('submissions').length, 0);
+    },
+    { now: () => now },
+  );
+});
+
 test('one-time open link signs the browser in once', async () => {
   await withService(async ({ dir, host }) => {
     const r = await mint(host.url, token(dir, 'owner'));
@@ -132,6 +203,8 @@ test('health reports pid and protocol version', async () => {
       ok: true,
       pid: process.pid,
       protocolVersion: PROTOCOL_VERSION,
+      draftPrefillVersion: 1,
+      draftIntents: ['complete'],
       lifecycle: 'running',
     });
   });

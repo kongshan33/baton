@@ -90,6 +90,22 @@ const definitions: Record<string, [string[], string[]]> = {
   ],
 };
 export function inputSchema(name: string) {
+  if (name === 'baton_task_status') {
+    const id = { type: 'string', minLength: 1, maxLength: 200 };
+    return {
+      type: 'object',
+      properties: { projectId: id, taskId: id, inputId: id, source: { const: 'proposal' } },
+      required: ['projectId'],
+      additionalProperties: false,
+      oneOf: [
+        {
+          required: ['taskId'],
+          not: { anyOf: [{ required: ['inputId'] }, { required: ['source'] }] },
+        },
+        { required: ['inputId', 'source'], not: { required: ['taskId'] } },
+      ],
+    };
+  }
   if (name === 'baton_propose_task') {
     const string = { type: 'string' };
     const strings = { type: 'array', items: string };

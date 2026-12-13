@@ -179,6 +179,7 @@ export interface OpenCodeOptions {
   redirectTo?: string;
   selectProjectId?: string;
   noticeTaskId?: string;
+  prefillRef?: string;
 }
 
 export interface RedeemedOpenCode {
@@ -186,6 +187,7 @@ export interface RedeemedOpenCode {
   redirectTo: string;
   selectProjectId?: string;
   noticeTaskId?: string;
+  prefillRef?: string;
 }
 
 export class OpenCodeStore {
@@ -220,6 +222,7 @@ export class OpenCodeStore {
       redirectTo,
       ...(options.selectProjectId ? { selectProjectId: options.selectProjectId } : {}),
       ...(options.noticeTaskId ? { noticeTaskId: options.noticeTaskId } : {}),
+      ...(options.prefillRef ? { prefillRef: options.prefillRef } : {}),
     });
     return { code, expiresAt };
   }
@@ -234,6 +237,7 @@ export class OpenCodeStore {
       redirectTo: entry.redirectTo,
       ...(entry.selectProjectId ? { selectProjectId: entry.selectProjectId } : {}),
       ...(entry.noticeTaskId ? { noticeTaskId: entry.noticeTaskId } : {}),
+      ...(entry.prefillRef ? { prefillRef: entry.prefillRef } : {}),
     };
   }
   redeem(code: string): Principal | null {

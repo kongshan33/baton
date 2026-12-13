@@ -1,10 +1,10 @@
 # 任务 42 并行开发操作手册
 
-**现在处于计划阶段。** [执行断点](../../TASK.md#任务-42-并行交接) · [22 个子项和逐项出口](specs/coordinator-command-center/tasks.md#task-42) · [R36～R43](specs/coordinator-command-center/requirements.md#requirements-42) · [唯一技术设计](specs/coordinator-command-center/design.md#design-42) · [可点流程图](../prototypes/v3/journeys.svg) · [逐屏原型](../prototypes/v3/README.md)
+**当前轮次以 TASK.md 的 42 调度为准。** [执行断点](../../TASK.md#任务-42-并行交接) · [22 个子项和逐项出口](specs/coordinator-command-center/tasks.md#task-42) · [R36～R43](specs/coordinator-command-center/requirements.md#requirements-42) · [唯一技术设计](specs/coordinator-command-center/design.md#design-42) · [可点流程图](../prototypes/v3/journeys.svg) · [逐屏原型](../prototypes/v3/README.md)
 
 ## 直接开始
 
-保留一个 A 会话统筹。另开 B、C、D 三个会话，各自绑定 A 分配的工作区，七轮复用。**第一条只发给 A**。下方是日后启动时可直接发送的指令，阅读手册和运行查询工具均不会执行开发。
+保留一个 A 会话统筹。另开 B、C、D 三个会话，各自绑定 A 分配的工作区，七轮复用。**第一条只发给 A**。下方是首次启动时可直接发送的指令，阅读手册和运行查询工具均不会执行开发。
 
 ```text
 执行 42 A0。允许在本地创建 codex/42-integration 并仅提交核对过的 42 方案与基线记录。保留无关工作，不推送、不改产品、不启动测试。给出基线和下一条指令。
@@ -283,7 +283,7 @@ A 先记录原版、差异、理由、受影响的屏和子项。改变需求或
 | V | 仅 A | 同一候选运行一次 `npm run check` 和一次 `npm test`。涉及 macOS 时另跑一次 Swift。按差异补默认套件未覆盖的专项。 |
 | T | 原责任线与 A 协调 | 修复后只重跑失败、受影响项与未执行段。已有证据失效且无法缩小范围，或用户明确要求时才再跑全量。 |
 
-**四次定向验证的对应命令。** 下列文件由指定操作新建，当前仍是计划。放在 `apps/server/tests/unit/` 下并以 `.test.ts` 结尾，进入默认回归。编译产物缺失或失效时先执行 `npm run build:test`。每次只选当前行，不得把零命中记为通过。
+**四次定向验证的对应命令。** 下列文件由指定操作新建，实际执行结果见各轮交接。放在 `apps/server/tests/unit/` 下并以 `.test.ts` 结尾，进入默认回归。编译产物缺失或失效时先执行 `npm run build:test`。每次只选当前行，不得把零命中记为通过。
 
 | 时点 | 用例作者 | 当次定向命令 |
 | --- | --- | --- |

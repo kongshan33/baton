@@ -10,6 +10,7 @@ import {
 } from './access.js';
 import { ApiError, type Principal } from './types.js';
 import { App } from './app.js';
+import { draftCapabilities, parseDraftExchange, prefillMarker } from './draft-prefill.js';
 import { identityOf, viaOf } from './permissions.js';
 import { PROTOCOL_VERSION, type Lifecycle } from './discovery.js';
 import { serveStatic } from './static.js';
@@ -19,8 +20,9 @@ import { selectProject } from '../projects/projects.js';
 import type { NotificationChannel } from './notify.js';
 async function body(req: IncomingMessage, options: { allowEmpty?: boolean } = {}) {
   let data = '';
+  req.setEncoding('utf8');
   for await (const chunk of req) {
-    data += chunk.toString();
+    data += chunk;
     if (Buffer.byteLength(data) > 262144) throw new ApiError(413, 'request too large');
   }
   if (options.allowEmpty && !data.trim()) return {};
@@ -56,6 +58,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
   const log = (line: string) => options.log?.(redact(line));
   const unsubReset = app.onCredentialReset((principalId) => {
     openCodes.clear(principalId);
+    app.draftPrefills.clear(principalId);
     for (const [key, entry] of sessions) if (entry.principal.id === principalId) forgetSession(key);
   });
   const unsubStop = app.onStopRequested(() => {
@@ -93,6 +96,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
   function forgetSession(key: string) {
     sessions.delete(key);
     app.recentSessions.forget(key);
+    app.draftPrefills.forget(key);
   }
   function cookieKey(req: IncomingMessage) {
     const token = (req.headers.cookie ?? '')
@@ -123,9 +127,20 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
       return false;
     }
   }
-  function startSession(res: ServerResponse, p: Principal) {
+  function startSession(
+    res: ServerResponse,
+    p: Principal,
+    prefillRef?: string,
+    projectId?: string,
+  ) {
     const cookie = randomBytes(32).toString('base64url');
-    sessions.set(sessionKey(cookie), { principal: p, expires: now() + 8 * 3600000 });
+    const key = sessionKey(cookie);
+    if (prefillRef) {
+      if (!projectId) throw new ApiError(410, 'draft prefill expired');
+      app.requireDraftProject(p, projectId);
+      app.draftPrefills.bind(prefillRef, p, projectId, key);
+    }
+    sessions.set(key, { principal: p, expires: now() + 8 * 3600000 });
     res.setHeader(
       'Set-Cookie',
       'baton_session=' + cookie + '; HttpOnly; SameSite=Strict; Path=/; Max-Age=28800',
@@ -167,6 +182,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
             ok: true,
             pid: process.pid,
             protocolVersion: PROTOCOL_VERSION,
+            ...draftCapabilities,
             lifecycle,
           });
           return;
@@ -195,7 +211,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
             target.get('task');
           if (taskId && app.task(currentPrincipal, taskId).projectId !== redeemed.selectProjectId)
             throw new ApiError(403, 'task access denied');
-          if (redeemed.selectProjectId) {
+          if (redeemed.selectProjectId && !redeemed.prefillRef) {
             projectAccess(currentPrincipal, redeemed.selectProjectId);
             try {
               selectProject(app.store, redeemed.selectProjectId);
@@ -203,13 +219,18 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
               // Still redirect even if the project was removed or unavailable.
             }
           }
-          startSession(res, currentPrincipal);
+          startSession(res, currentPrincipal, redeemed.prefillRef, redeemed.selectProjectId);
           res.writeHead(302, { Location: redirectTo || '/', 'Cache-Control': 'no-store' });
           res.end();
           return;
         }
         if (req.method === 'GET') {
-          if (url.pathname === '/' && !hasActiveSession(req)) {
+          if (
+            url.pathname === '/' &&
+            !url.searchParams.has('handoff') &&
+            !url.searchParams.has('prefill') &&
+            !hasActiveSession(req)
+          ) {
             const local = auth.localOwner();
             if (local) startSession(res, local);
           }
@@ -250,6 +271,38 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
           if (via(req, p) !== 'cli' || identityOf(p) !== 'user')
             throw new ApiError(403, 'local credential required');
           const payload = await body(req, { allowEmpty: true });
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload))
+            throw new ApiError(400, 'invalid exchange');
+          if (
+            ['prefill', 'draftPrefillVersion', 'inputId', 'goal', 'attachments', 'intent'].some(
+              (key) => key in payload,
+            )
+          ) {
+            const current = auth.current(p);
+            owner(current);
+            if (via(req, current) !== 'cli' || identityOf(current) !== 'user')
+              throw new ApiError(403, 'local credential required');
+            const data = parseDraftExchange(payload);
+            app.requireDraftProject(current, data.projectId);
+            if (app.quickDraftId(current, data.projectId, data.inputId))
+              throw new ApiError(409, 'draft already submitted', 'draft_already_submitted');
+            const prefillRef = app.draftPrefills.stage(current, data, now, openLinkTtlMs);
+            json(
+              res,
+              200,
+              createOpenLink(current, {
+                prefillRef,
+                selectProjectId: data.projectId,
+                redirectTo:
+                  '/?' +
+                  new URLSearchParams({
+                    project: data.projectId,
+                    prefill: prefillMarker(data.projectId, data.inputId),
+                  }),
+              }),
+            );
+            return;
+          }
           const resolved = app.resolveExchangeTarget(p, {
             projectId: typeof payload.projectId === 'string' ? payload.projectId : undefined,
             taskId: typeof payload.taskId === 'string' ? payload.taskId : undefined,
@@ -338,11 +391,12 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
         }
         if (req.method === 'POST' && url.pathname === '/api') {
           const b = await body(req);
+          const caller = principal(req);
           const result = await app.dispatch(
-            p,
+            caller,
             b.method,
             b.params ?? {},
-            via(req, p),
+            via(req, caller),
             req.headers.authorization ? undefined : cookieKey(req),
           );
           app.syncEvents();
@@ -448,6 +502,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
     try {
       for (const [key, entry] of sessions) if (entry.expires <= now()) forgetSession(key);
       app.recentSessions.expire();
+      app.draftPrefills.sweep();
       app.tick();
       if (lifecycle === 'draining' && !app.activeExecutions().length) {
         log('all executions stopped; closing');
@@ -470,6 +525,8 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
     clearInterval(timer);
     app.draining = true;
     app.recentSessions.clear();
+    app.draftPrefills.clear();
+    openCodes.clear();
     await app.folderPicker.close();
     await app.finishBackgroundWork();
     for (const r of streams) r.end();

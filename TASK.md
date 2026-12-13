@@ -8,13 +8,15 @@
 
 ## 任务 42 并行交接
 
-**42 调度**　i1.2
+**42 调度**　r2.1
 
 [任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。42.8.1 尚未演练。
 
-**第一轮**　[I1 接入与回验](docs/reports/p6/42/round-1.md#i1-接入--i12)已完成，产品提交 `96e0b2fe6737e251fbec73576b76a42df0698866`。42.1.1～3 还未签收。下一步由 A 发布 A2。
+**第一轮**　[I1 接入与回验](docs/reports/p6/42/round-1.md#i1-接入--i12)已完成，产品提交 `96e0b2fe6737e251fbec73576b76a42df0698866`。42.1.1～3 还未签收。I1 回执提交 `3ca8cce9cc3d652d12eb5845f37c4d96511054fc`。
 
-**验证**　旧版两条反例均失败。接入后队列回验首次 4/5，测试助手分开核对随机抽检和合并待办后，失败项复测 1/1。迁移专项、通知专项、Web、原生端和默认回归留待 V。保留 41.4.6 暂停与日常样本断点。
+**第二轮**　[A2 接口、样例与分工](docs/reports/p6/42/round-2.md)已发布。基线取 `git rev-parse codex/42-r2.1-base`。在三个原目录按新分支执行 B2 开工预检、C2 Web 或 D2 MCP 和菜单。各自先运行 `node tools/task-42.mjs B2 --ready`，替换为本线编号。B2 预检、C2 确认卡和 D2 原生入口均待接入。A 收齐后按 B2 → D2 → C2 执行 I2。
+
+**验证**　旧版两条反例均失败。接入后队列回验首次 4/5，测试助手分开核对随机抽检和合并待办后，失败项复测 1/1。A2 产品测试 0 组，B2/C2/D2 默认不跑。迁移专项、通知专项、Web、原生端和默认回归留待 V。保留 41.4.6 暂停与日常样本断点。
 
 ## 下一次从这里开始
 

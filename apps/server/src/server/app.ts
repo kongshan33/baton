@@ -71,7 +71,17 @@ import { checkHandlers } from './check-handlers.js';
 import { hash } from '../domain/hash.js';
 import { tr } from '../domain/i18n.js';
 import { Workspaces, changedTreePaths, git } from '../workspace/workspace.js';
-import { gitIdentityGate } from '../git/commit.js';
+import {
+  draftHandoff,
+  draftShortId,
+  draftRevision,
+  requireDraftReadiness,
+  type DraftAvailability,
+  draftStartFacts,
+  staleDraft,
+  writeDraftOnce,
+} from './draft-handoff.js';
+import { DraftPrefills, isQuickInput } from './draft-prefill.js';
 import { Contexts } from '../knowledge/context.js';
 import { Workflow } from '../workflow/workflow.js';
 import { ContractBuilder, ContractError, nextBlockingQuestion } from '../workflow/contract.js';
@@ -89,6 +99,8 @@ import type { DriverFactory } from '../agents/types.js';
 import {
   ApiError,
   type Principal,
+  type DraftProgress,
+  type DraftStatusReply,
   type Project,
   type Message,
   type Relation,
@@ -273,6 +285,7 @@ export const mcpMethods = [
   'tasks_cancel',
   'tasks_answer',
   'baton_propose_task',
+  'baton_task_status',
   'messages_send',
   'messages_list',
   'messages_route',
@@ -286,6 +299,17 @@ export const mcpMethods = [
   'external_tools_list',
   'external_tools_call',
 ] as const;
+
+const boundDraftWrites = new Set([
+  'draft_edit',
+  'draft_answer',
+  'draft_inferred_confirm',
+  'draft_suggestion_accept',
+  'draft_invariant_confirm',
+  'draft_developer_preference_set',
+  'draft_message_send',
+  'tasks_draft_start',
+]);
 
 function requireCookieSession(key?: string) {
   if (!key) throw new ApiError(403, 'command center session required', 'channel_not_allowed');
@@ -350,6 +374,7 @@ export class App {
   readonly revisions: Revisions;
   readonly memories: MemoryAdmin;
   readonly recentSessions: RecentSessions;
+  readonly draftPrefills = new DraftPrefills();
   readonly folderPicker: FolderPicker;
   readonly integrations: Integrations;
   readonly checks: CheckSets;
@@ -604,21 +629,28 @@ export class App {
    * authorization transaction applies the same predicate.
    */
   private startGates(projectId: string, task: Task) {
-    const row = readProjectRow(this.store, projectId);
+    const facts = draftStartFacts(this.store, projectId);
     const agent = agentGate(new Registry(this.store), task);
-    const identity = row?.repoPath ? gitIdentityGate(row.repoPath) : undefined;
+    const missing = facts.missingIdentity;
     return {
+      facts,
       agent: agent.ok
         ? undefined
         : { ...agent, link: '/?' + new URLSearchParams({ project: projectId, view: 'agents' }) },
       gitIdentity:
-        identity && !identity.ok
+        missing === null || missing.length > 0
           ? {
               ok: false as const,
-              reason: tr(
-                `缺少 Git 身份：${identity.missing.join('、')}`,
-                `Missing Git identity: ${identity.missing.join(', ')}`,
-              ),
+              reason:
+                missing === null
+                  ? tr(
+                      '仓库不可用，无法核对 Git 身份',
+                      'Repository unavailable, cannot verify Git identity',
+                    )
+                  : tr(
+                      `缺少 Git 身份：${missing.join('、')}`,
+                      `Missing Git identity: ${missing.join(', ')}`,
+                    ),
               link:
                 '/?' +
                 new URLSearchParams({
@@ -1163,7 +1195,7 @@ export class App {
     ]);
     const id = identityOf(p);
     return mcpMethods.filter((m) => {
-      if (m === 'baton_propose_task') return id === 'user';
+      if (m === 'baton_propose_task' || m === 'baton_task_status') return id === 'user';
       return ['owner', 'coordinator'].includes(p.role) || !restricted.has(m);
     });
   }
@@ -1240,7 +1272,36 @@ export class App {
     const handler = this.handlers.get(method);
     if (!handler) throw new ApiError(404, 'unknown operation');
     try {
-      const result = handler({ principal: p, via, method, cookieSession }, a);
+      const invoke = () => handler({ principal: p, via, method, cookieSession }, a);
+      if (
+        (method === 'tasks_submit' || boundDraftWrites.has(method)) &&
+        a.intent !== undefined &&
+        a.intent !== 'complete'
+      )
+        throw new ApiError(409, 'unsupported draft intent', 'intent_unavailable');
+      if (boundDraftWrites.has(method) && Object.hasOwn(a, 'expectedRevision')) {
+        if (!isCommandCenterUser(ctx)) throw new ApiError(403, 'command center user required');
+        requireCookieSession(cookieSession);
+        if (this.draining) throw new ApiError(409, 'service is draining');
+        if (
+          method === 'draft_edit' &&
+          (!a.patch || Array.isArray(a.patch) || typeof a.patch !== 'object')
+        )
+          throw new ApiError(400, 'draft patch required');
+        return writeDraftOnce(
+          this.store,
+          p.id,
+          method,
+          a,
+          () => {
+            const task = this.task(p, text(a.taskId, 'taskId', 200));
+            this.requireDraftProject(p, task.projectId);
+            return task;
+          },
+          invoke,
+        );
+      }
+      const result = invoke();
       if (result instanceof Promise)
         return result.catch((error) => {
           if (error instanceof WizardError)
@@ -2279,7 +2340,20 @@ export class App {
       throw new ApiError(403, 'tasks reach DONE only through the evidence gate');
     };
     return {
-      tasks_submit: ({ principal: p, via }, a) => this.submit(p, a, undefined, via),
+      tasks_submit: (ctx, a) => {
+        if (typeof a.inputId === 'string' && /^quick:/i.test(a.inputId)) {
+          if (!isCommandCenterUser(ctx)) throw new ApiError(403, 'command center user required');
+          const session = requireCookieSession(ctx.cookieSession);
+          if (
+            !isQuickInput(a.inputId) ||
+            Object.keys(a).some((k) => !['inputId', 'projectId', 'goal'].includes(k))
+          )
+            throw new ApiError(400, 'invalid quick draft');
+          this.requireDraftProject(ctx.principal, text(a.projectId, 'projectId', 200));
+          this.draftPrefills.requireTaken(ctx.principal, a.projectId, a.inputId, session);
+        }
+        return this.submit(ctx.principal, a, undefined, ctx.via);
+      },
       today_get: ({ principal: p }, a) => {
         projectAccess(p, a.projectId);
         const tasks: Task[] = this.store
@@ -2972,9 +3046,104 @@ export class App {
       tasks_done: denyDone,
     };
   }
+  requireDraftProject(p: Principal, projectId: string) {
+    const row = this.projectRow(p, projectId);
+    if (this.draining || row.lifecycle !== 'active') throw new ApiError(409, 'project unavailable');
+    return row;
+  }
+  quickDraftId(p: Principal, projectId: string, inputId: string) {
+    projectAccess(p, projectId);
+    if (!isQuickInput(inputId)) throw new ApiError(400, 'invalid quick input');
+    const key = hash(p.id + ':' + projectId + ':' + inputId);
+    return this.store.get<{ taskId?: string }>('submissions', key)?.taskId;
+  }
+  private draftProgress(p: Principal, projectId: string, taskId: string): DraftProgress {
+    const task = this.task(p, taskId);
+    if (task.projectId !== projectId) throw new ApiError(403, 'task access denied');
+    this.projectRow(p, projectId);
+    const handoff = draftHandoff(this.store, task);
+    return {
+      handoff,
+      summary: {
+        acceptanceCount: task.acceptance?.length ?? 0,
+        scopePathCount: task.scopePaths?.length ?? null,
+      },
+      needsYou:
+        handleNeedsYouList(this.store, { ...p, taskIds: [task.id] }, { projectId, limit: 1 }).items
+          .length > 0,
+    };
+  }
   private contractRevisionHandlers(): RpcHandlerMap {
     return {
-      draft_get: ({ principal: p }, a) => {
+      draft_prefill_take: ({ principal: p, cookieSession }, a) => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.requireDraftProject(p, projectId);
+        return this.draftPrefills.take(
+          p,
+          projectId,
+          requireCookieSession(cookieSession),
+          text(a.marker, 'marker', 64),
+        );
+      },
+      draft_resolve: ({ principal: p, cookieSession }, a) => {
+        requireCookieSession(cookieSession);
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.requireDraftProject(p, projectId);
+        if (Object.keys(a).length !== 3) throw new ApiError(400, 'invalid handoff');
+        const progress = this.draftProgress(p, projectId, text(a.taskId, 'taskId', 200));
+        if (progress.handoff.revision !== a.revision) staleDraft();
+        return progress;
+      },
+      draft_lookup: ({ principal: p, cookieSession }, a) => {
+        requireCookieSession(cookieSession);
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.requireDraftProject(p, projectId);
+        const shortId = text(a.shortId, 'shortId', 4).toUpperCase();
+        if (!/^[0-9A-F]{4}$/.test(shortId)) throw new ApiError(400, 'invalid short id');
+        const entries = this.store.db
+          .prepare("SELECT id FROM tasks WHERE project_id=? AND status='DRAFT' ORDER BY id")
+          .all(projectId);
+        const matches = entries
+          .map((e) => String(e.id))
+          .filter(
+            (id) =>
+              (!p.taskIds || p.taskIds.includes(id)) && draftShortId(projectId, id) === shortId,
+          )
+          .map((id) => this.draftProgress(p, projectId, id));
+        return { matches };
+      },
+      baton_task_status: ({ principal: p, via }, a): DraftStatusReply => {
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.projectRow(p, projectId);
+        let taskId: string | undefined;
+        if (a.taskId !== undefined && Object.keys(a).length === 2)
+          taskId = text(a.taskId, 'taskId', 200);
+        else if (a.taskId === undefined && Object.keys(a).length === 3) {
+          const inputId = text(a.inputId, 'inputId', 200);
+          if (a.source === 'proposal') {
+            taskId = this.store.get<{ taskId: string }>(
+              'submissions',
+              'propose:' + projectId + ':' + inputId,
+            )?.taskId;
+          } else if (a.source === 'quick') {
+            if (via !== 'cli' && via !== 'command_center')
+              throw new ApiError(403, 'local user required');
+            taskId = this.quickDraftId(p, projectId, inputId);
+            if (!taskId)
+              return { found: false, pending: this.draftPrefills.has(p, projectId, inputId) };
+          } else throw new ApiError(400, 'unknown draft source');
+        } else throw new ApiError(400, 'expected one draft locator');
+        return taskId
+          ? { found: true, ...this.draftProgress(p, projectId, taskId) }
+          : { found: false, pending: false };
+      },
+      draft_get: (ctx, a) => {
+        const p = ctx.principal;
+        if (a.expectedRevision !== undefined) {
+          if (!isCommandCenterUser(ctx)) throw new ApiError(403, 'command center user required');
+          requireCookieSession(ctx.cookieSession);
+          if (!a.projectId) throw new ApiError(400, 'projectId required');
+        }
         const t = this.task(p, text(a.taskId, 'taskId', 200));
         const openQuestions = this.store.db
           .prepare('SELECT doc FROM open_questions WHERE task_id=? ORDER BY created_at, rowid')
@@ -3007,8 +3176,25 @@ export class App {
         const latestRound = this.store.db
           .prepare('SELECT round FROM coordinator_runs WHERE task_id=? ORDER BY round DESC LIMIT 1')
           .get(t.id);
-        const avail = this.contracts.availability(t.id, this.startGates(t.projectId, t));
+        const gates = this.startGates(t.projectId, t);
+        const handoff = draftHandoff(this.store, t, gates.facts);
+        if (a.projectId !== undefined && a.projectId !== t.projectId)
+          throw new ApiError(403, 'task access denied');
+        if (a.expectedRevision !== undefined && a.expectedRevision !== handoff.revision)
+          staleDraft();
+        const avail: DraftAvailability = this.contracts.availability(t.id, gates);
+        const { assessment } = avail;
         return {
+          ...(isCommandCenterUser(ctx)
+            ? {
+                handoff,
+                revision: handoff.revision,
+                startFacts: gates.facts,
+                ...(assessment
+                  ? { summary: assessment.summary, readiness: assessment.readiness }
+                  : {}),
+              }
+            : {}),
           task: t,
           fieldSources: t.fieldSources ?? {},
           modifiedFields: t.modifiedFields ?? [],
@@ -3199,13 +3385,18 @@ export class App {
             });
           }
         }
+        const extraGates = this.startGates(t.projectId, t);
+        if (a.expectedRevision !== undefined) {
+          if (draftRevision(this.store, t, extraGates.facts) !== a.expectedRevision) staleDraft();
+          requireDraftReadiness(this.contracts.availability(t.id, extraGates), a.mode);
+        }
         const res = this.contracts.startDraft({
           taskId: t.id,
           mode: a.mode ?? 'confirm',
           decidedBy: p.id,
           via: via as 'command_center' | 'cli',
           idempotencyKey: typeof a.idempotencyKey === 'string' ? a.idempotencyKey : undefined,
-          extraGates: this.startGates(t.projectId, t),
+          extraGates,
         });
         closeDraftSession(this.store, t.id);
         return res;
@@ -3220,7 +3411,28 @@ export class App {
         const project = this.project(p, projectId);
         const row = readProjectRow(this.store, project.id);
         const { projectId: _projectId, ...proposal } = a;
-        return proposeTask(this.store, {
+        if (row?.lifecycle !== 'active' || this.draining)
+          throw new ApiError(409, 'project unavailable');
+        if (p.taskIds) {
+          const prior =
+            typeof a.inputId === 'string'
+              ? this.store.get<{ taskId: string }>(
+                  'submissions',
+                  'propose:' + project.id + ':' + a.inputId,
+                )
+              : undefined;
+          if (!prior && typeof a.draftRef !== 'string')
+            throw new ApiError(403, 'draft access denied');
+          const id =
+            prior?.taskId ??
+            text(a.draftRef, 'draftRef', 206)
+              .trim()
+              .replace(/^draft:/, '');
+          const original = this.task(p, id);
+          if (original.projectId !== project.id || (!prior && original.status !== 'DRAFT'))
+            throw new ApiError(403, 'draft access denied');
+        }
+        const result = proposeTask(this.store, {
           stateDir: this.directory,
           repoRoot: row?.repoPath ?? project.repo,
           rawInput: proposal,
@@ -3233,6 +3445,8 @@ export class App {
             taskIds: p.taskIds,
           },
         });
+        const progress = this.draftProgress(p, project.id, result.taskId);
+        return { ...result, ...progress, status: progress.handoff.state };
       },
       draft_suggestion_accept: ({ principal: p, via }, a) => {
         const t = this.task(p, text(a.taskId, 'taskId', 200));

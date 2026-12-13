@@ -98,6 +98,8 @@ const shared = [
   'AGENTS.md',
   'TASK.md',
   'PROJECT.md',
+  'README.md',
+  'CHANGELOG.md',
   'DECISIONS.md',
   'docs/README.md',
   'docs/internals',
@@ -107,6 +109,9 @@ const shared = [
   'tools/task-42.mjs',
   'apps/server/src/store/merge-blocks.ts',
   'apps/server/tests/fixtures/merge-recovery.ts',
+  'apps/server/tests/fixtures/draft-handoff.ts',
+  'apps/server/tests/unit/draft-handoff.test.ts',
+  'apps/server/tests/unit/service.test.ts',
   'apps/server/tests/unit/migrations.test.ts',
   'package.json',
   'package-lock.json',
@@ -117,6 +122,9 @@ const shared = [
     'store/migrations',
     'store/store',
     'core/core',
+    'server/access',
+    'server/draft-handoff',
+    'server/draft-prefill',
     'server/app',
     'server/server',
     'server/schemas',
@@ -151,6 +159,13 @@ function verifyLane(code, branch, release) {
   if (!code.startsWith('C')) protectedPaths.push('apps/web');
   else protectedPaths.push('apps/server');
   if (!['D2', 'D3'].includes(code)) protectedPaths.push('apps/macos');
+  if (code === 'B2')
+    protectedPaths.push('apps/server/src/workflow/propose.ts', 'apps/server/src/cli/mcp.ts');
+  if (code === 'D2')
+    protectedPaths.push(
+      'apps/server/src/workflow/contract.ts',
+      'apps/server/src/workflow/routing-facts.ts',
+    );
   const changed = [
     git('diff', '--name-only', base, '--', ...protectedPaths),
     git('diff', '--cached', '--name-only', base, '--', ...protectedPaths),
@@ -210,7 +225,7 @@ function show() {
     section(read('docs/internals/architecture.md'), '### 主线必须保留的边界', /^### /m),
     section(guide, '### 共同约定'),
     round && section(guide, '### 第 ' + round + ' 轮', /^#{2,3} /m),
-    round === 1 && read('docs/reports/p6/42/round-1.md'),
+    (round === 1 || round === 2) && read('docs/reports/p6/42/round-' + round + '.md'),
     '以下是原始要求。只实现本卡分工，其他内容用于理解前因后果。',
   );
   const screenIds = new Set();

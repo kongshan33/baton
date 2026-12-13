@@ -7,6 +7,9 @@ import type {
   Assumption,
   BlindCheckRef,
   Decision,
+  DraftAssessment,
+  DraftIntent,
+  DraftStartFacts,
   DraftNote,
   DraftSuggestion,
   ImportedDiscussion,
@@ -305,7 +308,73 @@ export interface IntegrationModelsView {
   models: IntegrationModelOption[];
   customModelAllowed: boolean;
 }
-export interface DraftView {
+export interface DraftHandoff {
+  projectId: string;
+  taskId: string;
+  state: Status;
+  revision: string;
+  shortId: string;
+  path: string;
+}
+export interface DraftProgress {
+  handoff: DraftHandoff;
+  needsYou: boolean;
+  summary: { acceptanceCount: number; scopePathCount: number | null };
+}
+export type DraftStatusRequest = { projectId: string } & (
+  | { taskId: string }
+  | { inputId: string; source: 'proposal' | 'quick' }
+);
+export type DraftStatusReply =
+  | ({ found: true } & DraftProgress)
+  | { found: false; pending: boolean };
+export interface DraftWriteBinding {
+  projectId: string;
+  taskId: string;
+  expectedRevision: string;
+  idempotencyKey: string;
+}
+export interface DraftWriteReceipt {
+  taskId: string;
+  accepted: true;
+  duplicate: boolean;
+}
+export interface DraftPrefillTakeRequest {
+  projectId: string;
+  marker: string;
+}
+export interface DraftResolveRequest {
+  projectId: string;
+  taskId: string;
+  revision: string;
+}
+export interface DraftLookupRequest {
+  projectId: string;
+  shortId: string;
+}
+export interface DraftLookupReply {
+  matches: DraftProgress[];
+}
+export interface DraftPrefill {
+  projectId: string;
+  inputId: string;
+  intent: 'complete';
+  goal: string;
+  attachments?: { name: string; text: string }[];
+}
+export interface DraftExchangeRequest {
+  protocolVersion: 2;
+  draftPrefillVersion: 1;
+  prefill: DraftPrefill;
+}
+export interface DraftCapabilities {
+  draftPrefillVersion: 1;
+  draftIntents: DraftIntent[];
+}
+export interface DraftView extends Partial<DraftAssessment> {
+  revision?: string;
+  handoff?: DraftHandoff;
+  startFacts?: DraftStartFacts;
   task: Task;
   fieldSources: TaskFieldSources;
   modifiedFields: string[];
