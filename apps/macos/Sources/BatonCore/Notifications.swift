@@ -73,17 +73,60 @@ public func shouldShowNotificationWarning(_ permission: NotificationPermission) 
   permission == .denied || permission == .unavailable
 }
 
+// Only the service can verify the original event. Preserve its exact locator or
+// return to the expired-item view, never to the current version of the task.
+private func checkedTarget(
+  projectId: String, taskId: String?, itemId: String, path: String?, result: Bool
+) -> NotificationClickTarget {
+  let safe = path.flatMap { isSafeRelativeTarget($0) ? $0 : nil }
+  let target = NotificationClickTarget(
+    projectId: projectId, itemId: itemId, taskId: taskId, target: safe)
+  let parts = safe.flatMap { URLComponents(string: $0) }
+  let fields = parts?.queryItems ?? []
+  let names = fields.map(\.name)
+  func value(_ key: String) -> String? { fields.first { $0.name == key }?.value }
+  // Missing or malformed legacy links must not become a task-only exchange.
+  // Human acceptance requests carry their own item and needKind.
+  let unboundTask = itemId == taskId
+    && (names.contains("report") || (value("running") != itemId && value("draft") != itemId))
+  guard result || unboundTask || (names.contains("report") && !names.contains("needKind")) else {
+    return target
+  }
+  let expected = Set(["project", "report", "candidate", "specVersion", "resultVersion", "reportVersion"])
+  if let taskId, parts?.path == "/", parts?.fragment == nil,
+    Set(names) == expected, names.count == expected.count,
+    value("project") == projectId, value("report") == taskId, value("candidate") == itemId,
+    Int(value("specVersion") ?? "") != nil,
+    ["resultVersion", "reportVersion"].allSatisfy({
+      value($0)?.wholeMatch(of: #/[a-f0-9]{64}/#) != nil
+    })
+  { return target }
+
+  let expiredId = "expired:" + itemId
+  var fallback = URLComponents()
+  fallback.path = "/"
+  fallback.queryItems = [
+    URLQueryItem(name: "project", value: projectId), URLQueryItem(name: "view", value: "needs"),
+    URLQueryItem(name: "itemId", value: expiredId), URLQueryItem(name: "needKind", value: "expired"),
+  ]
+  return NotificationClickTarget(
+    projectId: projectId, itemId: expiredId, taskId: taskId, target: fallback.string)
+}
+
 /// Encodes click-through metadata into `UNNotificationContent.userInfo` (R31.17).
 public func notificationUserInfo(for notice: DesktopNotice) -> [String: String] {
+  let checked = checkedTarget(
+    projectId: notice.projectId, taskId: notice.taskId, itemId: notice.itemId,
+    path: notice.target, result: notice.category == "completed")
   var info: [String: String] = [
     "noticeId": notice.noticeId,
     "projectId": notice.projectId,
-    "itemId": notice.itemId,
+    "itemId": checked.itemId,
   ]
   if let taskId = notice.taskId, !taskId.isEmpty {
     info["taskId"] = taskId
   }
-  if let target = notice.target, isSafeRelativeTarget(target) {
+  if let target = checked.target {
     info["target"] = target
   }
   return info
@@ -97,9 +140,9 @@ public func parseNotificationClickTarget(from userInfo: [AnyHashable: Any]) -> N
   else { return nil }
   let taskId = (userInfo["taskId"] as? String).flatMap { $0.isEmpty ? nil : $0 }
   let rawTarget = userInfo["target"] as? String
-  let target = rawTarget.flatMap { isSafeRelativeTarget($0) ? $0 : nil }
-  return NotificationClickTarget(
-    projectId: projectId, itemId: itemId, taskId: taskId, target: target)
+  return checkedTarget(
+    projectId: projectId, taskId: taskId, itemId: itemId, path: rawTarget,
+    result: false)
 }
 
 /// Builds the JSON payload for `POST /exchange` (R31.17, R23.8).

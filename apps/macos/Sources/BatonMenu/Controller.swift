@@ -21,7 +21,8 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
   private var pending: Instance?
   private var quitAfterStop = false
   private var restartAfterStop = false
-  private var etag: String?
+  private var feed = MenuFeed()
+  private let receipts = DesktopReceipts()
   private var stream: Task<Void, Never>?
   private var generation = 0
   private var wake: NSObjectProtocol?
@@ -91,8 +92,13 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
       }
       stream?.cancel()
       stream = nil
-      etag = nil
+      invalidateMenu(resetCursor: true)
     }
+  }
+
+  private func invalidateMenu(resetCursor: Bool = false) {
+    available = false
+    feed.invalidate(&status, resetCursor: resetCursor)
   }
 
   private func refresh() async throws {
@@ -101,7 +107,7 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
     do {
       try await refresh(ticket: ticket)
     } catch {
-      if ticket == generation { available = false }
+      if ticket == generation { invalidateMenu() }
       throw error
     }
   }
@@ -158,58 +164,57 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
           locale: locale))
     }
     var req = try api.request(current, "menubar/status")
-    req.setValue(etag, forHTTPHeaderField: "If-None-Match")
+    let requested = feed.etag
+    req.setValue(requested, forHTTPHeaderField: "If-None-Match")
     let (data, http) = try await api.send(req)
     guard ticket == generation else { throw CancellationError() }
-    switch http.statusCode {
-    case 200:
-      status = try JSONDecoder().decode(Status.self, from: data)
-      etag = http.value(forHTTPHeaderField: "ETag")
-    case 304 where etag != nil: break
-    default:
-      throw Failure(
-        tr(
-          "读取菜单状态失败（HTTP \(http.statusCode)）",
-          "Failed to load menu status (HTTP \(http.statusCode))",
-          locale: locale))
-    }
+    try feed.accept(data, http: http, requested: requested, status: &status)
     available = true
     message = nil
     if status.draining { pending = current }
     if let mgr = notifications {
       notificationPermission = await mgr.currentPermission()
     }
+    guard ticket == generation, instance == current else { throw CancellationError() }
     if stream == nil {
       stream = Task {
-        var cursor: String?
         var retrySeconds = 1
         while !Task.isCancelled {
           do {
-            try await api.events(current, after: cursor) { event in
+            try await api.events(current, after: feed.cursor) { event in
               try Task.checkCancellation()
               guard self.instance == current, !self.busy else { throw CancellationError() }
               switch event {
               case .reset:
-                self.etag = nil
+                // A 410 also expires the old cursor if this first full read fails.
+                self.invalidateMenu(resetCursor: true)
                 try await self.refresh()
-                cursor = nil
-                retrySeconds = 1
               case .status(let id):
                 try await self.refresh()
-                cursor = id
-                retrySeconds = 1
+                guard self.instance == current else { throw CancellationError() }
+                self.feed.consumed(id)
               case .noticeDeliver(let id, let notice):
                 if let mgr = self.notifications {
-                  let (receipt, permission) = await mgr.deliver(notice)
-                  self.notificationPermission = permission
-                  try? await api.reportReceipt(current, noticeId: notice.noticeId, receipt: receipt)
+                  let receipt = await self.receipts.receipt(for: notice.noticeId) {
+                    let (receipt, permission) = await mgr.deliver(notice)
+                    self.notificationPermission = permission
+                    return receipt
+                  }
+                  try Task.checkCancellation()
+                  try await api.reportReceipt(current, noticeId: notice.noticeId, receipt: receipt)
                 }
-                cursor = id
-                retrySeconds = 1
+                guard self.instance == current else { throw CancellationError() }
+                self.feed.consumed(id)
               }
+              retrySeconds = 1
             }
-          } catch { /* Reconnect from the last successfully refreshed event. */  }
-          guard !Task.isCancelled else { return }
+          } catch is CancellationError {
+            // Another menu action can interrupt a stream refresh.
+          } catch {
+            guard !Task.isCancelled, instance == current else { return }
+            invalidateMenu()
+          }
+          guard !Task.isCancelled, instance == current else { return }
           await backgroundRefresh()
           try? await Task.sleep(for: .seconds(retrySeconds))
           retrySeconds = min(retrySeconds * 2, 60)
@@ -221,7 +226,6 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
   private func backgroundRefresh() async {
     guard !busy else { return }
     do { try await refresh() } catch is CancellationError {} catch {
-      available = false
       message = error.localizedDescription
     }
   }
@@ -285,13 +289,17 @@ final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
     try await refresh()
   }
 
-  func open(target: NotificationClickTarget? = nil, needsYou: Bool = false) async throws {
+  func open(
+    target: NotificationClickTarget? = nil, needsYou: Bool = false, acceptance: Bool = false
+  ) async throws {
     try await start()
     let api = try service.get()
     guard let instance, !mismatch else {
       throw Failure(tr("服务不可用", "Service unavailable", locale: locale))
     }
-    let url = try await api.exchange(instance, target: target, needsYou: needsYou)
+    let project = acceptance ? status.singleReviewProject(available: available) : nil
+    let url = try await api.exchange(
+      instance, target: target, needsYou: needsYou, reviewProject: project)
     guard NSWorkspace.shared.open(url) else {
       throw Failure(tr("无法打开 Baton", "Unable to open Baton", locale: locale))
     }

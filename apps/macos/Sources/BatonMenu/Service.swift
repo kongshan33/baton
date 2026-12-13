@@ -155,10 +155,11 @@ struct Service {
     return req
   }
 
-  func exchange(_ instance: Instance, target: NotificationClickTarget?, needsYou: Bool) async throws
-    -> URL
-  {
-    let payload = exchangeRequestBody(for: target, needsYou: needsYou)
+  func exchange(
+    _ instance: Instance, target: NotificationClickTarget?, needsYou: Bool, reviewProject: String? = nil
+  ) async throws -> URL {
+    var payload = exchangeRequestBody(for: target, needsYou: needsYou)
+    if payload.isEmpty, let reviewProject { payload["projectId"] = reviewProject }
     let (data, http) = try await send(request(instance, "exchange", body: payload))
     struct Exchange: Decodable { let url: URL }
     guard http.statusCode == 200,
@@ -226,6 +227,7 @@ struct Service {
         id = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
       }
       if line.hasPrefix("data:") {
+        defer { id = nil }
         let payload = Data(line.dropFirst(5).utf8)
         let header = try JSONDecoder().decode(EventHeader.self, from: payload)
         if header.kind == "service.status" {
@@ -238,6 +240,9 @@ struct Service {
         }
       }
     }
+    // The service closes the stream when a credential is revoked. Treat EOF like
+    // any other disconnect and reacquire the authorized snapshot without an ETag.
+    throw URLError(.networkConnectionLost)
   }
 
   func stoppedCleanly(_ instance: Instance) -> Bool {

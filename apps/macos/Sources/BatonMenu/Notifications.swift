@@ -65,7 +65,7 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate, @un
     } catch {
       return (
         NoticeReceipt(
-          channel: "desktop", status: "failed", error: error.localizedDescription),
+          channel: "desktop", status: "failed", error: "notification_delivery_failed"),
         permission
       )
     }
@@ -84,7 +84,8 @@ final class NotificationManager: NSObject, UNUserNotificationCenterDelegate, @un
     didReceive response: UNNotificationResponse,
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
-    if let target = parseNotificationClickTarget(
+    if response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+      let target = parseNotificationClickTarget(
       from: response.notification.request.content.userInfo)
     {
       let callback = onOpenTarget

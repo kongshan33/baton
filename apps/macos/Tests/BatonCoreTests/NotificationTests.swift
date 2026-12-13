@@ -83,3 +83,46 @@ import Testing
   #expect(clean.contains("Please review the failure."))
   #expect(systemNotificationSettingsURL().scheme == "x-apple.systempreferences")
 }
+
+@Test func resultClickCarriesOnlyTheOriginalLocatorAndOldReportsExpire() throws {
+  let version = String(repeating: "a", count: 64)
+  let report = String(repeating: "b", count: 64)
+  let path = "/?project=p&report=t&candidate=c&specVersion=2&resultVersion=\(version)&reportVersion=\(report)"
+  var notice = DesktopNotice(
+    noticeId: "n", category: "completed", title: "Ready", body: "private text",
+    projectId: "p", taskId: "t", itemId: "c", target: path)
+  let info = notificationUserInfo(for: notice)
+  #expect(!info.values.contains("private text"))
+  let body = exchangeRequestBody(for: parseNotificationClickTarget(from: info))
+  #expect(body == ["projectId": "p", "taskId": "t", "itemId": "c", "target": path])
+
+  for unsafe in [
+    "/?project=p&report=t", path + "&report=t", path + "&code=private",
+    path.replacingOccurrences(of: "candidate=c", with: "candidate=new"),
+    path.replacingOccurrences(of: "project=p", with: "project=q"),
+  ] {
+    notice.target = unsafe
+    let filtered = notificationUserInfo(for: notice)
+    let expired = try #require(parseNotificationClickTarget(from: filtered))
+    #expect(expired.target?.contains("needKind=expired") == true)
+    #expect(!filtered.values.contains(unsafe))
+  }
+  for old in ["/?project=p&report=t", "/?project=p", "//invalid.example", "/?report=t&needKind=x"] {
+    let legacy = parseNotificationClickTarget(from: [
+      "projectId": "p", "itemId": "t", "taskId": "t", "target": old,
+    ])
+    #expect(legacy?.target?.contains("needKind=expired") == true)
+    #expect(legacy?.itemId != "t")
+  }
+  let running = "/?project=p&running=t"
+  let active = parseNotificationClickTarget(from: [
+    "projectId": "p", "itemId": "t", "taskId": "t", "target": running,
+  ])
+  #expect(active?.target == running)
+
+  let gate = "/?project=p&report=t&itemId=task:t&requestId=r&needKind=human_acceptance"
+  let request = parseNotificationClickTarget(from: [
+    "projectId": "p", "itemId": "task:t", "taskId": "t", "target": gate,
+  ])
+  #expect(request?.target == gate)
+}
