@@ -76,6 +76,8 @@ function binding(store: Store, owner: Owner, candidateId?: string | null) {
   };
 }
 interface Intent extends Owner {
+  // The CAS base belongs to this specific checkout, not the original merge plan.
+  syncBase?: string | null;
   id: string;
   attempt: string;
   action: Action;
@@ -126,6 +128,14 @@ export function activeOperation(store: Store, owner: string) {
   return store.db
     .prepare('SELECT * FROM operations WHERE owner=? AND ' + active)
     .get(owner) as unknown as Operation | undefined;
+}
+export function resourceHeldByAnother(store: Store, owner: Owner) {
+  return (
+    store.hasOperations &&
+    !!store.db
+      .prepare('SELECT 1 FROM operations WHERE resource=? AND owner<>? AND ' + active)
+      .get(owner.resource, ownerKey(owner))
+  );
 }
 export function stopOperation(store: Store, owner: string, actor: string) {
   const row = activeOperation(store, owner);
@@ -189,6 +199,46 @@ function readResult(store: Store, row: Operation): Result | undefined {
 }
 function isCurrent(store: Store, i: Intent) {
   return digest(i.binding) === digest(binding(store, i, i.binding.candidateId));
+}
+
+/** A completed push must be reconciled even when replanning would give perform a
+ * different step key. Only the original ticket can supply a rejection. */
+export function completedPush(store: Store, entryId: string, revision: string) {
+  if (!store.hasOperations) return;
+  const row = store.db
+    .prepare(
+      "SELECT * FROM operations WHERE owner=? AND state='ready' AND json_extract(doc,'$.action')='push' ORDER BY rowid DESC LIMIT 1",
+    )
+    .get('merge:' + entryId) as unknown as Operation | undefined;
+  if (!row) return;
+  const intent = intentOf(row);
+  const result = readResult(store, row);
+  if (
+    !result ||
+    intent.entryId !== entryId ||
+    intent.binding.target?.squash_revision !== revision ||
+    !isCurrent(store, intent)
+  )
+    return 'unknown';
+  store.sql(
+    'UPDATE operations SET consumed_at=coalesce(consumed_at,?) WHERE id=?',
+    Date.now(),
+    row.id,
+  );
+  return String((result.output as { kind?: string })?.kind ?? 'unknown');
+}
+
+export function lastSync(store: Store, entryId: string, revision: string) {
+  if (!store.hasOperations) return;
+  const row = store.db
+    .prepare(
+      "SELECT * FROM operations WHERE owner=? AND json_extract(doc,'$.action')='sync' ORDER BY rowid DESC LIMIT 1",
+    )
+    .get('merge:' + entryId) as unknown as Operation | undefined;
+  if (!row) return;
+  const intent = intentOf(row);
+  if (intent.entryId !== entryId || intent.binding.target?.squash_revision !== revision) return;
+  return { base: intent.syncBase, resume: row.state === 'pending' || row.state === 'ready' };
 }
 
 // A worker receives neither a database handle nor authority to schedule further work.
@@ -302,6 +352,7 @@ export function perform<T>(
     recordCheck?: boolean;
     timeoutMs?: number;
     key?: unknown;
+    syncBase?: string | null;
   } = {},
 ): T {
   const turn = turns.get(store);
@@ -338,14 +389,10 @@ export function perform<T>(
     turn.dispatch = { intent: intentOf(existing), input, step };
     throw new AwaitingOperation();
   }
-  if (
-    store.db
-      .prepare('SELECT 1 FROM operations WHERE resource=? AND owner<>? AND ' + active)
-      .get(owner.resource, key)
-  )
-    throw new AwaitingOperation();
+  if (resourceHeldByAnother(store, owner)) throw new AwaitingOperation();
   const intent: Intent = {
     ...owner,
+    ...(action === 'sync' ? { syncBase: options.syncBase } : {}),
     id: randomUUID(),
     attempt: randomUUID(),
     action,
@@ -408,6 +455,23 @@ export function reconcileOperations(
       );
       if (!changed.changes) return;
       if (state !== 'ready') {
+        // Losing eligibility does not undo an external write. Keep the original
+        // destination in proof-only mode, even if the stale step was its final fetch.
+        if (
+          i.entryId &&
+          ((r && i.action === 'push') ||
+            store.db
+              .prepare(
+                "SELECT 1 FROM operations WHERE owner=? AND state='ready' AND json_extract(doc,'$.action')='push'",
+              )
+              .get(row.owner))
+        ) {
+          store.sql(
+            "UPDATE merge_entries SET push_error='awaiting_remote_proof' WHERE id=? AND push_status='pushing' AND squash_revision=?",
+            i.entryId,
+            i.binding.target?.squash_revision ?? null,
+          );
+        }
         store.sql(
           "UPDATE operations SET state='stale',consumed_at=? WHERE owner=? AND state='ready'",
           now,

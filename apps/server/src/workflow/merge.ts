@@ -1,17 +1,21 @@
 import { mergeExecution } from '../core/execution-view.js';
 import {
   activeOperation,
+  completedPush,
   intentOf,
+  lastSync,
   operationTurn,
   perform,
+  resourceHeldByAnother,
   stopOperation,
 } from '../core/operations.js';
 import { pathCollisions } from '../workspace/collisions.js';
 import { scan } from '../domain/secrets.js';
 import { hash } from '../domain/hash.js';
+import { tr } from '../domain/i18n.js';
 import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
@@ -20,7 +24,10 @@ import {
   type Candidate,
   type ExecutionView,
   type InputRequest,
+  type MergeBlock,
   type MergeCancellationView,
+  type MergeRecoveryReply,
+  type MergeRecoveryRequest,
   type MergeRecoveryView,
   type Pipeline,
   type Policy,
@@ -29,10 +36,18 @@ import {
 } from '../domain/types.js';
 import { verifyEvidenceChain } from '../domain/evidence-chain.js';
 import type { Store } from '../store/store.js';
+import {
+  clearMergeBlock,
+  readMergeBlock,
+  readMergeRecoveryBinding,
+  recordMergeBlock,
+} from '../store/merge-blocks.js';
 import { latestPolicySnapshot, listGateCheckResults } from '../store/v08.js';
 import { checkSetState } from '../checks/sets.js';
 import { changedTreePaths, git } from '../workspace/workspace.js';
 import {
+  enqueueDigest,
+  matchesEnqueue,
   mergeFollowup,
   recordMergeEvent,
   replayProblems,
@@ -40,7 +55,7 @@ import {
   saveReplay,
   sourceProblems,
 } from './merge-replay.js';
-import { createCommitTree, readGitIdentity } from '../git/commit.js';
+import { createCommitTree } from '../git/commit.js';
 import { computeHookFingerprint, resolveHooksPath, runCommitHooks } from '../git/hooks.js';
 import { finalMessage, type CommitMessageFacts } from '../git/message.js';
 import { executePush, pushPlan, inspectPushRange } from '../git/push.js';
@@ -460,6 +475,10 @@ export function enqueueMerge(
       .prepare('SELECT * FROM merge_entries WHERE idempotency_key=?')
       .get(input.idempotencyKey) as Record<string, unknown>;
     entry = rowToEntry(row);
+    if (entry.id === id && store.hasMergeBlocks)
+      recordMergeEvent(store, entry, task, 'merge.enqueued', {
+        digest: enqueueDigest(store, entry, task),
+      });
   });
   return entry;
 }
@@ -477,6 +496,7 @@ export function redirectMergeBranch(
     | undefined;
   if (!row) throw new Conflict('merge entry not found');
   const entry = rowToEntry(row);
+  requireUnblocked(store, entry);
   if (!['queued', 'waiting_clean_worktree'].includes(entry.state))
     throw new Conflict('merge redirect requires a pending entry');
   if (activeOperation(store, 'merge:' + input.entryId))
@@ -569,7 +589,7 @@ function getEntry(store: Store, id: string) {
 
 function readLocal(repo: string, branch: string) {
   const result = runGit(repo, ['rev-parse', '--verify', '-q', 'refs/heads/' + branch]);
-  if (result.status === 1) return null;
+  if (result.status === 1 && !result.stderr.trim()) return null;
   if (result.status !== 0) throw new Conflict('local target unavailable');
   return result.stdout.trim();
 }
@@ -590,10 +610,14 @@ function resetPlan(store: Store, entry: MergeEntryRow, reason: string) {
 function ownedRevisions(store: Store, entry: MergeEntryRow) {
   return store.db
     .prepare(
-      `SELECT merged_revision FROM merge_entries WHERE project_id=? AND target_branch=?
+      `SELECT id,merged_revision,push_status,push_error FROM merge_entries WHERE project_id=? AND target_branch=?
     AND state IN ('merged','reverted') AND merged_revision IS NOT NULL AND squash_revision=merged_revision ORDER BY position`,
     )
     .all(entry.projectId, entry.targetBranch)
+    .filter(
+      (r) =>
+        r.id === entry.id || (r.push_status !== 'pushing' && !isPushUnknown(String(r.push_error))),
+    )
     .map((r) => String(r.merged_revision));
 }
 
@@ -750,30 +774,157 @@ function matchesReplay(
 export function mergeOwner(
   entry: Pick<MergeEntryRow, 'taskId' | 'id' | 'targetBranch'>,
   repo: string,
+  expectedCommon?: string,
 ) {
   const common = git(repo, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
+  if (expectedCommon && realpathSync(common) !== expectedCommon)
+    throw new Conflict('merge repository changed');
   return {
     taskId: entry.taskId,
     entryId: entry.id,
     resource: 'git:' + common + ':refs/heads/' + entry.targetBranch,
   };
 }
+function registeredCommon(store: Store, projectId: string) {
+  const dir = store.db
+    .prepare('SELECT git_common_dir FROM projects WHERE id=?')
+    .get(projectId)?.git_common_dir;
+  return typeof dir === 'string' ? dir : undefined;
+}
+
+function requireUnblocked(store: Store, entry: MergeEntryRow) {
+  if (readMergeBlock(store, entry.projectId, entry.id))
+    throw new Conflict('merge blocked: refresh and use merge_recover');
+}
+
+function requireHead(store: Store, entry: MergeEntryRow) {
+  const head = store.db
+    .prepare(
+      "SELECT id FROM merge_entries WHERE project_id=? AND state NOT IN ('merged','reverted','cancelled','failed') ORDER BY position,id LIMIT 1",
+    )
+    .get(entry.projectId);
+  if (head?.id !== entry.id) throw new Conflict('only the FIFO head may advance');
+}
+
+function blockHead(
+  store: Store,
+  entry: MergeEntryRow,
+  reason: MergeBlock['reason'],
+  expectedHead: string | null,
+  now: number,
+) {
+  requireHead(store, entry);
+  const binding = readMergeRecoveryBinding(store, entry.projectId, entry.id);
+  if (!binding) throw new Conflict(reason);
+  const { changed, block } = recordMergeBlock(store, {
+    projectId: entry.projectId,
+    entryId: entry.id,
+    reason,
+    expectedHead,
+    now,
+    operationId: binding.operationId,
+  });
+  if (changed) {
+    store.sql(
+      'INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,?,?,?,?)',
+      'merge.blocked:' + entry.id + ':' + block.generation,
+      entry.projectId,
+      entry.taskId,
+      'merge.blocked',
+      JSON.stringify(block),
+    );
+  }
+  return entry;
+}
+
+// Unlike a display-only identity probe, distinguish an empty value from an unreadable config.
+function inspectQueueHead(repo: string, entry: MergeEntryRow) {
+  let local: string | null = null;
+  try {
+    local = readLocal(repo, entry.targetBranch);
+    if (!local && !entry.redirectedFrom) return { reason: 'target_missing', local } as const;
+    if (
+      local &&
+      runGit(repo, ['symbolic-ref', '-q', 'refs/heads/' + entry.targetBranch]).status !== 1
+    )
+      return { reason: 'verification_unavailable', local } as const;
+    const read = (key: string) => {
+      const r = runGit(repo, ['config', '--get', key], 5000);
+      if (r.status === 1) return '';
+      if (r.status !== 0) throw new Conflict('cannot verify git identity');
+      return r.stdout.trim();
+    };
+    const name = read('user.name'),
+      email = read('user.email');
+    if (!name || !email) return { reason: 'identity_missing', local } as const;
+    return { reason: null, local, identity: { name, email } } as const;
+  } catch {
+    return { reason: 'verification_unavailable', local } as const;
+  }
+}
+
 export function processMergeEntry(store: Store, input: MergeInput): MergeEntryRow {
+  const entry = getEntry(store, input.entryId);
+  requireUnblocked(store, entry);
+  if (['merged', 'reverted'].includes(entry.state) && reconciling(store, entry.id)) return entry;
+  return runMergeTurn(store, input);
+}
+
+function runMergeTurn(store: Store, input: MergeInput, validate?: () => void, syncOnly = false) {
   const reload = () => getEntry(store, input.entryId);
+  const entry = reload();
+  let owner;
+  try {
+    owner = mergeOwner(entry, input.repoPath, registeredCommon(store, entry.projectId));
+  } catch (error) {
+    // If even git-common-dir is unavailable, never manufacture a new resource or
+    // replace an outstanding writer with a withdrawable preflight failure.
+    if (
+      entry.squashRevision ||
+      activeOperation(store, 'merge:' + entry.id) ||
+      !['queued', 'rebasing', 'verifying', 'signing_wait'].includes(entry.state)
+    )
+      throw error;
+    return store.tx(() => {
+      validate?.();
+      return blockHead(store, reload(), 'verification_unavailable', null, input.now ?? Date.now());
+    });
+  }
+  // Returning normally *inside* operationTurn would discard unconsumed ready receipts.
+  if (resourceHeldByAnother(store, owner)) {
+    if (validate) throw new Conflict('merge resource busy');
+    return entry;
+  }
+  const advance = () => {
+    validate?.();
+    if (syncOnly) {
+      syncDelivered(store, input.repoPath, reload());
+      return reload();
+    }
+    return advanceMerge(store, input);
+  };
+  // operationTurn owns the worker transaction. Inline Git callers need the same
+  // atomic boundary, without a nested savepoint that would roll back a new intent.
   return operationTurn(
     store,
-    mergeOwner(reload(), input.repoPath),
-    () => advanceMerge(store, input),
+    owner,
+    () => (store.inTransaction ? advance() : store.tx(advance)),
     reload,
   );
 }
+
 function advanceMerge(store: Store, input: MergeInput): MergeEntryRow {
   const reload = () => getEntry(store, input.entryId);
   let entry = reload();
   const repo = input.repoPath;
   const now = input.now ?? Date.now();
   if (entry.state === 'merged' || entry.state === 'reverted') {
-    if (input.autoPush && input.remoteName && entry.pushStatus !== 'pushed') {
+    if (
+      input.autoPush &&
+      input.remoteName &&
+      input.remoteName === entry.remoteName &&
+      canRetryPush(store, entry)
+    ) {
       store.sql(
         "UPDATE merge_entries SET push_status='pushing',remote_name=? WHERE id=?",
         input.remoteName,
@@ -784,20 +935,51 @@ function advanceMerge(store: Store, input: MergeInput): MergeEntryRow {
     return reload();
   }
   if (['conflict', 'failed', 'cancelled', 'message_wait'].includes(entry.state)) return entry;
-  const head = store.db
-    .prepare(
-      `SELECT id FROM merge_entries WHERE project_id=? AND state NOT IN ('merged','reverted','cancelled','failed') ORDER BY position LIMIT 1`,
-    )
-    .get(entry.projectId);
-  if (head?.id !== entry.id) throw new Conflict('only the FIFO head may advance');
+  requireHead(store, entry);
   const task = store.get<Task>('tasks', entry.taskId);
   const original = store.get<Candidate>('candidates', entry.candidateId);
   if (!task || !original) throw new Conflict('task or candidate missing for merge entry');
   if (entry.squashRevision && (entry.state === 'pushing' || entry.state === 'merging')) {
     return finishDelivery(store, input, entry, task, true);
   }
-  const local = readLocal(repo, entry.targetBranch);
-  if (!local && !entry.redirectedFrom) throw new Conflict('target branch missing');
+  // A legacy row may lack the original squash. Without it even a negative
+  // observation cannot authorize rebuilding the plan and pushing again.
+  if (isPushUnknown(entry.pushError)) return entry;
+  const probe = inspectQueueHead(repo, entry);
+  if (probe.reason) return blockHead(store, entry, probe.reason, probe.local, now);
+  const { local, identity } = probe;
+  const recovering =
+    store.hasMergeBlocks &&
+    store.db.prepare('SELECT 1 FROM merge_entry_blocks WHERE entry_id=?').get(entry.id);
+  if (recovering) {
+    const block = readMergeBlock(store, entry.projectId, entry.id);
+    if (
+      !matchesEnqueue(store, entry, task) ||
+      task.stopRequested ||
+      currentMergeCandidate(store, task.id, store.get<Pipeline>('pipelines', task.id)) !==
+        original.id
+    )
+      return blockHead(store, entry, 'verification_unavailable', local, now);
+    if (block)
+      clearMergeBlock(store, {
+        projectId: entry.projectId,
+        entryId: entry.id,
+        generation: block.generation,
+        now,
+      });
+    const problems = sourceProblems(store, entry, task, original, now);
+    if (problems.length) {
+      mergeFollowup(
+        store,
+        entry,
+        task,
+        local ?? original.base,
+        'source_evidence_rejected',
+        problems,
+      );
+      return reload();
+    }
+  }
   const localRev = local ?? original.base;
   const remote = input.remoteName;
   const range =
@@ -829,10 +1011,10 @@ function advanceMerge(store: Store, input: MergeInput): MergeEntryRow {
     mergeFollowup(store, entry, task, target, why, ids);
     return reload();
   };
-  const problems = sourceProblems(store, entry, task, original, now);
-  if (problems.length) return reject('source_evidence_rejected', problems);
-  const identity = readGitIdentity(repo).identity;
-  if (!identity) throw new Conflict('git identity missing');
+  if (!recovering) {
+    const problems = sourceProblems(store, entry, task, original, now);
+    if (problems.length) return reject('source_evidence_rejected', problems);
+  }
   if (version === null) return reject('check_set_missing');
   store.sql(
     `UPDATE merge_entries SET target_revision_at_start=?,local_revision_at_start=?,remote_revision_at_start=?,
@@ -959,13 +1141,15 @@ function markPushed(store: Store, entry: MergeEntryRow, remote: string, commits:
   for (const sha of new Set(commits)) {
     store.sql(
       `UPDATE merge_entries SET push_status='pushed',push_error=NULL,remote_name=?,push_result=?,updated_at=?
-      WHERE project_id=? AND target_branch=? AND merged_revision=? AND state IN ('merged','reverted') AND push_status<>'pushed'`,
+      WHERE project_id=? AND target_branch=? AND merged_revision=? AND state IN ('merged','reverted')
+      AND remote_name=? AND push_status<>'pushed'`,
       remote,
       JSON.stringify({ remote, branch: entry.targetBranch, revision: sha, at }),
       at,
       entry.projectId,
       entry.targetBranch,
       sha,
+      remote,
     );
   }
 }
@@ -989,21 +1173,93 @@ function send(
   });
 }
 
+export function isPushUnknown(error: string | null | undefined): boolean {
+  return (
+    !!error &&
+    ['awaiting_remote_proof', 'unconfirmed', 'unknown', 'timeout', 'network'].includes(error)
+  );
+}
+
+function refused(kind: string | null) {
+  return !!kind && ['protected', 'auth', 'hook_failed'].includes(kind);
+}
+
+function matchesPushReceipt(store: Store, entry: MergeEntryRow) {
+  if (
+    !entry.remoteName ||
+    !entry.squashRevision ||
+    (entry.mergedRevision && entry.mergedRevision !== entry.squashRevision)
+  )
+    return false;
+  const row = store.db
+    .prepare('SELECT push_result FROM merge_entries WHERE id=? AND project_id=?')
+    .get(entry.id, entry.projectId);
+  try {
+    const receipt = JSON.parse(String(row?.push_result));
+    return (
+      receipt?.remote === entry.remoteName &&
+      receipt.branch === entry.targetBranch &&
+      receipt.revision === entry.squashRevision &&
+      (receipt.error ?? null) === entry.pushError
+    );
+  } catch {
+    return false;
+  }
+}
+
+function retryAuthorized(store: Store, entry: MergeEntryRow, now: number) {
+  const project = store.db
+    .prepare(
+      "SELECT push_remote,push_after_merge FROM projects WHERE id=? AND lifecycle='active' AND repo_status='ok'",
+    )
+    .get(entry.projectId);
+  const task = store.get<Task>('tasks', entry.taskId);
+  const source = store.get<Candidate>('candidates', entry.candidateId);
+  return (
+    !!task &&
+    !!source &&
+    !!project?.push_after_merge &&
+    entry.remoteName === project.push_remote &&
+    matchesEnqueue(store, entry, task) &&
+    !sourceProblems(store, entry, task, source, now).length
+  );
+}
+
+function canRetryPush(store: Store, entry: MergeEntryRow) {
+  return (
+    entry.pushStatus === 'failed' &&
+    refused(entry.pushError) &&
+    !entry.redirectedFrom &&
+    !!entry.mergedRevision &&
+    matchesPushReceipt(store, entry)
+  );
+}
+
+function containsCommit(repo: string, revision: string, head: string | null) {
+  return (
+    !!head &&
+    runGit(repo, ['--no-replace-objects', 'merge-base', '--is-ancestor', revision, head]).status ===
+      0
+  );
+}
+
+function awaitProof(store: Store, entry: MergeEntryRow) {
+  if (!isPushUnknown(entry.pushError))
+    store.sql("UPDATE merge_entries SET push_error='awaiting_remote_proof' WHERE id=?", entry.id);
+}
+
 /** An explicit retry must never create another squash or move the local ref. */
 function retryPush(store: Store, entry: MergeEntryRow, repo: string, remote: string) {
   const sha = entry.mergedRevision!;
-  const range = destination(store, repo, entry, remote, sha);
-  if (entry.pushError === 'awaiting_remote_proof') {
-    if (!range.remoteRevision) return;
-    if (runGit(repo, ['merge-base', '--is-ancestor', sha, range.remoteRevision]).status === 0)
-      markPushed(store, entry, remote, [sha]);
-    else
-      store.sql(
-        "UPDATE merge_entries SET push_status='failed',push_error='unconfirmed' WHERE id=?",
-        entry.id,
-      );
+  if (!sha || sha !== entry.squashRevision || remote !== entry.remoteName) return;
+  const prior = completedPush(store, entry.id, sha);
+  const proofOnly = isPushUnknown(entry.pushError);
+  if (proofOnly) {
+    const proof = destination(store, repo, entry, remote, sha, true);
+    if (containsCommit(repo, sha, proof.remoteRevision)) markPushed(store, entry, remote, [sha]);
     return;
   }
+  const range = destination(store, repo, entry, remote, sha);
   const plan = pushPlan({
     ...range,
     autoPushEnabled: true,
@@ -1012,39 +1268,35 @@ function retryPush(store: Store, entry: MergeEntryRow, repo: string, remote: str
     localRevision: sha,
   });
   let error = plan.reason;
-  if (range.relation === 'local_ahead_mq_only') {
-    store.sql(
-      "UPDATE merge_entries SET push_status='pushing',remote_name=?,updated_at=? WHERE id=?",
-      remote,
-      Date.now(),
-      entry.id,
-    );
-    const result = send(store, repo, entry, remote, range.remoteRevision);
-    const fresh = destination(store, repo, entry, remote, sha, true);
-    if (!fresh.remoteRevision) {
-      store.sql("UPDATE merge_entries SET push_error='awaiting_remote_proof' WHERE id=?", entry.id);
+  if (prior || range.relation === 'local_ahead_mq_only') {
+    if (!prior && (!refused(entry.pushError) || !matchesPushReceipt(store, entry))) {
+      awaitProof(store, entry);
       return;
     }
-    if (runGit(repo, ['merge-base', '--is-ancestor', sha, fresh.remoteRevision]).status === 0)
-      error = null;
-    else
-      error =
-        result.kind === 'non_fast_forward'
-          ? 'remote_diverged'
-          : result.ok
-            ? 'unconfirmed'
-            : result.kind;
-  }
-  store.tx(() => {
-    if (error)
+    if (!prior && !retryAuthorized(store, entry, Date.now())) {
       store.sql(
-        "UPDATE merge_entries SET push_status='failed',push_error=?,updated_at=? WHERE id=?",
-        error,
-        Date.now(),
+        "UPDATE merge_entries SET push_status='failed',push_error='authorization_changed' WHERE id=?",
         entry.id,
       );
-    else markPushed(store, entry, remote, [sha, ...range.ahead]);
-  });
+      return;
+    }
+    const kind = prior ?? send(store, repo, entry, remote, range.remoteRevision).kind;
+    const fresh = destination(store, repo, entry, remote, sha, true);
+    if (containsCommit(repo, sha, fresh.remoteRevision)) error = null;
+    else if (kind === 'non_fast_forward') error = 'remote_diverged';
+    else if (refused(kind)) error = kind;
+    else return awaitProof(store, entry);
+  }
+  if (error) {
+    const at = Date.now();
+    store.sql(
+      "UPDATE merge_entries SET push_status='failed',push_error=?,push_result=?,updated_at=? WHERE id=?",
+      error,
+      JSON.stringify({ remote, branch: entry.targetBranch, revision: sha, at, error }),
+      at,
+      entry.id,
+    );
+  } else markPushed(store, entry, remote, [sha, ...range.ahead]);
 }
 
 type LocalWrite = { ok: true } | { ok: false; reason: string; rebase?: boolean };
@@ -1060,11 +1312,23 @@ function writeLocal(
     branch = entry.targetBranch,
     ref = 'refs/heads/' + branch;
   const current = readLocal(repo, branch);
+  if (
+    (entry.pushStatus === 'pushed' && (!old || !current)) ||
+    (current && runGit(repo, ['symbolic-ref', '-q', ref]).status !== 1)
+  )
+    return { ok: false, reason: 'local_ref_unverified' };
   if (current === sha) {
     // A crash can leave the ref advanced and the index at the previous tree. Only resume
     // read-tree with that exact index and unchanged files. Never reset a user's edits.
-    const before = entry.localRevisionAtStart;
+    const before = old;
     for (const wt of worktreesForBranch(repo, branch)) {
+      const snapshot = inspectWorktreeStatus(wt);
+      if (
+        snapshot.checkedOutBranch !== branch ||
+        snapshot.headRevision !== sha ||
+        snapshot.inProgressOperations.length
+      )
+        return { ok: false, reason: 'local_checkout_pending' };
       if (runGit(wt, ['diff-index', '--quiet', '--cached', sha, '--']).status === 0) continue;
       if (
         !before ||
@@ -1073,7 +1337,6 @@ function writeLocal(
         runGit(wt, ['diff-files', '--quiet', '--']).status !== 0
       )
         return { ok: false, reason: 'local_index_changed' };
-      const snapshot = inspectWorktreeStatus(wt);
       const gate = checkedOutGate(
         { ...snapshot, trackedChanges: [] },
         changedTreePaths(repo, before, sha),
@@ -1082,16 +1345,14 @@ function writeLocal(
       );
       if (
         gate.action !== 'write' ||
+        readLocal(repo, branch) !== sha ||
         runGit(wt, ['read-tree', '-m', '-u', before, sha]).status !== 0
       )
         return { ok: false, reason: 'local_checkout_pending' };
     }
     return { ok: true };
   }
-  if (
-    current !== old ||
-    (old && runGit(repo, ['merge-base', '--is-ancestor', old, sha]).status !== 0)
-  )
+  if (current !== old || (old && !containsCommit(repo, old, sha)))
     return { ok: false, reason: 'local_target_changed', rebase: true };
   const wts = worktreesForBranch(repo, branch);
   const files = changedTreePaths(repo, old ?? entry.targetRevisionAtStart!, sha);
@@ -1104,12 +1365,24 @@ function writeLocal(
     if (runGit(worktree, ['update-index', '--refresh']).status !== 0)
       return { ok: false, reason: 'worktree_index_changed' };
   }
-  if (runGit(repo, ['update-ref', ref, sha, old ?? '0'.repeat(sha.length)]).status !== 0)
+  if (JSON.stringify(worktreesForBranch(repo, branch)) !== JSON.stringify(wts))
+    return { ok: false, reason: 'checkout_owner_changed' };
+  if (
+    runGit(repo, ['update-ref', '--no-deref', ref, sha, old ?? '0'.repeat(sha.length)]).status !== 0
+  )
     return { ok: false, reason: 'cas_update_ref_failed', rebase: true };
   const updated: string[] = [];
   for (const wt of wts) {
+    const currentStatus = inspectWorktreeStatus(wt);
+    if (
+      checkedOutGate({ ...currentStatus, trackedChanges: [] }, files, branch, sha).action !==
+        'write' ||
+      runGit(wt, ['diff-index', '--quiet', '--cached', old!, '--']).status !== 0 ||
+      runGit(wt, ['diff-files', '--quiet', '--']).status !== 0
+    )
+      return { ok: false, reason: 'local_checkout_pending' };
     if (injectFail || runGit(wt, ['read-tree', '-m', '-u', old!, sha]).status !== 0) {
-      const rolledBack = runGit(repo, ['update-ref', ref, old!, sha]).status === 0;
+      const rolledBack = runGit(repo, ['update-ref', '--no-deref', ref, old!, sha]).status === 0;
       if (rolledBack)
         for (const prev of updated) runGit(prev, ['read-tree', '-m', '-u', sha, old!]);
       return {
@@ -1147,12 +1420,23 @@ function finishDelivery(
     git(repo, ['rev-parse', sha + '^']) !== target
   )
     throw new Conflict('pending squash binding mismatch');
+  const proofOnly = isPushUnknown(entry.pushError);
+  if (proofOnly && !remote) return entry;
   const range =
-    entry.state === 'pushing' && remote ? destination(store, repo, entry, remote, target) : null;
-  const alreadyPushed =
-    recovering &&
-    range?.remoteRevision &&
-    runGit(repo, ['merge-base', '--is-ancestor', sha, range.remoteRevision]).status === 0;
+    (entry.state === 'pushing' || proofOnly) && remote
+      ? destination(store, repo, entry, remote, target)
+      : null;
+  const prior = range ? completedPush(store, entry.id, sha) : undefined;
+  const proof = prior && remote ? destination(store, repo, entry, remote, target, true) : range;
+  const alreadyPushed = recovering && proof && containsCommit(repo, sha, proof.remoteRevision);
+  if (range && proofOnly && !alreadyPushed) return entry;
+  if (prior && !alreadyPushed) {
+    if (prior === 'non_fast_forward') return resetPlan(store, entry, 'non_fast_forward');
+    if (!refused(prior)) {
+      awaitProof(store, entry);
+      return reload();
+    }
+  }
   // A committed intent is not proof that a still-pending delivery is authorized after restart.
   // If a write already happened, reconcile its receipt before considering any new operation.
   if (
@@ -1161,7 +1445,7 @@ function finishDelivery(
     entry.pushStatus !== 'pushed' &&
     readLocal(repo, entry.targetBranch) !== sha
   ) {
-    if (range && !range.remoteRevision) return entry;
+    if (!prior && range && !range.remoteRevision) return entry;
     const original = store.get<Candidate>('candidates', entry.candidateId);
     if (!original) throw new Conflict('merge source missing');
     const ids = sourceProblems(store, entry, task, original, input.now ?? Date.now());
@@ -1186,11 +1470,8 @@ function finishDelivery(
     let published = false;
     if (alreadyPushed) {
       published = true;
-    } else if (entry.pushError === 'awaiting_remote_proof') {
-      if (!range.remoteRevision) return entry;
-      if (range.remoteRevision !== entry.remoteRevisionAtStart)
-        return resetPlan(store, entry, 'destination_changed');
-      error = 'unconfirmed';
+    } else if (prior) {
+      error = prior;
     } else if (!range.remoteRevision) {
       error = 'fetch_failed:' + range.fetchErrorKind;
     } else if (
@@ -1202,27 +1483,14 @@ function finishDelivery(
     ) {
       return resetPlan(store, entry, 'destination_changed');
     } else {
-      const result = send(store, repo, entry, remote, range.remoteRevision);
-      {
-        const fresh = destination(store, repo, entry, remote, target, true);
-        if (!fresh.remoteRevision) {
-          store.sql(
-            "UPDATE merge_entries SET push_error='awaiting_remote_proof' WHERE id=?",
-            entry.id,
-          );
-          return reload();
-        }
-        if (
-          fresh.remoteRevision &&
-          runGit(repo, ['merge-base', '--is-ancestor', sha, fresh.remoteRevision]).status === 0
-        )
-          published = true;
-        else if (
-          result.kind === 'non_fast_forward' ||
-          (fresh.remoteRevision && fresh.remoteRevision !== range.remoteRevision)
-        )
-          return resetPlan(store, entry, 'non_fast_forward');
-        else error = result.ok ? 'unconfirmed' : result.kind;
+      const kind = send(store, repo, entry, remote, range.remoteRevision).kind;
+      const fresh = destination(store, repo, entry, remote, target, true);
+      if (containsCommit(repo, sha, fresh.remoteRevision)) published = true;
+      else if (kind === 'non_fast_forward') return resetPlan(store, entry, 'non_fast_forward');
+      else if (refused(kind)) error = kind;
+      else {
+        awaitProof(store, entry);
+        return reload();
       }
     }
     store.tx(() => {
@@ -1247,7 +1515,7 @@ function finishDelivery(
     });
     entry = reload();
   }
-  const local = syncLocal(store, repo, entry, entry.localRevisionAtStart, input.injectReadTreeFail);
+  const local = syncLocal(store, repo, entry, input.injectReadTreeFail);
   if (!local.ok && entry.pushStatus !== 'pushed' && readLocal(repo, entry.targetBranch) !== sha) {
     if (local.rebase) return resetPlan(store, entry, local.reason);
     store.sql(
@@ -1285,56 +1553,99 @@ function syncLocal(
   store: Store,
   repo: string,
   entry: MergeEntryRow,
-  old: string | null,
   injectFail = false,
 ): LocalWrite {
-  const result = gitStep(store, 'sync', { repo, entry, old, injectFail });
-  if (result.ok && readLocal(repo, entry.targetBranch) !== entry.squashRevision)
+  const sha = entry.squashRevision!;
+  let old = entry.localRevisionAtStart;
+  const previous = lastSync(store, entry.id, sha);
+  if (entry.pushStatus === 'pushed') {
+    if (!matchesPushReceipt(store, entry)) return { ok: false, reason: 'push_receipt_mismatch' };
+    // A completed worker may itself have changed L to S. Consume its exact input
+    // before considering a new CAS. v10 sync intents always used the initial L.
+    if (previous?.resume) old = previous.base ?? old;
+    else {
+      const current = readLocal(repo, entry.targetBranch);
+      if (!current) return { ok: false, reason: 'local_ref_unverified' };
+      old = current;
+      if (
+        current === sha &&
+        previous?.base &&
+        [
+          'local_checkout_pending',
+          'local_index_changed',
+          'local_verification_unavailable',
+        ].includes(entry.waitDetail ?? '')
+      )
+        old = previous.base;
+    }
+  }
+  const input = {
+    repo,
+    entry,
+    old,
+    injectFail,
+    expectedCommon:
+      previous?.resume && previous.base === undefined
+        ? undefined
+        : registeredCommon(store, entry.projectId),
+  };
+  const result = perform(store, 'sync', input, () => gitActions.sync(input), { syncBase: old });
+  if (result.ok && readLocal(repo, entry.targetBranch) !== sha)
     return { ok: false, reason: 'target_postcondition_failed', rebase: true };
   return result;
+}
+
+function syncDelivered(store: Store, repo: string, entry: MergeEntryRow) {
+  if (
+    entry.localSync !== 'pending' ||
+    !entry.mergedRevision ||
+    entry.squashRevision !== entry.mergedRevision
+  )
+    return;
+  const result = syncLocal(store, repo, entry);
+  const detail = result.ok ? null : result.reason;
+  if (result.ok || detail !== entry.waitDetail)
+    store.sql(
+      "UPDATE merge_entries SET local_sync=?,wait_detail=?,updated_at=? WHERE id=? AND local_sync='pending'",
+      result.ok ? 'synced' : 'pending',
+      detail,
+      Date.now(),
+      entry.id,
+    );
+}
+
+function reconciling(store: Store, entryId: string) {
+  return (
+    store.hasOperations &&
+    !!store.db
+      .prepare(
+        "SELECT 1 FROM operations WHERE owner=? AND state IN ('pending','running','ready','unknown')",
+      )
+      .get('merge:' + entryId)
+  );
 }
 
 function reconcileDelivered(store: Store, projectId: string, repo: string, recheck: boolean) {
   const rows = store.db
     .prepare(
       `SELECT * FROM merge_entries WHERE project_id=? AND state IN ('merged','reverted')
-    AND (local_sync='pending' OR push_status='pushing') ORDER BY position`,
+    AND (local_sync='pending' OR push_status IN ('pushing','failed')) ORDER BY position`,
     )
     .all(projectId);
   for (const row of rows) {
     const entry = rowToEntry(row);
-    if (
-      !recheck &&
-      !store.db
-        .prepare(
-          "SELECT 1 FROM operations WHERE owner=? AND state IN ('pending','running','ready','unknown')",
-        )
-        .get('merge:' + entry.id)
-    )
-      continue;
+    const proof = isPushUnknown(entry.pushError);
+    if (!proof && entry.pushStatus !== 'pushing' && entry.localSync !== 'pending') continue;
+    if (!recheck && !reconciling(store, entry.id)) continue;
     operationTurn(
       store,
-      mergeOwner(entry, repo),
+      mergeOwner(entry, repo, registeredCommon(store, projectId)),
       () => {
-        if (entry.pushStatus === 'pushing' && entry.remoteName) {
-          retryPush(store, entry, repo, entry.remoteName);
+        if (entry.pushStatus === 'pushing' || proof) {
+          if (entry.remoteName) retryPush(store, entry, repo, entry.remoteName);
           return;
         }
-        if (entry.localSync === 'pending') {
-          const old = readLocal(repo, entry.targetBranch);
-          if (
-            old &&
-            ((old !== entry.squashRevision &&
-              runGit(repo, ['merge-base', '--is-ancestor', entry.squashRevision!, old]).status ===
-                0) ||
-              syncLocal(store, repo, entry, entry.localRevisionAtStart).ok)
-          )
-            store.sql(
-              "UPDATE merge_entries SET local_sync='synced',wait_detail=NULL,updated_at=? WHERE id=?",
-              Date.now(),
-              entry.id,
-            );
-        }
+        syncDelivered(store, repo, entry);
       },
       () => {},
     );
@@ -1494,6 +1805,107 @@ function mapPushStatus(
   return undefined;
 }
 
+function recoveryView(
+  store: Store,
+  entry: MergeEntryRow,
+  authorized: boolean,
+): MergeRecoveryView | undefined {
+  const binding = readMergeRecoveryBinding(store, entry.projectId, entry.id);
+  if (!binding) return;
+  const block =
+    binding.generation === null ? null : readMergeBlock(store, entry.projectId, entry.id);
+  const execution = mergeExecution(store, entry.id, false);
+  const unknown =
+    isPushUnknown(entry.pushError) ||
+    (execution?.action === 'push' && execution.state === 'unknown') ||
+    (entry.pushStatus === 'pushed' && !matchesPushReceipt(store, entry));
+  const receipt: MergeRecoveryView['receipt'] = {
+    targetRef: entry.targetBranch,
+    remoteName: entry.remoteName,
+    revision: entry.squashRevision,
+    push: unknown ? 'unknown' : entry.pushStatus,
+    localSync: entry.localSync,
+  };
+  const allowedActions: MergeRecoveryView['allowedActions'] = [];
+  if (authorized && !unknown && !reconciling(store, entry.id)) {
+    if (block && !entry.squashRevision && block.targetRef === entry.targetBranch) {
+      allowedActions.push('recheck');
+      if (!NON_CANCELLABLE_MERGE_STATES.has(entry.state)) allowedActions.push('withdraw');
+    } else if (entry.state === 'merged' || entry.state === 'reverted') {
+      if (receipt.push === 'pushed' && receipt.localSync === 'pending')
+        allowedActions.push('sync_local');
+      else if (canRetryPush(store, entry)) allowedActions.push('retry_push');
+    }
+  }
+  return { binding, block, receipt, allowedActions };
+}
+
+/** I1 supplies a throwing Web authorization check for this project and task.
+ * Call outside any transaction: the operation turn commits before it starts a worker. */
+export function recoverMergeEntry(
+  store: Store,
+  request: MergeRecoveryRequest,
+  authorize: (projectId: string, taskId: string) => string,
+  now = Date.now(),
+): MergeRecoveryReply {
+  const { entryId, projectId, action } = request;
+  const validate = () => {
+    const entry = getEntry(store, entryId);
+    if (entry.projectId !== projectId) throw new Conflict('stale merge recovery');
+    const actor = authorize(projectId, entry.taskId);
+    if (!actor) throw new Conflict('command center user required');
+    const view = recoveryView(store, entry, true);
+    if (
+      !view ||
+      view.binding.entryVersion !== request.entryVersion ||
+      view.binding.generation !== request.generation ||
+      view.binding.operationId !== request.operationId ||
+      !view.allowedActions.includes(action)
+    )
+      throw new Conflict('stale or unavailable merge recovery');
+    if (view.block) requireHead(store, entry);
+    const project = store.db
+      .prepare("SELECT * FROM projects WHERE id=? AND lifecycle='active'")
+      .get(projectId);
+    if (!project) throw new Conflict('project not active');
+    const task = store.get<Task>('tasks', entry.taskId);
+    if (!task || task.projectId !== projectId) throw new Conflict('merge task changed');
+    if (action !== 'withdraw' && project.repo_status !== 'ok')
+      throw new Conflict('project unavailable');
+    if (action === 'retry_push' && !retryAuthorized(store, entry, now))
+      throw new Conflict('push authorization changed');
+    return { actor, project };
+  };
+  if (action === 'withdraw') {
+    store.tx(() => {
+      const { actor } = validate();
+      clearMergeBlock(store, { projectId, entryId, generation: request.generation!, now });
+      if (!cancelMergeEntry(store, { entryId, actor, now }).cancelled)
+        throw new Conflict('merge execution has not stopped');
+    });
+  } else {
+    // Reject stale commands even if operationTurn would return early for a held resource.
+    const { project } = validate();
+    const repoPath = project.repo_path ?? store.get<{ repo: string }>('projects', projectId)?.repo;
+    if (typeof repoPath !== 'string' || !repoPath) throw new Conflict('project unavailable');
+    runMergeTurn(
+      store,
+      {
+        entryId,
+        repoPath,
+        now,
+        remoteName: project.push_remote == null ? null : String(project.push_remote),
+        autoPush: !!project.push_after_merge,
+        requireSigning: !!project.require_signing,
+        signRetrySeconds: Number(project.sign_retry_seconds ?? 60),
+      },
+      validate,
+      action === 'sync_local',
+    );
+  }
+  return { entryId, accepted: true };
+}
+
 /**
  * Lists the active merge queue and merged entries for a project in the exact shape expected
  * by `MergeQueueView.tsx` (`MergeQueueData`).
@@ -1585,6 +1997,7 @@ export function listMergeQueue(
     if (
       updatedAt >= startOfDay ||
       isFailedPush ||
+      r.push_status === 'pushing' ||
       r.local_sync === 'pending' ||
       displayMergedRows.length < 20
     ) {
@@ -1659,8 +2072,30 @@ export function listMergeQueue(
             };
     }
 
+    const recovery = recoveryView(store, rowToEntry(r), input.canCancel === true);
+    if (recovery) entry.recovery = recovery;
+    if (recovery?.block) {
+      entry.blockingReasonText =
+        recovery.block.reason === 'target_missing'
+          ? tr(
+              '原目标分支缺失，请恢复原分支后重新检查。',
+              'Restore the original target branch and recheck.',
+            )
+          : recovery.block.reason === 'identity_missing'
+            ? tr(
+                'Git 提交身份缺失，请补齐本库姓名和邮箱后重新检查。',
+                'Set the Git name and email for this repository and recheck.',
+              )
+            : tr(
+                '无法核实原交付条件，请检查仓库和授权，必要时移出后重新入队。',
+                'Check the repository and authorization. Withdraw and enqueue again if needed.',
+              );
+      entry.canCancel = false;
+      entry.cancelDisabledReason = 'protected_state';
+    }
+
     // Preview status for queued entries.
-    if (state === 'queued') {
+    if (state === 'queued' && !recovery?.block) {
       const prev = store.db
         .prepare(
           'SELECT result, conflict_files FROM merge_previews WHERE candidate_id=? ORDER BY created_at DESC LIMIT 1',
@@ -1872,6 +2307,7 @@ export function cancelMergeEntry(
   if (existing.state === 'cancelled') {
     return { cancelled: true, entry: existing };
   }
+  requireUnblocked(store, existing);
   const decision = mergeCancellation(store, existing.id, existing.state, true);
   if (decision.cancelDisabledReason === 'stop_requested')
     return { cancelled: false, stopRequested: true, entry: existing };
@@ -2191,10 +2627,12 @@ export function tickProjectMergeQueue(
   const resuming = !!store.db
     .prepare("SELECT 1 FROM operations WHERE owner=? AND state IN ('pending','ready')")
     .get('merge:' + head.id);
+  if (isPushUnknown(head.pushError) && !input.recheckDue && !resuming)
+    return { progressed: false, entry: head };
   if (head.state === 'verifying' && head.waitDetail && !input.recheckDue && !resuming)
     return { progressed: false, entry: head };
   if (['queued', 'merging', 'rebasing', 'verifying', 'pushing'].includes(head.state)) {
-    const updated = processMergeEntry(store, {
+    const updated = runMergeTurn(store, {
       entryId: head.id,
       repoPath: input.repoPath,
       remoteName: input.remoteName,
@@ -2235,7 +2673,7 @@ export function tickProjectMergeQueue(
       now,
       head.id,
     );
-    const updated = processMergeEntry(store, {
+    const updated = runMergeTurn(store, {
       entryId: head.id,
       repoPath: input.repoPath,
       remoteName: input.remoteName,
@@ -2251,7 +2689,7 @@ export function tickProjectMergeQueue(
     head.state === 'signing_wait' &&
     (resuming || (input.recheckDue && Number(headRow.next_sign_retry_at ?? 0) <= now))
   ) {
-    const updated = processMergeEntry(store, {
+    const updated = runMergeTurn(store, {
       entryId: head.id,
       repoPath: input.repoPath,
       remoteName: input.remoteName,
@@ -2344,13 +2782,16 @@ export const gitActions = {
       (!retry && readLocal(repoPath, branch) !== local)
     )
       return { ok: false, kind: 'non_fast_forward' as const };
-    const { ok, kind } = executePush({
+    const { ok, kind, stdout } = executePush({
       repoPath,
       hooksPath: resolveHooksPath(repoPath),
       remote,
       branch,
       squashCommit,
     });
+    // A receiver can also lose its ref comparison after pre-push has run.
+    if (!ok && /^!\s+.*\[remote rejected\] \(failed to update ref\)/m.test(stdout))
+      return { ok, kind: 'non_fast_forward' as const };
     return { ok, kind };
   },
   sync: ({
@@ -2358,12 +2799,21 @@ export const gitActions = {
     entry,
     old,
     injectFail,
+    expectedCommon,
   }: {
     repo: string;
     entry: MergeEntryRow;
     old: string | null;
     injectFail: boolean;
-  }) => writeLocal(repo, entry, old, injectFail),
+    expectedCommon?: string;
+  }): LocalWrite => {
+    try {
+      if (expectedCommon) mergeOwner(entry, repo, expectedCommon);
+      return writeLocal(repo, entry, old, injectFail);
+    } catch {
+      return { ok: false, reason: 'local_verification_unavailable' };
+    }
+  },
 };
 function gitStep<K extends keyof typeof gitActions>(
   store: Store,

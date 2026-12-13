@@ -19,6 +19,7 @@ import {
 import { hash } from '../domain/hash.js';
 import { tr } from '../domain/i18n.js';
 import type { Store } from '../store/store.js';
+import { isPushUnknown } from '../workflow/merge.js';
 import {
   countPurgeItems,
   createPurgeJob,
@@ -62,6 +63,7 @@ export interface ProjectRow {
 
 export interface MergeEntrySnapshot {
   mergeBlock?: MergeBlock;
+  pushUnknown?: boolean;
   id: string;
   projectId: string;
   taskId: string;
@@ -105,15 +107,25 @@ const ACTIVE_MERGE_STATES = new Set([
   'pushing',
 ]);
 
-/** Active MergeEntry predicate for `project_remove` & `target_branch_set` (R23.12, R25.33). */
-export function isActiveMergeEntry(entry: { state: string; pushStatus?: string | null }): boolean {
-  return ACTIVE_MERGE_STATES.has(entry.state) || entry.pushStatus === 'failed';
+/** Project removal must also wait between attempts to sync a delivered entry. */
+export function isActiveMergeEntry(
+  entry: Pick<MergeEntrySnapshot, 'state' | 'pushStatus' | 'localSync'>,
+): boolean {
+  return (
+    ACTIVE_MERGE_STATES.has(entry.state) ||
+    entry.pushStatus === 'failed' ||
+    entry.pushStatus === 'pushing' ||
+    entry.localSync === 'pending'
+  );
 }
 
 function mergeEntryNeedsYou(entry: MergeEntrySnapshot): string | null {
+  if (entry.mergeBlock) return 'merge_blocked';
+  if (entry.pushUnknown) return 'push_unknown';
   if (NEEDS_YOU_MERGE_STATES.has(entry.state)) return entry.state;
   if (entry.pushStatus === 'failed') return 'push_failed';
-  if (entry.state === 'merged' && entry.localSync === 'pending') return 'local_sync_pending';
+  if (['merged', 'reverted'].includes(entry.state) && entry.localSync === 'pending')
+    return 'local_sync_pending';
   return null;
 }
 
@@ -334,11 +346,30 @@ export function buildNeedsYouContext(store: Store): {
     }
   }
   const mergeEntriesByTask = new Map<string, MergeEntrySnapshot[]>();
+  // Read open generations once for the whole inbox. Older stores have no block table.
+  const blocks = new Map<string, MergeBlock>();
+  if (store.hasMergeBlocks) {
+    const rows = store.db
+      .prepare(
+        `SELECT entry_id AS entryId, generation, reason, first_seen AS firstSeen,
+          target_ref AS targetRef, expected_head AS expectedHead, operation_id AS operationId
+         FROM merge_entry_blocks WHERE cleared_at IS NULL`,
+      )
+      .all() as unknown as MergeBlock[];
+    for (const row of rows) blocks.set(row.entryId, { ...row });
+  }
+  const unknownPush = store.hasOperations
+    ? `CASE WHEN m.push_status='pushing' THEN EXISTS (
+         SELECT 1 FROM operations o WHERE o.owner='merge:' || m.id AND o.task_id=m.task_id
+           AND o.state='unknown' AND json_extract(o.doc,'$.action')='push'
+       ) END`
+    : '0';
   const mRows = store.db
     .prepare(
-      `SELECT id, project_id, task_id, state, push_status, local_sync, created_at, updated_at
-         FROM merge_entries
-        ORDER BY position ASC, created_at ASC`,
+      `SELECT m.id, m.project_id, m.task_id, m.state, m.push_status, m.push_error, m.local_sync,
+              m.created_at, m.updated_at, ${unknownPush} AS unknown_push
+         FROM merge_entries m JOIN tasks t ON t.id=m.task_id AND t.project_id=m.project_id
+        ORDER BY m.position ASC, m.created_at ASC`,
     )
     .all() as {
     id: string;
@@ -346,13 +377,21 @@ export function buildNeedsYouContext(store: Store): {
     task_id: string;
     state: string;
     push_status: string | null;
+    push_error: string | null;
+    unknown_push: number | null;
     local_sync: string | null;
     created_at: number;
     updated_at: number;
   }[];
   for (const m of mRows) {
     const list = mergeEntriesByTask.get(m.task_id) ?? [];
+    const mergeBlock = ACTIVE_MERGE_STATES.has(m.state) ? blocks.get(m.id) : undefined;
+    const pushUnknown =
+      m.unknown_push ||
+      ((m.push_status === 'failed' || m.push_status === 'pushing') && isPushUnknown(m.push_error));
     list.push({
+      ...(mergeBlock ? { mergeBlock } : {}),
+      ...(pushUnknown ? { pushUnknown: true } : {}),
       id: m.id,
       projectId: m.project_id,
       taskId: m.task_id,
@@ -697,6 +736,41 @@ export function allNeedsYou(
     let link = `/?project=${encodeURIComponent(project.id)}&task=${encodeURIComponent(t.id)}`;
 
     const entries = ctx.mergeEntriesByTask?.get(t.id) ?? [];
+    const block = entries.find((e) => e.mergeBlock)?.mergeBlock;
+    if (block) {
+      const itemId = `merge:${block.entryId}:${block.generation}`;
+      const reason =
+        block.reason === 'target_missing'
+          ? tr('原目标分支缺失', 'Original target branch missing')
+          : block.reason === 'identity_missing'
+            ? tr('Git 提交身份缺失', 'Git commit identity missing')
+            : tr('无法核实合并条件', 'Unable to verify merge conditions');
+      allItems.push({
+        itemId,
+        projectId: project.id,
+        projectName: project.name,
+        taskId: t.id,
+        taskTitle: t.title || t.goal,
+        kind: 'merge_blocked',
+        mergeBlock: block,
+        summary: tr(
+          `${reason}，合并到 ${block.targetRef} 的队列已暂停。`,
+          `${reason}. The queue for ${block.targetRef} is paused.`,
+        ),
+        noticeSummary: formatNoticeSummary(project.name, reason),
+        createdAt: block.firstSeen,
+        link:
+          '/?' +
+          new URLSearchParams({
+            project: project.id,
+            view: 'merge',
+            entry: block.entryId,
+            itemId,
+            generation: String(block.generation),
+          }),
+      });
+      continue;
+    }
     const needingEntry = entries.find((e) => mergeEntryNeedsYou(e) !== null);
     const req = requestInfoByTask.get(t.id);
     const q = questionInfoByTask.get(t.id);
@@ -721,10 +795,12 @@ export function allNeedsYou(
     } else if (needingEntry) {
       kind = mergeEntryNeedsYou(needingEntry)!;
       createdAt = needingEntry.updatedAt ?? needingEntry.createdAt ?? createdAt;
-      summary = tr(
-        `合并需要处理（${kind}）：${t.goal}`,
-        `Merge needs attention (${kind}): ${t.goal}`,
-      );
+      summary = needingEntry.pushUnknown
+        ? tr(
+            '推送结果未知，等待核实远端。',
+            'Push outcome unknown. Waiting for remote confirmation.',
+          )
+        : tr(`合并需要处理（${kind}）：${t.goal}`, `Merge needs attention (${kind}): ${t.goal}`);
       link = `/?project=${encodeURIComponent(project.id)}&view=merge&entry=${encodeURIComponent(needingEntry.id)}`;
     }
 
@@ -736,7 +812,9 @@ export function allNeedsYou(
       projectName: project.name,
       taskId: t.id,
       kind,
-      ...((req || q || t.error) && t.goal && t.goal !== summary ? { taskTitle: t.goal } : {}),
+      ...((req || q || t.error || needingEntry?.pushUnknown) && t.goal && t.goal !== summary
+        ? { taskTitle: t.goal }
+        : {}),
       summary,
       noticeSummary: formatNoticeSummary(project.name, summary),
       createdAt,
@@ -898,13 +976,17 @@ export function countProjectBusy(store: Store, projectId: string) {
       (t) => t.projectId === projectId && (!terminal.has(t.status) || owners.has('task:' + t.id)),
     ).length;
   const mergeRows = store.db
-    .prepare('SELECT id,state, push_status FROM merge_entries WHERE project_id = ?')
-    .all(projectId) as { id: string; state: string; push_status: string | null }[];
+    .prepare('SELECT id,state,push_status,local_sync FROM merge_entries WHERE project_id = ?')
+    .all(projectId) as {
+    id: string;
+    state: string;
+    push_status: string | null;
+    local_sync: string | null;
+  }[];
   const activeMergeEntries = mergeRows.filter(
     (m) =>
       owners.has('merge:' + m.id) ||
-      m.push_status === 'pushing' ||
-      isActiveMergeEntry({ state: m.state, pushStatus: m.push_status }),
+      isActiveMergeEntry({ state: m.state, pushStatus: m.push_status, localSync: m.local_sync }),
   ).length;
   return { nonTerminalTasks, activeMergeEntries };
 }

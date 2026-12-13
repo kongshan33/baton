@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { acceptancePairs } from '../domain/acceptance-pair.js';
 import { contractTestEvidence } from '../domain/contract-test-evidence.js';
 import { hash } from '../domain/hash.js';
-import type { Candidate, CheckRun, Task } from '../domain/types.js';
+import type { Candidate, CheckRun, Pipeline, Policy, Task } from '../domain/types.js';
 import { checkSetState } from '../checks/sets.js';
 import { collectGateFacts, evaluateGate } from '../core/gate.js';
 import { changeAudit } from '../gate/change-audit.js';
@@ -47,6 +47,68 @@ export function recordMergeEvent(
     task.version,
     kind,
     JSON.stringify({ entryId: entry.id, ...detail }),
+  );
+}
+
+// Bind the user's enqueue decision before an unavailable target can prevent planning.
+// HEAD is deliberately excluded: a new base requires replay, not a different destination.
+export function enqueueDigest(store: Store, entry: MergeEntryRow, task: Task) {
+  const project = store.db
+    .prepare(
+      'SELECT target_branch,git_common_dir,repo_path,push_after_merge,push_remote,require_signing FROM projects WHERE id=?',
+    )
+    .get(entry.projectId);
+  const pipeline = store.get<Pipeline>('pipelines', task.id);
+  const source = store.get<Candidate>('candidates', entry.candidateId);
+  return hash(
+    JSON.stringify([
+      entry.id,
+      entry.idempotencyKey,
+      entry.projectId,
+      task.id,
+      task.specVersion,
+      task.inputSeq,
+      entry.candidateId,
+      source?.base,
+      source?.tree,
+      source?.sha256,
+      pipeline?.candidateId,
+      pipeline?.reviewId,
+      pipeline?.specVersion,
+      pipeline?.inputSeq,
+      pipeline?.checkSetVersion,
+      boundVersion(store, task.id),
+      store.get<Policy>('policies', entry.projectId)?.version,
+      project,
+    ]),
+  );
+}
+
+export function matchesEnqueue(store: Store, entry: MergeEntryRow, task: Task) {
+  const event = store.db
+    .prepare(
+      "SELECT body FROM events WHERE task_id=? AND kind='merge.enqueued' AND json_extract(body,'$.entryId')=?",
+    )
+    .get(task.id, entry.id);
+  if (event) return JSON.parse(String(event.body)).digest === enqueueDigest(store, entry, task);
+  // Migrated queues have no such digest. Require the original DONE receipt and
+  // never infer authorization for a remote that was not recorded on the entry.
+  const completion = store.db
+    .prepare(
+      "SELECT body FROM events WHERE task_id=? AND kind='task.completed' ORDER BY cursor DESC LIMIT 1",
+    )
+    .get(task.id);
+  const gate = completion && JSON.parse(String(completion.body)).gate;
+  const project = store.db
+    .prepare('SELECT target_branch,push_after_merge,push_remote FROM projects WHERE id=?')
+    .get(task.projectId);
+  return (
+    !!gate &&
+    gate.candidateId === entry.candidateId &&
+    gate.specVersion === task.specVersion &&
+    gate.inputSeq === task.inputSeq &&
+    project?.target_branch === (entry.redirectedFrom ?? entry.targetBranch) &&
+    (!project.push_after_merge || !project.push_remote || entry.remoteName === project.push_remote)
   );
 }
 
