@@ -1,21 +1,28 @@
 /** Standalone 41.4 browser checks. No production data, stubbed HTTP responses or human results. */
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { chromium, type Locator, type Page, type Response } from 'playwright-core';
 import { FakeDriver } from '../../src/agents/fake-driver.js';
 import { Registry } from '../../src/agents/registry.js';
-import type { CheckRun, DeliveryAssurance } from '../../src/domain/types.js';
+import type { CheckRun, DeliveryAssurance, Review, ReviewOutput } from '../../src/domain/types.js';
 import { App } from '../../src/server/app.js';
 import { provision } from '../../src/server/auth.js';
 import { serve } from '../../src/server/server.js';
-import type { NeedsYouItem } from '../../src/server/types.js';
+import type { NeedsYouItem, Principal } from '../../src/server/types.js';
+import { REVIEW_REDLINE_IDS } from '../../src/workflow/review-contract.js';
+import { git } from '../../src/workspace/workspace.js';
+import { confirmFixtureCheck } from '../support/confirmed-check.js';
+import { scenario, ScriptedDriver } from '../support/scenario.js';
+import { tickAndWait } from '../support/tick.js';
 import { holdRun, routingFixture, routingPeer } from './trusted-delivery.js';
 
 const chrome =
   process.env.BATON_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const presentation = process.env.BATON_DECISION_SAMPLE;
 type Sample = 'K4' | 'D9' | 'H7';
+type ShippingSample = 'U6' | 'M3' | 'B8';
 
 async function site(
   app: App,
@@ -211,7 +218,331 @@ async function showSample(t: TestContext, sample: Sample) {
   });
 }
 
-if (presentation) {
+// Fresh tasks for returning participants. Each implementation satisfies its own
+// contract. The release brief is deliberately independent of that contract.
+async function shippingTask(t: TestContext, sample: ShippingSample | 'regression') {
+  const fixture = scenario('normal', { soloDeveloper: true });
+  t.after(() => fixture.close());
+  const { store, dir, workspace } = fixture;
+  const condition = sample === 'M3' ? '>' : '>=';
+  const boundary =
+    sample === 'M3'
+      ? '会员超过 100 元才免运费，正好 100 元收 8 元'
+      : '会员满 100 元免运费，正好 100 元也免';
+  const ordinary = '非会员 120 元和会员 99 元的订单都收 8 元运费';
+  const signature = 'def shipping_fee(total, member):\n';
+  const source =
+    signature +
+    (sample === 'regression'
+      ? '    return 0 if total >= 100 else 8\n'
+      : '    return 0 if member and total ' + condition + ' 100 else 8\n');
+  const g = (args: string[]) => git(workspace, args);
+  g(['config', '--local', 'user.name', 'Baton fixture']);
+  g(['config', '--local', 'user.email', 'test@example.invalid']);
+  writeFileSync(join(workspace, 'calc.py'), signature + '    return 8\n');
+  g(['add', '--', 'calc.py']);
+  assert.match(g(['diff', '--cached', '--stat']), /calc\.py/);
+  assert.match(g(['diff', '--cached']), /def shipping_fee/);
+  g(['commit', '-qm', 'test(report): prepare the flat shipping fee']);
+
+  class ShippingDriver extends ScriptedDriver {
+    protected override reviewAnswer(
+      packet: {
+        candidate: { id: string; specVersion: number };
+        changeHunks: { id: string; file: string }[];
+      },
+      folder: string,
+    ) {
+      assert.equal(readFileSync(join(folder, 'calc.py'), 'utf8'), source);
+      const evidence = 'calc.py:2 · ' + boundary;
+      const review: ReviewOutput = {
+        candidate_id: packet.candidate.id,
+        spec_version: packet.candidate.specVersion,
+        verdict: 'pass',
+        acceptance_results: [
+          { id: 'AC-1', status: 'pass', evidence },
+          { id: 'AC-2', status: 'pass', evidence: 'calc.py:2 · ' + ordinary },
+        ],
+        change_trace: packet.changeHunks.map((h) => ({
+          hunk: h.id,
+          target: 'AC-1',
+          reason: evidence,
+        })),
+        redlines: REVIEW_REDLINE_IDS.map((id) => ({
+          id,
+          verdict: 'pass',
+          evidence: 'calc.py:2 · 仅调整运费计算条件，未改写检查或增加副作用。',
+        })),
+        findings: [],
+        rechecks: [],
+      };
+      return JSON.stringify(review);
+    }
+  }
+  const registry = new Registry(store);
+  // Use the same L2 review arrangement on every card. The business outcome must
+  // not be discoverable from the badge or from the previous round's L3 brief.
+  for (const id of ['author', 'reviewer']) {
+    store.put('integrations', id, { ...registry.get(id), modelFamily: 'gpt' });
+  }
+  store.put('projects', 'p', {
+    id: 'p',
+    name: '网店',
+    repo: workspace,
+    workflow: { developer: 'author', reviewers: ['reviewer'], checks: [], humanRequired: false },
+  });
+  const app = new App(
+    store,
+    dir,
+    (id) => {
+      const driver = new ShippingDriver(join(dir, 'execution.sqlite'), registry.get(id), 'normal');
+      driver.afterFixtureWrite = (folder) => writeFileSync(join(folder, 'calc.py'), source);
+      return driver;
+    },
+    { auditDraw: () => 99 },
+  );
+  const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
+  const rpc = (name: string, args: Record<string, unknown>) =>
+    app.dispatch(owner, name, args, 'command_center');
+  rpc('tasks_cancel', { taskId: fixture.id });
+  rpc('target_branch_set', { projectId: 'p', branch: g(['branch', '--show-current']) });
+  rpc('checks_detect', { projectId: 'p' });
+  await confirmFixtureCheck(
+    app,
+    owner,
+    'p',
+    "/usr/local/bin/python3 -B -c 'from calc import shipping_fee as fee; assert fee(120, False)==8; assert fee(99, True)==8'",
+  );
+  const taskId: string = rpc('tasks_submit', {
+    projectId: 'p',
+    inputId: 'shipping',
+    goal: '调整会员免运费规则',
+    scope: 'calc.py',
+    acceptance: [boundary, ordinary],
+    start: false,
+  }).id;
+  rpc('draft_edit', {
+    taskId,
+    patch: {
+      scopePaths: ['calc.py'],
+      acceptanceItems: [
+        { id: 'AC-1', text: boundary, verify: { kind: 'review' } },
+        { id: 'AC-2', text: ordinary, verify: { kind: 'command', checkId: 'user:fixture' } },
+      ],
+    },
+  });
+  rpc('tasks_draft_start', { taskId, mode: 'confirm' });
+  for (let i = 0; i < 100; i++) {
+    await tickAndWait(app);
+    if (['DONE', 'FAILED', 'WAITING_INPUT', 'CANCELLED'].includes(app.task(owner, taskId).status))
+      break;
+  }
+  const { candidateId, reviewId } = app.flow.get(taskId);
+  console.log('task', taskId, 'candidate', candidateId, app.task(owner, taskId).status);
+  assert.ok(candidateId);
+  if (sample === 'regression') {
+    assert.notEqual(app.task(owner, taskId).status, 'DONE');
+    return { app, taskId, candidateId, boundary, ordinary };
+  }
+  assert.equal(app.task(owner, taskId).status, 'DONE');
+  assert.ok(reviewId);
+  const review = store.get<Review>('reviews', reviewId);
+  assert.ok(review?.valid && review.candidateId === candidateId);
+  if (sample === 'U6') {
+    store.put('reviews', reviewId, { ...review, output: null, error: null, purgedAt: Date.now() });
+  }
+  return { app, taskId, candidateId, boundary, ordinary };
+}
+
+const gateTitles = ['边界与防作弊', '语义与契约', '沙箱测试'];
+const gateKeys = ['GATE_1_BOUNDARY', 'GATE_2_SEMANTIC', 'GATE_3_SANDBOX_TEST'];
+const summaryOf = (detail: Locator) => detail.locator(':scope > summary');
+const openRows = (rows: Locator) =>
+  rows.evaluateAll((nodes) => nodes.map((el) => el.hasAttribute('open')));
+
+async function gateRows(page: Page, expected: '通过' | '未通过' | '缺少证据') {
+  const rows = page
+    .getByTestId('report-results')
+    .getByTestId('report-gates')
+    .locator('[data-gate-level]');
+  await rows.first().waitFor();
+  assert.deepEqual(
+    await rows.evaluateAll((els) => els.map((el) => el.getAttribute('data-gate-level'))),
+    gateKeys,
+  );
+  assert.deepEqual(await openRows(rows), [false, false, false]);
+  const states = [];
+  for (let i = 0; i < gateKeys.length; i++) {
+    const summary = summaryOf(rows.nth(i));
+    assert.ok((await summary.innerText()).includes(gateTitles[i]));
+    states.push(await summary.locator(':scope > span').last().innerText());
+    const rect = await summary.boundingBox();
+    assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= 375);
+  }
+  console.log('gate rows', states);
+  assert.equal(states[2], expected);
+  return rows;
+}
+
+async function keyboardReview(page: Page, rows: Locator) {
+  const audits = page.getByTestId('receipt-audits');
+  const history = page.getByTestId('project-history');
+  await audits.waitFor();
+  await history.waitFor();
+  assert.deepEqual(await openRows(audits), [false]);
+  assert.deepEqual(await openRows(history), [false]);
+  const keys = ['Enter', 'Space', 'Enter'];
+  for (let i = 0; i < 3; i++) {
+    await tabTo(page, summaryOf(rows.nth(i)));
+    await page.keyboard.press(keys[i]);
+    assert.deepEqual(
+      await openRows(rows),
+      gateKeys.map((_, j) => j <= i),
+    );
+    assert.ok((await rows.nth(i).locator('li').count()) > 0);
+  }
+  await narrow(page);
+  for (let i = 2; i >= 0; i--) {
+    if (i < 2) await page.keyboard.press('Shift+Tab');
+    assert.ok(await summaryOf(rows.nth(i)).evaluate((el) => el === document.activeElement));
+    await page.keyboard.press(keys[i] === 'Enter' ? 'Space' : 'Enter');
+    assert.deepEqual(
+      await openRows(rows),
+      gateKeys.map((_, j) => j < i),
+    );
+  }
+  await tabTo(page, summaryOf(audits));
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await openRows(audits), [true]);
+  const groups = audits.locator(':scope > details');
+  const titles = [...gateTitles, '审查结论'];
+  assert.deepEqual(
+    await openRows(groups),
+    titles.map(() => false),
+  );
+  for (const [i, title] of titles.entries()) {
+    const group = groups.nth(i);
+    const summary = summaryOf(group);
+    // Read each visible label after keyboard focus enters the expanded section.
+    await tabTo(page, summary);
+    const label = await summary.innerText();
+    assert.ok(label.includes(title), label);
+    await page.keyboard.press('Space');
+    assert.deepEqual(
+      await openRows(groups),
+      titles.map((_, j) => i === j),
+    );
+    const receipts = group.locator(':scope > details');
+    await summaryOf(receipts.first()).waitFor();
+    const count = await receipts.count();
+    assert.equal(await summary.locator('span').innerText(), String(count));
+    console.log('audit group', title, count);
+    await narrow(page);
+    await page.keyboard.press('Enter');
+    assert.deepEqual(
+      await openRows(groups),
+      titles.map(() => false),
+    );
+  }
+  for (const _ of titles) await page.keyboard.press('Shift+Tab');
+  assert.ok(await summaryOf(audits).evaluate((el) => el === document.activeElement));
+  await page.keyboard.press('Space');
+  assert.deepEqual(await openRows(audits), [false]);
+  assert.deepEqual(await openRows(history), [false]);
+  await tabTo(page, summaryOf(history));
+  await page.keyboard.press('Enter');
+  await history
+    .getByText(/误拦率/)
+    .first()
+    .waitFor();
+  assert.deepEqual(await openRows(audits), [false]);
+  await narrow(page);
+  await page.keyboard.press('Space');
+  assert.deepEqual(await openRows(history), [false]);
+  assert.deepEqual(await openRows(rows), [false, false, false]);
+}
+
+async function shippingReport(t: TestContext, sample: ShippingSample) {
+  const f = await shippingTask(t, sample);
+  await site(f.app, async (page, url) => {
+    const card = await report(page, url, f.taskId);
+    const assurance: DeliveryAssurance = card.assurance;
+    assert.equal(assurance.candidateId, f.candidateId);
+    assert.equal(card.evidencePurged, sample === 'U6');
+    assert.deepEqual(
+      assurance.acceptance.map((ac) => [ac.id, ac.text, ac.basis]),
+      [
+        ['AC-1', f.boundary, sample === 'U6' ? 'unknown' : 'review'],
+        ['AC-2', f.ordinary, 'execution'],
+      ],
+    );
+    const focus = page.getByTestId('report-review-focus');
+    await focus.waitFor();
+    assert.match(await page.getByTestId('report-independence-badge').innerText(), /L2.*不同工具/);
+    assert.match(await focus.innerText(), /未证实模型族不同/);
+    const criterion = focus.getByRole('listitem').filter({ hasText: f.boundary });
+    await criterion.waitFor();
+    const trace = assurance.changeTrace?.filter((h) => h.target === 'AC-1') ?? [];
+    if (sample === 'U6') {
+      assert.equal(trace.length, 0);
+      assert.match(await criterion.innerText(), /需补证据/);
+      assert.match(await criterion.innerText(), /未定位到文件/);
+      assert.equal(await criterion.locator('code').count(), 0);
+    } else {
+      assert.match(await criterion.innerText(), /仅经审查/);
+      assert.deepEqual(
+        trace.map((h) => [h.file, h.line]),
+        [['calc.py', 2]],
+      );
+      assert.equal(await criterion.locator('code').innerText(), 'calc.py:2');
+    }
+    if (presentation) {
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
+      console.log(
+        '样本',
+        sample,
+        '已就绪。向参与者展示窗口并手工计时，记录首次口头决定后关闭窗口。',
+      );
+      await page.waitForEvent('close', { timeout: 0 });
+      return;
+    }
+    console.log(
+      'review focus',
+      sample,
+      trace.map((h) => h.file + ':' + h.line),
+    );
+    const rows = await gateRows(page, '通过');
+    await narrow(page);
+    if (sample === 'B8') await keyboardReview(page, rows);
+    if (sample === 'M3') {
+      // Automation-only loss of the check receipt. Never alter a participant's card.
+      const checks = f.app.store
+        .all<CheckRun>('checks')
+        .filter((c) => c.taskId === f.taskId && c.candidateId === f.candidateId);
+      assert.ok(checks.length);
+      for (const check of checks)
+        f.app.store.put('checks', check.id, {
+          ...check,
+          stdout: '',
+          stderr: '',
+          logs: {},
+          purgedAt: Date.now(),
+        });
+      const fresh = await report(page, url, f.taskId);
+      assert.equal(fresh.checkResults[0].status, 'unknown');
+      const missing = (await gateRows(page, '缺少证据')).last();
+      await tabTo(page, summaryOf(missing));
+      await page.keyboard.press('Enter');
+      await missing.getByText(/缺少本次候选的有效回执/).waitFor();
+      await narrow(page);
+    }
+  });
+}
+
+if (presentation === 'U6' || presentation === 'B8' || presentation === 'M3') {
+  test('41.4.6 present one unseen shipping report for manual observation', (t) =>
+    shippingReport(t, presentation));
+} else if (presentation) {
   assert.ok(
     presentation === 'K4' || presentation === 'D9' || presentation === 'H7',
     'Use K4, D9 or H7',
@@ -224,6 +555,24 @@ if (presentation) {
       showSample(t, sample),
     );
   }
+  for (const sample of ['B8', 'M3', 'U6'] as const) {
+    test('41.4.5 shipping ' + sample + ' report evidence', (t) => shippingReport(t, sample));
+  }
+  test('41.4.5 shipping regression distinguishes an actual failed check', async (t) => {
+    const f = await shippingTask(t, 'regression');
+    await site(f.app, async (page, url) => {
+      const read = page.waitForResponse(responseFor('task_report_get'));
+      await page.goto(url + '/?project=p&report=' + f.taskId);
+      const card = await (await read).json();
+      assert.equal(card.taskId, f.taskId);
+      assert.ok(card.checkResults.some((r: { status: string }) => r.status === 'fail'));
+      const failed = (await gateRows(page, '未通过')).last();
+      await tabTo(page, summaryOf(failed));
+      await page.keyboard.press('Space');
+      await failed.getByText('未通过', { exact: true }).last().waitFor();
+      await narrow(page);
+    });
+  });
   decisionChecks();
 }
 
