@@ -7,7 +7,7 @@
 /* Blocking question card */
 .qcard {
   background: var(--surface);
-  border: 1px solid var(--warn-line);
+  border: 1px solid var(--line);
   border-radius: var(--radius-card);
   padding: 18px 20px;
   margin-bottom: 16px;
@@ -34,7 +34,7 @@
 }
 
 .qtext {
-  font-size: var(--text-md);
+  font-size: var(--text-xl);
   font-weight: 500;
   margin: 10px 0 14px;
 }
@@ -49,31 +49,83 @@
 }
 
 .opts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
 }
 
-.opts .optFromd {
-  border-style: dashed;
-  border-color: var(--ink);
+.opts label {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.opts label + label {
+  border-top: 1px solid var(--line);
+}
+
+.opts input {
+  margin-top: 4px;
+  flex-shrink: 0;
+  accent-color: var(--ink);
+}
+
+.opts small {
+  display: block;
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  white-space: pre-wrap;
 }
 
 .recTag {
   font-style: normal;
-  font-size: var(--text-2xs);
-  font-weight: 400;
-  padding: 1px 7px;
-  border-radius: var(--radius-full);
-  background: var(--fill);
-  color: var(--ink);
+  font-size: var(--text-sm);
+  margin-left: 12px;
+  font-weight: 500;
 }
 
-.delegate {
-  composes: ghost compact from '../styles/button.module.css';
+.answerActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 16px;
+}
+.changes {
+  margin-block: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  padding: 14px 16px;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.pendingInput {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.changes summary {
+  cursor: pointer;
+  font-weight: 500;
+}
+.changes > div {
   margin-top: 12px;
 }
-
+.comparison {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 8px;
+}
+.comparison pre {
+  white-space: pre-wrap;
+  background: var(--fill);
+  margin: 4px 0;
+  padding: 8px 12px;
+  border-radius: var(--radius-btn);
+}
 .inferredBox {
   composes: callout warn from '../styles/alert.module.css';
   margin-top: 12px;
@@ -523,7 +575,8 @@
 
 .reasons {
   flex: 1;
-  min-width: 180px;
+  min-width: min(180px, 100%);
+  overflow-wrap: anywhere;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -554,7 +607,7 @@
   scroll-margin-block-start: calc(var(--header-height) + 8px);
 }
 
-@media (max-height: 520px) {
+@media (max-height: 520px), (max-width: 560px) {
   .bar {
     position: static;
   }
@@ -644,6 +697,19 @@
 }
 .topActs {
   display: flex;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 4px;
+}
+
+.barIn {
+  justify-content: flex-end;
+}
+.reasons {
+  max-height: 22vh;
+  overflow: auto;
+}
+.layout .primary section:empty {
+  display: none;
 }

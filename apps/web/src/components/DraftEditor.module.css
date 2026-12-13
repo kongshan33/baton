@@ -1,0 +1,93 @@
+.card,
+.editor,
+.inputs,
+.controls,
+.diff,
+.binding,
+.compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.card > button {
+  justify-self: start;
+}
+.details {
+  padding: 0 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+.details > summary {
+  padding: 14px 0;
+  cursor: pointer;
+  font-weight: 500;
+}
+.details dd,
+.source > span:last-child,
+.compare {
+  white-space: pre-wrap;
+}
+.source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin-top: 10px;
+}
+.source > span:last-child {
+  flex-basis: 100%;
+}
+.binding {
+  gap: 4px;
+}
+.editor {
+  padding-block: 12px;
+  scroll-margin-block-start: 72px;
+}
+.editor h2 {
+  margin: 0;
+}
+.inputs {
+  border: 0;
+  padding: 0;
+  margin: 0;
+  gap: 16px;
+}
+.inputs label {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+}
+.inputs label.check {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+.inputs :is(input, textarea, select) {
+  font-weight: 400;
+}
+.controls {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 12px;
+}
+.diff {
+  padding: 14px;
+  background: var(--fill);
+  border-radius: var(--radius-card);
+}
+.compare {
+  font-size: var(--text-sm);
+  gap: 6px;
+  border-top: 1px solid var(--line-strong);
+  padding-top: 8px;
+}
+.compare > span {
+  color: var(--ink-2);
+}
+.compare > button {
+  justify-self: start;
+}

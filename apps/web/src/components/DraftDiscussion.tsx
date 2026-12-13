@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import type { FormEvent } from 'react';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
@@ -6,24 +6,23 @@ import type { DraftMessageView } from '../types';
 import s from './DraftView.module.css';
 
 interface Props {
-  open: boolean;
   messages: DraftMessageView[];
   sending: boolean;
-  error: string | null;
-  onSend: (text: string) => Promise<void>;
+  disabled: boolean;
+  text: string;
+  onText: (value: string) => void;
+  onSend: (text: string) => void;
 }
 
 /** Expandable draft discussion panel ("调整契约") for Task 29.2. */
-export function DraftDiscussion({ open, messages, sending, error, onSend }: Props) {
+export function DraftDiscussion({ messages, sending, disabled, text, onText, onSend }: Props) {
   const { tr } = useI18n();
-  const [text, setText] = useState('');
-  if (!open) return null;
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const trimmed = text.trim();
-    if (!trimmed || sending) return;
-    void onSend(trimmed).then(() => setText(''));
+    if (!trimmed || disabled) return;
+    onSend(trimmed);
   };
 
   return (
@@ -47,11 +46,6 @@ export function DraftDiscussion({ open, messages, sending, error, onSend }: Prop
           </div>
         ))}
       </div>
-      {error && (
-        <p className={s.fine} role="alert">
-          {error}
-        </p>
-      )}
       <form className={s.sayForm} onSubmit={submit}>
         <input
           type="text"
@@ -62,10 +56,10 @@ export function DraftDiscussion({ open, messages, sending, error, onSend }: Prop
             'Add context, or ask the coordinator to adjust scope and acceptance',
           )}
           aria-label={tr('草稿讨论内容', 'Draft discussion message')}
-          disabled={sending}
-          onChange={(e) => setText(e.currentTarget.value)}
+          disabled={disabled}
+          onChange={(e) => onText(e.currentTarget.value)}
         />
-        <button type="submit" className={b.primary} disabled={sending || !text.trim()}>
+        <button type="submit" className={b.primary} disabled={disabled || !text.trim()}>
           {sending ? tr('发送中', 'Sending') : tr('发送', 'Send')}
         </button>
       </form>

@@ -17,7 +17,10 @@ interface Props {
   integrations: IntegrationModelsView[];
   locked: boolean;
   agentsHref: string;
-  onChange: (next: DeveloperPreferenceValue | null) => Promise<void>;
+  customInput: string;
+  onInput: (text: string) => void;
+  onRepair?: () => void;
+  onChange: (next: DeveloperPreferenceValue | null) => Promise<boolean>;
 }
 
 /**
@@ -30,11 +33,13 @@ export function DeveloperModelSelector({
   integrations,
   locked,
   agentsHref,
+  customInput,
+  onInput,
+  onRepair,
   onChange,
 }: Props) {
   const { locale, tr } = useI18n();
   const [open, setOpen] = useState(false);
-  const [customInput, setCustomInput] = useState('');
   const [customOpen, setCustomOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -47,7 +52,7 @@ export function DeveloperModelSelector({
     setSaving(true);
     setError(null);
     try {
-      await onChange(next);
+      return await onChange(next);
     } catch (e) {
       setError(
         e instanceof Error ? e.message : tr('保存开发模型失败', 'Failed to save developer model'),
@@ -65,10 +70,12 @@ export function DeveloperModelSelector({
       setError(validation);
       return;
     }
-    void apply({ integrationId: preference.integrationId, model: customInput.trim() }).then(() => {
-      setCustomInput('');
-      setCustomOpen(false);
-    });
+    void apply({ integrationId: preference.integrationId, model: customInput.trim() }).then(
+      (accepted) => {
+        if (!accepted) return;
+        setCustomOpen(false);
+      },
+    );
   };
 
   return (
@@ -132,7 +139,7 @@ export function DeveloperModelSelector({
               <button
                 type="button"
                 className={cx(s.pill, !preference && s.pillOn)}
-                disabled={saving}
+                disabled={saving || !!customInput}
                 aria-pressed={!preference}
                 onClick={() => void apply(null)}
               >
@@ -156,7 +163,21 @@ export function DeveloperModelSelector({
                         {item.integrationId}
                         <span className={s.tag}>{tr('未认证', 'Uncertified')}</span>
                       </button>
-                      <a href={agentsHref}>{tr('去认证', 'Certify')}</a>
+                      <a
+                        href={agentsHref}
+                        onClick={
+                          onRepair
+                            ? (e) => {
+                                if (!e.metaKey && !e.ctrlKey && !e.shiftKey) {
+                                  e.preventDefault();
+                                  onRepair();
+                                }
+                              }
+                            : undefined
+                        }
+                      >
+                        {tr('去认证', 'Certify')}
+                      </a>
                     </span>
                   );
                 }
@@ -165,7 +186,7 @@ export function DeveloperModelSelector({
                     key={item.integrationId}
                     type="button"
                     className={cx(s.pill, active && s.pillOn)}
-                    disabled={saving}
+                    disabled={saving || !!customInput}
                     aria-pressed={active}
                     onClick={() => void apply({ integrationId: item.integrationId, model: null })}
                   >
@@ -210,7 +231,7 @@ export function DeveloperModelSelector({
                 <button
                   type="button"
                   className={cx(s.pill, !preference.model && s.pillOn)}
-                  disabled={saving}
+                  disabled={saving || !!customInput}
                   aria-pressed={!preference.model}
                   onClick={() =>
                     void apply({ integrationId: preference.integrationId, model: null })
@@ -225,7 +246,7 @@ export function DeveloperModelSelector({
                       key={opt.id}
                       type="button"
                       className={cx(s.pill, active && s.pillOn)}
-                      disabled={saving}
+                      disabled={saving || !!customInput}
                       aria-pressed={active}
                       onClick={() =>
                         void apply({ integrationId: preference.integrationId, model: opt.id })
@@ -240,9 +261,17 @@ export function DeveloperModelSelector({
                     type="button"
                     className={cx(s.pill, customOpen && s.pillOn)}
                     disabled={saving}
-                    onClick={() => setCustomOpen((v) => !v)}
+                    onClick={() => {
+                      if (customOpen) {
+                        onInput('');
+                        setError(null);
+                      }
+                      setCustomOpen((v) => !v);
+                    }}
                   >
-                    {tr('自定义模型 ID…', 'Custom model ID…')}
+                    {customOpen
+                      ? tr('取消自定义', 'Cancel custom ID')
+                      : tr('自定义模型 ID…', 'Custom model ID…')}
                   </button>
                 )}
               </div>
@@ -252,13 +281,14 @@ export function DeveloperModelSelector({
                     className={f.control}
                     type="text"
                     value={customInput}
+                    disabled={saving}
                     placeholder={tr(
                       '例如 gpt-5.2-codex 或 claude-sonnet-4',
                       'e.g. gpt-5.2-codex or claude-sonnet-4',
                     )}
                     aria-label={tr('自定义模型 ID', 'Custom model ID')}
                     onChange={(e) => {
-                      setCustomInput(e.currentTarget.value);
+                      onInput(e.currentTarget.value);
                       setError(null);
                     }}
                   />

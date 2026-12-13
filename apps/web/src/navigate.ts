@@ -1,5 +1,5 @@
 import { api } from './api';
-import type { TaskStatusFilter } from './types';
+import type { DraftPrefillTakeRequest, DraftResolveRequest, TaskStatusFilter } from './types';
 /** Only the local user's choice is remembered as the last project (`project_select`). */
 export interface Remember {
   canSelect: boolean;
@@ -37,11 +37,11 @@ interface NeedOrigin {
 }
 export type ConsolePage = Page & { need?: NeedOrigin };
 type Page =
-  | { kind: 'home'; focusNeeds?: boolean }
+  | { kind: 'home'; focusNeeds?: boolean; prefill?: DraftPrefillTakeRequest; invalidEntry?: true }
   | { kind: 'agents'; routingTask?: string }
   | { kind: 'merge'; entry?: string }
   | { kind: 'task'; taskId: string }
-  | { kind: 'draft'; taskId: string }
+  | { kind: 'draft'; taskId: string; handoff?: DraftResolveRequest }
   | { kind: 'running'; taskId: string }
   | { kind: 'waiver'; taskId: string }
   | { kind: 'report'; taskId: string }
@@ -76,6 +76,23 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
 
 export function readConsolePage(search: string = location.search): ConsolePage {
   const params = new URLSearchParams(search);
+  // Resolve these before legacy routes. An ambiguous URL must never open an unbound draft.
+  if (params.has('handoff') || params.has('revision') || params.has('prefill')) {
+    const projectId = params.get('project') ?? '';
+    const taskId = params.get('handoff') ?? '';
+    const revision = params.get('revision') ?? '';
+    const marker = params.get('prefill') ?? '';
+    const validId = (value: string) => !!value.trim() && value.length <= 200;
+    const digest = /^[0-9a-f]{64}$/;
+    // Every required value is nonempty so exact size also excludes duplicate and unknown keys.
+    if (validId(projectId)) {
+      if (params.size === 3 && validId(taskId) && digest.test(revision))
+        return { kind: 'draft', taskId, handoff: { projectId, taskId, revision } };
+      if (params.size === 2 && digest.test(marker))
+        return { kind: 'home', prefill: { projectId, marker } };
+    }
+    return { kind: 'home', invalidEntry: true };
+  }
   const page = parsePage(params);
   const itemId = params.get('itemId') ?? '';
   const blocked =
@@ -173,8 +190,19 @@ export function buildConsolePageUrl(
   currentSearch: string = location.search,
   pathname: string = location.pathname || '/',
 ): string {
+  if (page.kind === 'draft' && page.handoff) {
+    const { projectId, taskId, revision } = page.handoff;
+    return pathname + '?' + new URLSearchParams({ project: projectId, handoff: taskId, revision });
+  }
+  if (page.kind === 'home' && page.prefill) {
+    const { projectId, marker } = page.prefill;
+    return pathname + '?' + new URLSearchParams({ project: projectId, prefill: marker });
+  }
   const params = new URLSearchParams(currentSearch);
   for (const key of [
+    'handoff',
+    'revision',
+    'prefill',
     'view',
     'entry',
     'routingTask',

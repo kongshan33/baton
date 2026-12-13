@@ -32,7 +32,11 @@ export interface Action<A extends unknown[]> {
  */
 export function useAction<A extends unknown[]>(
   write: (...args: A) => Promise<unknown>,
-  options: { timeoutMs?: number; onSuccess?: (...args: A) => void } = {},
+  options: {
+    timeoutMs?: number;
+    onSuccess?: (...args: A) => void;
+    onError?: (error: unknown, ...args: A) => void;
+  } = {},
 ): Action<A> {
   const [state, setState] = useState<ActionState>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -68,6 +72,7 @@ export function useAction<A extends unknown[]>(
     } catch (e) {
       if (mine !== attempt.current) return false;
       setState('failed');
+      latest.current.options.onError?.(e, ...args);
       setTimedOut(e instanceof ActionTimeout);
       setError(e instanceof Error && e.message ? e.message : tr('操作失败', 'Operation failed'));
       return false;

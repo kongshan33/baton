@@ -1,11 +1,28 @@
 // Covers Task 29.2 (Task Formation / Draft View) and Task 37.4 (v0.8 draft fields).
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DraftViewData, IntegrationModelsView, Task } from './types';
-import { installService, renderApp, type Service } from './test-helpers';
+import {
+  draftAssessment,
+  httpError,
+  installService,
+  renderApp,
+  type Service,
+} from './test-helpers';
 
 let service: Service;
+const accepted = () => ({ taskId: 't-draft-1', accepted: true, duplicate: false });
+const binding = {
+  projectId: 'p',
+  taskId: 't-draft-1',
+  expectedRevision: 'a'.repeat(64),
+  idempotencyKey: expect.any(String),
+};
+const save = () => screen.getByRole('button', { name: /保存契约字段/ });
+const start = () => screen.getByRole('button', { name: '确认并启动' });
+const calls = (method: string) =>
+  service.calls.filter((c) => c.method === method).map((c) => c.params);
 
 const baseTask = (patch: Partial<Task> = {}): Task => ({
   id: 't-draft-1',
@@ -37,6 +54,7 @@ const baseTask = (patch: Partial<Task> = {}): Task => ({
 });
 
 const baseDraft = (patch: Partial<DraftViewData> = {}): DraftViewData => ({
+  ...draftAssessment(),
   task: baseTask(),
   fieldSources: {
     goal: 'user',
@@ -135,7 +153,11 @@ const baseDraft = (patch: Partial<DraftViewData> = {}): DraftViewData => ({
     {
       id: 'AC-1',
       text: '登录超时后跳转到 /login',
-      verify: { kind: 'acceptance_test', testTag: 'AC-1' },
+      verify: {
+        kind: 'acceptance_test',
+        testTag: 'AC-1',
+        cases: { boundary: 'expired', errorPath: 'bad token', counterexample: 'active session' },
+      },
     },
     {
       id: 'AC-2',
@@ -203,27 +225,32 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     const draft = baseDraft();
     service = installService({
       draft_get: () => draft,
-      draft_edit: () => ({ ok: true }),
+      draft_edit: accepted,
       integration_models_list: () => ({ integrations: [] }),
     });
     const user = userEvent.setup();
     renderApp();
+    await user.click(await screen.findByRole('button', { name: '手工编辑' }));
     await user.click(await screen.findByText('维护项与兼容性授权'));
     const field = screen.getByLabelText(/维护项，每行填写/);
     await user.type(field, 'M-1 | settings.py');
-    await user.click(screen.getByRole('button', { name: '保存授权' }));
+    await user.click(save());
     expect(field).toHaveFocus();
     expect(service.calls.some((c) => c.method === 'draft_edit')).toBe(false);
     await user.type(field, ' | rename local counter');
-    await user.click(screen.getByRole('button', { name: '保存授权' }));
+    await user.click(save());
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'draft_edit',
         params: {
-          taskId: 't-draft-1',
-          changePlan: {
-            maintenance: [{ id: 'M-1', file: 'settings.py', description: 'rename local counter' }],
-            surfaces: [],
+          ...binding,
+          patch: {
+            changePlan: {
+              maintenance: [
+                { id: 'M-1', file: 'settings.py', description: 'rename local counter' },
+              ],
+              surfaces: [],
+            },
           },
         },
       }),
@@ -235,13 +262,14 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     service = installService({
       draft_get: () => draft,
       integration_models_list: () => ({ integrations: defaultIntegrations }),
-      draft_suggestion_accept: () => ({ ok: true }),
-      draft_inferred_confirm: () => ({ ok: true }),
+      draft_suggestion_accept: accepted,
+      draft_inferred_confirm: accepted,
     });
     const user = userEvent.setup();
     renderApp();
 
     const card = await screen.findByTestId('draft-contract-card');
+    await user.click(within(card).getByText('完整契约和来源'));
     expect(within(card).getByText('含你的确认')).toBeInTheDocument();
     expect(within(card).getAllByText('协调者整理').length).toBeGreaterThan(0);
     expect(within(card).getAllByText('导入的讨论').length).toBeGreaterThan(0);
@@ -267,28 +295,30 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'draft_suggestion_accept',
-        params: { taskId: 't-draft-1', suggestionId: 'sg-1' },
+        params: { ...binding, suggestionId: 'sg-1' },
       }),
     );
 
     // Blocking question + inferred answer confirmation
     const qcard = screen.getByTestId('blocking-question');
     expect(within(qcard).getByText('推荐')).toBeInTheDocument();
-    expect(within(qcard).getByRole('button', { name: '由协调者决定并记录' })).toBeInTheDocument();
+    expect(within(qcard).queryByText('由协调者决定并记录')).toBeNull();
     const inferred = within(qcard).getByTestId('inferred-answer');
     expect(inferred).toHaveTextContent('我理解你选的是 暂存到 sessionStorage 并恢复，对吗？');
-    await user.click(within(inferred).getByRole('button', { name: '确认选择' }));
+    const confirm = within(inferred).getByRole('button', { name: '确认选择' });
+    await waitFor(() => expect(confirm).toBeEnabled());
+    await user.click(confirm);
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'draft_inferred_confirm',
-        params: { taskId: 't-draft-1', questionId: 'q-1', optionIndex: 0 },
+        params: { ...binding, questionId: 'q-1', optionIndex: 0 },
       }),
     );
 
     // Start buttons gated by startAvailability with reasons & link
     const bar = screen.getByTestId('draft-action-bar');
     expect(within(bar).getByRole('button', { name: '确认并启动' })).toBeDisabled();
-    expect(within(bar).getByRole('button', { name: '按默认启动' })).toBeDisabled();
+    expect(within(bar).queryByRole('button', { name: '按默认启动' })).toBeNull();
     expect(within(bar).getByText('项目尚无已确认的必需检查集合')).toBeInTheDocument();
     expect(within(bar).getByRole('link', { name: '检查设置' })).toHaveAttribute(
       'href',
@@ -308,19 +338,19 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
               model: (params.model as string | null) ?? null,
             }
           : null;
-        return { ok: true };
+        return accepted();
       },
     });
     const user = userEvent.setup();
     renderApp();
 
-    await screen.findByTestId('draft-contract-card');
+    await user.click(await screen.findByText('完整契约和来源'));
     expect(screen.getByText('自动分配')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '指定' }));
 
     // Uncertified integration disabled with link
-    expect(screen.getByRole('button', { name: /acp-unverified/ })).toBeDisabled();
+    expect(await screen.findByRole('button', { name: /acp-unverified/ })).toBeDisabled();
     expect(screen.getByRole('link', { name: '去认证' })).toHaveAttribute(
       'href',
       '/?project=p&view=agents',
@@ -331,7 +361,7 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'draft_developer_preference_set',
-        params: { taskId: 't-draft-1', integrationId: 'codex', model: null },
+        params: { ...binding, integrationId: 'codex', model: null },
       }),
     );
     expect(await screen.findAllByText(/当前额度受限，启动时将自动改派/)).not.toHaveLength(0);
@@ -349,7 +379,7 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'draft_developer_preference_set',
-        params: { taskId: 't-draft-1', integrationId: 'codex', model: 'gpt-5.2-codex' },
+        params: { ...binding, integrationId: 'codex', model: 'gpt-5.2-codex' },
       }),
     );
   });
@@ -358,13 +388,13 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     service = installService({
       draft_get: () => baseDraft(),
       integration_models_list: () => ({ integrations: defaultIntegrations }),
-      draft_edit: () => ({ ok: true }),
-      draft_invariant_confirm: () => ({ ok: true }),
+      draft_edit: accepted,
+      draft_invariant_confirm: accepted,
     });
     const user = userEvent.setup();
     renderApp();
 
-    await screen.findByTestId('draft-contract-card');
+    await user.click(await screen.findByText('完整契约和来源'));
 
     // High-risk interfaceSignatures visible
     expect(screen.getByTestId('interface-signatures-section')).toHaveTextContent('resolveNextPath');
@@ -376,34 +406,33 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'draft_invariant_confirm',
-        params: { taskId: 't-draft-1', invariantId: 'INV-1' },
+        params: { ...binding, invariantId: 'INV-1' },
       }),
     );
 
-    // Risk level change ('standard' | 'high')
+    await waitFor(() => expect(screen.getByRole('button', { name: '手工编辑' })).toBeEnabled());
+    // Risk and verification are staged together until explicit save.
+    await user.click(screen.getByRole('button', { name: '手工编辑' }));
     await user.click(screen.getByRole('radio', { name: '标准风险' }));
-    await waitFor(() =>
-      expect(service.calls).toContainEqual({
-        method: 'draft_edit',
-        params: { taskId: 't-draft-1', riskLevel: 'standard' },
-      }),
-    );
-
-    // AC verification method binding
     await user.selectOptions(screen.getByLabelText('AC-1 验证方式'), 'review');
+    expect(calls('draft_edit')).toHaveLength(0);
+    await user.click(save());
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'draft_edit',
         params: {
-          taskId: 't-draft-1',
-          acceptanceItems: [
-            { id: 'AC-1', text: '登录超时后跳转到 /login', verify: { kind: 'review' } },
-            {
-              id: 'AC-2',
-              text: '重新登录后回到原页面',
-              verify: { kind: 'command', checkId: 'npm-test' },
-            },
-          ],
+          ...binding,
+          patch: {
+            riskLevel: 'standard',
+            acceptanceItems: [
+              { id: 'AC-1', text: '登录超时后跳转到 /login', verify: { kind: 'review' } },
+              {
+                id: 'AC-2',
+                text: '重新登录后回到原页面',
+                verify: { kind: 'command', checkId: 'npm-test' },
+              },
+            ],
+          },
         },
       }),
     );
@@ -426,9 +455,9 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
           },
         }),
       integration_models_list: () => ({ integrations: defaultIntegrations }),
-      draft_edit: () => ({ ok: true }),
-      draft_message_send: () => ({ ok: true }),
-      tasks_draft_start: () => ({ ok: true }),
+      draft_edit: accepted,
+      draft_message_send: accepted,
+      tasks_draft_start: accepted,
     });
     const user = userEvent.setup();
     renderApp();
@@ -436,9 +465,12 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     expect(await screen.findByText('协调者暂时不可用')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '手工填写契约' }));
     expect(screen.getByTestId('manual-edit-form')).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: '保存契约字段' }));
+    await user.type(within(screen.getByTestId('manual-edit-form')).getByLabelText('目标'), '。');
+    expect(start()).toBeDisabled();
+    await user.click(save());
     await waitFor(() => expect(service.calls.some((c) => c.method === 'draft_edit')).toBe(true));
 
+    await waitFor(() => expect(screen.queryByTestId('manual-edit-form')).toBeNull());
     // Discussion input
     await user.click(screen.getByRole('button', { name: '调整契约' }));
     await user.type(screen.getByLabelText('草稿讨论内容'), '顺便补一下单元测试');
@@ -446,18 +478,18 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'draft_message_send',
-        params: { taskId: 't-draft-1', text: '顺便补一下单元测试' },
+        params: { ...binding, text: '顺便补一下单元测试' },
       }),
     );
 
     // Confirm and start
-    const startBtn = screen.getByRole('button', { name: '确认并启动' });
-    expect(startBtn).toBeEnabled();
+    await waitFor(() => expect(start()).toBeEnabled());
+    const startBtn = start();
     await user.click(startBtn);
     await waitFor(() =>
       expect(service.calls).toContainEqual({
         method: 'tasks_draft_start',
-        params: { taskId: 't-draft-1', mode: 'confirm' },
+        params: { ...binding, mode: 'confirm' },
       }),
     );
   });
@@ -495,3 +527,298 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     expect(await screen.findByTestId('draft-view')).toBeInTheDocument();
   });
 });
+
+function readyDraft(patch: Partial<DraftViewData> = {}) {
+  return baseDraft({
+    openQuestion: null,
+    inferredAnswer: null,
+    suggestions: [],
+    coordinatorProgress: { status: 'ok', toolCalls: [] },
+    startAvailability: {
+      confirm: { available: true, reasons: [] },
+      defaults: { available: true, reasons: [] },
+    },
+    ...patch,
+  });
+}
+
+function openDraft(get: () => DraftViewData, handlers: Partial<Service['handlers']> = {}) {
+  service = installService({ draft_get: get, integration_models_list: () => [], ...handlers });
+  renderApp();
+  return screen.findByTestId('draft-contract-card');
+}
+
+describe('42.3.2–3 explicit decisions on the reviewed draft', () => {
+  it('keeps the local edit on 409 and requires review and a fresh save on the newer revision', async () => {
+    const user = userEvent.setup();
+    const newer = 'b'.repeat(64);
+    let current = readyDraft();
+    await openDraft(() => current, {
+      draft_edit: (params) => {
+        if (params.expectedRevision !== newer) {
+          current = readyDraft({
+            task: baseTask({ scope: 'server-only', goal: 'remote goal' }),
+            revision: newer,
+          });
+          throw httpError(409, 'draft_revision_changed');
+        }
+        current = readyDraft({
+          task: baseTask({ scope: 'server-only', goal: 'local goal' }),
+          revision: 'c'.repeat(64),
+        });
+        return accepted();
+      },
+    });
+    await user.click(screen.getByRole('button', { name: '手工编辑' }));
+    const goal = within(screen.getByTestId('manual-edit-form')).getByLabelText('目标');
+    await user.clear(goal);
+    await user.type(goal, 'local goal');
+    await user.click(save());
+    const diff = await screen.findByTestId('draft-edit-diff');
+    await waitFor(() => expect(diff).toHaveTextContent('remote goal'));
+    expect(diff).toHaveTextContent('local goal');
+    expect(goal).toHaveValue('local goal');
+    expect(save()).toBeDisabled();
+    expect(start()).toBeDisabled();
+    expect(calls('draft_edit')).toEqual([{ ...binding, patch: { goal: 'local goal' } }]);
+    await user.click(screen.getByRole('button', { name: '已核对，在最新版上继续编辑' }));
+    expect(within(screen.getByTestId('manual-edit-form')).getByLabelText('修改范围')).toHaveValue(
+      'server-only',
+    );
+    expect(start()).toBeDisabled();
+    await user.click(save());
+    await waitFor(() => expect(screen.queryByTestId('manual-edit-form')).toBeNull());
+    const edits = calls('draft_edit');
+    expect(edits[1]).toEqual({
+      ...binding,
+      expectedRevision: newer,
+      patch: { goal: 'local goal' },
+    });
+    expect(edits[1].idempotencyKey).not.toBe(edits[0].idempotencyKey);
+    expect(calls('tasks_draft_start')).toHaveLength(0);
+    expect(await screen.findByText(/已保存，查看这次变化/)).toBeInTheDocument();
+  });
+
+  it('keeps unsent discussion when hidden and after a conflict, never treating it as an answer', async () => {
+    const user = userEvent.setup();
+    let current = readyDraft();
+    await openDraft(() => current, {
+      draft_message_send: () => {
+        current = readyDraft({ revision: 'b'.repeat(64) });
+        throw httpError(409, 'changed');
+      },
+    });
+    const toggle = () => screen.getByRole('button', { name: /调整契约/ });
+    await user.click(toggle());
+    await user.type(screen.getByLabelText('草稿讨论内容'), 'keep me');
+    await user.click(toggle());
+    expect(start()).toBeDisabled();
+    await user.click(toggle());
+    await user.click(screen.getByRole('button', { name: '发送' }));
+    await screen.findByText('changed');
+    expect(screen.getByLabelText('草稿讨论内容')).toHaveValue('keep me');
+    expect(calls('draft_message_send')).toEqual([{ ...binding, text: 'keep me' }]);
+    expect(calls('draft_answer')).toHaveLength(0);
+    expect(calls('tasks_draft_start')).toHaveLength(0);
+  });
+
+  it('holds a single start in flight and retries an uncertain write with its original parameters', async () => {
+    let reject!: (error: Error) => void;
+    const delayed = new Promise<never>((_, fail) => {
+      reject = fail;
+    });
+    let first = true;
+    await openDraft(() => readyDraft(), {
+      tasks_draft_start: () => {
+        if (first) {
+          first = false;
+          return delayed;
+        }
+        return { ...accepted(), duplicate: true };
+      },
+    });
+    const button = start();
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(calls('tasks_draft_start')).toEqual([{ ...binding, mode: 'confirm' }]);
+    await act(async () => reject(httpError(503, 'connection lost')));
+    const retry = await screen.findByRole('button', { name: /按原请求重试/ });
+    expect(start()).toBeDisabled();
+    fireEvent.click(retry);
+    await waitFor(() => expect(calls('draft_get').length).toBeGreaterThan(1));
+    const starts = calls('tasks_draft_start');
+    expect(starts).toHaveLength(2);
+    expect(starts[0]).toEqual(starts[1]);
+    expect(start()).toBeDisabled();
+  });
+
+  it('ignores late success after the deadline and only retries by explicit request', async () => {
+    let finish!: () => void;
+    const delayed = new Promise((resolve) => {
+      finish = () => resolve(accepted());
+    });
+    await openDraft(() => readyDraft(), { tasks_draft_start: () => delayed });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(start());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(30001);
+      });
+      await act(async () => finish());
+      expect(screen.getByRole('button', { name: /按原请求重试/ })).toBeEnabled();
+      expect(calls('tasks_draft_start')).toHaveLength(1);
+      expect(calls('draft_get')).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(['revision', 'preflight', 'reviewer', 'policy', 'intent'])(
+    'blocks incomplete or stale %s even if availability was true',
+    async (reason) => {
+      const d = readyDraft();
+      if (reason === 'revision') delete d.revision;
+      if (reason === 'preflight') d.readiness = d.readiness!.slice(1);
+      if (reason === 'intent') d.startFacts!.intent = 'inspect';
+      if (reason === 'reviewer' || reason === 'policy') {
+        const gate = d.readiness!.find((item) => item.gate === reason)!;
+        gate.state = 'missing';
+        gate.blocks = ['defaults', 'confirm'];
+      }
+      await openDraft(() => d);
+      expect(start()).toBeDisabled();
+      expect(screen.queryByRole('button', { name: '按默认启动' })).toBeNull();
+      expect(calls('tasks_draft_start')).toHaveLength(0);
+    },
+  );
+
+  it('allows the busy-only queue and re-reads status after receipt before leaving', async () => {
+    const d = readyDraft();
+    d.readiness!.find((item) => item.gate === 'capacity')!.state = 'busy';
+    let started = false;
+    await openDraft(() => (started ? { ...d, task: baseTask({ status: 'QUEUED' }) } : d), {
+      tasks_draft_start: () => {
+        started = true;
+        return accepted();
+      },
+    });
+    expect(calls('tasks_draft_start')).toHaveLength(0);
+    fireEvent.click(start());
+    await waitFor(() => expect(screen.queryByTestId('draft-view')).toBeNull());
+    expect(calls('draft_get').length).toBeGreaterThan(1);
+    expect(calls('tasks_draft_start')).toEqual([{ ...binding, mode: 'confirm' }]);
+  });
+
+  it('presents one routine recommendation and records defaults only on the separate start action', async () => {
+    const question = { ...baseDraft().openQuestion!, field: 'acceptance' };
+    const d = readyDraft({ openQuestion: question, openQuestions: [question] });
+    await openDraft(() => d, { tasks_draft_start: accepted });
+    expect(start()).toBeDisabled();
+    expect(screen.getByTestId('draft-action-bar')).toHaveTextContent(question.options[0].text);
+    fireEvent.click(screen.getByRole('button', { name: '按默认启动' }));
+    expect(calls('tasks_draft_start')).toEqual([{ ...binding, mode: 'defaults' }]);
+    expect(calls('draft_answer')).toHaveLength(0);
+  });
+
+  it.each(['authorization', 'scope', 'irreversible', 'dependencies', 'delete', 'unknown'])(
+    'requires an explicit answer for %s and never delegates or starts',
+    async (field) => {
+      const question = { ...baseDraft().openQuestion!, field };
+      const d = readyDraft({ openQuestion: question, openQuestions: [question] });
+      await openDraft(() => d, { draft_answer: accepted });
+      expect(screen.queryByRole('button', { name: '按默认启动' })).toBeNull();
+      expect(screen.queryByText('由协调者决定并记录')).toBeNull();
+      expect(start()).toBeDisabled();
+      fireEvent.click(screen.getByRole('radio', { name: /直接清空并跳转/ }));
+      expect(calls('draft_answer')).toHaveLength(0);
+      fireEvent.click(screen.getByRole('button', { name: '确认并查看草稿' }));
+      expect(calls('draft_answer')).toEqual([{ ...binding, questionId: 'q-1', optionId: 'opt-1' }]);
+      expect(calls('tasks_draft_start')).toHaveLength(0);
+    },
+  );
+
+  it('stops investigation and waits for explicit confirmation to discard a draft', async () => {
+    const user = userEvent.setup();
+    let current = readyDraft({ coordinatorProgress: { status: 'running', toolCalls: [] } });
+    await openDraft(() => current, {
+      draft_investigate_stop: () => {
+        current = readyDraft();
+        return { taskId: current.task.id };
+      },
+      tasks_cancel: () => ({}),
+    });
+    expect(start()).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '停止自动整理' }));
+    await waitFor(() => expect(start()).toBeEnabled());
+    await user.click(screen.getByRole('button', { name: '丢弃草稿' }));
+    expect(calls('tasks_cancel')).toHaveLength(0);
+    await user.click(screen.getByRole('button', { name: '确认丢弃草稿和未保存内容' }));
+    expect(calls('tasks_cancel')).toEqual([{ taskId: 't-draft-1', expectedStatus: 'DRAFT' }]);
+    expect(calls('tasks_draft_start')).toHaveLength(0);
+  });
+});
+
+describe('42.2.1 versioned handoff to 42.3.3 confirmation', () => {
+  it('can save from the verified link, then starts only the re-read revision', async () => {
+    const user = userEvent.setup();
+    const revision = 'a'.repeat(64);
+    const nextRevision = 'b'.repeat(64);
+    const url = '?project=p&handoff=t-draft-1&revision=' + revision;
+    vi.stubGlobal('location', { pathname: '/', search: url, assign: vi.fn(), reload: vi.fn() });
+    let draft = readyDraft();
+    await openDraft(() => draft, {
+      draft_resolve: () => ({
+        handoff: {
+          taskId: draft.task.id,
+          projectId: 'p',
+          revision,
+          state: 'DRAFT',
+          shortId: '7512',
+          path: '/' + url,
+        },
+        needsYou: false,
+        summary: { acceptanceCount: 2, scopePathCount: null },
+      }),
+      draft_edit: () => {
+        draft = readyDraft({ revision: nextRevision, task: baseTask({ scope: 'reviewed' }) });
+        return accepted();
+      },
+      tasks_draft_start: accepted,
+    });
+    expect(calls('draft_resolve')).toEqual([{ projectId: 'p', taskId: 't-draft-1', revision }]);
+    expect(calls('draft_get')[0]).toEqual({
+      projectId: 'p',
+      taskId: 't-draft-1',
+      expectedRevision: revision,
+    });
+    await user.click(screen.getByRole('button', { name: '手工编辑' }));
+    const field = within(screen.getByTestId('manual-edit-form')).getByLabelText('修改范围');
+    await user.clear(field);
+    await user.type(field, 'reviewed');
+    await user.click(save());
+    await waitFor(() => expect(start()).toBeEnabled());
+    expect(calls('draft_edit')).toEqual([{ ...binding, patch: { scope: 'reviewed' } }]);
+    expect(calls('tasks_draft_start')).toHaveLength(0);
+    await user.click(start());
+    expect(calls('tasks_draft_start')).toEqual([
+      { ...binding, expectedRevision: nextRevision, mode: 'confirm' },
+    ]);
+    expect(calls('tasks_draft_start')[0].idempotencyKey).not.toEqual(
+      calls('draft_edit')[0].idempotencyKey,
+    );
+  });
+});
+
+it.each(['reviewer', 'policy'])(
+  'refuses contradictory %s readiness even for an otherwise routine default',
+  async (gate) => {
+    const question = { ...baseDraft().openQuestion!, field: 'acceptance' };
+    const d = readyDraft({ openQuestion: question, openQuestions: [question] });
+    d.readiness!.find((item) => item.gate === gate)!.state = 'missing';
+    await openDraft(() => d);
+    expect(screen.getByRole('button', { name: '按默认启动' })).toBeDisabled();
+    expect(screen.queryByText('由协调者决定并记录')).toBeNull();
+    expect(start()).toBeDisabled();
+    expect(calls('tasks_draft_start')).toHaveLength(0);
+  },
+);

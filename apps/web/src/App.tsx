@@ -4,6 +4,7 @@ import { api, ApiError, connectSession } from './api';
 import { Console } from './Console';
 import { chooseProject } from './model';
 import { AgentFleet } from './components/AgentFleet';
+import { DraftEntryNotice } from './components/DraftLanding';
 import { OnboardingWizard, type PendingWizardItem } from './components/OnboardingWizard';
 import { useConsolePage } from './hooks/useConsolePage';
 import { AppShell } from './components/AppShell';
@@ -19,6 +20,10 @@ import s from './App.module.css';
 export function App() {
   const { locale, tr } = useI18n();
   const { page, openPage } = useConsolePage();
+  const entry =
+    page.kind === 'draft' ? page.handoff : page.kind === 'home' ? page.prefill : undefined;
+  const invalidEntry = page.kind === 'home' && page.invalidEntry;
+  const needsSession = !!entry || invalidEntry || page.kind === 'draft';
   const [dismissedPendingId, setDismissedPendingId] = useState<string | null>(null);
   const client = useQueryClient();
   const prevLocale = useRef(locale);
@@ -43,6 +48,23 @@ export function App() {
     refetchInterval: 60_000,
     enabled: !!identity.data,
   });
+  // A direct draft URL may omit project. Pin the first selection for this
+  // visit so a background lastSelected change cannot replace a live editor.
+  const visit = useRef<{ page: typeof page; projectId: string } | undefined>(undefined);
+  const activeProjects =
+    projects.data?.filter((p) => !p.lifecycle || p.lifecycle === 'active') ?? [];
+  const wanted = new URLSearchParams(location.search).get('project');
+  const boundProject =
+    entry?.projectId ??
+    (page.kind === 'draft'
+      ? (wanted ?? (visit.current?.page === page ? visit.current.projectId : null))
+      : null);
+  const project = boundProject
+    ? activeProjects.find((p) => p.id === boundProject)
+    : chooseProject(activeProjects, wanted);
+  useEffect(() => {
+    visit.current = page.kind === 'draft' && project ? { page, projectId: project.id } : undefined;
+  }, [page, project]);
   const pendingWizards = useQuery({
     queryKey: ['wizard-pending'],
     queryFn: async () => {
@@ -70,24 +92,48 @@ export function App() {
     }
   }, [client, tr]);
   useEffect(() => {
-    if (unauthenticated && !autoConnectTried.current) {
+    if (!needsSession && unauthenticated && !autoConnectTried.current) {
       autoConnectTried.current = true;
       void reconnect();
     } else if (identity.data) {
       autoConnectTried.current = false;
     }
-  }, [unauthenticated, identity.data, reconnect]);
+  }, [unauthenticated, identity.data, reconnect, needsSession]);
+  if (
+    invalidEntry ||
+    (needsSession && ((!identity.data && identity.error) || (!projects.data && projects.error)))
+  )
+    return (
+      <main className={s.standalone}>
+        <DraftEntryNotice />
+      </main>
+    );
   if (identity.data && projects.data) {
-    const activeProjects = projects.data.filter((p) => !p.lifecycle || p.lifecycle === 'active');
-    const wanted = new URLSearchParams(location.search).get('project');
-    const project = chooseProject(activeProjects, wanted);
+    const user = identity.data;
+    if (
+      (boundProject && (!project || (!isWildcardOwner && !user.projects.includes(boundProject)))) ||
+      (entry &&
+        (user.identity !== 'user' ||
+          user.via !== 'command_center' ||
+          ('marker' in entry && user.role !== 'owner')))
+    )
+      return (
+        <main className={s.standalone}>
+          <DraftEntryNotice
+            prefill={!!entry && 'marker' in entry}
+            onBack={() => location.replace('/')}
+          />
+        </main>
+      );
     const pending =
       isWildcardOwner && pendingWizards.data?.length
         ? (pendingWizards.data.find((w) => w.projectId !== dismissedPendingId) ?? null)
         : null;
-    if (project && !pending)
+    if (project && (!pending || needsSession))
       return (
         <Console
+          key={JSON.stringify([user.id, project.id])}
+          sessionUnavailable={needsSession && (!!identity.error || !!projects.error)}
           page={page}
           openPage={openPage}
           identity={identity.data}

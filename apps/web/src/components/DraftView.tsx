@@ -1,38 +1,42 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { cx } from '../cx';
+import { optionLabel, routineRecommendation } from '../draft-question';
 import { useAction } from '../hooks/useAction';
-import { useBatonReaction } from '../hooks/useBatonReaction';
+import { useConfirmLeave } from '../hooks/useConsolePage';
+import { useDraftDecision } from '../hooks/useDraftDecision';
 import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import b from '../styles/button.module.css';
+import p from '../styles/page.module.css';
 import type {
-  AcceptanceVerify,
+  DraftStartMode,
   DraftViewData,
   IntegrationModelsView,
   ProjectView,
-  RiskLevel,
   StartAvailabilityReason,
-  StartAvailabilityView,
 } from '../types';
 import { ActionButton } from './ActionButton';
-import { DeveloperModelSelector, type DeveloperPreferenceValue } from './DeveloperModelSelector';
-import { DraftContractCard, type ManualEditPayload } from './DraftContractCard';
+import { DeveloperModelSelector } from './DeveloperModelSelector';
+import { DraftChanges } from './DraftChanges';
+import { DraftContractCard } from './DraftContractCard';
 import { DraftDiscussion } from './DraftDiscussion';
 import { DraftQuestionCard } from './DraftQuestionCard';
-import { Mascot } from './Mascot';
+import { DraftSummary, draftModeAvailable, hasDraftAssessment } from './DraftSummary';
 import { ErrorLine } from './Message';
-import s from './DraftView.module.css';
-import p from '../styles/page.module.css';
 import { Skeleton } from './Skeleton';
+import s from './DraftView.module.css';
 
 interface Props {
   taskId: string;
   project: ProjectView;
+  expectedRevision?: string;
+  canWrite?: boolean;
   onBack: () => void;
   onStarted: (taskId: string) => void;
-  justCreated?: boolean;
   onNavigate?: (href: string) => void;
+  onRevisionAccepted?: () => void;
+  onRepair?: (area: 'agents' | 'settings', href?: string) => void;
 }
 
 function defaultLinkLabel(reason: StartAvailabilityReason, locale: Locale): string {
@@ -44,34 +48,94 @@ function defaultLinkLabel(reason: StartAvailabilityReason, locale: Locale): stri
   return trStatic('前往处理', 'Resolve', locale);
 }
 
-/**
- * Full Task Formation / Draft View (Tasks 29.2 & 37.4 draft part).
- */
-export function DraftView({ taskId, project, onBack, onStarted, onNavigate, justCreated }: Props) {
-  const { event, play } = useBatonReaction();
+function repairArea(href: string, projectId: string) {
+  if (href === '/settings/projects/' + encodeURIComponent(projectId) + '/git') return 'settings';
+  if (!href.startsWith('/?')) return;
+  const params = new URLSearchParams(href.slice(2));
+  if (
+    params.getAll('project').length !== 1 ||
+    params.get('project') !== projectId ||
+    params.getAll('view').length !== 1 ||
+    [...params.keys()].some((key) => !['project', 'view', 'section', 'proposal'].includes(key))
+  )
+    return;
+  const view = params.get('view');
+  if (view === 'settings' || view === 'agents') return view;
+}
+
+interface Input {
+  kind: 'editor' | 'answer' | 'message' | 'model';
+  before: DraftViewData;
+  value: string;
+}
+
+export function DraftView({
+  taskId,
+  project,
+  onBack,
+  onStarted,
+  onNavigate,
+  expectedRevision,
+  canWrite = false,
+  onRevisionAccepted,
+  onRepair,
+}: Props) {
   const { locale, tr } = useI18n();
   const client = useQueryClient();
   const [talkOpen, setTalkOpen] = useState(false);
-  const [manualEditOpen, setManualEditOpen] = useState(false);
-  const [answerError, setAnswerError] = useState<string | null>(null);
-  const [discussError, setDiscussError] = useState<string | null>(null);
-  const [answering, setAnswering] = useState(false);
-  const [sendingMsg, setSendingMsg] = useState(false);
-  const [editing, setEditing] = useState(false);
-  const [editError, setEditError] = useState<string | null>(null);
-  const [retryingAutoDraft, setRetryingAutoDraft] = useState(false);
-  const [retryAutoDraftError, setRetryAutoDraftError] = useState<string | null>(null);
-  const autoOpenedForTask = useRef<string | null>(null);
+  const [input, setInput] = useState<Input | null>(null);
+  const [conflict, setConflict] = useState<DraftViewData | null>(null);
+  const [saved, setSaved] = useState<DraftViewData | null>(null);
+  const [startAccepted, setStartAccepted] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const opened = useRef(false);
+  const started = useRef(false);
   const actionBar = useRef<HTMLDivElement>(null);
+  const leaveGuard = useConfirmLeave(
+    !!input,
+    tr('还有未保存的内容，确定放弃并离开？', 'Discard unsaved changes and leave?'),
+  );
+  const manualEditOpen = input?.kind === 'editor';
 
+  // A handoff and a direct visit must never share an unverified cache entry.
+  // Keep this key stable while replacing the URL after a successful edit.
+  const [initialRevision] = useState(expectedRevision);
+  const verified = useRef<DraftViewData | null>(null);
   const draftQuery = useQuery({
-    queryKey: ['draft', taskId],
-    queryFn: () => api<DraftViewData>('draft_get', { taskId }),
+    queryKey: ['draft', project.id, taskId, initialRevision],
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const pinned = !verified.current && initialRevision;
+      const data = await api<DraftViewData>(
+        'draft_get',
+        {
+          projectId: project.id,
+          taskId,
+          ...(pinned ? { expectedRevision: pinned } : {}),
+        },
+        signal,
+      );
+      if (
+        data.task?.id !== taskId ||
+        data.task.projectId !== project.id ||
+        (pinned && (data.revision !== pinned || data.task.status !== 'DRAFT')) ||
+        (data.handoff &&
+          (data.handoff.projectId !== project.id ||
+            data.handoff.taskId !== taskId ||
+            data.handoff.revision !== data.revision))
+      ) {
+        throw new ApiError(tr('草稿链接已失效', 'Draft link expired'), 409);
+      }
+      if (!signal.aborted) verified.current ??= data;
+      return data;
+    },
     refetchInterval: (query) =>
       query.state.data?.coordinatorProgress?.status === 'running' ? 1000 : false,
   });
-
+  const draft = draftQuery.data;
   const modelsQuery = useQuery({
+    enabled: !!draft && canWrite,
     queryKey: ['integration-models', project.id],
     queryFn: () =>
       api<{ integrations?: IntegrationModelsView[] } | IntegrationModelsView[]>(
@@ -79,460 +143,517 @@ export function DraftView({ taskId, project, onBack, onStarted, onNavigate, just
         { projectId: project.id },
       ),
   });
-
-  const refreshDraft = () =>
-    Promise.all([
-      client.invalidateQueries({ queryKey: ['draft', taskId] }),
-      client.invalidateQueries({ queryKey: ['today', project.id] }),
-      client.invalidateQueries({ queryKey: ['needs-you'] }),
-    ]);
-
+  const integrations = Array.isArray(modelsQuery.data)
+    ? modelsQuery.data
+    : (modelsQuery.data?.integrations ?? []);
+  function refreshDraft() {
+    void client.invalidateQueries({ queryKey: ['today', project.id] });
+    void client.invalidateQueries({ queryKey: ['needs-you'] });
+    return draftQuery.refetch();
+  }
   const discard = useAction(
     async () => {
       await api('tasks_cancel', { taskId, expectedStatus: 'DRAFT' });
     },
     {
-      onSuccess: () => {
-        void refreshDraft();
+      onSuccess() {
+        leaveGuard.current = false;
+        void client.invalidateQueries({ queryKey: ['today', project.id] });
+        void client.invalidateQueries({ queryKey: ['needs-you'] });
         onBack();
       },
     },
   );
-  const stopInvestigation = useAction(async () => {
-    await api('draft_investigate_stop', { taskId });
-    await refreshDraft();
-  });
-
-  const startConfirm = useAction(
-    async () => {
-      await api('tasks_draft_start', { taskId, mode: 'confirm' });
+  const investigate = useAction(
+    async (mode: 'stop' | 'retry') => {
+      await api(mode === 'stop' ? 'draft_investigate_stop' : 'draft_investigate_retry', { taskId });
     },
     {
       onSuccess: () => {
         void refreshDraft();
-        onStarted(taskId);
       },
     },
   );
 
-  const startDefaults = useAction(
-    async () => {
-      await api('tasks_draft_start', { taskId, mode: 'defaults' });
-    },
-    {
-      onSuccess: () => {
-        void refreshDraft();
-        onStarted(taskId);
-      },
-    },
-  );
-
-  const draft = draftQuery.data ?? null;
-
-  useEffect(() => {
-    if (!draft) return;
-    if (autoOpenedForTask.current === draft.task.id) return;
-    if (
-      (draft.coordinatorProgress?.status === 'unavailable' ||
-        draft.coordinatorProgress?.status === 'idle') &&
-      !draft.task.scope.trim() &&
-      draft.task.acceptance.length === 0
-    ) {
-      autoOpenedForTask.current = draft.task.id;
-      setManualEditOpen(true);
-    }
-  }, [draft]);
-  const integrations: IntegrationModelsView[] = Array.isArray(modelsQuery.data)
-    ? modelsQuery.data
-    : (modelsQuery.data?.integrations ?? []);
-
-  const availability: StartAvailabilityView = draft?.startAvailability ?? {
-    confirm: { available: false, reasons: [] },
-    defaults: { available: false, reasons: [] },
-  };
-  const displayReasons =
-    availability.confirm.reasons.length > 0
-      ? availability.confirm.reasons
-      : availability.defaults.reasons;
-
-  async function handleAnswer(
-    questionId: string,
-    choice: {
-      optionId?: string;
-      optionIndex?: number;
-      coordinatorDecides?: boolean;
-      inferred?: boolean;
-    },
-  ) {
-    setAnswering(true);
-    setAnswerError(null);
-    try {
-      if (choice.inferred) {
-        await api('draft_inferred_confirm', {
-          taskId,
-          questionId,
-          optionIndex: choice.optionIndex,
-        });
-      } else
-        await api('draft_answer', {
-          taskId,
-          questionId,
-          optionId: choice.coordinatorDecides
-            ? 'coordinator_decides'
-            : (choice.optionId ?? String(choice.optionIndex ?? 0)),
-        });
-      play('hop');
-      await refreshDraft();
-    } catch (e) {
-      setAnswerError(
-        e instanceof Error ? e.message : tr('提交答复失败', 'Failed to submit answer'),
-      );
-    } finally {
-      setAnswering(false);
-    }
-  }
-
-  async function handleAcceptSuggestion(suggestionId: string) {
-    setEditing(true);
-    setEditError(null);
-    try {
-      await api('draft_suggestion_accept', { taskId, suggestionId });
-      await refreshDraft();
-    } catch (e) {
-      setEditError(
-        e instanceof Error ? e.message : tr('接受建议失败', 'Failed to accept suggestion'),
-      );
-    } finally {
-      setEditing(false);
-    }
-  }
-
-  async function handleManualEdit(patch: ManualEditPayload) {
-    setEditing(true);
-    setEditError(null);
-    try {
-      await api('draft_edit', { taskId, ...patch });
-      setManualEditOpen(false);
-      await refreshDraft();
-    } catch (e) {
-      setEditError(e instanceof Error ? e.message : tr('保存契约失败', 'Failed to save contract'));
-    } finally {
-      setEditing(false);
-    }
-  }
-
-  async function handleConfirmInvariant(invariantId: string, confirmed: boolean) {
-    setEditing(true);
-    setEditError(null);
-    try {
-      if (confirmed) {
-        await api('draft_invariant_confirm', { taskId, invariantId });
-      } else {
-        const nextInvariants = (draft?.invariants ?? []).map((inv) =>
-          inv.id === invariantId ? { ...inv, confirmedBy: undefined } : inv,
-        );
-        await api('draft_edit', { taskId, invariants: nextInvariants });
+  const decision = useDraftDecision(
+    ({ before, method }) => {
+      setInput(null);
+      setConflict(null);
+      if (method === 'tasks_draft_start') setStartAccepted(true);
+      else {
+        setSaved(before);
+        onRevisionAccepted?.();
       }
-      await refreshDraft();
-    } catch (e) {
-      setEditError(
-        e instanceof Error
-          ? e.message
-          : tr('更新不变量确认状态失败', 'Failed to update invariant confirmation'),
-      );
-    } finally {
-      setEditing(false);
+      void refreshDraft();
+    },
+    (before) => {
+      setConflict(before);
+      void refreshDraft();
+    },
+  );
+
+  const isDraft = draft?.task.status === 'DRAFT';
+  const writable = !!(
+    canWrite &&
+    isDraft &&
+    draft?.revision &&
+    /^[a-f0-9]{64}$/.test(draft.revision)
+  );
+  const busy =
+    decision.pending ||
+    !!decision.retry ||
+    discard.state === 'pending' ||
+    investigate.state === 'pending' ||
+    startAccepted;
+  useEffect(() => {
+    if (!draft || !writable || opened.current) return;
+    opened.current = true;
+    if (
+      ['idle', 'unavailable', 'budget_exceeded'].includes(draft.coordinatorProgress.status) &&
+      !draft.task.scope.trim() &&
+      !draft.task.scopePaths?.length &&
+      !draft.task.acceptance.length
+    ) {
+      setInput({ kind: 'editor', before: draft, value: '' });
     }
-  }
-
-  async function handleUpdateRiskLevel(riskLevel: RiskLevel) {
-    setEditing(true);
-    setEditError(null);
-    try {
-      await api('draft_edit', { taskId, riskLevel });
-      await refreshDraft();
-    } catch (e) {
-      setEditError(
-        e instanceof Error ? e.message : tr('更新风险等级失败', 'Failed to update risk level'),
-      );
-    } finally {
-      setEditing(false);
+  }, [draft, writable]);
+  useEffect(() => {
+    if (startAccepted && draft && !isDraft && !draftQuery.error && !started.current) {
+      started.current = true;
+      onStarted(taskId);
     }
-  }
+  }, [startAccepted, draft, isDraft, draftQuery.error, onStarted, taskId]);
 
-  async function handleUpdateAcceptanceVerify(acceptanceId: string, verify: AcceptanceVerify) {
-    setEditing(true);
-    setEditError(null);
-    try {
-      const current =
-        draft?.acceptanceItems && draft.acceptanceItems.length > 0
-          ? draft.acceptanceItems
-          : (draft?.task.acceptance ?? []).map((text, idx) => ({
-              id: `AC-${idx + 1}`,
-              text,
-              verify: { kind: 'command' as const, checkId: 'default' },
-            }));
-      const nextItems = current.map((ac) => (ac.id === acceptanceId ? { ...ac, verify } : ac));
-      await api('draft_edit', { taskId, acceptanceItems: nextItems });
-      await refreshDraft();
-    } catch (e) {
-      setEditError(
-        e instanceof Error
-          ? e.message
-          : tr('更新验收验证方式失败', 'Failed to update acceptance verification method'),
-      );
-    } finally {
-      setEditing(false);
-    }
-  }
-
-  async function handleDevPrefChange(next: DeveloperPreferenceValue | null) {
-    await api('draft_developer_preference_set', {
-      taskId,
-      integrationId: next ? next.integrationId : null,
-      model: next ? (next.model ?? null) : null,
-    });
-    await refreshDraft();
-  }
-
-  async function handleRetryAutoDraft() {
-    setRetryingAutoDraft(true);
-    setRetryAutoDraftError(null);
-    try {
-      await api('draft_investigate_retry', { taskId });
-      await Promise.all([
-        client.invalidateQueries({ queryKey: ['draft', taskId] }),
-        client.invalidateQueries({ queryKey: ['today', project.id] }),
-      ]);
-    } catch (e) {
-      setRetryAutoDraftError(
-        e instanceof Error ? e.message : tr('重试自动整理失败', 'Failed to retry auto-drafting'),
-      );
-    } finally {
-      setRetryingAutoDraft(false);
-    }
-  }
-
-  async function handleSendMessage(text: string) {
-    setSendingMsg(true);
-    setDiscussError(null);
-    try {
-      await api('draft_message_send', { taskId, text });
-      await refreshDraft();
-    } catch (e) {
-      setDiscussError(
-        e instanceof Error ? e.message : tr('发送消息失败', 'Failed to send message'),
-      );
-    } finally {
-      setSendingMsg(false);
-    }
-  }
-
-  const agentsHref = '/?' + new URLSearchParams({ project: project.id, view: 'agents' });
-
-  return (
-    <div className={s.page} data-testid="draft-view">
-      <div className={s.topRow}>
+  if (!draft)
+    return (
+      <div className={s.page} data-testid="draft-view">
         <button type="button" className={p.back} onClick={onBack}>
           {tr('← 今天', '← Today')}
         </button>
-        <div className={s.topActs}>
-          {draft?.task.status === 'DRAFT' && (
-            <ActionButton
-              type="button"
-              variant="ghost"
-              state={discard.state}
-              error={discard.error}
-              onClick={() => void discard.run()}
-            >
-              {tr('丢弃草稿', 'Discard draft')}
-            </ActionButton>
-          )}
-          {draft?.coordinatorProgress?.status === 'running' && (
-            <ActionButton
-              type="button"
-              variant="ghost"
-              state={stopInvestigation.state}
-              error={stopInvestigation.error}
-              onClick={() => void stopInvestigation.run()}
-            >
-              {tr('停止自动整理', 'Stop auto-drafting')}
-            </ActionButton>
-          )}
-        </div>
-      </div>
-      <section className={p.intro}>
-        <Mascot
-          mood={availability.confirm.available ? 'idle' : 'need'}
-          reaction={justCreated ? 'hop' : event?.reaction}
-        />
-        <div className={p.bubble} aria-live="polite">
-          {draft?.openQuestion
-            ? tr(
-                '先把下面这个关键问题定下来，确认无误后再启动。',
-                'Resolve the key question below first, then confirm and start.',
-              )
-            : manualEditOpen
-              ? tr(
-                  '填写目标、范围和验收条件，然后保存契约字段。',
-                  'Enter the goal, scope, and acceptance criteria, then save the contract fields.',
-                )
-              : availability.confirm.available
+        {draftQuery.error ? (
+          <ErrorLine
+            text={
+              initialRevision
                 ? tr(
-                    '契约已就绪，确认后即可启动任务。',
-                    'The contract is ready. Confirm to start the task.',
+                    '链接已失效或无权访问。请从菜单栏进入指挥台，按项目和短号找回草稿。',
+                    'This link expired or access was denied. Open the console from the menu bar and look up the project and short ID.',
                   )
-                : tr(
-                    '正在整理契约，你可以查看下方字段或补充细节。',
-                    'Drafting the contract. You can inspect fields below or add details.',
-                  )}
+                : draftQuery.error.message
+            }
+          />
+        ) : (
+          <Skeleton label={tr('正在读取草稿…', 'Loading draft…')} />
+        )}
+      </div>
+    );
+
+  const changed =
+    conflict ??
+    (input && input.before.revision !== draft.revision ? input.before : null) ??
+    (expectedRevision && expectedRevision !== draft.revision && !saved ? verified.current : null);
+  const blocked = busy || !writable || !!draftQuery.error || confirmDiscard;
+  const stale = !!changed;
+  const selected = input?.kind === 'answer' ? input.value : null;
+  const modelChanged =
+    input?.kind === 'model' &&
+    input.before.developerPreference?.integrationId !== draft.developerPreference?.integrationId;
+  const canInput = (kind: Input['kind']) => !blocked && !stale && (!input || input.kind === kind);
+  function edit(kind: Input['kind'], value: string | null) {
+    if (!value && kind !== 'editor') {
+      setInput(null);
+      return;
+    }
+    if (!draft || !canInput(kind)) return;
+    setInput({ kind, value: value ?? '', before: input?.before ?? draft });
+    setSaved(null);
+  }
+  function rebase() {
+    if (!draft || blocked || draftQuery.isFetching) return;
+    decision.reset();
+    setConflict(null);
+    setSaved(null);
+    // A choice may no longer mean the same thing even when its ID is reused.
+    setInput(input && input.kind !== 'answer' ? { ...input, before: draft } : null);
+    if (expectedRevision) onRevisionAccepted?.();
+  }
+  function navigate(href: string) {
+    const area = repairArea(href, project.id);
+    if (!area) return;
+    if (onRepair) onRepair(area, href);
+    else onNavigate?.(href);
+  }
+
+  const recommendation = routineRecommendation(draft);
+  const complete = hasDraftAssessment(draft);
+  const investigating = draft.coordinatorProgress.status === 'running';
+  const disableStart = blocked || !!input || stale || investigating || draftQuery.isFetching;
+  const canStart = (mode: DraftStartMode) =>
+    !disableStart && draftModeAvailable(draft, mode) && (mode === 'confirm' || !!recommendation);
+  const reasons = (draft.startAvailability?.confirm?.reasons ?? []).filter(
+    (r) => r.code !== 'open_blocking_question',
+  );
+  const agentsHref = '/?' + new URLSearchParams({ project: project.id, view: 'agents' });
+  const before = changed ?? saved;
+  const answer = draft.openQuestion;
+  const currentQuestion =
+    answer &&
+    answer.state === 'open' &&
+    answer.taskId === taskId &&
+    answer.specVersion === draft.task.specVersion;
+  return (
+    <div className={s.page} data-testid="draft-view">
+      <div className={s.topRow}>
+        <div className={s.topActs}>
+          <button type="button" className={p.back} onClick={onBack}>
+            {tr('← 今天', '← Today')}
+          </button>
+          <span className={s.tag}>
+            {isDraft ? tr('草稿', 'Draft') : draft.task.status} {draft.handoff?.shortId}
+          </span>
+          {draft.importedDiscussion?.submitter && (
+            <span className={s.fine}>
+              {' '}
+              · {tr('来自', 'From')} {draft.importedDiscussion.submitter}
+            </span>
+          )}
         </div>
-      </section>
-
-      <ErrorLine text={draftQuery.error?.message ?? editError} />
-
-      {draftQuery.isLoading && <Skeleton label={tr('正在读取草稿…', 'Loading draft…')} />}
-
-      {draft && (
-        <>
-          <div
-            className={cx(s.layout, !talkOpen && s.layoutSingle)}
-            onFocus={(event) => {
-              // The sticky bar wraps when actions or blocking reasons span multiple lines.
-              const bar = actionBar.current;
-              if (!bar || !event.target.matches(':focus-visible')) return;
-              const bottom = event.target.getBoundingClientRect().bottom;
-              const overlap = bottom + 8 - bar.getBoundingClientRect().top;
-              if (bar.offsetHeight && overlap > 0) window.scrollBy(0, Math.ceil(overlap));
-            }}
-          >
-            <div className={s.primary}>
-              <DraftQuestionCard
-                question={draft.openQuestion}
-                inferredAnswer={draft.inferredAnswer}
-                progress={draft.coordinatorProgress}
-                answering={answering}
-                answerError={answerError}
-                retrying={retryingAutoDraft}
-                retryError={retryAutoDraftError}
-                agentsHref={agentsHref}
-                onAnswer={(qid, choice) => void handleAnswer(qid, choice)}
-                onManualEdit={() => setManualEditOpen(true)}
-                onRetryAutoDraft={() => void handleRetryAutoDraft()}
-                onNavigate={onNavigate}
-              />
-
-              <DraftContractCard
-                draft={draft}
-                manualEditOpen={manualEditOpen}
-                canLaunch={availability.confirm.available}
-                busy={editing}
-                onToggleManualEdit={() => setManualEditOpen((v) => !v)}
-                onSaveManualEdit={handleManualEdit}
-                onAcceptSuggestion={handleAcceptSuggestion}
-                onConfirmInvariant={handleConfirmInvariant}
-                onUpdateRiskLevel={handleUpdateRiskLevel}
-                onUpdateAcceptanceVerify={handleUpdateAcceptanceVerify}
+        {writable && (
+          <div className={s.topActs}>
+            {investigating && (
+              <ActionButton
+                type="button"
+                variant="ghost"
+                state={investigate.state}
+                disabled={blocked}
+                error={investigate.error}
+                onClick={() => void investigate.run('stop')}
               >
-                <DeveloperModelSelector
-                  preference={draft.developerPreference}
-                  integrations={integrations}
-                  locked={draft.task.status !== 'DRAFT'}
-                  agentsHref={agentsHref}
-                  onChange={handleDevPrefChange}
-                />
-              </DraftContractCard>
-            </div>
-            {talkOpen && (
-              <aside className={s.aside} aria-label={tr('契约讨论侧栏', 'Contract discussion')}>
-                <DraftDiscussion
-                  open={talkOpen}
-                  messages={draft.messages}
-                  sending={sendingMsg}
-                  error={discussError}
-                  onSend={handleSendMessage}
-                />
-              </aside>
+                {tr('停止自动整理', 'Stop auto-drafting')}
+              </ActionButton>
             )}
-          </div>
-
-          <div ref={actionBar} className={s.bar} data-testid="draft-action-bar">
-            <div className={s.barIn}>
-              <div className={s.reasons} role="status">
-                {manualEditOpen && availability.confirm.available ? (
-                  tr('请先保存或取消编辑', 'Save or cancel your edits first')
-                ) : availability.confirm.available ? null : displayReasons.length > 0 ? (
-                  displayReasons.map((r, i) => (
-                    <span key={i}>
-                      {r.text}
-                      {r.link && (
-                        <a
-                          className={s.reasonLink}
-                          href={r.link}
-                          onClick={
-                            onNavigate
-                              ? (e) => {
-                                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0)
-                                    return;
-                                  e.preventDefault();
-                                  onNavigate(r.link!);
-                                }
-                              : undefined
-                          }
-                        >
-                          {defaultLinkLabel(r, locale)}
-                        </a>
-                      )}
-                    </span>
-                  ))
-                ) : (
-                  <span>
-                    {tr(
-                      '请补全契约或确认问题后再启动。',
-                      'Complete the contract or resolve open questions before starting.',
-                    )}
-                  </span>
-                )}
-              </div>
-
-              <div className={s.barActs}>
+            {confirmDiscard ? (
+              <>
                 <button
                   type="button"
                   className={b.ghost}
-                  aria-expanded={talkOpen}
-                  onClick={() => setTalkOpen((v) => !v)}
+                  disabled={busy}
+                  onClick={() => setConfirmDiscard(false)}
                 >
-                  {tr('调整契约', 'Adjust Contract')}
+                  {tr('取消', 'Cancel')}
                 </button>
                 <ActionButton
                   type="button"
-                  variant="ghost"
-                  state={startDefaults.state}
-                  error={startDefaults.error}
-                  timedOut={startDefaults.timedOut}
-                  disabled={manualEditOpen || !availability.defaults.available}
-                  pendingLabel={tr('启动中…', 'Starting…')}
-                  onClick={() => void startDefaults.run()}
+                  variant="secondary"
+                  state={discard.state}
+                  error={discard.error}
+                  disabled={busy || stale || !!draftQuery.error}
+                  onClick={() => void discard.run()}
                 >
-                  {tr('按默认启动', 'Start with Defaults')}
+                  {tr('确认丢弃草稿和未保存内容', 'Discard draft and unsaved changes')}
                 </ActionButton>
-                <ActionButton
-                  type="button"
-                  variant="primary"
-                  state={startConfirm.state}
-                  error={startConfirm.error}
-                  timedOut={startConfirm.timedOut}
-                  disabled={manualEditOpen || !availability.confirm.available}
-                  pendingLabel={tr('启动中…', 'Starting…')}
-                  onClick={() => void startConfirm.run()}
-                >
-                  {tr('确认并启动', 'Confirm & Start')}
-                </ActionButton>
-              </div>
-            </div>
+              </>
+            ) : (
+              <button
+                type="button"
+                className={b.ghost}
+                disabled={blocked || stale}
+                onClick={() => setConfirmDiscard(true)}
+              >
+                {tr('丢弃草稿', 'Discard draft')}
+              </button>
+            )}
           </div>
-        </>
+        )}
+      </div>
+      {draftQuery.error && (
+        <div role="alert" className={s.unavailCard}>
+          {tr(
+            '未能刷新草稿，已暂停修改和启动。',
+            'Could not refresh the draft. Changes and start are paused.',
+          )}
+          <button type="button" className={b.secondary} onClick={() => void refreshDraft()}>
+            {tr('重新读取', 'Reload')}
+          </button>
+        </div>
       )}
+      {before && <DraftChanges before={before} current={draft} conflict={stale} />}
+      {changed && !manualEditOpen && (
+        <div className={s.barActs}>
+          {(input?.kind === 'model' || input?.kind === 'message') && (
+            <span className={s.pendingInput}>
+              {tr('未提交内容', 'Unsubmitted text')} · {input.value}
+            </span>
+          )}
+          {modelChanged && (
+            <button
+              type="button"
+              className={b.secondary}
+              disabled={busy}
+              onClick={() => setInput(null)}
+            >
+              {tr(
+                '开发工具已变更，放弃原模型输入',
+                'Developer tool changed. Discard the original model ID',
+              )}
+            </button>
+          )}
+          {selected && (
+            <span>
+              {tr('之前选择', 'Previous choice')} ·{' '}
+              {changed.openQuestion?.options.find((o) => o.id === selected)?.text ?? selected}
+            </span>
+          )}
+          <button
+            type="button"
+            className={b.secondary}
+            disabled={blocked || draftQuery.isFetching || modelChanged}
+            onClick={rebase}
+          >
+            {tr('已核对当前版本', 'Use reviewed version')}
+          </button>
+        </div>
+      )}
+      {startAccepted && isDraft && (
+        <p role="status">
+          {tr(
+            '已收到启动回执，等待读取任务状态。',
+            'Start acknowledged. Waiting for current task status.',
+          )}
+          <button
+            type="button"
+            className={b.ghostCompact}
+            disabled={draftQuery.isFetching}
+            onClick={() => void refreshDraft()}
+          >
+            {tr('查询任务状态', 'Check task status')}
+          </button>
+        </p>
+      )}
+      <div
+        className={cx(s.layout, !talkOpen && s.layoutSingle)}
+        onFocus={(event) => {
+          const bar = actionBar.current;
+          if (!bar || !event.target.matches(':focus-visible')) return;
+          const overlap =
+            event.target.getBoundingClientRect().bottom + 8 - bar.getBoundingClientRect().top;
+          if (bar.offsetHeight && overlap > 0) window.scrollBy(0, Math.ceil(overlap));
+        }}
+      >
+        <div className={s.primary}>
+          <DraftQuestionCard
+            question={answer}
+            inferredAnswer={draft.inferredAnswer}
+            progress={draft.coordinatorProgress}
+            disabled={!canInput('answer') || (!!answer && !currentQuestion)}
+            selected={selected}
+            onSelect={(value) => edit('answer', value)}
+            allowDelegate={!!recommendation && draftModeAvailable(draft, 'defaults')}
+            onLater={() => {
+              if (selected) setInput(null);
+              else onBack();
+            }}
+            answering={busy}
+            retrying={busy || stale || !!draftQuery.error || confirmDiscard}
+            retryError={investigate.error}
+            agentsHref={agentsHref}
+            onAnswer={(questionId, choice) => {
+              if (!canInput('answer') || !currentQuestion || questionId !== answer.id) return;
+              if (choice.inferred && choice.optionIndex !== undefined)
+                void decision.send(draft, 'draft_inferred_confirm', {
+                  questionId,
+                  optionIndex: choice.optionIndex,
+                });
+              else if (choice.coordinatorDecides || choice.optionId)
+                void decision.send(draft, 'draft_answer', {
+                  questionId,
+                  optionId: choice.coordinatorDecides ? 'coordinator_decides' : choice.optionId!,
+                });
+            }}
+            onManualEdit={() => edit('editor', '')}
+            onRetryAutoDraft={writable ? () => void investigate.run('retry') : undefined}
+            onNavigate={navigate}
+          />
+          <DraftSummary
+            disableStart={disableStart}
+            allowDefaults={!!recommendation}
+            draft={draft}
+            project={project}
+            onNavigate={navigate}
+            onRepair={onRepair}
+          >
+            <DraftContractCard
+              draft={draft}
+              manualEditOpen={manualEditOpen}
+              busy={blocked || (!!input && !manualEditOpen) || (stale && draftQuery.isFetching)}
+              stale={stale}
+              onRebase={rebase}
+              onToggleManualEdit={() => {
+                if (manualEditOpen) {
+                  setInput(null);
+                  decision.reset();
+                } else edit('editor', '');
+              }}
+              onSaveManualEdit={async (patch) => {
+                if (manualEditOpen && canInput('editor'))
+                  await decision.send(draft, 'draft_edit', { patch });
+              }}
+              onAcceptSuggestion={async (suggestionId) => {
+                if (!blocked && !input && !stale)
+                  await decision.send(draft, 'draft_suggestion_accept', { suggestionId });
+              }}
+              onConfirmInvariant={async (invariantId, confirmed) => {
+                if (blocked || input || stale) return;
+                if (confirmed)
+                  await decision.send(draft, 'draft_invariant_confirm', { invariantId });
+                else
+                  await decision.send(draft, 'draft_edit', {
+                    patch: {
+                      invariants: draft.invariants.map((inv) =>
+                        inv.id === invariantId ? { ...inv, confirmedBy: undefined } : inv,
+                      ),
+                    },
+                  });
+              }}
+            >
+              <DeveloperModelSelector
+                preference={draft.developerPreference}
+                integrations={integrations}
+                locked={!canInput('model')}
+                agentsHref={agentsHref}
+                onRepair={() => navigate(agentsHref)}
+                customInput={input?.kind === 'model' ? input.value : ''}
+                onInput={(value) => edit('model', value)}
+                onChange={async (next) =>
+                  canInput('model') &&
+                  decision.send(draft, 'draft_developer_preference_set', {
+                    integrationId: next?.integrationId ?? null,
+                    model: next?.model ?? null,
+                  })
+                }
+              />
+            </DraftContractCard>
+          </DraftSummary>
+        </div>
+        {talkOpen && (
+          <aside className={s.aside} aria-label={tr('契约讨论侧栏', 'Contract discussion')}>
+            <DraftDiscussion
+              messages={draft.messages}
+              text={input?.kind === 'message' ? input.value : ''}
+              onText={(value) => edit('message', value)}
+              sending={decision.pending && input?.kind === 'message'}
+              disabled={!canInput('message')}
+              onSend={(text) => {
+                if (canInput('message')) void decision.send(draft, 'draft_message_send', { text });
+              }}
+            />
+          </aside>
+        )}
+      </div>
+      <div ref={actionBar} className={s.bar} data-testid="draft-action-bar">
+        <ErrorLine text={decision.error} />
+        {decision.retry && (
+          <button
+            type="button"
+            className={b.secondary}
+            disabled={decision.pending || !canWrite}
+            onClick={() => void decision.retry?.()}
+          >
+            {tr('结果未知，按原请求重试', 'Outcome unknown. Retry original request')}
+          </button>
+        )}
+        <div className={s.barIn}>
+          <div className={s.reasons} role="status">
+            {!writable ? (
+              tr(
+                '当前状态、会话或版本不允许修改草稿。',
+                'This state, session or revision does not allow edits.',
+              )
+            ) : stale ? (
+              tr('草稿已变化，先核对差异。', 'Review draft changes first.')
+            ) : input ? (
+              manualEditOpen ? (
+                tr('请先保存或取消编辑', 'Save or cancel your edits first')
+              ) : input.kind === 'message' ? (
+                tr('请先发送或清空补充内容', 'Send or clear your message first')
+              ) : input.kind === 'answer' ? (
+                tr('请先确认选择', 'Confirm your choice first')
+              ) : (
+                tr('请应用或取消自定义模型', 'Apply or cancel the custom model')
+              )
+            ) : investigating ? (
+              tr(
+                '正在只读调查，可以停止并手工填写。',
+                'Inspecting read-only. Stop to edit manually.',
+              )
+            ) : (
+              <>
+                {!complete && (
+                  <span>
+                    {tr('启动预检不完整，请保留草稿。', 'Preflight incomplete. Keep the draft.')}
+                  </span>
+                )}
+                {reasons.map((r, i) => (
+                  <span key={i}>
+                    {r.text}
+                    {r.link && repairArea(r.link, project.id) && (
+                      <a
+                        className={s.reasonLink}
+                        href={r.link}
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                          e.preventDefault();
+                          navigate(r.link!);
+                        }}
+                      >
+                        {defaultLinkLabel(r, locale)}
+                      </a>
+                    )}
+                  </span>
+                ))}
+                {recommendation && canStart('defaults') && (
+                  <span>
+                    {tr('按默认启动将采用并记录', 'Start with defaults will apply and record')} ·{' '}
+                    {optionLabel(recommendation)}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+          <div className={s.barActs}>
+            <button type="button" className={b.ghost} onClick={onBack} disabled={busy}>
+              {tr('保留草稿', 'Keep draft')}
+            </button>
+            <button
+              type="button"
+              className={b.secondary}
+              aria-expanded={talkOpen}
+              disabled={!talkOpen && !canInput('message')}
+              onClick={() => setTalkOpen((v) => !v)}
+            >
+              {tr('调整契约', 'Adjust Contract')}
+              {input?.kind === 'message' && !talkOpen ? ' •' : ''}
+            </button>
+            {recommendation && (
+              <button
+                type="button"
+                className={b.secondary}
+                disabled={!canStart('defaults')}
+                onClick={() => void decision.send(draft, 'tasks_draft_start', { mode: 'defaults' })}
+              >
+                {tr('按默认启动', 'Start with Defaults')}
+              </button>
+            )}
+            <button
+              type="button"
+              className={b.primary}
+              disabled={!canStart('confirm')}
+              onClick={() => void decision.send(draft, 'tasks_draft_start', { mode: 'confirm' })}
+            >
+              {tr('确认并启动', 'Confirm & Start')}
+            </button>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }

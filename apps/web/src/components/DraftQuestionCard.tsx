@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { cx } from '../cx';
+import { questionText, optionDetails, optionLabel } from '../draft-question';
 import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import type {
   CoordinatorProgressView,
@@ -13,9 +13,13 @@ import s from './DraftView.module.css';
 interface Props {
   question: OpenQuestion | null;
   inferredAnswer: InferredAnswer | null;
+  allowDelegate: boolean;
+  selected: string | null;
+  onSelect: (option: string | null) => void;
+  onLater: () => void;
+  disabled: boolean;
   progress: CoordinatorProgressView | null;
   answering: boolean;
-  answerError: string | null;
   retrying?: boolean;
   retryError?: string | null;
   agentsHref?: string;
@@ -54,9 +58,13 @@ function formatToolCall(call: CoordinatorToolCallView, locale: Locale): string {
 export function DraftQuestionCard({
   question,
   inferredAnswer,
+  allowDelegate,
+  selected,
+  onSelect,
+  onLater,
+  disabled,
   progress,
   answering,
-  answerError,
   retrying = false,
   retryError = null,
   agentsHref,
@@ -68,76 +76,42 @@ export function DraftQuestionCard({
   const { locale, tr } = useI18n();
   const [dismissed, setDismissed] = useState<string | null>(null);
   const suggestionKey = JSON.stringify(inferredAnswer);
-  const inferredLabel =
+  const inferredOption =
     inferredAnswer && question && inferredAnswer.questionId === question.id
-      ? (inferredAnswer.optionText ?? question.options[inferredAnswer.optionIndex]?.text ?? '')
+      ? question.options[inferredAnswer.optionIndex]
+      : undefined;
+  const inferredLabel =
+    inferredOption && (!inferredAnswer?.optionId || inferredAnswer.optionId === inferredOption.id)
+      ? optionLabel(inferredOption)
       : '';
+  const budget = progress?.status === 'budget_exceeded' || progress?.budgetExceeded;
+  const canAnswer = !disabled && !answering;
+  const choice = question?.options.find((option) => option.id === selected);
+  const delegate = allowDelegate && selected === 'coordinator_decides';
 
   return (
     <section aria-live="polite">
-      {progress?.status === 'unavailable' && (
+      {(progress?.status === 'unavailable' || budget) && (
         <div className={s.unavailCard} role="status">
-          <p className={s.unavailTitle}>{tr('协调者暂时不可用', 'Coordinator unavailable')}</p>
+          <p className={s.unavailTitle}>
+            {budget
+              ? tr('自动整理已达本次上限', 'Auto-drafting reached its limit')
+              : tr('协调者暂时不可用', 'Coordinator unavailable')}
+          </p>
           <p className={s.unavailReason}>
-            {progress.unavailableReason ||
+            {progress?.unavailableReason ||
               tr(
-                '当前无法自动整理契约，你可以直接手工填写，或稍后重试。',
-                'Auto-drafting is currently unavailable. You can fill in the contract manually or retry.',
+                '已保留最近一次有效内容，可以手工填写或重试。',
+                'The latest valid draft is available for manual editing or a retry.',
               )}
           </p>
           <div className={s.barActs}>
-            <button type="button" className={b.primaryCompact} onClick={onManualEdit}>
-              {tr('手工填写契约', 'Fill contract manually')}
-            </button>
-            {onRetryAutoDraft && (
-              <button
-                type="button"
-                className={b.ghostCompact}
-                disabled={retrying}
-                onClick={onRetryAutoDraft}
-              >
-                {retrying ? tr('正在重试…', 'Retrying…') : tr('重试自动整理', 'Retry auto-draft')}
-              </button>
-            )}
-            {agentsHref && (
-              <a
-                className={s.reasonLink}
-                href={agentsHref}
-                onClick={
-                  onNavigate
-                    ? (e) => {
-                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                        e.preventDefault();
-                        onNavigate(agentsHref);
-                      }
-                    : undefined
-                }
-              >
-                {tr('查看 Agent 状态', 'Check Agent status')}
-              </a>
-            )}
-          </div>
-          {retryError && (
-            <p className={s.fine} role="alert">
-              {retryError}
-            </p>
-          )}
-        </div>
-      )}
-
-      {(progress?.status === 'budget_exceeded' || progress?.budgetExceeded) && (
-        <div className={s.unavailCard} role="status">
-          <p className={s.unavailTitle}>
-            {tr('自动整理已达本次上限', 'Auto-drafting reached its limit')}
-          </p>
-          <p className={s.unavailReason}>
-            {tr(
-              '已保留最近一次有效内容，你可以直接手工填写契约，或重新尝试自动整理。',
-              'The latest valid draft has been kept. You can fill in the contract manually or retry auto-drafting.',
-            )}
-          </p>
-          <div className={s.barActs}>
-            <button type="button" className={b.primaryCompact} onClick={onManualEdit}>
+            <button
+              type="button"
+              className={b.primaryCompact}
+              disabled={disabled}
+              onClick={onManualEdit}
+            >
               {tr('手工填写契约', 'Fill contract manually')}
             </button>
             {onRetryAutoDraft && (
@@ -232,45 +206,88 @@ export function DraftQuestionCard({
               )}
             </span>
           </div>
-          <p className={s.qtext}>{question.text}</p>
-          {question.fromDiscussion && (
-            <p className={s.hintq}>
-              {tr(
-                '该问题来自导入的讨论，点一下确认才算数。',
-                'This question came from an imported discussion; click to confirm.',
-              )}
-            </p>
-          )}
-          <div className={s.opts}>
-            {question.options.slice(0, 4).map((opt, idx) => (
-              <button
-                key={opt.id || idx}
-                type="button"
-                className={cx(
-                  b.secondary,
-                  question.fromDiscussion && opt.recommended && s.optFromd,
+          <h2 className={s.qtext}>{questionText(question)}</h2>
+          <p className={s.hintq}>
+            {question.fromDiscussion
+              ? tr('讨论中的选择需要再次确认。', 'Confirm the choice from your discussion.')
+              : tr(
+                  '确认只会记录答复并更新草稿。开工还需要你确认。',
+                  'Your answer updates the draft. Starting requires a separate confirmation.',
                 )}
-                disabled={answering}
-                onClick={() => onAnswer(question.id, { optionId: opt.id, optionIndex: idx })}
-              >
-                <span>{opt.text}</span>
-                {opt.recommended && <i className={s.recTag}>{tr('推荐', 'Recommended')}</i>}
-                {question.fromDiscussion && opt.recommended && (
-                  <span className={s.tag}>{tr('讨论中选的', 'From discussion')}</span>
-                )}
-              </button>
-            ))}
+          </p>
+          <div className={s.opts} role="radiogroup" aria-label={questionText(question)}>
+            {question.options.slice(0, 4).map((opt, idx) => {
+              const { reason, patch } = optionDetails(opt);
+              return (
+                <label key={opt.id || idx}>
+                  <input
+                    type="radio"
+                    name="blocking-answer"
+                    checked={selected === opt.id}
+                    disabled={!canAnswer || !opt.id || opt.id === 'coordinator_decides'}
+                    onChange={() => onSelect(opt.id)}
+                  />
+                  <span>
+                    <b>{optionLabel(opt)}</b>
+                    {opt.recommended && <i className={s.recTag}>{tr('推荐', 'Recommended')}</i>}
+                    {question.fromDiscussion && opt.recommended && (
+                      <span className={s.tag}>{tr('讨论中选的', 'From discussion')}</span>
+                    )}
+                    {reason && <small>{reason}</small>}
+                    {opt.recommended && !reason && (
+                      <small>{tr('未提供推荐理由', 'No reason supplied')}</small>
+                    )}
+                    {patch != null && (
+                      <small>
+                        {tr('将更新', 'Will update')} · {JSON.stringify(patch)}
+                      </small>
+                    )}
+                  </span>
+                </label>
+              );
+            })}
+            {allowDelegate && (
+              <label>
+                <input
+                  type="radio"
+                  name="blocking-answer"
+                  checked={delegate}
+                  disabled={!canAnswer}
+                  onChange={() => onSelect('coordinator_decides')}
+                />
+                <span>
+                  {tr('由协调者决定并记录', 'Let coordinator decide & record')}
+                  <small>
+                    {tr(
+                      '采用推荐的验收行为，不扩大操作范围。',
+                      'Use the recommended acceptance behavior within the current scope.',
+                    )}
+                  </small>
+                </span>
+              </label>
+            )}
           </div>
-          <button
-            type="button"
-            className={s.delegate}
-            disabled={answering}
-            onClick={() => onAnswer(question.id, { coordinatorDecides: true })}
-          >
-            {tr('由协调者决定并记录', 'Let coordinator decide & record')}
-          </button>
+          <div className={s.answerActions}>
+            <button type="button" className={b.ghost} disabled={answering} onClick={onLater}>
+              {tr('稍后回答', 'Answer later')}
+            </button>
+            <button
+              type="button"
+              className={b.primary}
+              disabled={!canAnswer || (!choice && !delegate)}
+              onClick={() =>
+                onAnswer(
+                  question.id,
+                  delegate ? { coordinatorDecides: true } : { optionId: choice?.id },
+                )
+              }
+            >
+              {tr('确认并查看草稿', 'Confirm and review draft')}
+            </button>
+          </div>
 
-          {inferredAnswer &&
+          {!selected &&
+            inferredAnswer &&
             inferredAnswer.questionId === question.id &&
             inferredLabel &&
             dismissed !== suggestionKey && (
@@ -284,7 +301,7 @@ export function DraftQuestionCard({
                 <button
                   type="button"
                   className={b.primaryCompact}
-                  disabled={answering}
+                  disabled={!canAnswer}
                   onClick={() =>
                     onAnswer(question.id, {
                       inferred: true,
@@ -297,7 +314,7 @@ export function DraftQuestionCard({
                 <button
                   type="button"
                   className={b.secondaryCompact}
-                  disabled={answering}
+                  disabled={!canAnswer}
                   onClick={() => setDismissed(suggestionKey)}
                 >
                   {tr('不对，我自己选', 'Choose another option')}
@@ -312,12 +329,6 @@ export function DraftQuestionCard({
                 )}
               </div>
             )}
-
-          {answerError && (
-            <p className={s.fine} role="alert">
-              {answerError}
-            </p>
-          )}
         </article>
       )}
     </section>

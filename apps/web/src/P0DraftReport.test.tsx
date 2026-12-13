@@ -45,6 +45,7 @@ const makeTask = (patch: Partial<Task> = {}): Task => ({
 });
 
 const makeDraft = (patch: Partial<DraftViewData> = {}): DraftViewData => ({
+  revision: 'a'.repeat(64),
   task: makeTask(),
   fieldSources: { goal: 'user', scope: 'coordinator', acceptance: 'coordinator' },
   modifiedFields: [],
@@ -171,14 +172,11 @@ describe('P0 Draft fallback, retry, and field sync', () => {
       <DraftContractCard
         draft={initialDraft}
         manualEditOpen={false}
-        canLaunch={false}
         busy={false}
         onToggleManualEdit={vi.fn()}
         onSaveManualEdit={noop}
         onAcceptSuggestion={noop}
         onConfirmInvariant={noop}
-        onUpdateRiskLevel={noop}
-        onUpdateAcceptanceVerify={noop}
       />,
     );
 
@@ -187,14 +185,11 @@ describe('P0 Draft fallback, retry, and field sync', () => {
       <DraftContractCard
         draft={updatedDraft}
         manualEditOpen={false}
-        canLaunch={false}
         busy={false}
         onToggleManualEdit={vi.fn()}
         onSaveManualEdit={noop}
         onAcceptSuggestion={noop}
         onConfirmInvariant={noop}
-        onUpdateRiskLevel={noop}
-        onUpdateAcceptanceVerify={noop}
       />,
     );
 
@@ -203,14 +198,11 @@ describe('P0 Draft fallback, retry, and field sync', () => {
       <DraftContractCard
         draft={updatedDraft}
         manualEditOpen={true}
-        canLaunch={false}
         busy={false}
         onToggleManualEdit={vi.fn()}
         onSaveManualEdit={noop}
         onAcceptSuggestion={noop}
         onConfirmInvariant={noop}
-        onUpdateRiskLevel={noop}
-        onUpdateAcceptanceVerify={noop}
       />,
     );
 

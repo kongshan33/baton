@@ -4,6 +4,8 @@ import { api, ApiError } from './api';
 import { AllTasksView } from './components/AllTasksView';
 import { CircuitBreakWaiverView } from './components/CircuitBreakWaiverView';
 import { DraftView } from './components/DraftView';
+import { DraftFinder, DraftWorkspace } from './components/DraftLanding';
+import { QuickDraft } from './components/QuickDraft';
 import { AppShell } from './components/AppShell';
 import { Hero } from './components/Hero';
 import { ImportDiscussionDialog } from './components/ImportDiscussionDialog';
@@ -32,10 +34,18 @@ import b from './styles/button.module.css';
 import { needEntryId } from './components/deliveryStatus';
 import { validBlockNotice } from './components/mergeRecovery';
 import { deriveRows, greeting, mood, needHref } from './model';
-import type { IdentityView, NeedsYouItem, PolicyStatusView, ProjectView, TodayView } from './types';
+import type {
+  DraftResolveRequest,
+  IdentityView,
+  NeedsYouItem,
+  PolicyStatusView,
+  ProjectView,
+  TodayView,
+} from './types';
 
 interface Props {
   page: ConsolePage;
+  sessionUnavailable?: boolean;
   openPage: (page: ConsolePage, replace?: boolean) => void;
   identity: IdentityView;
   projects: ProjectView[];
@@ -77,7 +87,14 @@ function matchesNeed(page: ConsolePage, item: NeedsYouItem) {
 }
 
 /** The signed-in "today" page for one project. */
-export function Console({ identity, projects, project, page, openPage }: Props) {
+export function Console({
+  identity,
+  projects,
+  project,
+  page,
+  openPage,
+  sessionUnavailable,
+}: Props) {
   const { locale, tr } = useI18n();
   const client = useQueryClient();
   const today = useQuery({
@@ -105,6 +122,7 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
       client.invalidateQueries({ queryKey: ['delivery-history', project.id] }),
       client.invalidateQueries({ queryKey: ['needs-you'] }),
       client.invalidateQueries({ queryKey: ['projects'] }),
+      ...(sessionUnavailable ? [client.invalidateQueries({ queryKey: ['identity'] })] : []),
       ...['task-detail', 'checkpoints', 'task-report', 'agents'].map((key) =>
         client.invalidateQueries({ queryKey: [key] }),
       ),
@@ -125,10 +143,20 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
     [items, project.id],
   );
   const originItem = page.need ? needs?.find((item) => matchesNeed(page, item)) : undefined;
+  // Preserve an already opened editor while notices resync. A new link must pass its own check.
+  const [openedNotice, setOpenedNotice] = useState<ConsolePage>();
+  useEffect(() => {
+    if (page.kind === 'draft' && originItem) setOpenedNotice(page);
+  }, [page, originItem]);
+  const missingNotice = !!page.need && !originItem;
   const previousTaskId =
     page.kind === 'agents' ? page.routingTask : 'taskId' in page ? page.taskId : undefined;
   const isOwner = identity.role === 'owner';
   const userConsole = identity.identity === 'user' && identity.via === 'command_center';
+  const canDraft =
+    userConsole &&
+    (isOwner || identity.role === 'coordinator') &&
+    (identity.projects.includes(project.id) || (isOwner && identity.projects.includes('*')));
   const [hour] = useState(() => new Date().getHours());
   const hello = greeting(hour, locale);
   const [goal, setGoal] = useState('');
@@ -146,6 +174,11 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
     },
     [openPage],
   );
+  const openHandoff = (handoff: DraftResolveRequest) =>
+    openPage(
+      { kind: 'draft', taskId: handoff.taskId, handoff },
+      page.kind === 'home' && !!page.prefill,
+    );
   const draftRequest = useRef<{
     goal: string;
     manual: boolean;
@@ -295,11 +328,13 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
   const mergeCount =
     (data?.mergeQueue?.length ?? 0) +
     mergeNeeds.filter((item) => !queuedTasks.has(item.taskId!)).length;
-  // A signed-out session surfaces as 401 on a later request: start over at the login form.
-  const expired = today.error instanceof ApiError && today.error.status === 401;
+  // A draft or quick input may contain the only copy of unsaved text.
+  const expired =
+    !!sessionUnavailable || (today.error instanceof ApiError && today.error.status === 401);
+  const keepEditor = page.kind === 'draft' || (page.kind === 'home' && !!page.prefill);
   useEffect(() => {
-    if (expired) location.reload();
-  }, [expired]);
+    if (expired && !keepEditor) location.reload();
+  }, [expired, keepEditor]);
   return (
     <>
       <AppShell
@@ -345,7 +380,15 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
           </>
         }
       >
-        {page.need && !originItem ? (
+        {expired && keepEditor && (
+          <p role="alert">
+            {tr(
+              '当前无法核对会话，已保留输入并暂停提交。请从菜单栏重新连接。',
+              'Session unavailable. Your input is preserved. Reconnect from the menu bar before submitting.',
+            )}
+          </p>
+        )}
+        {page.need && !originItem && (
           <section role="status">
             <p>
               {needsQuery.error
@@ -382,29 +425,58 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
               {tr('查看最新待办', 'View current items')}
             </button>
           </section>
-        ) : page.kind === 'task' ? (
-          <p>{tr('正在打开任务…', 'Opening task…')}</p>
-        ) : page.kind === 'draft' ? (
-          <DraftView
-            key={page.taskId}
-            taskId={page.taskId}
-            justCreated={event?.reaction === 'hop' && event.taskId === page.taskId}
+        )}
+        {page.kind === 'home' && page.prefill ? (
+          <QuickDraft
+            key={page.prefill.marker}
+            request={page.prefill}
             project={project}
-            onBack={() => openPage({ kind: 'home' })}
-            onStarted={(id) => {
-              play('celebrate', id);
-              openPage({ kind: 'home' });
-              const goal = rows?.find((row) => row.task.id === id)?.task.goal.trim();
-              const title = goal && Array.from(goal).length <= 32 ? goal : id.slice(0, 8);
-              notify(tr(`已启动任务「${title}」`, `Started task “${title}”`));
+            offline={awaitingSnapshot || expired}
+            onBack={() => openPage({ kind: 'home' }, true)}
+            onCreated={(taskId) => {
+              play('hop', taskId);
+              openPage({ kind: 'draft', taskId }, true);
               void refresh();
             }}
-            onNavigate={(href) => {
-              if (!navigateLocalHref(href)) {
-                location.assign(href);
-              }
-            }}
+            onLocated={openHandoff}
           />
+        ) : missingNotice && openedNotice !== page ? null : page.kind === 'task' ? (
+          <p>{tr('正在打开任务…', 'Opening task…')}</p>
+        ) : page.kind === 'draft' ? (
+          <div key={JSON.stringify([project.id, page.taskId])} hidden={missingNotice}>
+            <DraftWorkspace
+              project={project}
+              identity={identity}
+              handoff={page.handoff}
+              onBack={() => openPage({ kind: 'home' }, true)}
+              onRefresh={() => void refresh()}
+            >
+              {(repair) => (
+                <DraftView
+                  taskId={page.taskId}
+                  canWrite={canDraft && !expired && !awaitingSnapshot && !missingNotice}
+                  expectedRevision={page.handoff?.revision}
+                  onRevisionAccepted={
+                    page.handoff || page.need
+                      ? () => openPage({ kind: 'draft', taskId: page.taskId }, true)
+                      : undefined
+                  }
+                  onRepair={repair}
+                  project={project}
+                  onBack={() => openPage({ kind: 'home' })}
+                  onStarted={(id) => {
+                    play('celebrate', id);
+                    openPage({ kind: 'home' });
+                    const goal = rows?.find((row) => row.task.id === id)?.task.goal.trim();
+                    const title = goal && Array.from(goal).length <= 32 ? goal : id.slice(0, 8);
+                    notify(tr(`已启动任务「${title}」`, `Started task “${title}”`));
+                    void refresh();
+                  }}
+                  onNavigate={navigateLocalHref}
+                />
+              )}
+            </DraftWorkspace>
+          </div>
         ) : page.kind === 'running' ? (
           <RunningView
             key={page.taskId}
@@ -545,7 +617,7 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
                   }
                   mood={data && needs ? mood(needs.length, data) : 'idle'}
                   greeting={hello}
-                  canAsk={['owner', 'coordinator'].includes(identity.role)}
+                  canAsk={canDraft}
                   goal={goal}
                   onGoal={setGoal}
                   onAsk={() => void createDraft.run(goal.trim())}
@@ -554,6 +626,7 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
                   onImport={() => setImportOpen(true)}
                 />
                 <ErrorLine text={createDraft.error} />
+                {userConsole && <DraftFinder project={project} onOpen={openHandoff} />}
                 <NeedsYou
                   needs={needs}
                   key={project.id}
@@ -606,17 +679,19 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
           await refresh();
         }}
       />
-      <ImportDiscussionDialog
-        open={importOpen}
-        projectId={project.id}
-        onClose={() => setImportOpen(false)}
-        onImported={(taskId) => {
-          setImportOpen(false);
-          play('hop', taskId);
-          openDraft(taskId);
-          void refresh();
-        }}
-      />
+      {canDraft && (
+        <ImportDiscussionDialog
+          open={importOpen}
+          projectId={project.id}
+          onClose={() => setImportOpen(false)}
+          onImported={(taskId) => {
+            setImportOpen(false);
+            play('hop', taskId);
+            openDraft(taskId);
+            void refresh();
+          }}
+        />
+      )}
     </>
   );
 }

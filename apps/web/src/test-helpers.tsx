@@ -2,8 +2,21 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import { vi } from 'vitest';
 import { App } from './App';
-import type { NeedsYouItem, TodayTask, TodayView } from './types';
-export const owner = { id: 'owner', role: 'owner', projects: ['p'] };
+import type {
+  DraftReadinessItem,
+  DraftStartFacts,
+  DraftSummaryRow,
+  NeedsYouItem,
+  TodayTask,
+  TodayView,
+} from './types';
+export const owner = {
+  id: 'owner',
+  role: 'owner',
+  identity: 'user',
+  via: 'command_center',
+  projects: ['p'],
+};
 export const project = {
   id: 'p',
   name: 'Libitu',
@@ -118,4 +131,48 @@ export function renderWithQuery(ui: React.ReactElement) {
 
 export function renderApp() {
   return renderWithQuery(<App />);
+}
+
+/** Web-only synthetic response in the shape published by A2. */
+export function draftAssessment() {
+  const gates: DraftReadinessItem['gate'][] = [
+    'draft',
+    'contract',
+    'target',
+    'identity',
+    'policy',
+    'checks',
+    'developer',
+    'reviewer',
+    'qa',
+    'capacity',
+  ];
+  const startFacts: DraftStartFacts = {
+    intent: 'complete',
+    projectId: 'p',
+    active: true,
+    repoAvailable: true,
+    targetRef: 'main',
+    targetHead: '1'.repeat(40),
+    pushAfterMerge: false,
+    pushRemote: null,
+    requireSigning: false,
+    currentPolicyHash: null,
+    trustedPolicyHash: null,
+    policyState: 'absent',
+    checkSetVersion: 1,
+    openProposalId: null,
+    missingIdentity: [],
+  };
+  const readiness: DraftReadinessItem[] = gates.map((gate) => ({
+    gate,
+    state: gate === 'qa' ? 'not_required' : 'ready',
+    code: gate === 'qa' ? 'qa_not_required' : 'ready',
+    text: gate === 'qa' ? '本次无需 QA' : '已满足',
+    blocks: [],
+  }));
+  const summary: DraftSummaryRow[] = [
+    { field: 'targetRef', source: 'project', ref: 'targetRef', text: 'main' },
+  ];
+  return { revision: 'a'.repeat(64), startFacts, summary, readiness };
 }
