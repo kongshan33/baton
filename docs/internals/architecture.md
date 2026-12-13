@@ -63,6 +63,8 @@ flowchart TD
 
 [入口与快照设计](specs/coordinator-command-center/design.md#design-42)复用上述节点。桌面、MCP 和 Web 仍通过 UI → API，业务确认仍由 Web 用户发出。队首受阻由 M 记录，V 为首页与通知提供同一事实。外部只读检查沿现有持久化队列进入检查与审查执行器，结果不能直接进入 M。只有另行授权的修复任务可走完整交付流程。总图节点、连线和 SQLite 写入者不变。
 
+[r1.1 接口交接](../reports/p6/42/round-1.md)在本地集成分支增加 v11 条目阻塞存储，复用 v10 的 operations、既有推送回执和同步状态。A1 只提供存储与类型，故障发现、授权命令与页面接线待 B1、C1、D1 和 I1。
+
 ### 交付流程
 
 ![从授权、派工、执行与验收到用户入队、重放、Git 操作和观测](baton-delivery.svg)

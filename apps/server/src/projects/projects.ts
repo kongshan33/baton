@@ -11,6 +11,7 @@ import {
   terminal,
   type Approval,
   type InputRequest,
+  type MergeBlock,
   type RoutingRetry,
   type Pipeline,
   type Task,
@@ -60,6 +61,7 @@ export interface ProjectRow {
 }
 
 export interface MergeEntrySnapshot {
+  mergeBlock?: MergeBlock;
   id: string;
   projectId: string;
   taskId: string;
@@ -462,6 +464,7 @@ export function listProjects(
 }
 
 export interface NeedsYouListItem {
+  mergeBlock?: MergeBlock;
   requestId?: string;
   retry?: RoutingRetry;
   itemId: string;

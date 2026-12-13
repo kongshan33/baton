@@ -433,6 +433,48 @@ export interface MergeCancellationView {
   cancelDisabledReason: 'command_center_required' | 'protected_state' | 'stop_requested' | null;
 }
 
+/** The one open pre-write problem for a queue entry, shared by the queue and inbox. */
+export interface MergeBlock {
+  entryId: string;
+  generation: number;
+  reason: 'target_missing' | 'identity_missing' | 'verification_unavailable';
+  firstSeen: number;
+  targetRef: string;
+  expectedHead: string | null;
+  operationId: string | null;
+}
+
+/** Echoed by the Web client. A version identifies stale input and never grants authority. */
+export interface MergeRecoveryBinding {
+  projectId: string;
+  entryId: string;
+  entryVersion: string;
+  generation: number | null;
+  operationId: string | null;
+}
+
+export type MergeRecoveryAction = 'recheck' | 'withdraw' | 'retry_push' | 'sync_local';
+export type MergeRecoveryRequest = MergeRecoveryBinding & { action: MergeRecoveryAction };
+export interface MergeRecoveryReply {
+  entryId: string;
+  accepted: true;
+}
+
+export interface MergeDeliveryReceipt {
+  targetRef: string;
+  remoteName: string | null;
+  revision: string | null;
+  push: 'not_pushed' | 'pushing' | 'unknown' | 'failed' | 'pushed' | null;
+  localSync: 'pending' | 'synced' | null;
+}
+
+export interface MergeRecoveryView {
+  binding: MergeRecoveryBinding;
+  block: MergeBlock | null;
+  receipt: MergeDeliveryReceipt;
+  allowedActions: MergeRecoveryAction[];
+}
+
 export interface Task {
   mergeFollowup?: {
     entryId: string;

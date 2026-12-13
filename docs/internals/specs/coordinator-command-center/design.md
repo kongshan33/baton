@@ -3849,6 +3849,16 @@ flowchart LR
 - 定时重查与“重新检查”走同一推进函数。当前条件满足时在事务中重读条目、当前调用权限、原入队决定、目标、候选、检查和策略。按 R10、R25 重放或要求更新授权。领取与解除阻塞原子化。并发重试或撤回只能有一个生效。取消不能删除正在对账的外部结果。
 - 推送成功的回执绑定原条目、远端、ref 和提交。只处理本地同步，禁止重新领取推送。重新采样当前本地引用 L，L 等于已推提交 S 则对账，L 为 S 的祖先则复核检出归属、索引、改动及同名文件，以 **当前 L** 做比较并交换。读写间引用变化即停止并重读。分叉、不可确认、文件碰撞均保留现场。区分更新 ref 后检出未完成，重启继续同一同步意图，不覆盖用户工作。
 
+#### r1.1 共享接口 · A1
+
+本轮只发布类型、存储与[交接样例](../../../reports/p6/42/round-1.md)。B1 先复现再接事实，C1 和 D1 并行消费约定。I1 统一接入命令、权限、推进与恢复。以下是接入后的行为约定。
+
+- v11 在 v10 上增加 `merge_entry_blocks`。条目 ID 全局唯一，项目归属和目标从 `merge_entries` 取得。每条目至多一行，解除时记 `cleared_at`，下次阻塞递增代次。时间为 UTC 毫秒。原因码为 `target_missing`、`identity_missing`、`verification_unavailable`。检测失败与确定缺失分开。同因保留初次时间和原预期提交，既有操作先对账。设置、解除限控制器事务。旧库迁移不回填推测的原因。
+- [公共类型](../../../../apps/server/src/domain/types.ts)定义 `MergeBlock`、`MergeRecoveryBinding`、`MergeRecoveryView` 和 `MergeRecoveryRequest`。队列条目可带 `recovery`，缺字段沿用旧版展示，不能从缺字段推断新动作。新视图的 `binding` 绑定项目、条目、不透明版本、活动阻塞代次和原操作号。版本由服务端对条目及其阻塞与操作状态计算，时间戳不能单独作版本。操作归属限定为本条目。版本仅用于判旧，每次写仍须核对当前权限与交付条件。
+- `recovery.receipt` 由原条目的远端、目标分支、压缩提交、推送回执与本地同步状态结合 operations 对账得到。远端不确定为 `unknown`，不得从超时推断 `failed`。只在明确拒推时允许 `retry_push`。已推而本地待同步只可能开放 `sync_local`。对账期间不发新写操作。保留旧 `pushStatus`、`execution` 与取消字段，不再存一套结果。
+- 同一 `MergeBlock` 投影到待办的 `mergeBlock`，`kind=merge_blocked`，`itemId=merge:<entryId>:<generation>`，`createdAt=firstSeen`。链接定位 `project/view=merge/entry/itemId/generation`，新类型必须核齐原项目、任务、条目及代次。通知只传定位与脱敏摘要，无授权能力。旧卡失效不代跳。待办不携带允许动作，打开队列重读权限。
+- 新的 `merge_recover` 仅接收 Web 用户的 `{...binding, action}`，不从客户端接收目标、身份、远端或推送开关。按现有权限体系复核，通过后按动作进入原推进、撤回或对账路径。返回 `{entryId, accepted: true}` 只表示受理，随后重读原条目。身份或渠道不符拒绝，失效绑定返回 409。阻塞后的旧式 `merge_process_next`、`merge_cancel` 不得绕过原代次校验，旧客户端可读、需升级后处理新动作。活动执行的取消与未领取的撤回分开。任何失败不得降级为无绑定重试。
+
 ### 42.2 入口与返回 · R37
 
 | 来源 | 传递内容与责任 | 无法继续时 |

@@ -12,6 +12,7 @@ import type {
   ImportedDiscussion,
   InferredAnswer,
   Invariant,
+  MergeBlock,
   OpenQuestion,
   Phase,
   Pipeline,
@@ -130,6 +131,7 @@ export interface ProjectView {
   lastSelected?: boolean;
 }
 export interface NeedsYouItem {
+  mergeBlock?: MergeBlock;
   requestId?: string;
   retry?: RoutingRetry;
   itemId: string;

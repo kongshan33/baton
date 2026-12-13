@@ -20,7 +20,7 @@ import { V6_CHECKS, V6_CORE, V6_PROJECTS, V6_TASK_SEARCH } from './schema-v6.js'
 import { V7_SCHEMA } from './schema-v7.js';
 
 /** Highest schema this build understands (DD-7). */
-export const LATEST_VERSION = 10;
+export const LATEST_VERSION = 11;
 /** Default stop-confirmation window for tasks (R4.3, R19.10). */
 export const STOP_CONFIRM_TIMEOUT_MS = 120_000;
 /** Default reassignment budget per task (R4). */
@@ -460,6 +460,29 @@ const steps: Step[] = [
       ).run(
         `migration:v10:${ctx.now}`,
         JSON.stringify({ from: 9, to: 10, at: ctx.now, backup: ctx.backup }),
+      );
+    },
+  },
+  {
+    to: 11,
+    run(db, ctx) {
+      // Keep the last generation after resolution so a repeated cause cannot revive an old link.
+      db.exec(`CREATE TABLE merge_entry_blocks(
+        entry_id TEXT PRIMARY KEY NOT NULL REFERENCES merge_entries(id) ON DELETE CASCADE,
+        generation INTEGER NOT NULL CHECK(generation > 0),
+        reason TEXT NOT NULL CHECK(reason IN ('target_missing','identity_missing','verification_unavailable')),
+        first_seen INTEGER NOT NULL, target_ref TEXT NOT NULL, expected_head TEXT,
+        operation_id TEXT, cleared_at INTEGER
+      ) STRICT;`);
+      if (ctx.backup)
+        db.prepare(
+          'INSERT INTO migration_log(id,from_version,to_version,backup_path,backup_sha256,migrated_ids,at) VALUES (?,?,?,?,?,?,?)',
+        ).run(randomUUID(), 10, 11, ctx.backup.path, ctx.backup.sha256, '[]', ctx.now);
+      db.prepare(
+        "INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,'',NULL,'migration.applied',?)",
+      ).run(
+        `migration:v11:${ctx.now}`,
+        JSON.stringify({ from: 10, to: 11, at: ctx.now, backup: ctx.backup }),
       );
     },
   },

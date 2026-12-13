@@ -21,6 +21,7 @@ import {
   type ExecutionView,
   type InputRequest,
   type MergeCancellationView,
+  type MergeRecoveryView,
   type Pipeline,
   type Policy,
   type Review,
@@ -1386,6 +1387,7 @@ export interface OverlappingLaterMergeView {
 }
 
 export interface MergeQueueEntryView extends MergeCancellationView {
+  recovery?: MergeRecoveryView;
   execution: ExecutionView | null;
   id: string;
   taskId: string;

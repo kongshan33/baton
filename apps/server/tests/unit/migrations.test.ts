@@ -17,6 +17,12 @@ import { resolve } from 'node:path';
 import fc from 'fast-check';
 import { Store } from '../../src/store/store.js';
 import {
+  clearMergeBlock,
+  readMergeBlock,
+  readMergeRecoveryBinding,
+  recordMergeBlock,
+} from '../../src/store/merge-blocks.js';
+import {
   LATEST_VERSION,
   V4_SCHEMA,
   backupDir,
@@ -102,7 +108,7 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
       assert.equal(version(copy), 4);
       assert.equal(copy.prepare('SELECT count(*) n FROM tasks').get()!.n, 1);
       copy.close();
-      // One backup taken before the first step; v4 -> v10 records each level against it.
+      // One backup taken before the first step; v4 -> v11 records each level against it.
       const log = db.prepare('SELECT * FROM migration_log ORDER BY from_version').all();
       assert.deepEqual(
         log.map((l) => [l.from_version, l.to_version, l.backup_path]),
@@ -113,6 +119,7 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
           [7, 8, backupPath],
           [8, 9, backupPath],
           [9, 10, backupPath],
+          [10, 11, backupPath],
         ],
       );
       assert.equal(log[0].from_version, 4);
@@ -300,7 +307,7 @@ test('41.3.3 v9 upgrade, v10 restart and restoration of the pre-operation backup
     store.put('tasks', seed.id, seed);
     assert.equal(store.hasOperations, false);
     store.close();
-    store = new Store(path);
+    store = new Store(path, { schemaVersion: 10 });
     const backup = store.db
       .prepare('SELECT backup_path,backup_sha256 FROM migration_log WHERE to_version=10')
       .get()!;
@@ -312,7 +319,7 @@ test('41.3.3 v9 upgrade, v10 restart and restoration of the pre-operation backup
       "INSERT INTO operations(id,task_id,owner,resource,step,doc,state,created_at) VALUES ('op','t','task:t','workspace:x','k','{}','pending',0)",
     );
     store.close();
-    store = new Store(path);
+    store = new Store(path, { schemaVersion: 10 });
     assert.equal(
       store.db.prepare("SELECT state FROM operations WHERE id='op'").get()?.state,
       'pending',
@@ -328,6 +335,79 @@ test('41.3.3 v9 upgrade, v10 restart and restoration of the pre-operation backup
     assert.equal(version(store.db), 9);
     assert.ok(!tables(store.db).includes('operations'));
     assert.deepEqual(store.get('tasks', 't'), seed);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('42.1.2 v11 preserves v10 queue facts and fences old block generations across restart', () => {
+  const dir = tempDir();
+  const path = resolve(dir, 'control.sqlite');
+  const key = { projectId: 'p', entryId: 'e' };
+  const input = {
+    ...key,
+    reason: 'target_missing' as const,
+    expectedHead: null,
+    operationId: null,
+    now: 10,
+  };
+  let store = new Store(path, { schemaVersion: 10 });
+  try {
+    store.put('tasks', 't', { id: 't', projectId: 'p', status: 'DONE' });
+    store.sql(`INSERT INTO merge_entries(id,project_id,task_id,candidate_id,position,state,
+      idempotency_key,target_branch,created_at,updated_at)
+      VALUES ('e','p','t','c',1,'queued','key','main',1,1)`);
+    const original = store.db.prepare('SELECT * FROM merge_entries').get();
+    assert.equal(readMergeBlock(store, 'p', 'e'), null);
+    store.close();
+    store = new Store(path);
+    assert.ok(store.hasMergeBlocks);
+    const backup = store.db
+      .prepare('SELECT backup_path FROM migration_log WHERE to_version=11')
+      .get()!;
+    const copy = new DatabaseSync(String(backup.backup_path), { readOnly: true });
+    try {
+      assert.equal(version(copy), 10);
+      assert.ok(!tables(copy).includes('merge_entry_blocks'));
+    } finally {
+      copy.close();
+    }
+    const binding = () => readMergeRecoveryBinding(store, 'p', 'e')!;
+    const originalVersion = binding().entryVersion;
+    assert.equal(binding().generation, null);
+    assert.throws(() => recordMergeBlock(store, input), /transaction/);
+    assert.throws(
+      () => store.tx(() => recordMergeBlock(store, { ...input, projectId: 'other' })),
+      /project/,
+    );
+    const first = store.tx(() => recordMergeBlock(store, input));
+    assert.equal(first.changed, true);
+    assert.equal(first.block.generation, 1);
+    assert.equal(first.block.targetRef, 'main');
+    assert.equal(readMergeBlock(store, 'other', 'e'), null);
+    const firstVersion = binding().entryVersion;
+    store.close();
+    store = new Store(path);
+    const again = store.tx(() => recordMergeBlock(store, { ...input, now: 11 }));
+    assert.deepEqual(again, { block: first.block, changed: false });
+    assert.equal(binding().entryVersion, firstVersion);
+    const identity = { ...input, reason: 'identity_missing' as const, now: 12 };
+    const second = store.tx(() => recordMergeBlock(store, identity));
+    assert.equal(second.block.generation, 2);
+    assert.notEqual(binding().entryVersion, firstVersion);
+    const clear = (generation: number) => clearMergeBlock(store, { ...key, generation, now: 13 });
+    assert.throws(() => store.tx(() => clear(1)), /stale/);
+    assert.equal(binding().generation, 2);
+    store.tx(() => clear(2));
+    assert.equal(readMergeBlock(store, 'p', 'e'), null);
+    assert.notEqual(binding().entryVersion, originalVersion);
+    const third = store.tx(() => recordMergeBlock(store, { ...identity, now: 14 }));
+    assert.equal(third.block.generation, 3);
+    assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM merge_entry_blocks').get()!.n, 1);
+    assert.deepEqual(store.db.prepare('SELECT * FROM merge_entries').get(), original);
+    store.sql("DELETE FROM merge_entries WHERE id='e'");
+    assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM merge_entry_blocks').get()!.n, 0);
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });
