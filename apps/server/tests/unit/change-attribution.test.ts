@@ -1,4 +1,4 @@
-import { commandCenterRpc } from '../support/draft-rpc.js';
+import { commandCenterRpc, reportVersions } from '../support/draft-rpc.js';
 import { tickAndWait } from '../support/tick.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -251,7 +251,7 @@ for (const mode of [
           taskId,
           candidateId: assurance.candidateId,
           specVersion: assurance.specVersion,
-          reportVersion: rpc('task_report_get', { taskId }).reportVersion,
+          ...reportVersions(rpc('task_report_get', { taskId })),
           idempotencyKey: 'audit-secret',
         };
         const sample = 'ghp_' + 'F'.repeat(36);

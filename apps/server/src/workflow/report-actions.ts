@@ -158,7 +158,7 @@ function dispositionOf(
   candidateId: string | null,
   policyVersion: number | undefined,
   entry: ReturnType<typeof reworkState>['entries'][number] | undefined,
-): ReportDisposition {
+) {
   const approval = candidateId
     ? reportApproval(store, task, candidateId, policyVersion).at(-1)
     : null;
@@ -171,21 +171,33 @@ function dispositionOf(
     WHERE id=? AND project_id=? AND task_id=? AND candidate_id=?`,
       )
       .get(entry.id, task.projectId, task.id, candidateId) as unknown as DeliveryRow | undefined);
-  // A generic parent relation may also be a split task. Rework writes both records.
+  // The relation survives feed retention. Older links need the original
+  // rework event as well, since a generic child can also be a split task.
   const returned = store.db
     .prepare(
-      `SELECT f.task_id FROM feed f JOIN relations r ON r.id=f.task_id
-    JOIN tasks t ON t.id=f.task_id AND t.project_id=f.project_id
-    WHERE f.kind='task.reworked' AND f.project_id=? AND json_extract(f.doc,'$.parentTaskId')=?
-    AND json_extract(r.doc,'$.parentId')=? AND json_extract(f.doc,'$.taskId')=f.task_id
-    ORDER BY f.cursor DESC LIMIT 1`,
+      `SELECT r.id AS task_id, json_extract(r.doc,'$.rework.at') AS at,
+       json_extract(r.doc,'$.rework.resultVersion') AS version
+     FROM relations r JOIN tasks t ON t.id=r.id AND t.project_id=?
+     WHERE json_extract(r.doc,'$.parentId')=? AND (
+       (json_extract(r.doc,'$.rework.candidateId')=? AND json_extract(r.doc,'$.rework.specVersion')=?)
+       OR (json_extract(r.doc,'$.rework') IS NULL AND EXISTS (
+         SELECT 1 FROM feed f WHERE f.kind='task.reworked' AND f.task_id=r.id AND f.project_id=t.project_id
+         AND json_extract(f.doc,'$.parentTaskId')=? AND json_extract(f.doc,'$.taskId')=r.id
+       ))
+     ) ORDER BY r.rowid DESC LIMIT 1`,
     )
-    .get(task.projectId, task.id, task.id);
-  return {
+    .get(task.projectId, task.id, candidateId, task.specVersion, task.id);
+  const disposition: ReportDisposition = {
     accepted: approval ? { eventId: approval.id, at: approval.createdAt ?? null } : null,
     enqueued: entry && row ? { entryId: entry.id, state: entry.state, at: row.created_at } : null,
-    returned: returned ? { taskId: String(returned.task_id), at: null } : null,
+    returned: returned
+      ? { taskId: String(returned.task_id), at: returned.at == null ? null : Number(returned.at) }
+      : null,
     delivery: row ? delivery(store, row) : null,
+  };
+  return {
+    disposition,
+    returnedVersion: typeof returned?.version === 'string' ? returned.version : null,
   };
 }
 
@@ -216,7 +228,7 @@ export function reportSnapshot(
   const matching = entries.filter((e) => e.candidate_id === candidateId);
   const entry = matching.at(-1);
   const withdrawn = matching.findLast((e) => e.state === 'cancelled')?.id ?? null;
-  const disposition = dispositionOf(
+  const { disposition, returnedVersion } = dispositionOf(
     store,
     task,
     candidateId,
@@ -310,7 +322,8 @@ export function reportSnapshot(
     candidateId,
     specVersion: task.specVersion,
   };
-  const version = resultVersion(result, withdrawn);
+  // Cancelling an entry as part of a return is not a separate user withdrawal.
+  const version = returnedVersion ?? resultVersion(result, withdrawn);
   const reportVersion = hash(
     JSON.stringify([
       'report-v2',

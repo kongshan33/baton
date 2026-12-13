@@ -273,6 +273,7 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
       const entry = rpc('merge_enqueue', {
         specVersion: a.specVersion,
         reportVersion: card.reportVersion,
+        resultVersion: card.decision.locator.resultVersion,
         projectId: 'p',
         taskId,
         candidateId: a.candidateId,
@@ -282,6 +283,9 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
       for (let i = 0; i < 12 && merged.state !== 'merged'; i++) {
         await tickAndWait(app);
         merged = rpc('merge_enqueue', {
+          specVersion: a.specVersion,
+          reportVersion: card.reportVersion,
+          resultVersion: card.decision.locator.resultVersion,
           projectId: 'p',
           taskId,
           candidateId: a.candidateId,

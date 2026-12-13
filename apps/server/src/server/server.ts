@@ -15,6 +15,7 @@ import { identityOf, viaOf } from './permissions.js';
 import { PROTOCOL_VERSION, type Lifecycle } from './discovery.js';
 import { serveStatic } from './static.js';
 import { menubarStatus } from './menubar-status.js';
+import { projectToday } from './today.js';
 import { parseLocale, withLocale } from '../domain/i18n.js';
 import { selectProject } from '../projects/projects.js';
 import type { NotificationChannel } from './notify.js';
@@ -195,14 +196,19 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
           if (identityOf(currentPrincipal) !== 'user')
             throw new ApiError(403, 'local user required');
           let redirectTo = redeemed.redirectTo;
-          const target = new URL(redirectTo, origin).searchParams;
-          if (redeemed.noticeTaskId && target.get('needKind') === 'merge_blocked') {
+          let target = new URL(redirectTo, origin).searchParams;
+          if (
+            redeemed.noticeTaskId &&
+            target.get('needKind') !== 'expired' &&
+            (target.has('itemId') || target.has('report'))
+          ) {
             redirectTo = app.resolveExchangeTarget(currentPrincipal, {
               projectId: redeemed.selectProjectId,
               taskId: redeemed.noticeTaskId,
               itemId: target.get('itemId') ?? undefined,
               target: redirectTo,
             }).redirectTo;
+            target = new URL(redirectTo, origin).searchParams;
           }
           const taskId =
             target.get('running') ??
@@ -303,7 +309,11 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
             );
             return;
           }
-          const resolved = app.resolveExchangeTarget(p, {
+          const current = auth.current(p);
+          owner(current);
+          if (via(req, current) !== 'cli' || identityOf(current) !== 'user')
+            throw new ApiError(403, 'local credential required');
+          const resolved = app.resolveExchangeTarget(current, {
             projectId: typeof payload.projectId === 'string' ? payload.projectId : undefined,
             taskId: typeof payload.taskId === 'string' ? payload.taskId : undefined,
             itemId: typeof payload.itemId === 'string' ? payload.itemId : undefined,
@@ -312,7 +322,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
           json(
             res,
             200,
-            createOpenLink(p, {
+            createOpenLink(current, {
               ...resolved,
               noticeTaskId: typeof payload.taskId === 'string' ? payload.taskId : undefined,
             }),
@@ -328,6 +338,8 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
             p,
             app.activeExecutions(),
             lifecycle === 'draining',
+            projectToday,
+            app.flow.now(),
           );
           if (req.headers['if-none-match'] === etag) {
             res.writeHead(304, {
@@ -424,7 +436,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
             const timer = setInterval(() => {
               try {
                 const current = principal(req);
-                for (const e of app.serviceEvents(current, cursor)) {
+                for (const e of app.serviceEvents(current, cursor, { strictCursor: true })) {
                   res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
                   cursor = e.cursor;
                 }
@@ -451,7 +463,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
           const timer = setInterval(() => {
             try {
               const current = principal(req);
-              for (const e of app.events(current, projectId, cursor)) {
+              for (const e of app.events(current, projectId, cursor, { strictCursor: true })) {
                 res.write('id: ' + e.cursor + '\ndata: ' + JSON.stringify(e) + '\n\n');
                 cursor = e.cursor;
               }

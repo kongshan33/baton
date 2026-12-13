@@ -66,7 +66,14 @@ test('41.4.3 a replaced request cannot redirect a notification or authorize a st
   assert.ok(second.retry);
   assert.equal(first.itemId, second.itemId);
   assert.notEqual(first.requestId, second.requestId);
-  assert.equal(notices().length, 2);
+  // Expired deliveries remain in history but never replay to the desktop.
+  assert.equal(notices().length, 1);
+  assert.equal(
+    store.db
+      .prepare("SELECT state FROM notice_deliveries WHERE notice_id=? AND channel='desktop'")
+      .get(notice.noticeId)?.state,
+    'unknown',
+  );
   const stale = new URL(app.resolveExchangeTarget(owner, notice).redirectTo, 'http://localhost');
   assert.equal(stale.searchParams.get('needKind'), 'expired');
   assert.equal(stale.searchParams.has('running'), false);
@@ -122,6 +129,7 @@ test('41.4.4 reads do not count as intervention and stale report actions cannot 
     candidateId,
     specVersion,
     reportVersion,
+    resultVersion: first.decision!.locator.resultVersion,
     idempotencyKey: 'decision',
     reason: 'edge case',
   };
@@ -149,6 +157,7 @@ test('41.4.4 reads do not count as intervention and stale report actions cannot 
       { specVersion: specVersion + 1 },
       { candidateId: 'stale' },
       { reportVersion: undefined },
+      { resultVersion: 'stale' },
     ])
       assert.throws(() => rpc(method, { ...original, ...changed }), { status: 409 });
   }
@@ -156,6 +165,16 @@ test('41.4.4 reads do not count as intervention and stale report actions cannot 
   assert.equal(store.all('tasks').length, tasks);
   const entry = rpc('merge_enqueue', original);
   assert.equal(rpc('merge_enqueue', original).id, entry.id);
+  for (const change of [
+    { reportVersion: 'other' },
+    { resultVersion: 'other' },
+    { commitMessage: 'fix: different' },
+  ])
+    assert.throws(() => rpc('merge_enqueue', { ...original, ...change }), { status: 409 });
+  assert.throws(
+    () => rpc('task_report_get', first.decision!.locator as unknown as Record<string, unknown>),
+    { status: 409 },
+  );
   assert.equal(count(), 1);
   const queued = read();
   assert.notEqual(queued.reportVersion, reportVersion);

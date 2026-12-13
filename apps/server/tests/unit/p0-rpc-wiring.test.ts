@@ -1,3 +1,4 @@
+import { reportVersions } from '../support/draft-rpc.js';
 import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -432,12 +433,20 @@ test('merge_queue_list, merge_cancel, merge_revert, HIGH_RISK audit project_id, 
         taskId: t1.id,
         candidateId: cand1.id,
         specVersion: t1.specVersion,
-        reportVersion: app.dispatch(owner, 'task_report_get', { taskId: t1.id }, 'command_center')
-          .reportVersion,
+        ...reportVersions(
+          app.dispatch(
+            owner,
+            'task_report_get',
+            { taskId: t1.id },
+            'command_center',
+            'fixture-session',
+          ),
+        ),
         idempotencyKey: 'enq-1',
         commitMessage: 'feat: add a.txt',
       },
       'command_center',
+      'fixture-session',
     );
 
     const list1 = app.dispatch(
@@ -510,12 +519,20 @@ test('merge_queue_list, merge_cancel, merge_revert, HIGH_RISK audit project_id, 
         taskId: t2.id,
         candidateId: cand2.id,
         specVersion: t2.specVersion,
-        reportVersion: app.dispatch(owner, 'task_report_get', { taskId: t2.id }, 'command_center')
-          .reportVersion,
+        ...reportVersions(
+          app.dispatch(
+            owner,
+            'task_report_get',
+            { taskId: t2.id },
+            'command_center',
+            'fixture-session',
+          ),
+        ),
         idempotencyKey: 'enq-2',
         commitMessage: 'feat: add b.txt',
       },
       'command_center',
+      'fixture-session',
     );
     assert.equal(enq2.state, 'queued');
 
@@ -586,16 +603,20 @@ test('task_rework enforces HIGH_RISK, preserves DONE immutability, cancels queue
         taskId: doneTask.id,
         candidateId: candidate.id,
         specVersion: doneTask.specVersion,
-        reportVersion: app.dispatch(
-          owner,
-          'task_report_get',
-          { taskId: doneTask.id },
-          'command_center',
-        ).reportVersion,
+        ...reportVersions(
+          app.dispatch(
+            owner,
+            'task_report_get',
+            { taskId: doneTask.id },
+            'command_center',
+            'fixture-session',
+          ),
+        ),
         idempotencyKey: 'enq-rework',
         commitMessage: 'feat: feature v1',
       },
       'command_center',
+      'fixture-session',
     );
     assert.equal(enq.state, 'queued');
 
@@ -611,23 +632,41 @@ test('task_rework enforces HIGH_RISK, preserves DONE immutability, cancels queue
       (err: unknown) => err instanceof ApiError && err.status === 403,
     );
 
-    const res = app.dispatch(
+    const previous = app.dispatch(
       owner,
-      'task_rework',
-      {
-        projectId: project.id,
-        taskId: doneTask.id,
-        candidateId: candidate.id,
-        specVersion: doneTask.specVersion,
-        reportVersion: app.dispatch(
-          owner,
-          'task_report_get',
-          { taskId: doneTask.id },
-          'command_center',
-        ).reportVersion,
-        reason: 'Missing edge case',
-      },
+      'task_report_get',
+      { taskId: doneTask.id },
       'command_center',
+      'fixture-session',
+    );
+    const input = {
+      ...previous.decision.locator,
+      idempotencyKey: 'return-done',
+      reason: 'Missing edge case',
+    };
+    const send = () =>
+      app.dispatch(owner, 'task_rework', input, 'command_center', 'fixture-session');
+    const res = send();
+    assert.equal(send().taskId, res.taskId);
+    const returned = app.dispatch(
+      owner,
+      'task_report_get',
+      { taskId: doneTask.id },
+      'command_center',
+      'fixture-session',
+    );
+    assert.equal(returned.decision.disposition.returned.taskId, res.taskId);
+    assert.equal(returned.decision.locator.resultVersion, previous.decision.locator.resultVersion);
+    assert.throws(
+      () =>
+        app.dispatch(
+          owner,
+          'task_rework',
+          { ...input, reason: 'different' },
+          'command_center',
+          'fixture-session',
+        ),
+      { status: 409 },
     );
     assert.equal(res.parentTaskId, doneTask.id);
     assert.ok(res.taskId && res.taskId !== doneTask.id);

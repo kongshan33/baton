@@ -12,6 +12,7 @@ import {
   NOTICE_RECEIPT_TIMEOUT_MS,
   notificationTitle,
   sanitizeNotificationBody,
+  setNotificationRule,
   type NoticeDeliveryDoc,
 } from '../../src/server/notify.js';
 import { listProjects, selectProject } from '../../src/projects/projects.js';
@@ -366,5 +367,94 @@ test('P7b: GET /menubar/status supports ETag/304 and local-only auth', async () 
       headers: { Authorization: `Bearer ${token}`, 'If-None-Match': etag! },
     });
     assert.equal(notModified.status, 304);
+  });
+});
+
+test('42.4.2 menu and Web share one original result and revalidate again at redemption', async () => {
+  await withServer(async ({ store, app, url, token }) => {
+    const projectId = 'proj-1',
+      taskId = 'done',
+      candidateId = 'candidate-1';
+    const task = makeTask(taskId, projectId, 'DONE');
+    store.put('projects', projectId, makeProject(projectId, 'Alpha', '/tmp/alpha'));
+    store.put('tasks', taskId, task);
+    store.put('candidates', candidateId, {
+      id: candidateId,
+      projectId,
+      taskId,
+      tree: 'tree',
+      base: 'base',
+      sha256: 'digest',
+      specVersion: 1,
+      inputSeq: 0,
+      policyVersion: 1,
+      createdAt: 1,
+    });
+    setNotificationRule(store, 'completed', { desktop: true });
+    store.sql(
+      "INSERT INTO events(id,task_id,version,kind,body) VALUES(?,?,?,'task.completed',?)",
+      'done-1',
+      taskId,
+      task.version,
+      JSON.stringify({ gate: { candidateId, specVersion: 1, inputSeq: 0 } }),
+    );
+    const p = { id: 'fixture', role: 'owner' as const, projects: ['*'], tokenHash: '' };
+    const read = (method: string, params: Record<string, unknown>) =>
+      app.dispatch(p, method, params, 'command_center', 'session');
+    const today = () => read('today_get', { projectId }).projection;
+    const item = today().sections.acceptance.items[0];
+    assert.equal(item.locator.candidateId, candidateId);
+    assert.deepEqual(read('task_report_get', item.locator).decision.locator, item.locator);
+    assert.equal(read('needs_you_list', {}).today.acceptance, 1);
+    const headers = { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' };
+    const res = await fetch(url + '/menubar/status', { headers });
+    assert.equal(((await res.json()) as { awaitingAcceptance: number }).awaitingAcceptance, 1);
+    const notice = app.serviceEvents(p).find((e) => e.kind === 'notice.deliver')!;
+    assert.equal(notice.target, item.path);
+    async function mint() {
+      const response = await fetch(url + '/exchange', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ projectId, taskId, itemId: candidateId, target: item.path }),
+      });
+      assert.equal(response.status, 200);
+      return ((await response.json()) as { url: string }).url;
+    }
+    const good = await mint();
+    assert.equal((await fetch(good, { redirect: 'manual' })).headers.get('location'), item.path);
+    const late = await mint();
+    const save = { key: item.view.key, action: 'save', expectedRevision: 0 };
+    assert.throws(() => app.dispatch(p, 'today_view_set', save, 'cli'), { status: 403 });
+    assert.equal(read('today_view_set', save).duplicate, false);
+    assert.equal(read('today_view_set', save).duplicate, true);
+    assert.equal(today().counts.acceptance, 0);
+    assert.equal(
+      app.serviceEvents(p).some((e) => e.kind === 'notice.deliver'),
+      false,
+    );
+    assert.equal(read('needs_you_list', {}).today.acceptance, 0);
+    store.sql("UPDATE projects SET target_branch='other' WHERE id=?", projectId);
+    assert.throws(() => read('task_report_get', item.locator), { status: 409 });
+    const redirect = (await fetch(late, { redirect: 'manual' })).headers.get('location')!;
+    assert.equal(new URL(redirect, url).searchParams.get('needKind'), 'expired');
+    assert.equal(new URL(redirect, url).searchParams.has('report'), false);
+  });
+});
+
+test('42.4.2 a full filtered service page cannot strand the next refresh', async () => {
+  await withServer(async ({ app, store }) => {
+    const owner = { id: 'fixture', role: 'owner' as const, projects: ['proj-1'], tokenHash: '' };
+    store.tx(() => {
+      for (let i = 0; i < 500; i++)
+        app.emitServiceEvent('notice.deliver', { projectId: 'private', taskId: 'task' });
+      app.emitServiceEvent('service.status', { draining: true });
+    });
+    assert.deepEqual(
+      app.serviceEvents(owner).map((e) => e.kind),
+      ['service.status'],
+    );
+    const last = app.serviceEvents(owner)[0].cursor;
+    store.put('service_meta', 'feed_floor', { cursor: last + 1 });
+    assert.throws(() => app.serviceEvents(owner, last, { strictCursor: true }), { status: 410 });
   });
 });

@@ -69,6 +69,9 @@ import type { Integration } from '../domain/types.js';
 import { fleetAgents } from './fleet.js';
 import { checkHandlers } from './check-handlers.js';
 import { hash } from '../domain/hash.js';
+import { sameReport } from '../domain/report-version.js';
+import { projectToday, todayNotice } from './today.js';
+import { applyTodayChange, paginateToday, todayMenuCounts } from './today-shared.js';
 import { tr } from '../domain/i18n.js';
 import { Workspaces, changedTreePaths, git } from '../workspace/workspace.js';
 import {
@@ -120,7 +123,7 @@ import {
 } from './auth.js';
 import { resetLocalCredential, type KeychainBackend } from './access.js';
 import { redact } from './redact.js';
-import { handleNeedsYouList, resolveNeed, visibleNeeds } from './needs-you.js';
+import { expiredNeedTarget, handleNeedsYouList, resolveNeed, visibleNeeds } from './needs-you.js';
 import { tasksList, type StatusFilter } from './task-list.js';
 import {
   Notifier,
@@ -362,6 +365,7 @@ const AUTO_NOTIFY_EVENT_KINDS = new Set([
   'acceptance.required',
   'project.repo_unavailable',
   'task.done',
+  'task.completed',
   'task.failed',
   'merge.merged',
   'merge.failed',
@@ -461,7 +465,7 @@ export class App {
         options.issueCredentials ??
         ((dir, projectId) => issueProjectMcpCredentials(dir, projectId)),
     });
-    this.notifier = new Notifier(store);
+    this.notifier = new Notifier(store, () => this.flow.now(), todayNotice);
     this.caches.onReady(({ projectId, lockfileHash, jobId }) =>
       this.withCore(projectId, (core) =>
         core.resolveDependencyRequests(projectId, lockfileHash, jobId),
@@ -755,13 +759,26 @@ export class App {
       ['task', 'draft', 'running', 'report'].some((k) => query.has(k) && query.get(k) !== taskId)
     )
       throw new ApiError(409, 'notification target changed');
+    if (taskId && query.has('report') && !query.has('needKind')) {
+      return {
+        redirectTo: this.notifier.resolveResultNotice(p, {
+          projectId,
+          taskId,
+          itemId: itemId || undefined,
+          target: rawTarget,
+        }),
+        selectProjectId: projectId,
+      };
+    }
     const task = taskId ? this.task(p, taskId) : null;
     if (task && task.projectId !== projectId) throw new ApiError(403, 'task access denied');
-    if (itemId && itemId !== taskId)
+    if (itemId && (itemId !== taskId || query.has('needKind')))
       return {
         redirectTo: resolveNeed(this.store, p, projectId, taskId, itemId, query),
         selectProjectId: projectId,
       };
+    if (task?.status === 'DONE' && itemId)
+      return { redirectTo: expiredNeedTarget(projectId, itemId), selectProjectId: projectId };
     const params = new URLSearchParams({ project: projectId });
     if (task)
       params.set(
@@ -852,22 +869,41 @@ export class App {
     if (!Number.isSafeInteger(after) || after < 0) throw new ApiError(400, 'invalid cursor');
     this.syncEvents();
     if (options.strictCursor) this.checkFeedCursor(after);
-    return this.store.db
-      .prepare('SELECT * FROM feed WHERE project_id=? AND cursor>? ORDER BY cursor LIMIT 500')
-      .all(SERVICE_FEED_SCOPE, after)
-      .filter((e) => {
-        if (e.kind !== 'notice.deliver') return true;
-        const notice = JSON.parse(String(e.doc));
-        return this.notifier.canStreamDesktopNotice(p, notice);
-      })
-      .map((e) => {
-        const payload = JSON.parse(String(e.doc)) as Record<string, unknown>;
-        return {
-          cursor: Number(e.cursor),
-          kind: String(e.kind),
-          ...payload,
-        };
-      });
+    // Private deliveries can occupy an entire page. A filtered page cannot
+    // strand the client at its previous cursor or replay an expired banner.
+    const service = this.store.db.prepare(
+      'SELECT cursor,kind,doc FROM feed WHERE project_id=? AND cursor>? ORDER BY cursor LIMIT 500',
+    );
+    const events: { cursor: number; kind: string; [key: string]: unknown }[] = [];
+    let scanned = after;
+    do {
+      const page = service.all(SERVICE_FEED_SCOPE, scanned);
+      for (const row of page) {
+        scanned = Number(row.cursor);
+        const payload = JSON.parse(String(row.doc));
+        if (row.kind === 'notice.deliver' && !this.notifier.canStreamDesktopNotice(p, payload))
+          continue;
+        events.push({ ...payload, cursor: scanned, kind: String(row.kind) });
+      }
+      if (page.length < 500) break;
+    } while (!events.length);
+    // Queue, project and view changes can be committed without a core event.
+    // Refresh once for the latest visible change without sending project data.
+    if (!events.length) {
+      const scope = p.projects.includes('*') ? [] : p.projects;
+      const change = this.store.db
+        .prepare(
+          "SELECT cursor FROM feed WHERE cursor>? AND project_id<>? AND project_id<>''" +
+            (scope.length || !p.projects.includes('*')
+              ? ' AND project_id IN (' + scope.map(() => '?').join(',') + ')'
+              : '') +
+            (p.taskIds ? ' AND task_id IN (' + p.taskIds.map(() => '?').join(',') + ')' : '') +
+            ' ORDER BY cursor DESC LIMIT 1',
+        )
+        .get(after, SERVICE_FEED_SCOPE, ...scope, ...(p.taskIds ?? []));
+      if (change) events.push({ cursor: Number(change.cursor), kind: 'service.status' });
+    }
+    return events;
   }
   events(p: Principal, projectId: string, after = 0, options: { strictCursor?: boolean } = {}) {
     projectAccess(p, projectId);
@@ -1388,6 +1424,47 @@ export class App {
       throw new ApiError(403, `${method} is not permitted for execution agents`);
     }
   }
+  /** Match a retry to the exact Web decision, even after the report changes. */
+  private reportCommand(ctx: RpcContext, a: Record<string, any>, action: 'enqueue' | 'rework') {
+    const p = ctx.principal;
+    owner(p);
+    requireCookieSession(ctx.cookieSession);
+    if (!isCommandCenterUser(ctx)) throw new ApiError(403, 'command center user required');
+    if (this.draining) throw new ApiError(409, 'service is draining');
+    const task = this.task(p, text(a.taskId, 'taskId', 200));
+    const { projectId, id: taskId } = task;
+    if (projectId !== a.projectId) throw new ApiError(403, 'task access denied');
+    this.projectRow(p, projectId);
+    const idempotencyKey = text(a.idempotencyKey, 'idempotencyKey', 200);
+    const key = 'report-write:' + hash(JSON.stringify([p.id, idempotencyKey]));
+    const digest = hash(
+      JSON.stringify([
+        action,
+        projectId,
+        taskId,
+        a.candidateId,
+        a.specVersion,
+        a.resultVersion,
+        a.reportVersion,
+        action === 'enqueue' ? a.commitMessage : a.reason,
+      ]),
+    );
+    const prior = this.store.get<{ digest: string; id: string }>('submissions', key);
+    if (prior) {
+      if (prior.digest !== digest) throw new Conflict('report command key reused');
+    } else {
+      requireReportAction(this.store, task, true, a, action, this.flow.now());
+    }
+    return {
+      prior,
+      record: (id: string) => {
+        this.store.put('submissions', key, { taskId, digest, id });
+        this.emit(projectId, 'today.changed', {}, taskId);
+        this.emitServiceEvent('service.status');
+      },
+    };
+  }
+
   private projectHandlers(): RpcHandlerMap {
     return {
       policy_status: ({ principal: p }, a) => {
@@ -1677,30 +1754,23 @@ export class App {
         const idempotencyKey = text(a.idempotencyKey, 'idempotencyKey', 200);
         try {
           return this.store.tx(() => {
-            const task = this.task(p, taskId);
-            if (task.projectId !== projectId) throw new ApiError(403, 'task access denied');
-            const prior = this.store.db
+            const { prior, record } = this.reportCommand(ctx, a, 'enqueue');
+            const row = this.store.db
               .prepare(
-                'SELECT task_id,project_id,candidate_id FROM merge_entries WHERE idempotency_key=?',
+                'SELECT id,task_id,project_id,candidate_id FROM merge_entries WHERE idempotency_key=?',
               )
               .get(idempotencyKey);
-            if (prior) {
-              if (
-                prior.task_id !== taskId ||
-                prior.project_id !== projectId ||
-                prior.candidate_id !== candidateId
-              )
-                throw new Conflict('merge idempotency key reused for another candidate');
-            } else
-              requireReportAction(
-                this.store,
-                task,
-                isCommandCenterUser(ctx),
-                a,
-                'enqueue',
-                this.flow.now(),
-              );
-            return enqueueMerge(this.store, {
+            if (
+              (prior || row) &&
+              (!prior ||
+                !row ||
+                row.id !== prior.id ||
+                row.task_id !== taskId ||
+                row.project_id !== projectId ||
+                row.candidate_id !== candidateId)
+            )
+              throw new Conflict('merge idempotency key reused or receipt unavailable');
+            const entry = enqueueMerge(this.store, {
               projectId,
               taskId,
               candidateId,
@@ -1710,6 +1780,8 @@ export class App {
                   ? undefined
                   : text(a.commitMessage, 'commitMessage', 20000),
             });
+            if (!prior) record(entry.id);
+            return entry;
           });
         } catch (e) {
           if (e instanceof Conflict) throw new ApiError(409, e.message);
@@ -1943,7 +2015,12 @@ export class App {
         this.project(p, projectId);
         return selectProject(this.store, projectId);
       },
-      needs_you_list: ({ principal: p }, a) => handleNeedsYouList(this.store, p, a),
+      needs_you_list: ({ principal: p }, a) => {
+        const page = handleNeedsYouList(this.store, p, a);
+        return a.projectId === undefined && !a.cursor
+          ? { ...page, today: todayMenuCounts(this.store, p, projectToday, this.flow.now()) }
+          : page;
+      },
       project_remove_preview: ({ principal: p }, a) => {
         const projectId = text(a.projectId, 'projectId', 200);
         this.project(p, projectId);
@@ -2331,8 +2408,38 @@ export class App {
         }
         return this.submit(ctx.principal, a, undefined, ctx.via);
       },
-      today_get: ({ principal: p }, a) => {
-        projectAccess(p, a.projectId);
+      today_view_set: (ctx, a) => {
+        if (this.draining) throw new ApiError(409, 'service is draining');
+        return this.store.tx(() => {
+          const receipt = applyTodayChange(
+            this.store,
+            ctx,
+            ctx.cookieSession,
+            a,
+            projectToday,
+            this.flow.now(),
+          );
+          if (!receipt.duplicate) {
+            this.emit(a.key.projectId, 'today.changed', {}, a.key.taskId);
+            this.emitServiceEvent('service.status');
+          }
+          return receipt;
+        });
+      },
+      today_get: (ctx, a) => {
+        const p = ctx.principal;
+        const projectId = text(a.projectId, 'projectId', 200);
+        this.projectRow(p, projectId);
+        const rows = projectToday(this.store, p, projectId, {
+          now: this.flow.now(),
+          canWrite: !!ctx.cookieSession && isCommandCenterUser(ctx) && !this.draining,
+        });
+        const projection = paginateToday(p, rows, {
+          projectId,
+          section: a.section,
+          cursor: a.cursor,
+          limit: a.limit,
+        });
         const tasks: Task[] = this.store
           .all<Task>('tasks')
           .filter((t) => t.projectId === a.projectId && (!p.taskIds || p.taskIds.includes(t.id)));
@@ -2357,6 +2464,7 @@ export class App {
           .filter((r) => visible.has(String(r.task_id)))
           .map((r) => ({ taskId: String(r.task_id), state: String(r.state) }));
         const view: TodayView = {
+          projection,
           summary: { delivered, interventions },
           mergeQueue,
           tasks: active.map(({ id, goal, phase, status, spentMs, error }) => ({
@@ -2401,11 +2509,21 @@ export class App {
       task_report_get: (ctx, a) => {
         const p = ctx.principal;
         const t = this.task(p, text(a.taskId, 'taskId', 200));
+        this.projectRow(p, t.projectId);
+        const canWrite =
+          isCommandCenterUser(ctx) && p.role === 'owner' && !!ctx.cookieSession && !this.draining;
+        const actions = reportActions(this.store, t, canWrite, this.flow.now(), p.id);
+        const locator = actions.decision!.locator;
+        if (
+          Object.keys(a).some((key) => key !== 'taskId') &&
+          !sameReport(a as typeof locator, locator)
+        )
+          throw new ApiError(409, 'report changed', 'report_expired');
         const facts = collectReportFacts(this.store, t.id);
         if (!facts) throw new ApiError(404, 'task missing');
         return {
           ...buildReport(facts),
-          ...reportActions(this.store, t, isCommandCenterUser(ctx), this.flow.now()),
+          ...actions,
           gateReassessments: upgradeHistory(this.store, t.id),
         };
       },
@@ -2895,20 +3013,19 @@ export class App {
         const { principal: p, via } = ctx;
         const t = this.task(p, text(a.taskId, 'taskId', 200));
         const reason = redactText(text(a.reason, 'reason', 4000));
-        const inputId =
-          typeof a.idempotencyKey === 'string' && a.idempotencyKey.trim()
-            ? `rework:${t.id}:${a.idempotencyKey.trim()}`
-            : `rework:${t.id}:${randomUUID()}`;
         try {
           return this.store.tx(() => {
-            requireReportAction(
-              this.store,
-              this.task(p, t.id),
-              isCommandCenterUser(ctx),
-              a,
-              'rework',
-              this.flow.now(),
-            );
+            const { prior, record } = this.reportCommand(ctx, a, 'rework');
+            if (prior) {
+              const child = this.task(p, prior.id);
+              if (
+                child.projectId !== t.projectId ||
+                this.store.get<Relation>('relations', child.id)?.parentId !== t.id
+              )
+                throw new Conflict('rework receipt unavailable');
+              return { taskId: child.id, status: child.status, parentTaskId: t.id };
+            }
+            const inputId = 'rework:' + hash(JSON.stringify([p.id, t.id, a.idempotencyKey]));
             const prepared = prepareTaskRework(this.store, {
               taskId: t.id,
               reason,
@@ -2966,6 +3083,12 @@ export class App {
               id: draft.id,
               parentId: t.id,
               needsDefinition: false,
+              rework: {
+                candidateId: a.candidateId,
+                specVersion: a.specVersion,
+                resultVersion: a.resultVersion,
+                at: this.flow.now(),
+              },
             } satisfies Relation);
             const gates = this.startGates(t.projectId, draft);
             const avail = this.contracts.availability(draft.id, gates);
@@ -2991,6 +3114,7 @@ export class App {
               },
               finalTask.id,
             );
+            record(finalTask.id);
             return {
               taskId: finalTask.id,
               status: finalTask.status,

@@ -334,6 +334,7 @@ const FEED_EVENTS: Record<string, PayloadSpec> = {
   'project_rules.detected': {},
   'git_settings.changed': {},
   'ui_prefs.changed': { key: 'string' },
+  'today.changed': {},
   'merge.signing_wait': { reason: 'string' },
   'merge.signed': {},
   'merge.pushing': {},

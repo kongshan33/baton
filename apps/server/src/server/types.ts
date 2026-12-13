@@ -79,6 +79,7 @@ export interface Relation {
   id: string;
   parentId: string;
   needsDefinition: boolean;
+  rework?: { candidateId: string; specVersion: number; resultVersion: string; at: number };
 }
 export interface MemoryJob {
   id: string;

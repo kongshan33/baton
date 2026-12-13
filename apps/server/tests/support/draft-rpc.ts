@@ -2,6 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type { App } from '../../src/server/app.js';
 import type { Principal } from '../../src/server/types.js';
 
+export function reportVersions(card: import('../../src/domain/types.js').ReportActions) {
+  if (!card.decision || card.decision.locator.reportVersion !== card.reportVersion)
+    throw new Error('missing versioned decision');
+  return { reportVersion: card.reportVersion, resultVersion: card.decision.locator.resultVersion };
+}
+
 // Existing delivery fixtures act as a Web client reviewing one decision at a time.
 // Tests of missing, stale or duplicate bindings call dispatch directly.
 export function commandCenterRpc(

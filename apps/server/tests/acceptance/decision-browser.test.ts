@@ -684,6 +684,7 @@ function decisionChecks() {
       assert.equal(response.status(), 409);
       assert.equal(sent.projectId, 'p');
       assert.equal(sent.taskId, taskId);
+      assert.equal(sent.resultVersion, initial.decision.locator.resultVersion);
       for (const field of ['candidateId', 'specVersion', 'reportVersion']) {
         assert.ok(initial[field]);
         assert.equal(sent[field], initial[field]);

@@ -4,7 +4,7 @@ import { terminal, type Task } from '../domain/types.js';
 import type { Store } from '../store/store.js';
 import { todayControl } from '../store/today-views.js';
 import { reportProject, reportSnapshot } from '../workflow/report-actions.js';
-import { projectNeeds } from './needs-you.js';
+import { inboxItems, projectNeeds } from './needs-you.js';
 import { identityOf } from './permissions.js';
 import {
   reportTarget,
@@ -192,6 +192,9 @@ export const todayNotice: TodayNoticeProvider = (
   if (!/^core:[1-9]\d*$/.test(sourceEventId)) return null;
   const task = store.get<Task>('tasks', taskId);
   if (!task || task.id !== taskId || task.projectId !== projectId || task.status !== 'DONE')
+    return null;
+  // A pending audit or request takes precedence over an acceptance banner.
+  if (inboxItems(store, { projectId, taskIds: [taskId] }).some((item) => item.taskId === taskId))
     return null;
   const { completionCursor, decision } = reportSnapshot(
     store,

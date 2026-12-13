@@ -58,7 +58,11 @@ function compareId(a: string, b: string) {
 
 // The project switcher summarizes tasks. Today and the bell count requests instead.
 // Keep the shared notices and queue generations, replacing only the first-request shortcut.
-function inboxItems(store: Store, scope: NeedScope, principal?: Principal): NeedsYouListItem[] {
+export function inboxItems(
+  store: Store,
+  scope: NeedScope,
+  principal?: Principal,
+): NeedsYouListItem[] {
   if (!store.db.isOpen) throw new ApiError(503, 'inbox unavailable');
   const projects = new Map(
     readAllProjectRows(store)
@@ -184,14 +188,19 @@ export function listNeedsYou(
   store: Store,
   options: NeedScope & { cursor?: string; limit?: number } = {},
 ) {
-  let after: { createdAt: number; itemId: string } | undefined;
+  let after: { createdAt: number; itemId: string; projectId?: string } | undefined;
   if (options.cursor) {
     try {
       after = JSON.parse(Buffer.from(options.cursor, 'base64url').toString('utf8'));
     } catch {
       throw new ApiError(400, 'invalid cursor');
     }
-    if (!after || !Number.isFinite(after.createdAt) || typeof after.itemId !== 'string')
+    if (
+      !after ||
+      !Number.isFinite(after.createdAt) ||
+      typeof after.itemId !== 'string' ||
+      (after.projectId !== undefined && typeof after.projectId !== 'string')
+    )
       throw new ApiError(400, 'invalid cursor');
   }
   const all = inboxItems(store, options);
@@ -199,7 +208,11 @@ export function listNeedsYou(
     ? all.findIndex(
         (n) =>
           n.createdAt > after.createdAt ||
-          (n.createdAt === after.createdAt && n.itemId > after.itemId),
+          (n.createdAt === after.createdAt &&
+            (n.itemId > after.itemId ||
+              (n.itemId === after.itemId &&
+                after.projectId !== undefined &&
+                n.projectId > after.projectId))),
       )
     : 0;
   if (start < 0) return { items: [], nextCursor: null };
@@ -208,9 +221,13 @@ export function listNeedsYou(
   const last = items.at(-1);
   const nextCursor =
     last && start + items.length < all.length
-      ? Buffer.from(JSON.stringify({ createdAt: last.createdAt, itemId: last.itemId })).toString(
-          'base64url',
-        )
+      ? Buffer.from(
+          JSON.stringify({
+            createdAt: last.createdAt,
+            itemId: last.itemId,
+            projectId: last.projectId,
+          }),
+        ).toString('base64url')
       : null;
   return { items, nextCursor };
 }

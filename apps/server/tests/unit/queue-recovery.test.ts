@@ -1,3 +1,4 @@
+import { reportVersions } from '../support/draft-rpc.js';
 import assert from 'node:assert/strict';
 import { readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -61,7 +62,7 @@ test('42.1.1 a missing target then identity blocks just the original FIFO head a
     taskId: peer,
     candidateId: f.app.flow.get(peer).candidateId,
     specVersion: f.task(peer).specVersion,
-    reportVersion: f.rpc('task_report_get', { taskId: peer }).reportVersion,
+    ...reportVersions(f.rpc('task_report_get', { taskId: peer })),
     idempotencyKey: 'other-entry',
   });
   assert.equal(f.store.hasMergeBlocks, true);

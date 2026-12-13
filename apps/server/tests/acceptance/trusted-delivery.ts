@@ -1,4 +1,4 @@
-import { commandCenterRpc } from '../support/draft-rpc.js';
+import { commandCenterRpc, reportVersions } from '../support/draft-rpc.js';
 // Decision 0027. Stage checks run on demand and join the default suite on sign-off.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -187,7 +187,7 @@ export async function start(
       taskId,
       candidateId: original.id,
       specVersion: task.specVersion,
-      reportVersion: rpc('task_report_get', { taskId }).reportVersion,
+      ...reportVersions(rpc('task_report_get', { taskId })),
       idempotencyKey: 'merge-acceptance',
     };
     const entry = rpc('merge_enqueue', request);
@@ -241,7 +241,7 @@ export async function start(
       taskId: id,
       candidateId: app.flow.get(id).candidateId!,
       specVersion: h.store.get<Task>('tasks', id)!.specVersion,
-      reportVersion: rpc('task_report_get', { taskId: id }).reportVersion,
+      ...reportVersions(rpc('task_report_get', { taskId: id })),
       idempotencyKey: 'peer-entry',
     };
   }
@@ -553,7 +553,7 @@ export function mergeAcceptance() {
       taskId: id,
       candidateId: review.candidateId,
       specVersion: f.task(id).specVersion,
-      reportVersion: f.rpc('task_report_get', { taskId: id }).reportVersion,
+      ...reportVersions(f.rpc('task_report_get', { taskId: id })),
       idempotencyKey: 'resolved',
     };
     const resolved = f.rpc('merge_enqueue', request);
@@ -571,7 +571,7 @@ export function mergeAcceptance() {
     f.store.put('reviews', review.id, review);
     const fresh = {
       ...request,
-      reportVersion: f.rpc('task_report_get', { taskId: id }).reportVersion,
+      ...reportVersions(f.rpc('task_report_get', { taskId: id })),
       idempotencyKey: 'resolved-after-restoring-review',
     };
     assert.equal(f.rpc('merge_enqueue', fresh).requiresReview, true);

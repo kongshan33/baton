@@ -12,9 +12,10 @@ import {
   type Receipt,
   type Task,
 } from '../domain/types.js';
-import { expiredNeedTarget, isMergeBlockNeed, needTarget } from './needs-you.js';
+import { expiredNeedTarget, inboxItems, isMergeBlockNeed, needTarget } from './needs-you.js';
 import { allNeedsYou, formatNoticeSummary, readProjectRow } from '../projects/projects.js';
 import type { Store } from '../store/store.js';
+import { todayControl } from '../store/today-views.js';
 import { hasProjectAccess } from './auth.js';
 import { redact } from './redact.js';
 import { identityOf } from './permissions.js';
@@ -313,7 +314,7 @@ export function resolveNoticeTarget(
         target: item ? needTarget(item) : expiredNeedTarget(projectId, itemId),
       };
     }
-    const item = allNeedsYou(store, {
+    const item = inboxItems(store, {
       projectId: delivery.projectId,
       taskIds: [delivery.taskId],
     }).find(
@@ -554,7 +555,7 @@ export class Notifier {
       if (completion && !result) return [];
       const request =
         !item && category === 'needs_you' && input.todoId
-          ? allNeedsYou(this.store, { projectId, taskIds: [taskId] }).find(
+          ? inboxItems(this.store, { projectId, taskIds: [taskId] }).find(
               (need) => need.taskId === taskId && need.requestId === input.todoId,
             )
           : undefined;
@@ -759,6 +760,22 @@ export class Notifier {
       delivery.sentAt == null ||
       !getNotificationRules(this.store)[delivery.category].desktop ||
       this.stale(delivery, this.now()) !== null
+    )
+      return false;
+    if (
+      delivery.result?.kind === 'candidate' &&
+      todayControl(
+        this.store,
+        p.id,
+        {
+          projectId: delivery.projectId,
+          taskId: delivery.taskId,
+          kind: 'candidate',
+          objectId: delivery.result.itemId,
+          version: delivery.result.resultVersion,
+        },
+        false,
+      ).savedAt !== null
     )
       return false;
     const expected = this.desktopTarget(delivery);
