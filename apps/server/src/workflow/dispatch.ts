@@ -6,6 +6,9 @@ import { Scheduler, type PlannedDispatch } from './scheduler.js';
 import { routeBlock, type FullRoutingDecision, type FullRejectionReason } from './router.js';
 
 const labels: Record<FullRejectionReason, string> = {
+  no_independent_reviewer: '无法配齐独立审查者',
+  no_qa_author: '缺少合格的 QA 撰写者',
+  no_developer: '缺少合格的开发者',
   role_unverified: '角色未通过认证',
   quota_limited: '额度受限',
   no_slot: '槽位已满',
@@ -22,12 +25,17 @@ const labels: Record<FullRejectionReason, string> = {
 };
 
 function question(t: Task, decision: FullRoutingDecision, p?: Pipeline) {
-  const review = t.phase === 'REVIEW';
+  const team = decision.inputSnapshot.task.combinationExclusions;
+  const reasons = Object.values(team ?? {});
+  const review =
+    reasons.includes('no_independent_reviewer') ||
+    (t.phase === 'REVIEW' && !reasons.includes('no_qa_author'));
   const title = review
     ? p?.firstReviewId
       ? '高危候选缺少第二份独立审查，须使用不同模型族。'
       : '没有合格的独立审查者。'
-    : t.phase === 'AUTHOR_TESTS'
+    : reasons.includes('no_qa_author') ||
+        (t.phase === 'AUTHOR_TESTS' && !reasons.includes('no_developer'))
       ? '没有合格的 QA 撰写者。'
       : '没有可派工的开发者。';
   const lines = decision.candidates.map((c) => {
@@ -60,6 +68,7 @@ function question(t: Task, decision: FullRoutingDecision, p?: Pipeline) {
     ...lines,
     action,
     ...(review &&
+    !team &&
     !t.minReviewerIndependence &&
     !p?.firstReviewId &&
     p?.riskFloor !== 'high' &&

@@ -9,8 +9,24 @@ import { Registry } from '../agents/registry.js';
 import { roleVerified } from '../store/observations.js';
 import { recordIntervention } from '../store/interventions.js';
 import { checkSetGate, checkSetState } from '../checks/sets.js';
+import { checkBlindCheckHardGate } from '../checks/blind.js';
+import { normalizeAntiSabotagePolicy } from '../gate/policy-loader.js';
+import { latestPolicySnapshot } from '../store/v08.js';
+import { versionChecks } from './bound-checks.js';
+import { draftRoles, routingTask } from './routing-facts.js';
+import { planSchedule, Scheduler } from './scheduler.js';
 import type { Store } from '../store/store.js';
-import type { InputRequest, Integration, Policy, Task } from '../domain/types.js';
+import type {
+  DraftAssessment,
+  DraftReadinessItem,
+  DraftStartFacts,
+  DraftStartMode,
+  DraftSummaryRow,
+  InputRequest,
+  Integration,
+  Policy,
+  Task,
+} from '../domain/types.js';
 
 export type FieldSource = 'coordinator' | 'imported' | 'user' | 'defaulted';
 export const VALID_FIELD_SOURCES = new Set<FieldSource>([
@@ -92,6 +108,7 @@ export interface OpenQuestionDoc {
   specVersion: number;
   createdAt: number;
   prompt: string;
+  target?: string;
   affectsFields: ContractField[];
   options: OpenQuestionOption[];
   answeredOptionId?: string | null;
@@ -99,7 +116,7 @@ export interface OpenQuestionDoc {
 }
 
 export interface PresentedBlockingQuestion extends OpenQuestionDoc {
-  fixedOptions: readonly [{ readonly id: 'coordinator_decides'; readonly label: string }];
+  fixedOptions: readonly { readonly id: 'coordinator_decides'; readonly label: string }[];
 }
 
 export interface AssumptionDoc {
@@ -206,6 +223,10 @@ export function validateBlockingQuestionOptions(options: OpenQuestionOption[]): 
       throw new ContractError(400, 'invalid_question_options', {
         reason: 'option label required',
       });
+    if (opt.recommended !== undefined && typeof opt.recommended !== 'boolean')
+      throw new ContractError(400, 'invalid_question_options', {
+        reason: 'invalid recommendation',
+      });
     if (opt.recommended === true) recommendedCount++;
   }
   if (recommendedCount !== 1)
@@ -214,7 +235,26 @@ export function validateBlockingQuestionOptions(options: OpenQuestionOption[]): 
     });
 }
 
-/** Returns the single earliest open blocking question with the fixed coordinator_decides option (R6.4). */
+// Delegation is for a behavioral choice only. Free-form recommendations cannot
+// authorize scope changes or replace a contract, even when marked recommended.
+function canDelegate(q: OpenQuestionDoc) {
+  if (q.target && q.target !== 'acceptance') return false;
+  if (!q.affectsFields?.length || q.affectsFields.some((f) => f !== 'acceptance' && f !== 'scope'))
+    return false;
+  try {
+    validateBlockingQuestionOptions(q.options);
+  } catch {
+    return false;
+  }
+  const rec = q.options.find((o) => o.recommended === true)!;
+  if (rec.patch && Object.keys(rec.patch).length) return false;
+  const text = [q.prompt, rec.label, rec.description].join(' ');
+  return !/权限|授权|依赖|删除|清空|不可逆|扩大|新增路径|新建路径|联网|推送|\b(permission\w*|authoriz\w*|dependenc\w*|delet\w*|irreversible|expand\w*|install|push|network)\b/i.test(
+    text,
+  );
+}
+
+/** Returns only the earliest open blocking question (R6.4, R38). */
 export function nextBlockingQuestion(
   questions: readonly OpenQuestionDoc[],
 ): PresentedBlockingQuestion | null {
@@ -224,12 +264,14 @@ export function nextBlockingQuestion(
   if (!open.length) return null;
   return {
     ...open[0],
-    fixedOptions: [
-      {
-        id: COORDINATOR_DECIDES_OPTION.id,
-        label: tr(COORDINATOR_DECIDES_OPTION.label, 'Let coordinator decide and record'),
-      },
-    ],
+    fixedOptions: !canDelegate(open[0])
+      ? []
+      : [
+          {
+            id: COORDINATOR_DECIDES_OPTION.id,
+            label: tr(COORDINATOR_DECIDES_OPTION.label, 'Let coordinator decide and record'),
+          },
+        ],
   };
 }
 
@@ -245,6 +287,7 @@ export interface StartReason {
 export interface StartAvailabilityResult {
   confirm: { available: boolean; reasons: StartReason[] };
   defaults: { available: boolean; reasons: StartReason[] };
+  assessment?: DraftAssessment;
 }
 
 export interface DraftAvailabilityInput {
@@ -259,6 +302,7 @@ export interface DraftAvailabilityInput {
   authorTestsEnabled?: boolean;
   interfaceSignatures?: readonly string[];
   blindChecks?: readonly BlindCheckRef[];
+  needsCapability?: Task['needsCapability'];
 }
 
 export interface StartAvailabilityGates {
@@ -269,6 +313,10 @@ export interface StartAvailabilityGates {
   agent?: { ok: true } | { ok: false; reason: string; link?: string };
   gitIdentity?: { ok: true } | { ok: false; reason: string; link?: string };
 }
+
+type ExtraGates = Pick<StartAvailabilityGates, 'agent' | 'gitIdentity'> & {
+  facts?: DraftStartFacts;
+};
 
 /**
  * Pure predicate computing availability of "确认并启动" and "按默认启动" (R6.10, R20.36, DD-17).
@@ -367,6 +415,20 @@ export function startAvailability(
   }
 
   const openBlocking = (draft.openQuestions ?? []).filter((q) => q.blocking && q.state === 'open');
+  if (!openBlocking.length) {
+    defaultsReasons.push({
+      code: 'no_recommendation',
+      message: tr('没有待采用的推荐项', 'No pending recommendation'),
+    });
+  } else if (draft.needsCapability || openBlocking.some((q) => !canDelegate(q))) {
+    defaultsReasons.push({
+      code: 'explicit_answer_required',
+      message: tr(
+        '请先亲自确认影响范围或权限的选项',
+        'Answer the scope or permission question explicitly',
+      ),
+    });
+  }
   for (const q of openBlocking) {
     confirmReasons.push({
       code: 'open_blocking_question',
@@ -667,6 +729,245 @@ export interface DraftFieldPatch {
   authorTestsEnabled?: boolean;
 }
 
+function summaryRows(
+  task: DraftTask,
+  facts: DraftStartFacts,
+  checks: string[],
+  assumptions: AssumptionDoc[],
+  decisions: DecisionDoc[],
+): DraftSummaryRow[] {
+  const rows: DraftSummaryRow[] = [];
+  const add = (
+    field: DraftSummaryRow['field'],
+    ref: string,
+    text?: string | null,
+    source?: DraftSummaryRow['source'] | 'default',
+  ) => {
+    const value = typeof text === 'string' && text.trim() ? text : null;
+    rows.push({
+      field,
+      ref,
+      text: value,
+      source: !value ? 'unknown' : source === 'default' ? 'defaulted' : (source ?? 'unknown'),
+    });
+  };
+  const sources = task.fieldSources ?? {};
+  add('goal', 'goal', task.goal, sources.goal);
+  add('scope', 'scope', task.scope, sources.scope);
+  task.scopePaths?.forEach((path, i) =>
+    add('scopePaths', 'scopePaths[' + i + ']', path, sources.scope),
+  );
+  // Free text is not a structured exclusion, and a writable path isn't a prediction.
+  add('excluded', 'scope');
+  const plan = task.changePlan;
+  if (plan?.specVersion === task.specVersion) {
+    for (const key of ['maintenance', 'surfaces'] as const) {
+      plan[key].forEach((entry, i) =>
+        add('expectedFiles', 'changePlan.' + key + '[' + i + '].file', entry.file, 'user'),
+      );
+    }
+  }
+  if (!rows.some((row) => row.field === 'expectedFiles')) add('expectedFiles', 'changePlan');
+  if (!task.acceptance.length) add('acceptance', 'acceptance');
+  task.acceptance.forEach((text, i) =>
+    add('acceptance', 'acceptance[' + i + ']', text, sources.acceptance),
+  );
+  add('riskLevel', 'riskLevel', task.riskLevel, sources.riskLevel ?? 'defaulted');
+  add('targetRef', 'targetRef', facts.targetRef, 'project');
+  add(
+    'push',
+    'pushAfterMerge',
+    !facts.pushAfterMerge
+      ? tr('仅本地合并', 'Local merge only')
+      : tr('合并后推送到 ', 'Push after merge to ') +
+          (facts.pushRemote || tr('未知远端', 'unknown remote')),
+    'project',
+  );
+  if (!checks.length) add('checks', 'checkSetVersion');
+  for (const id of checks) add('checks', 'checkSetVersion', id, 'project');
+  task.invariants?.forEach((inv, i) =>
+    add('invariants', 'invariants[' + i + ']', inv.text, inv.source),
+  );
+  task.interfaceSignatures?.forEach((sig, i) =>
+    add('interfaceSignatures', 'interfaceSignatures[' + i + ']', sig, sources.interfaceSignatures),
+  );
+  const pref = task.developerPreference;
+  if (pref)
+    add(
+      'developerPreference',
+      'developerPreference',
+      [pref.integrationId, pref.model].filter(Boolean).join(' · '),
+      'user',
+    );
+  for (const a of assumptions) add('assumptions', a.id, a.text, 'defaulted');
+  for (const note of task.draftNotes ?? []) add('notes', note.id, note.text, note.source);
+  for (const d of decisions) {
+    if (d.kind === 'rejected_alternative') {
+      const text = [d.doc.option, d.doc.reason].filter((v) => typeof v === 'string').join(' · ');
+      add('rejectedAlternatives', d.id, text, 'imported');
+    }
+    if (d.kind === 'draft_answer' && typeof d.doc.answerText === 'string')
+      add(
+        'notes',
+        d.id,
+        d.doc.answerText,
+        d.optionId === COORDINATOR_DECIDES_OPTION.id ? 'defaulted' : 'user',
+      );
+  }
+  return rows;
+}
+
+type Gate = DraftReadinessItem['gate'];
+const bothModes: DraftStartMode[] = ['confirm', 'defaults'];
+
+function ready(gate: Gate, text: string): DraftReadinessItem {
+  return { gate, state: 'ready', code: 'ready', text, blocks: [] };
+}
+
+function problem(
+  gate: Gate,
+  state: DraftReadinessItem['state'],
+  code: string,
+  text: string,
+  link?: string,
+): DraftReadinessItem {
+  return { gate, state, code, text, blocks: [...bothModes], ...(link ? { link } : {}) };
+}
+
+function roleReadiness(
+  task: DraftTask,
+  roles: ReturnType<typeof draftRoles>,
+  link: string,
+): DraftReadinessItem[] {
+  const high = task.riskLevel === 'high';
+  const needQa = high && task.authorTestsEnabled;
+  const missing = (gate: 'developer' | 'reviewer' | 'qa', code: string, text: string) => {
+    const candidates = roles.candidates[gate];
+    const reasons = [
+      ['quota_limited', tr('额度受限', 'quota limited')],
+      ['identity_changed', tr('环境指纹已变化，请重新认证', 'fingerprint changed, recertify')],
+      ['auth_failed', tr('请重新登录', 'sign in again')],
+      ['offline', tr('执行器离线', 'agent offline')],
+      ['cleanup_unconfirmed', tr('尚未确认停写', 'stop unconfirmed')],
+    ] as const;
+    for (const [reason, detail] of reasons) {
+      if (
+        candidates.some(
+          (c) =>
+            c.rejected.includes(reason) &&
+            c.rejected.every(
+              (r) =>
+                r === reason ||
+                r === 'no_slot' ||
+                (reason === 'identity_changed' && r === 'role_unverified'),
+            ),
+        )
+      )
+        return problem(gate, 'unavailable', reason, text + ' · ' + detail, link);
+    }
+    return problem(gate, 'missing', code, text, link);
+  };
+  const developer = roles.developers.length
+    ? ready('developer', tr('有合格开发者', 'Qualified developer available'))
+    : missing('developer', 'no_verified_developer', tr('缺少合格开发者', 'No qualified developer'));
+  const qa: DraftReadinessItem = !needQa
+    ? {
+        gate: 'qa',
+        state: 'not_required',
+        code: 'qa_not_required',
+        text: tr('本次无需 QA', 'QA not required'),
+        blocks: [],
+      }
+    : roles.qa.length
+      ? ready('qa', tr('有合格的 QA 撰写者', 'Qualified QA author available'))
+      : missing('qa', 'no_qa_author', tr('缺少合格的 QA 撰写者', 'No qualified QA author'));
+  const reviewer = roles.reviewers.length
+    ? ready(
+        'reviewer',
+        high
+          ? tr(
+              '可安排两位独立审查者，模型族待运行回执核验',
+              'Two independent reviewers, model families pending runtime evidence',
+            )
+          : tr('可安排独立审查', 'Independent review available'),
+      )
+    : !roles.developers.length || (needQa && !roles.qa.length)
+      ? problem(
+          'reviewer',
+          'unknown',
+          'writers_missing',
+          tr('补齐写入角色后再核对独立性', 'Check independence once all writers qualify'),
+          link,
+        )
+      : missing(
+          'reviewer',
+          'no_independent_reviewer',
+          high
+            ? tr('缺少两位可配对的独立审查者', 'No compatible pair of independent reviewers')
+            : tr('缺少独立审查者', 'No independent reviewer'),
+        );
+  if (roles.example) {
+    // Display one feasible combination. The IDs are never authorization inputs.
+    developer.text += ' · ' + roles.example.developer;
+    reviewer.text += ' · ' + roles.example.reviewers.join(' + ');
+    if (roles.example.qa) qa.text += ' · ' + roles.example.qa;
+  }
+  return [developer, reviewer, qa];
+}
+
+function draftPolicy(
+  store: Store,
+  task: Task,
+  facts: DraftStartFacts,
+): { floor: 'L2' | 'L3'; issue?: DraftReadinessItem } {
+  const trusted = latestPolicySnapshot(store, task.projectId);
+  const policy = store.get<Policy>('policies', task.projectId);
+  let floor: 'L2' | 'L3' = task.minReviewerIndependence === 'L3' ? 'L3' : 'L2';
+  if (facts.policyState === 'unknown')
+    return {
+      floor,
+      issue: problem(
+        'policy',
+        'unknown',
+        'policy_unknown',
+        tr('无法核对目标分支策略', 'Cannot verify target policy'),
+      ),
+    };
+  if (
+    facts.policyState === 'untrusted' ||
+    facts.currentPolicyHash !== facts.trustedPolicyHash ||
+    facts.trustedPolicyHash !== (trusted?.policyHash ?? null) ||
+    (facts.policyState === 'trusted') !== !!trusted ||
+    (policy && (!policy.actions.includes('launch') || !policy.actions.includes('deliver')))
+  )
+    return {
+      floor,
+      issue: problem(
+        'policy',
+        'approval_required',
+        'policy_untrusted',
+        tr('请核对并授权当前项目策略', 'Review and authorize the current project policy'),
+      ),
+    };
+  if (trusted) {
+    try {
+      const base = normalizeAntiSabotagePolicy(JSON.parse(trusted.policyJson));
+      if (base.minReviewerIndependence === 'L3') floor = 'L3';
+    } catch {
+      return {
+        floor,
+        issue: problem(
+          'policy',
+          'unknown',
+          'policy_invalid',
+          tr('无法读取已信任的策略', 'Cannot read trusted policy'),
+        ),
+      };
+    }
+  }
+  return { floor };
+}
+
 export class ContractBuilder {
   constructor(
     readonly store: Store,
@@ -693,10 +994,30 @@ export class ContractBuilder {
   }
 
   listOpenQuestions(taskId: string): OpenQuestionDoc[] {
+    // Pushed questions may have only target, text and options in doc. The row
+    // owns the binding and state for both formats.
     const rows = this.store.db
-      .prepare('SELECT doc FROM open_questions WHERE task_id=? ORDER BY created_at ASC, id ASC')
-      .all(taskId) as { doc: string }[];
-    return rows.map((r) => JSON.parse(String(r.doc)) as OpenQuestionDoc);
+      .prepare('SELECT * FROM open_questions WHERE task_id=? ORDER BY created_at, id')
+      .all(taskId);
+    return rows.map((r) => {
+      const q = JSON.parse(String(r.doc));
+      return {
+        ...q,
+        id: String(r.id),
+        taskId,
+        state: r.state,
+        blocking: !!r.blocking,
+        specVersion: Number(r.spec_version),
+        createdAt: Number(r.created_at),
+        prompt: q.prompt ?? q.text,
+        affectsFields:
+          q.affectsFields ?? (['scope', 'goal', 'acceptance'].includes(q.target) ? [q.target] : []),
+        options: (q.options ?? []).map((o: OpenQuestionOption & { text?: string }) => ({
+          ...o,
+          label: o.label ?? o.text,
+        })),
+      };
+    });
   }
 
   listAssumptions(taskId: string): AssumptionDoc[] {
@@ -708,9 +1029,23 @@ export class ContractBuilder {
 
   listDecisions(taskId: string): DecisionDoc[] {
     const rows = this.store.db
-      .prepare('SELECT doc FROM decisions WHERE task_id=? ORDER BY created_at ASC, id ASC')
-      .all(taskId) as { doc: string }[];
-    return rows.map((r) => JSON.parse(String(r.doc)) as DecisionDoc);
+      .prepare('SELECT * FROM decisions WHERE task_id=? ORDER BY created_at, id')
+      .all(taskId);
+    return rows.map((r) => {
+      const d = JSON.parse(String(r.doc));
+      return {
+        id: r.id,
+        taskId,
+        questionId: r.question_id,
+        optionId: r.option_id,
+        kind: r.kind,
+        decidedBy: r.decided_by,
+        via: r.via,
+        specVersion: r.spec_version,
+        createdAt: r.created_at,
+        doc: d.doc ?? d,
+      } as DecisionDoc;
+    });
   }
 
   listImportedDiscussions(taskId: string): ImportedDiscussionDoc[] {
@@ -1042,18 +1377,25 @@ export class ContractBuilder {
       if (task.status !== 'DRAFT')
         throw new ContractError(409, 'task_not_draft', { status: task.status });
 
-      const row = this.store.db
-        .prepare('SELECT doc FROM open_questions WHERE id=? AND task_id=?')
-        .get(input.questionId, task.id) as { doc: string } | undefined;
-      if (!row)
-        throw new ContractError(404, 'question_not_found', { questionId: input.questionId });
+      const questions = this.listOpenQuestions(task.id);
+      const q = questions.find((item) => item.id === input.questionId);
+      if (!q) throw new ContractError(404, 'question_not_found', { questionId: input.questionId });
 
-      const q = JSON.parse(String(row.doc)) as OpenQuestionDoc;
       if (q.state !== 'open') throw new ContractError(409, 'question_not_open', { state: q.state });
+      if (
+        q.specVersion !== task.specVersion ||
+        (q.blocking && nextBlockingQuestion(questions)?.id !== q.id)
+      )
+        throw new ContractError(409, 'question_not_current', { questionId: q.id });
 
       const isCoordinatorDecides = input.optionId === COORDINATOR_DECIDES_OPTION.id;
+      if (
+        isCoordinatorDecides &&
+        (!canDelegate(q) || task.needsCapability || input.customText?.trim())
+      )
+        throw new ContractError(409, 'explicit_answer_required', { questionId: q.id });
       const chosenOption = isCoordinatorDecides
-        ? q.options.find((o) => o.recommended)
+        ? q.options.find((o) => o.recommended === true)
         : q.options.find((o) => o.id === input.optionId);
       if (!isCoordinatorDecides && !chosenOption)
         throw new ContractError(400, 'invalid_option_id', { optionId: input.optionId });
@@ -1073,14 +1415,10 @@ export class ContractBuilder {
         q.id,
       );
 
-      const sources = { ...(task.fieldSources ?? {}) };
-      if (chosenOption?.patch) {
+      if (!isCoordinatorDecides && chosenOption?.patch) {
         this.applyDraftPatchToTask(task, chosenOption.patch, 'user');
       }
-      for (const f of q.affectsFields) {
-        sources[f] = 'user';
-      }
-      task.fieldSources = { ...sources, ...(task.fieldSources ?? {}) };
+      task.fieldSources ??= {};
       for (const f of q.affectsFields) {
         task.fieldSources[f] = 'user';
       }
@@ -1573,32 +1911,245 @@ export class ContractBuilder {
     });
   }
 
-  /**
-   * Computes `startAvailability` for a DRAFT task using the same `checkSetGate` as `startDraft`.
-   */
-  availability(
-    taskId: string,
-    extraGates: Pick<StartAvailabilityGates, 'agent' | 'gitIdentity'> = {},
-  ): StartAvailabilityResult {
+  /** Called for display and again inside the authorization transaction. */
+  availability(taskId: string, extraGates: ExtraGates = {}): StartAvailabilityResult {
     const task = this.task(taskId);
-    const openQuestions = this.listOpenQuestions(task.id);
-    const gate = checkSetGate(checkSetState(this.store, task.projectId));
-    return startAvailability(
-      {
-        projectId: task.projectId,
-        goal: task.goal,
-        scope: task.scope,
-        scopePaths: task.scopePaths,
-        acceptance: task.acceptance,
-        acceptanceItems: task.acceptanceItems,
-        openQuestions,
-        riskLevel: task.riskLevel,
-        authorTestsEnabled: task.authorTestsEnabled,
-        interfaceSignatures: task.interfaceSignatures,
-        blindChecks: task.blindChecks,
-      },
-      { checkSet: gate, ...extraGates },
+    const questions = this.listOpenQuestions(task.id);
+    return this.assess(task, questions, checkSetState(this.store, task.projectId), extraGates)
+      .result;
+  }
+
+  private assess(
+    task: DraftTask,
+    questions: OpenQuestionDoc[],
+    checks: ReturnType<typeof checkSetState>,
+    gates: ExtraGates,
+  ): { result: StartAvailabilityResult; independentReviewFloor?: 'L2' | 'L3' } {
+    const { projectId } = task;
+    const { facts, agent, gitIdentity } = gates;
+    const result = startAvailability(
+      { ...task, openQuestions: questions },
+      { checkSet: checkSetGate(checks), agent, gitIdentity },
     );
+    if (!facts) return { result };
+    const settings = (section: string) =>
+      '/?' + new URLSearchParams({ project: projectId, view: 'settings', section });
+    const agents = '/?' + new URLSearchParams({ project: projectId, view: 'agents' });
+    const readiness: DraftReadinessItem[] = [];
+    // A queued investigation has no writer and can no longer reserve a round
+    // after DRAFT. Only the durable run tells us whether a writer has stopped.
+    const draftOk =
+      facts.intent === 'complete' &&
+      facts.projectId === projectId &&
+      facts.active &&
+      task.status === 'DRAFT' &&
+      !this.store.db
+        .prepare(
+          "SELECT 1 FROM coordinator_runs WHERE task_id=? AND status IN ('running','kill_failed') LIMIT 1",
+        )
+        .get(task.id) &&
+      !questions.some(
+        (q) => q.state === 'open' && q.blocking && q.specVersion !== task.specVersion,
+      );
+    readiness.push(
+      draftOk
+        ? ready('draft', tr('草稿可编辑', 'Draft available'))
+        : problem(
+            'draft',
+            'unavailable',
+            'draft_unavailable',
+            tr(
+              '项目、草稿或调查状态已改变，请重新核对',
+              'Recheck project, draft and investigation status',
+            ),
+          ),
+    );
+
+    const contractIssues = (mode: DraftStartMode) =>
+      result[mode].reasons.filter((r) => !r.settingsLink);
+    const blocked = bothModes.filter((mode) => contractIssues(mode).length);
+    const issue = contractIssues('confirm')[0];
+    readiness.push(
+      issue
+        ? {
+            ...problem(
+              'contract',
+              issue.questionId ? 'approval_required' : 'missing',
+              issue.code,
+              issue.message,
+            ),
+            blocks: blocked,
+          }
+        : { ...ready('contract', tr('契约已填写', 'Contract complete')), blocks: blocked },
+    );
+
+    const git = settings('git');
+    readiness.push(
+      !facts.repoAvailable || !facts.targetHead || !facts.targetRef?.trim()
+        ? problem(
+            'target',
+            facts.targetRef ? 'unknown' : 'missing',
+            'target_unavailable',
+            tr('请核对仓库和目标分支', 'Verify repository and target branch'),
+            git,
+          )
+        : facts.pushAfterMerge && !facts.pushRemote?.trim()
+          ? problem(
+              'target',
+              'missing',
+              'push_remote_missing',
+              tr('请选择推送远端', 'Choose a push remote'),
+              git,
+            )
+          : ready('target', facts.targetRef),
+    );
+    readiness.push(
+      facts.missingIdentity === null || facts.missingIdentity.length || gitIdentity?.ok === false
+        ? problem(
+            'identity',
+            facts.missingIdentity === null ? 'unknown' : 'missing',
+            'git_identity_missing',
+            gitIdentity?.ok === false
+              ? gitIdentity.reason
+              : tr('请核对 Git 提交身份', 'Verify Git identity'),
+            (gitIdentity?.ok === false && gitIdentity.link) || git,
+          )
+        : ready('identity', tr('已配置 Git 身份', 'Git identity configured')),
+    );
+    const policy = draftPolicy(this.store, task, facts);
+    readiness.push(
+      policy.issue
+        ? { ...policy.issue, link: settings('policy') }
+        : ready('policy', tr('项目策略允许开工', 'Project policy permits start')),
+    );
+
+    const required =
+      checks.currentVersion === null
+        ? []
+        : versionChecks(this.store, projectId, checks.currentVersion).checks.map((c) => c.id);
+    const checkReason = result.confirm.reasons.find((r) => r.code.startsWith('check_set_'));
+    const mismatch =
+      checks.currentVersion !== facts.checkSetVersion ||
+      checks.openProposalId !== facts.openProposalId;
+    const unbound = task.acceptanceItems?.some(
+      (ac) => ac.verify?.kind === 'command' && !required.includes(ac.verify.checkId),
+    );
+    const blind = task.blindChecks?.length ? checkBlindCheckHardGate(this.store, task) : null;
+    const checkLink = settings('checks');
+    if (checkReason)
+      readiness.push(
+        problem(
+          'checks',
+          checkReason.proposalId ? 'approval_required' : 'missing',
+          checkReason.code,
+          checkReason.message,
+          checkReason.settingsLink,
+        ),
+      );
+    else if (mismatch)
+      readiness.push(
+        problem(
+          'checks',
+          'unknown',
+          'check_set_changed',
+          tr('检查集合已变更，请刷新', 'Check set changed, reload'),
+          checkLink,
+        ),
+      );
+    else if (!required.length || unbound)
+      readiness.push(
+        problem(
+          'checks',
+          'missing',
+          'required_check_missing',
+          tr('请核对必需检查与验收绑定', 'Verify required checks and acceptance bindings'),
+          checkLink,
+        ),
+      );
+    else if (blind && !blind.allowed)
+      readiness.push(
+        problem('checks', 'unavailable', blind.code!, blind.error!, settings('policy')),
+      );
+    else readiness.push(ready('checks', tr('必需检查已确认', 'Required checks confirmed')));
+
+    const now = this.now();
+    const integrations = new Registry(this.store).routingSnapshot(now);
+    const roles = draftRoles(
+      task,
+      integrations,
+      policy.floor,
+      routingTask(this.store, task, integrations),
+    );
+    const roleItems = roleReadiness(task, roles, agents);
+    if (agent?.ok === false && roleItems[0].state === 'ready')
+      roleItems[0] = problem(
+        'developer',
+        'unavailable',
+        'no_verified_developer',
+        agent.reason,
+        agent.link ?? agents,
+      );
+    readiness.push(...roleItems);
+    if (!roles.reviewers.length) {
+      readiness.push({
+        gate: 'capacity',
+        state: 'unknown',
+        code: 'no_combination',
+        text: tr('配齐角色后再核对容量', 'Capacity unknown until roles qualify'),
+        blocks: [],
+      });
+    } else {
+      // Simulate the queue on a copy. Scheduler.evaluate would persist overlap blocks.
+      const snapshot = new Scheduler(this.store, this.now).snapshot(integrations);
+      snapshot.queuedTasks.push({
+        id: task.id,
+        projectId,
+        phase: 'PLAN',
+        routing: roles.routing,
+        queueKey: now,
+        scopePaths: task.scopePaths ?? [],
+        blockedReasons: [],
+      });
+      const wait = planSchedule(snapshot).skipped.find((s) => s.taskId === task.id)?.reason;
+      const busy =
+        roles.busy ||
+        (wait &&
+          ['project_max_parallel', 'scope_overlap', 'workspace_busy', 'no_slot'].includes(wait));
+      readiness.push(
+        busy
+          ? {
+              gate: 'capacity',
+              state: 'busy',
+              code: wait ?? 'no_slot',
+              text: tr('容量暂满，可排队', 'At capacity, can queue'),
+              blocks: [],
+            }
+          : ready(
+              'capacity',
+              tr('当前有空位，未预留额度', 'Capacity available, no quota reserved'),
+            ),
+      );
+    }
+
+    for (const item of readiness) {
+      for (const mode of item.blocks) {
+        const target = result[mode];
+        if (item.gate !== 'contract' && !target.reasons.some((r) => r.code === item.code))
+          target.reasons.push({ code: item.code, message: item.text, settingsLink: item.link });
+        target.available = false;
+      }
+    }
+    result.assessment = {
+      summary: summaryRows(
+        task,
+        facts,
+        required,
+        this.listAssumptions(task.id),
+        this.listDecisions(task.id),
+      ),
+      readiness,
+    };
+    return { result, independentReviewFloor: policy.floor };
   }
 
   /**
@@ -1618,7 +2169,7 @@ export class ContractBuilder {
     decidedBy: string;
     via: 'command_center' | 'cli';
     idempotencyKey?: string;
-    extraGates?: Pick<StartAvailabilityGates, 'agent' | 'gitIdentity'>;
+    extraGates?: ExtraGates;
   }): {
     task: DraftTask;
     decision: DecisionDoc;
@@ -1654,21 +2205,12 @@ export class ContractBuilder {
       }
 
       const openQuestions = this.listOpenQuestions(task.id);
-      const avail = startAvailability(
-        {
-          projectId: task.projectId,
-          goal: task.goal,
-          scope: task.scope,
-          scopePaths: task.scopePaths,
-          acceptance: task.acceptance,
-          acceptanceItems: task.acceptanceItems,
-          openQuestions,
-          riskLevel: task.riskLevel,
-          authorTestsEnabled: task.authorTestsEnabled,
-          interfaceSignatures: task.interfaceSignatures,
-          blindChecks: task.blindChecks,
-        },
-        { checkSet: csGate, ...(input.extraGates ?? {}) },
+      const gates = input.extraGates ?? {};
+      const { result: avail, independentReviewFloor } = this.assess(
+        task,
+        openQuestions,
+        csState,
+        gates,
       );
 
       const targetAvail = input.mode === 'confirm' ? avail.confirm : avail.defaults;
@@ -1684,7 +2226,7 @@ export class ContractBuilder {
         const sources = { ...(task.fieldSources ?? {}) };
         for (const q of openQuestions) {
           if (!q.blocking || q.state !== 'open') continue;
-          const rec = q.options.find((o) => o.recommended);
+          const rec = q.options.find((o) => o.recommended === true);
           if (!rec)
             throw new ContractError(409, 'question_missing_recommended', { questionId: q.id });
           q.state = 'defaulted';
@@ -1696,15 +2238,10 @@ export class ContractBuilder {
             JSON.stringify(q),
             q.id,
           );
-          if (rec.patch) this.applyDraftPatchToTask(task, rec.patch, 'defaulted');
           for (const f of q.affectsFields) sources[f] = 'defaulted';
           defaultedQuestionIds.push(q.id);
         }
-        task.fieldSources = { ...sources, ...(task.fieldSources ?? {}) };
-        for (const qid of defaultedQuestionIds) {
-          const q = openQuestions.find((x) => x.id === qid)!;
-          for (const f of q.affectsFields) task.fieldSources[f] = 'defaulted';
-        }
+        task.fieldSources = sources;
       }
 
       const checkSetVersion = csState.currentVersion!;
@@ -1753,6 +2290,7 @@ export class ContractBuilder {
         input.via,
         JSON.stringify({
           policy,
+          independentReviewFloor,
           checkSetVersion,
           developerPreference: task.developerPreference ?? null,
           mode: input.mode,
@@ -1775,6 +2313,10 @@ export class ContractBuilder {
 
       task.authorization = policy;
       task.acceptanceIds = shortAcceptanceIds(task.acceptance);
+      if (task.coordinatorPending?.length) {
+        task.coordinatorPending = [];
+        task.coordinatorStatus = { state: 'idle' };
+      }
       task.status = 'QUEUED';
       task.statusChangedAt = now;
       task.queueKey = task.queueKey ?? now;

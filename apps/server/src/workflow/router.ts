@@ -538,7 +538,10 @@ export interface RoutingDecisionRecord {
 
 export const ROUTER_RULE_VERSION = 'p6-router.v2';
 
+export type CombinationBlock = 'no_independent_reviewer' | 'no_qa_author' | 'no_developer';
+
 export type FullRejectionReason =
+  | CombinationBlock
   | 'role_unverified'
   | 'quota_limited'
   | 'no_slot'
@@ -564,6 +567,8 @@ export interface FullRouteInput {
     authors?: V08ReviewerSnapshot['authors'];
     minReviewerIndependence?: ReviewerIndependence;
     familyExclusions?: Record<string, string>;
+    /** Qualification only. Slot occupancy is evaluated separately on each scheduling pass. */
+    combinationExclusions?: Record<string, CombinationBlock>;
     requiredIntegrationId?: string | null;
     authorIntegrationId?: string | null;
     authorKind?: string | null;
@@ -674,6 +679,8 @@ export function routeFull(input: FullRouteInput): FullRoutingDecision {
     else if (i.runtimeStatus === 'offline') reasons.push('offline');
     if (input.task.requiredIntegrationId && input.task.requiredIntegrationId !== i.id)
       reasons.push('pinned_role');
+    if (Object.hasOwn(input.task.combinationExclusions ?? {}, i.id))
+      reasons.push(input.task.combinationExclusions![i.id]);
     if (isReview && Object.hasOwn(input.task.familyExclusions ?? {}, i.id))
       reasons.push('model_family');
     if (i.quota === 'limited') reasons.push('quota_limited');
