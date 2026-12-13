@@ -178,19 +178,18 @@ export function resetLocalCredential(
 export interface OpenCodeOptions {
   redirectTo?: string;
   selectProjectId?: string;
+  noticeTaskId?: string;
 }
 
 export interface RedeemedOpenCode {
   principal: Principal;
   redirectTo: string;
   selectProjectId?: string;
+  noticeTaskId?: string;
 }
 
 export class OpenCodeStore {
-  private readonly entries = new Map<
-    string,
-    { principal: Principal; expiresAt: number; redirectTo: string; selectProjectId?: string }
-  >();
+  private readonly entries = new Map<string, RedeemedOpenCode & { expiresAt: number }>();
   constructor(
     private readonly ttlMs: number = DEFAULT_OPEN_CODE_TTL_MS,
     private readonly now: () => number = Date.now,
@@ -220,6 +219,7 @@ export class OpenCodeStore {
       expiresAt,
       redirectTo,
       ...(options.selectProjectId ? { selectProjectId: options.selectProjectId } : {}),
+      ...(options.noticeTaskId ? { noticeTaskId: options.noticeTaskId } : {}),
     });
     return { code, expiresAt };
   }
@@ -233,6 +233,7 @@ export class OpenCodeStore {
       principal: entry.principal,
       redirectTo: entry.redirectTo,
       ...(entry.selectProjectId ? { selectProjectId: entry.selectProjectId } : {}),
+      ...(entry.noticeTaskId ? { noticeTaskId: entry.noticeTaskId } : {}),
     };
   }
   redeem(code: string): Principal | null {

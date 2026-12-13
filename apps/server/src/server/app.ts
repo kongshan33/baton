@@ -166,6 +166,7 @@ import {
   enqueueMerge,
   listMergeQueue,
   processMergeEntry,
+  recoverMergeEntry,
   redirectMergeBranch,
   revertMergeEntry,
   tickProjectMergeQueue,
@@ -178,7 +179,7 @@ import { Scheduler } from '../workflow/scheduler.js';
 import { routeBlock } from '../workflow/router.js';
 import { previewRouting } from '../workflow/routing-facts.js';
 import { blockRouting, DispatchCommitError } from '../workflow/dispatch.js';
-import { decodeFeedEvent } from './schemas.js';
+import { decodeFeedEvent, parseMergeRecovery } from './schemas.js';
 import { MemoryAdmin, retention } from './memory.js';
 import { parseStatsRange, statsExport } from '../workflow/metrics.js';
 import {
@@ -326,6 +327,7 @@ export const SERVICE_FEED_SCOPE = '__service__';
 const AUTO_NOTIFY_EVENT_KINDS = new Set([
   'input.requested',
   'scope_violation',
+  'merge_blocked',
   'merge_conflict',
   'merge_waiting_clean_worktree',
   'commit_message.wait',
@@ -822,9 +824,7 @@ export class App {
       .filter((e) => {
         if (e.kind !== 'notice.deliver') return true;
         const notice = JSON.parse(String(e.doc));
-        return (
-          hasProjectAccess(p, notice.projectId) && (!p.taskIds || p.taskIds.includes(notice.taskId))
-        );
+        return this.notifier.canStreamDesktopNotice(p, notice);
       })
       .map((e) => {
         const payload = JSON.parse(String(e.doc)) as Record<string, unknown>;
@@ -1224,6 +1224,7 @@ export class App {
         'wizard_certify_retry',
         'wizard_trial_retry',
         'wizard_advance',
+        'merge_recover',
       ].includes(method)
     )
       throw new ApiError(409, 'service is draining');
@@ -1681,17 +1682,42 @@ export class App {
         const projectId = text(a.projectId, 'projectId', 200);
         const row = this.projectRow(ctx.principal, projectId);
         return listMergeQueue(this.store, {
-          canCancel: isCommandCenterUser(ctx),
+          canCancel: isCommandCenterUser(ctx) && !this.draining && row.lifecycle === 'active',
+          taskIds: ctx.principal.taskIds,
           projectId,
           repoPath: row.repoPath,
         });
       },
+      merge_recover: (ctx, a) => {
+        const request = parseMergeRecovery(a);
+        const p = ctx.principal;
+        projectAccess(p, request.projectId);
+        try {
+          return recoverMergeEntry(
+            this.store,
+            request,
+            (projectId, taskId) => {
+              requireHighRisk(this.store, ctx, 'merge_recover', a);
+              if (this.task(p, taskId).projectId !== projectId)
+                throw new ApiError(403, 'task access denied');
+              this.projectRow(p, projectId);
+              return p.id;
+            },
+            this.flow.now(),
+          );
+        } catch (e) {
+          if (e instanceof Conflict) throw new ApiError(409, e.message);
+          throw e;
+        }
+      },
       merge_cancel: ({ principal: p }, a) => {
         const entryId = text(a.entryId, 'entryId', 200);
         const row = this.store.db
-          .prepare('SELECT project_id FROM merge_entries WHERE id=?')
-          .get(entryId) as { project_id: string } | undefined;
+          .prepare('SELECT project_id,task_id FROM merge_entries WHERE id=?')
+          .get(entryId) as { project_id: string; task_id: string } | undefined;
         if (!row) throw new ApiError(404, 'merge entry not found');
+        if (this.task(p, row.task_id).projectId !== row.project_id)
+          throw new ApiError(403, 'task access denied');
         this.projectRow(p, row.project_id);
         try {
           return cancelMergeEntry(this.store, { entryId, actor: p.id });
@@ -1707,9 +1733,11 @@ export class App {
             ? a.idempotencyKey.trim()
             : `revert:${entryId}:${randomUUID()}`;
         const row = this.store.db
-          .prepare('SELECT project_id FROM merge_entries WHERE id=?')
-          .get(entryId) as { project_id: string } | undefined;
+          .prepare('SELECT project_id,task_id FROM merge_entries WHERE id=?')
+          .get(entryId) as { project_id: string; task_id: string } | undefined;
         if (!row) throw new ApiError(404, 'merge entry not found');
+        if (this.task(p, row.task_id).projectId !== row.project_id)
+          throw new ApiError(403, 'task access denied');
         const proj = this.project(p, row.project_id);
         const projRow = readProjectRow(this.store, row.project_id);
         try {
@@ -1728,9 +1756,11 @@ export class App {
         const entryId = text(a.entryId, 'entryId', 200);
         const newBranch = text(a.newBranch, 'newBranch', 200);
         const row = this.store.db
-          .prepare('SELECT project_id FROM merge_entries WHERE id=?')
-          .get(entryId) as { project_id: string } | undefined;
+          .prepare('SELECT project_id,task_id FROM merge_entries WHERE id=?')
+          .get(entryId) as { project_id: string; task_id: string } | undefined;
         if (!row) throw new ApiError(404, 'merge entry not found');
+        if (this.task(p, row.task_id).projectId !== row.project_id)
+          throw new ApiError(403, 'task access denied');
         const proj = this.project(p, row.project_id);
         try {
           return redirectMergeBranch(this.store, { entryId, repoPath: proj.repo, newBranch });
@@ -1742,9 +1772,11 @@ export class App {
       merge_process_next: ({ principal: p }, a) => {
         const entryId = text(a.entryId, 'entryId', 200);
         const row = this.store.db
-          .prepare('SELECT project_id FROM merge_entries WHERE id=?')
-          .get(entryId) as { project_id: string } | undefined;
+          .prepare('SELECT project_id,task_id FROM merge_entries WHERE id=?')
+          .get(entryId) as { project_id: string; task_id: string } | undefined;
         if (!row) throw new ApiError(404, 'merge entry not found');
+        if (this.task(p, row.task_id).projectId !== row.project_id)
+          throw new ApiError(403, 'task access denied');
         const proj = this.project(p, row.project_id);
         try {
           const settings = readProjectRow(this.store, row.project_id)!;
@@ -2339,7 +2371,7 @@ export class App {
         return {
           notices: listNotices(this.store, {
             projectId,
-            allowedProjects: (id) => hasProjectAccess(p, id),
+            principal: p,
             limit,
           }),
         };

@@ -9,7 +9,9 @@ import type {
 } from '../../src/domain/types.js';
 import { activeOperation, intentOf } from '../../src/core/operations.js';
 import { recoverMergeEntry, type MergeQueueListResult } from '../../src/workflow/merge.js';
+import type { DesktopNoticePayload, NoticeDeliveryDoc } from '../../src/server/notify.js';
 import type { NeedsYouItem } from '../../src/server/types.js';
+import { SAMPLE_PERCENT } from '../../src/store/delivery-audits.js';
 import { routingPeer, start } from '../acceptance/trusted-delivery.js';
 
 type Fixture = Awaited<ReturnType<typeof start>>;
@@ -19,17 +21,19 @@ function queue(f: Fixture, projectId = 'p'): MergeQueueListResult {
 }
 
 function needs(f: Fixture): NeedsYouItem[] {
-  return f
+  const items: NeedsYouItem[] = f
     .rpc('needs_you_list', { projectId: 'p' })
     .items.filter((n: NeedsYouItem) => n.taskId === f.taskId);
+  // Completion can independently select the task for a green audit. It must survive recovery.
+  const sampled = f.store.db
+    .prepare('SELECT 1 FROM green_samples WHERE task_id=? AND draw<?')
+    .get(f.taskId, SAMPLE_PERCENT);
+  assert.equal(items.filter((n) => n.kind === 'green_sample').length, sampled ? 1 : 0);
+  return items.filter((n) => n.kind !== 'green_sample');
 }
 
 function recover(f: Fixture, binding: MergeRecoveryBinding, action: MergeRecoveryAction) {
-  return recoverMergeEntry(f.store, { ...binding, action }, (projectId, taskId) => {
-    assert.equal(projectId, 'p');
-    assert.equal(taskId, f.taskId);
-    return f.owner.id;
-  });
+  return f.rpc('merge_recover', { ...binding, action });
 }
 
 function settle(f: Fixture, entryId: string) {
@@ -60,6 +64,16 @@ test('42.1.1 a missing target then identity blocks just the original FIFO head a
     reportVersion: f.rpc('task_report_get', { taskId: peer }).reportVersion,
     idempotencyKey: 'other-entry',
   });
+  assert.equal(f.store.hasMergeBlocks, true);
+  const desktop = () =>
+    f.app
+      .serviceEvents(f.owner)
+      .filter(
+        (e) =>
+          e.kind === 'notice.deliver' &&
+          'itemId' in e &&
+          String(e.itemId).startsWith('merge:' + q.entryId + ':'),
+      ) as unknown as DesktopNoticePayload[];
   const observe = () => {
     f.tick();
     const [first, second] = queue(f).queue;
@@ -77,11 +91,24 @@ test('42.1.1 a missing target then identity blocks just the original FIFO head a
       assert.deepEqual(items[0]?.mergeBlock, block);
       assert.equal(items[0].itemId, 'merge:' + q.entryId + ':' + block.generation);
       assert.equal(items[0].createdAt, block.firstSeen);
+      const notices: NoticeDeliveryDoc[] = f.rpc('notices_list', { projectId: 'p' }).notices;
+      const deliveries = notices.filter((d) => d.todoId === items[0].itemId);
+      assert.deepEqual(deliveries.map((d) => d.channel).sort(), ['desktop', 'in_app']);
+      assert.equal(deliveries.find((d) => d.channel === 'in_app')?.state, 'sent');
+      assert.equal(
+        f.store.db
+          .prepare("SELECT count(*) n FROM events WHERE kind='merge_blocked' AND task_id=?")
+          .get(f.taskId)?.n,
+        block.generation,
+      );
     }
     return { reason: block?.reason, generation: block?.generation, items: items.length };
   };
   f.g(['branch', '-m', 'parked']);
   const absent = observe();
+  const [notice] = desktop();
+  assert.equal(notice.itemId, needs(f)[0].itemId);
+  assert.equal(f.app.resolveExchangeTarget(f.owner, notice).redirectTo, notice.target);
   const stale = queue(f).queue[0].recovery!.binding;
   assert.deepEqual(observe(), absent);
   assert.deepEqual(queue(f).queue[0].recovery!.binding, stale);
@@ -92,6 +119,11 @@ test('42.1.1 a missing target then identity blocks just the original FIFO head a
   f.g(['branch', '-m', f.branch]);
   f.g(['config', '--local', 'user.email', '']);
   const identity = observe();
+  assert.match(f.app.resolveExchangeTarget(f.owner, notice).redirectTo, /needKind=expired/);
+  assert.equal(
+    desktop().some((n) => n.itemId === notice.itemId),
+    false,
+  );
   const current = queue(f).queue[0].recovery!.binding;
   assert.equal(current.generation, 2);
   assert.equal(queue(f).queue[0].recovery!.block?.expectedHead, q.target);
@@ -104,8 +136,34 @@ test('42.1.1 a missing target then identity blocks just the original FIFO head a
       { reason: 'identity_missing', generation: 2, items: 1 },
     ],
   );
+  const request = { ...current, action: 'withdraw' };
+  for (const via of ['cli', 'mcp', 'agent'] as const) {
+    assert.throws(() => f.app.dispatch(f.owner, 'merge_recover', request, via), { status: 403 });
+    assert.deepEqual(
+      f.app.dispatch(f.owner, 'merge_queue_list', { projectId: 'p' }, via).queue[0].recovery
+        .allowedActions,
+      [],
+    );
+  }
+  const revoked = { ...f.owner, taskIds: [nextRequest.taskId] };
+  assert.throws(() => f.app.dispatch(revoked, 'merge_recover', request, 'command_center'), {
+    status: 403,
+  });
+  assert.throws(() => f.app.resolveExchangeTarget(revoked, notice), { status: 403 });
+  assert.ok(
+    !f.app
+      .dispatch(revoked, 'notices_list', {})
+      .notices.some((d: NoticeDeliveryDoc) => d.taskId === f.taskId),
+  );
+  assert.deepEqual(
+    f.app
+      .dispatch(revoked, 'merge_queue_list', { projectId: 'p' })
+      .queue.map((e: { id: string }) => e.id),
+    [next.id],
+  );
+  assert.throws(() => f.rpc('merge_recover', { ...request, autoPush: true }), { status: 400 });
   const before = f.store.db.prepare('SELECT total_changes() n').get()!.n;
-  assert.throws(() => recover(f, stale, 'withdraw'), /stale/);
+  assert.throws(() => recover(f, stale, 'withdraw'), { status: 409, message: /stale/ });
   assert.throws(() => recover(f, { ...current, operationId: 'foreign' }, 'recheck'), /stale/);
   assert.throws(
     () =>
@@ -212,6 +270,9 @@ test('42.1.3 collisions, divergence and interrupted checkout never authorize ano
   assert.equal(first.receipt.push, 'pushed');
   assert.equal(first.receipt.localSync, 'pending');
   assert.deepEqual(first.allowedActions, ['sync_local']);
+  assert.throws(() => f.rpc('merge_process_next', { entryId: q.entryId, autoPush: true }), {
+    status: 409,
+  });
   assert.throws(() => recover(f, first.binding, 'retry_push'), /unavailable/);
   assert.match(String(q.row().wait_detail), /path_collision/);
   writeFileSync(join(f.repo, '.git/info/exclude'), 'generated\n');
@@ -286,6 +347,10 @@ test('42.1.3 only a proven rejection permits retry and ambiguous receipts stay p
     f.store.sql('UPDATE merge_entries SET push_error=? WHERE id=?', error, q.entryId);
     const pending = view();
     assert.equal(pending.receipt.push, 'unknown');
+    assert.equal(needs(f)[0]?.kind, 'push_unknown');
+    assert.throws(() => f.rpc('merge_process_next', { entryId: q.entryId, autoPush: true }), {
+      status: 409,
+    });
     assert.deepEqual(pending.allowedActions, []);
     assert.throws(() => recover(f, pending.binding, 'retry_push'), /unavailable/);
     assert.throws(() => recover(f, rejected.binding, 'retry_push'), /stale/);

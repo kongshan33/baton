@@ -77,7 +77,7 @@ export function matchesBlock(entry: MergeQueueEntry, item: NeedsYouItem) {
     !!origin &&
     validBlockNotice(item) &&
     validRecovery(entry, item.projectId) &&
-    entry.state === 'queued' &&
+    !['merged', 'reverted', 'cancelled', 'failed'].includes(entry.state) &&
     entry.taskId === item.taskId &&
     entry.id === origin.entryId &&
     block.generation === origin.generation &&
@@ -92,6 +92,7 @@ export function matchesMergeNotice(entry: MergeQueueEntry, item: NeedsYouItem, p
   if (item.kind === 'merge_blocked') return matchesBlock(entry, item);
   if (entry.recovery && (!validRecovery(entry, projectId) || entry.recovery.block)) return false;
   if (entry.state === 'reverted' || entry.revertedByTaskId) return false;
+  if (item.kind === 'push_unknown') return unknownPush(entry);
   if (item.kind === 'push_failed')
     return (
       !unknownPush(entry) &&
@@ -107,7 +108,9 @@ export function matchesMergeNotice(entry: MergeQueueEntry, item: NeedsYouItem, p
 // Older projections encoded a missing remote receipt as a push error.
 export function unknownPush(entry: MergeQueueEntry) {
   if (entry.recovery) return entry.recovery.receipt?.push === 'unknown';
-  return entry.pushError === 'unconfirmed' || entry.pushError === 'awaiting_remote_proof';
+  return ['unconfirmed', 'awaiting_remote_proof', 'unknown', 'timeout', 'network'].includes(
+    entry.pushError ?? '',
+  );
 }
 
 export function validRecovery(entry: MergeQueueEntry, projectId: string) {
@@ -149,11 +152,14 @@ export function permitsRecovery(entry: MergeQueueEntry, action: MergeRecoveryAct
   if (entry.execution && entry.execution.operationId !== view.binding.operationId) return false;
   if (action === 'withdraw' || action === 'recheck') {
     return (
-      entry.state === 'queued' &&
+      (entry.state === 'queued' ||
+        (!!block && ['verifying', 'rebasing', 'signing_wait'].includes(entry.state))) &&
       !receipt.revision &&
       !receipt.localSync &&
       (receipt.push === null || receipt.push === 'not_pushed') &&
-      (action === 'withdraw' ? entry.canCancel !== false && !entry.cancelDisabledReason : !!block)
+      (action === 'withdraw'
+        ? !!block || (entry.canCancel !== false && !entry.cancelDisabledReason)
+        : !!block)
     );
   }
   if (block || entry.state !== 'merged' || !receipt.revision || !receipt.remoteName) return false;

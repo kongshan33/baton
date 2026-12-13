@@ -9,7 +9,7 @@
 
 按[决策 0027](docs/decisions/0027-delivery-first.md)优先验证最终交付可信度与用户的人工成本。接续开发只从 [TASK.md](TASK.md) 确认当前阶段与下一步，验收见[任务 41](docs/internals/specs/coordinator-command-center/tasks.md#41-可信交付收口)。
 
-任务 42 在本地集成分支单独推进。[A0 版本基线](docs/reports/p6/42/baseline.md)与 [A1 共享接口](docs/reports/p6/42/round-1.md)已准备。该分支的 Store 默认迁移到 v11，增加队列条目阻塞表。尚未启用恢复操作或验证迁移。只用隔离状态进行后续开发，v10 旧程序不能打开 v11 库。41 的验收记录保持原版本。
+任务 42 在本地集成分支单独推进。[A0 版本基线](docs/reports/p6/42/baseline.md)与 [I1 队列接入记录](docs/reports/p6/42/round-1.md)包含版本和验证边界。Store 默认迁移到 v11。队首缺目标、缺提交身份或无法核实时，按条目和代次保留阻塞。Web 从原事项重查或移出，推送回执与本地同步分开核实。仅在隔离库定向回验，旧库迁移专项及 Web、原生端验证待做。v10 旧程序不能打开 v11 库。41 的验收记录保持原版本。
 
 2026-12-12 [本机诊断](docs/reports/p6/delivery-baseline-20261212.json)发现四类缺口。[41.1 合并与推送](docs/reports/p6/merge-delivery-20261212.md)已通过新候选重验、冲突独立复审、推送范围核对和中断对账的 17 项入口验收，默认回归通过。本机隔离仓库已验证 SSH 签名、钩子、裸仓库推送和检出分支保护。OpenPGP 未运行。历史验收只覆盖各自版本和实测路径。
 

@@ -178,7 +178,16 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
           owner(currentPrincipal);
           if (identityOf(currentPrincipal) !== 'user')
             throw new ApiError(403, 'local user required');
-          const target = new URL(redeemed.redirectTo, origin).searchParams;
+          let redirectTo = redeemed.redirectTo;
+          const target = new URL(redirectTo, origin).searchParams;
+          if (redeemed.noticeTaskId && target.get('needKind') === 'merge_blocked') {
+            redirectTo = app.resolveExchangeTarget(currentPrincipal, {
+              projectId: redeemed.selectProjectId,
+              taskId: redeemed.noticeTaskId,
+              itemId: target.get('itemId') ?? undefined,
+              target: redirectTo,
+            }).redirectTo;
+          }
           const taskId =
             target.get('running') ??
             target.get('draft') ??
@@ -195,7 +204,7 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
             }
           }
           startSession(res, currentPrincipal);
-          res.writeHead(302, { Location: redeemed.redirectTo || '/', 'Cache-Control': 'no-store' });
+          res.writeHead(302, { Location: redirectTo || '/', 'Cache-Control': 'no-store' });
           res.end();
           return;
         }
@@ -247,7 +256,14 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
             itemId: typeof payload.itemId === 'string' ? payload.itemId : undefined,
             target: typeof payload.target === 'string' ? payload.target : undefined,
           });
-          json(res, 200, createOpenLink(p, resolved));
+          json(
+            res,
+            200,
+            createOpenLink(p, {
+              ...resolved,
+              noticeTaskId: typeof payload.taskId === 'string' ? payload.taskId : undefined,
+            }),
+          );
           return;
         }
         if (req.method === 'GET' && url.pathname === '/menubar/status') {
@@ -294,11 +310,17 @@ export async function serve(app: App, port = 0, options: ServeOptions = {}) {
           if (status !== 'sent' && status !== 'failed' && status !== 'unknown') {
             throw new ApiError(400, 'invalid receipt status');
           }
-          const updated = app.notifier.recordReceipt(noticeId, channel, {
-            status,
-            error: typeof b.error === 'string' ? b.error : null,
-            receipt: b.receipt && typeof b.receipt === 'object' ? b.receipt : null,
-          });
+          const updated = app.notifier.recordReceipt(
+            noticeId,
+            channel,
+            {
+              status,
+              error: typeof b.error === 'string' ? b.error : null,
+              receipt: b.receipt && typeof b.receipt === 'object' ? b.receipt : null,
+            },
+            now(),
+            p,
+          );
           json(res, 200, updated);
           return;
         }

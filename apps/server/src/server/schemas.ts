@@ -1,3 +1,28 @@
+import type { MergeRecoveryRequest } from '../domain/types.js';
+import { ApiError } from './types.js';
+
+// Web only. The client cannot supply a destination, credentials or Git options.
+export function parseMergeRecovery(a: Record<string, unknown>): MergeRecoveryRequest {
+  const { projectId, entryId, entryVersion, generation, operationId, action } = a;
+  const id = (v: unknown): v is string =>
+    typeof v === 'string' && v.length > 0 && v.length <= 200 && v === v.trim();
+  if (
+    Object.keys(a).length !== 6 ||
+    !id(projectId) ||
+    !id(entryId) ||
+    !id(entryVersion) ||
+    (generation !== null &&
+      (typeof generation !== 'number' || !Number.isSafeInteger(generation) || generation < 1)) ||
+    (operationId !== null && !id(operationId)) ||
+    (action !== 'withdraw' &&
+      action !== 'recheck' &&
+      action !== 'sync_local' &&
+      action !== 'retry_push')
+  )
+    throw new ApiError(400, 'invalid merge recovery binding');
+  return { projectId, entryId, entryVersion, generation, operationId, action };
+}
+
 const fields: Record<string, unknown> = {};
 for (const k of [
   'projectId',
@@ -174,6 +199,9 @@ const TASK_EVENTS: Record<string, PayloadSpec> = {
   scope_violation: { candidateId: 'string?', files: 'array?' },
   merge_preview_ready: { previewId: 'string?' },
   conflict_warning: {},
+  'merge.enqueued': { entryId: 'string', digest: 'string' },
+  merge_blocked: { entryId: 'string', todoId: 'string', generation: 'number', reason: 'string' },
+  'merge.unblocked': { entryId: 'string', generation: 'number' },
   merge_queued: { entryId: 'string?' },
   merge_started: { entryId: 'string?' },
   merge_completed: { entryId: 'string?' },

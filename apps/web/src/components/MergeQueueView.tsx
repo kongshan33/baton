@@ -383,6 +383,7 @@ export function MergeQueueView({
   }
 
   function cancelEntry(entry: MergeQueueEntry) {
+    if (entry.recovery?.block) return null;
     const execution = entry.execution;
     const active = isExecuting(execution);
     if (stopReceipts[entry.id] || entry.cancelDisabledReason === 'stop_requested')

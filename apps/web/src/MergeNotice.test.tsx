@@ -50,7 +50,17 @@ function openNotice(url: string, taskId = 't1', generation = 2) {
     identity: () => ({ ...owner, identity: 'user', via: 'command_center' }),
     merge_queue_list: () => ({
       targetBranch: 'main',
-      queue: [{ id: 'e1', taskId, title: '导出日志', state: 'queued', recovery }],
+      queue: [
+        {
+          id: 'e1',
+          taskId,
+          title: '导出日志',
+          state: 'queued',
+          canCancel: false,
+          cancelDisabledReason: 'protected_state',
+          recovery,
+        },
+      ],
       merged: [],
     }),
   });

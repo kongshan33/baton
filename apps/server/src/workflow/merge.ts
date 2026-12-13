@@ -825,14 +825,14 @@ function blockHead(
     operationId: binding.operationId,
   });
   if (changed) {
-    store.sql(
-      'INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,?,?,?,?)',
-      'merge.blocked:' + entry.id + ':' + block.generation,
-      entry.projectId,
-      entry.taskId,
-      'merge.blocked',
-      JSON.stringify(block),
-    );
+    const task = store.get<Task>('tasks', entry.taskId);
+    if (!task || task.projectId !== entry.projectId) throw new Conflict('merge task changed');
+    // App.syncEvents mirrors this committed event to the feed and both notice channels.
+    recordMergeEvent(store, entry, task, 'merge_blocked', {
+      todoId: 'merge:' + entry.id + ':' + block.generation,
+      generation: block.generation,
+      reason: block.reason,
+    });
   }
   return entry;
 }
@@ -866,7 +866,14 @@ function inspectQueueHead(repo: string, entry: MergeEntryRow) {
 export function processMergeEntry(store: Store, input: MergeInput): MergeEntryRow {
   const entry = getEntry(store, input.entryId);
   requireUnblocked(store, entry);
-  if (['merged', 'reverted'].includes(entry.state) && reconciling(store, entry.id)) return entry;
+  if (
+    isPushUnknown(entry.pushError) ||
+    entry.localSync === 'pending' ||
+    entry.revertedByTaskId ||
+    entry.state === 'reverted'
+  )
+    throw new Conflict('merge recovery requires a current binding');
+  if (entry.state === 'merged' && reconciling(store, entry.id)) return entry;
   return runMergeTurn(store, input);
 }
 
@@ -960,13 +967,15 @@ function advanceMerge(store: Store, input: MergeInput): MergeEntryRow {
         original.id
     )
       return blockHead(store, entry, 'verification_unavailable', local, now);
-    if (block)
+    if (block) {
+      recordMergeEvent(store, entry, task, 'merge.unblocked', { generation: block.generation });
       clearMergeBlock(store, {
         projectId: entry.projectId,
         entryId: entry.id,
         generation: block.generation,
         now,
       });
+    }
     const problems = sourceProblems(store, entry, task, original, now);
     if (problems.length) {
       mergeFollowup(
@@ -1831,10 +1840,19 @@ function recoveryView(
     if (block && !entry.squashRevision && block.targetRef === entry.targetBranch) {
       allowedActions.push('recheck');
       if (!NON_CANCELLABLE_MERGE_STATES.has(entry.state)) allowedActions.push('withdraw');
-    } else if (entry.state === 'merged' || entry.state === 'reverted') {
+    } else if (
+      !block &&
+      entry.state === 'queued' &&
+      !entry.squashRevision &&
+      !entry.localSync &&
+      (!entry.pushStatus || entry.pushStatus === 'not_pushed')
+    ) {
+      allowedActions.push('withdraw');
+    } else if (entry.state === 'merged' && !entry.revertedByTaskId) {
       if (receipt.push === 'pushed' && receipt.localSync === 'pending')
         allowedActions.push('sync_local');
-      else if (canRetryPush(store, entry)) allowedActions.push('retry_push');
+      else if (receipt.localSync !== 'pending' && canRetryPush(store, entry))
+        allowedActions.push('retry_push');
     }
   }
   return { binding, block, receipt, allowedActions };
@@ -1879,7 +1897,8 @@ export function recoverMergeEntry(
   if (action === 'withdraw') {
     store.tx(() => {
       const { actor } = validate();
-      clearMergeBlock(store, { projectId, entryId, generation: request.generation!, now });
+      if (request.generation !== null)
+        clearMergeBlock(store, { projectId, entryId, generation: request.generation, now });
       if (!cancelMergeEntry(store, { entryId, actor, now }).cancelled)
         throw new Conflict('merge execution has not stopped');
     });
@@ -1912,7 +1931,13 @@ export function recoverMergeEntry(
  */
 export function listMergeQueue(
   store: Store,
-  input: { projectId: string; repoPath?: string | null; now?: number; canCancel?: boolean },
+  input: {
+    projectId: string;
+    repoPath?: string | null;
+    now?: number;
+    canCancel?: boolean;
+    taskIds?: readonly string[];
+  },
 ): MergeQueueListResult {
   const projRow = store.db
     .prepare(
@@ -1936,13 +1961,16 @@ export function listMergeQueue(
 
   const policySnap = latestPolicySnapshot(store, input.projectId);
 
+  const visible = (row: Record<string, unknown>) =>
+    !input.taskIds || input.taskIds.includes(String(row.task_id));
   const activeRows = store.db
     .prepare(
       `SELECT * FROM merge_entries
        WHERE project_id=? AND state NOT IN ('merged','reverted','cancelled','failed')
        ORDER BY position ASC, id ASC`,
     )
-    .all(input.projectId) as Array<Record<string, unknown>>;
+    .all(input.projectId)
+    .filter(visible) as Array<Record<string, unknown>>;
 
   const allMergedRows = store.db
     .prepare(
@@ -1950,7 +1978,8 @@ export function listMergeQueue(
        WHERE project_id=? AND state IN ('merged','reverted')
        ORDER BY updated_at DESC, position DESC`,
     )
-    .all(input.projectId) as Array<Record<string, unknown>>;
+    .all(input.projectId)
+    .filter(visible) as Array<Record<string, unknown>>;
 
   const taskCache = new Map<string, RevertCapableTask | undefined>();
   const getTask = (taskId: string) => {
@@ -2125,7 +2154,7 @@ export function listMergeQueue(
           "SELECT task_id FROM blocked_by WHERE reason_type='waiting_merge' AND ref_task_id=? AND cleared_at IS NULL LIMIT 1",
         )
         .get(taskId) as { task_id: string } | undefined;
-      if (blockedSucc) {
+      if (blockedSucc && visible(blockedSucc)) {
         const succTask = getTask(blockedSucc.task_id);
         entry.nextMissionTaskTitle = succTask?.title || succTask?.goal || blockedSucc.task_id;
       }
@@ -2175,7 +2204,8 @@ export function listMergeQueue(
     } else if (state === 'conflict') {
       if (waitDetail?.startsWith('{')) {
         const detail = JSON.parse(waitDetail);
-        entry.conflictTaskId = detail.followupTaskId;
+        if (!input.taskIds || input.taskIds.includes(detail.followupTaskId))
+          entry.conflictTaskId = detail.followupTaskId;
         entry.conflictFiles = detail.conflictFiles;
       }
       const parsedConflicts = entry.conflictFiles ?? parseConflictFilesFromDetail(waitDetail);
@@ -2224,7 +2254,8 @@ export function listMergeQueue(
       if (commitHash) entry.commitHash = commitHash;
 
       if (task?.revertOfTaskId) {
-        entry.revertOfTaskIds = [task.revertOfTaskId];
+        if (!input.taskIds || input.taskIds.includes(task.revertOfTaskId))
+          entry.revertOfTaskIds = [task.revertOfTaskId];
       }
 
       if (state === 'merged') {
@@ -2308,6 +2339,7 @@ export function cancelMergeEntry(
     return { cancelled: true, entry: existing };
   }
   requireUnblocked(store, existing);
+  if (isPushUnknown(existing.pushError)) throw new Conflict('remote result unconfirmed');
   const decision = mergeCancellation(store, existing.id, existing.state, true);
   if (decision.cancelDisabledReason === 'stop_requested')
     return { cancelled: false, stopRequested: true, entry: existing };
