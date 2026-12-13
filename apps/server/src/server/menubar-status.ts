@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { hash } from '../domain/hash.js';
 import { visibleNeeds } from './needs-you.js';
 import { readAllProjectRows } from '../projects/projects.js';
 import type { Store } from '../store/store.js';
@@ -9,19 +9,34 @@ import type { Principal } from './types.js';
 export function menubarStatus(
   store: Store,
   principal: Principal,
-  executions: readonly { projectId: string }[],
+  executions: readonly { projectId: string; id?: string; taskId?: string; runId?: string | null }[],
   draining: boolean,
 ) {
+  const needs = visibleNeeds(store, principal);
   const projects = readAllProjectRows(store).filter(
     (project) => project.lifecycle === 'active' && hasProjectAccess(principal, project.id),
   );
   const active = new Set(projects.map((project) => project.id));
+  const taskIds = principal.taskIds && new Set(principal.taskIds);
   const body = {
     running: true,
-    needsYou: visibleNeeds(store, principal).length,
-    activeRuns: executions.filter((execution) => active.has(execution.projectId)).length,
+    needsYou: needs.length,
+    activeRuns: executions.filter(({ projectId, id, taskId, runId }) => {
+      if (!active.has(projectId)) return false;
+      if (!taskIds) return true;
+      if (taskId) return taskIds.has(taskId);
+      if (id && taskIds.has(id)) return true;
+      // Git and check workers use an owner key instead of a task id.
+      if (!id || !runId || !store.hasOperations) return false;
+      const op = store.db
+        .prepare('SELECT task_id FROM operations WHERE id=? AND owner=?')
+        .get(runId, id);
+      return !!op && taskIds.has(String(op.task_id));
+    }).length,
     draining,
   };
-  const etag = '"' + createHash('sha256').update(JSON.stringify(body)).digest('hex') + '"';
+  // A replacement can change the destination without changing the count.
+  const items = needs.map((item) => [item.projectId, item.taskId, item.itemId, item.requestId]);
+  const etag = '"' + hash(JSON.stringify([body, items])) + '"';
   return { body, etag };
 }
