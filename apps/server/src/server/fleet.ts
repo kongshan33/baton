@@ -1,13 +1,26 @@
-import { Registry } from '../agents/registry.js';
+import { Registry, type IntegrationSnapshot } from '../agents/registry.js';
 import type { CertifyState, Integrations } from '../agents/integrations.js';
 import { COORDINATOR_REQUIRED_CAPABILITIES } from '../coordinator/select.js';
-import { fingerprintMatches, REQUIRED_CAPABILITIES } from '../domain/integration.js';
-import type { Integration, Task } from '../domain/types.js';
+import {
+  fingerprintMatches,
+  launcherFor,
+  resolveLauncher,
+  REQUIRED_CAPABILITIES,
+} from '../domain/integration.js';
+import { hash } from '../domain/hash.js';
+import type {
+  CertificationRole,
+  Integration,
+  RoleCertification,
+  RoleFingerprint,
+  Task,
+} from '../domain/types.js';
 import { latestObservations } from '../store/observations.js';
 import type { Store } from '../store/store.js';
 import { qaAuthorOption } from '../workflow/author-tests.js';
 import { selectQaAuthor } from '../workflow/router.js';
-import type { AgentView } from './types.js';
+import type { FullRoutingDecision } from '../workflow/router.js';
+import type { AgentView, ResolveRole } from './types.js';
 
 type Setup = ReturnType<Integrations['list']>[number];
 type Run = { integrationId: string; taskStatus: Task['status']; failure: string | null };
@@ -193,4 +206,125 @@ export function fleetAgents(
     });
   }
   return registered;
+}
+
+// An already stale installation can change a second time before the user confirms.
+function launcherFingerprint(config: Integration) {
+  const launcher = resolveLauncher(launcherFor(config));
+  if (!launcher) return null;
+  try {
+    return Registry.signature({ ...config, command: [launcher, ...config.command.slice(1)] });
+  } catch {
+    return null;
+  }
+}
+
+function roleReason(
+  current: IntegrationSnapshot,
+  plan: RoleCertification,
+  identity: RoleFingerprint,
+): ResolveRole['reason'] {
+  if (current.unavailable === 'cleanup_unconfirmed') return 'cleanup_unconfirmed';
+  if (
+    current.unavailable === 'auth_failed' ||
+    ['auth', 'provider_auth', 'auth_failed'].includes(plan.reason ?? '')
+  )
+    return 'login';
+  if (current.quota === 'limited' || plan.reason === 'quota') return 'quota';
+  if (
+    !identity.launcherFingerprint ||
+    current.unavailable === 'offline' ||
+    plan.unavailableReason === 'command_not_found'
+  )
+    return 'offline';
+  if (current.certificationBusy || plan.status === 'running' || current.activeRuns > 0)
+    return 'busy';
+  if (
+    current.identityChanged ||
+    plan.expired ||
+    identity.fingerprint !== identity.launcherFingerprint
+  )
+    return 'identity_changed';
+  if (plan.status === 'passed') return 'passed';
+  return plan.canRetry ? 'certification' : 'ineligible';
+}
+
+/** Match the role named by the original negative decision, including team-level exclusions. */
+export function recoveryRoles(
+  store: Store,
+  integrations: Integrations,
+  decision: FullRoutingDecision,
+  enabled: boolean,
+) {
+  const { task, integrations: original } = decision.inputSnapshot;
+  const gaps = Object.values(task.combinationExclusions ?? {});
+  const role: CertificationRole =
+    gaps.includes('no_independent_reviewer') ||
+    (task.phase === 'REVIEW' && !gaps.includes('no_qa_author'))
+      ? 'reviewer'
+      : gaps.includes('no_qa_author') ||
+          (task.phase === 'AUTHOR_TESTS' && !gaps.includes('no_developer'))
+        ? 'qa_author'
+        : 'developer';
+  const direct =
+    role ===
+    (task.phase === 'REVIEW'
+      ? 'reviewer'
+      : task.phase === 'AUTHOR_TESTS'
+        ? 'qa_author'
+        : 'developer');
+  const options = new Map<string, { view: ResolveRole; identity: RoleFingerprint }>();
+  const snapshots = new Map(new Registry(store).routingSnapshot().map((row) => [row.id, row]));
+  for (const old of original) {
+    const current = snapshots.get(old.id);
+    const config = store.get<Integration>('integrations', old.id);
+    if (!current || !config || config.removed) continue;
+    const rejected = decision.candidates.find((c) => c.id === old.id)?.rejected ?? [];
+    if (
+      direct &&
+      (!rejected.length ||
+        rejected.some((r) =>
+          [
+            'pinned_role',
+            'model_family',
+            'same_harness',
+            'below_min_independence',
+            'author_session',
+            'failed_this_attempt',
+          ].includes(r),
+        ))
+    )
+      continue;
+    const observations = latestObservations(store, old.id);
+    const plan = integrations.certifications(config, observations)[role];
+    if (plan.status === 'undeclared') continue;
+    const { version, fingerprint } = config;
+    const identity: RoleFingerprint = {
+      integrationId: old.id,
+      role,
+      version,
+      fingerprint,
+      launcherFingerprint: launcherFingerprint(config),
+      observationVersion: hash(JSON.stringify(observations)),
+    };
+    const roleKey = hash(JSON.stringify(identity));
+    const reason = roleReason(current, plan, identity);
+    const canRetry =
+      enabled && plan.canRetry && (reason === 'certification' || reason === 'identity_changed');
+    options.set(roleKey, {
+      identity,
+      view: {
+        roleKey,
+        integrationId: old.id,
+        role,
+        version,
+        status: plan.status,
+        reason,
+        canRetry,
+        expectedCertificationRuns: 1,
+        mayConsumeModelQuota: true,
+      },
+    });
+  }
+  return options;
 }

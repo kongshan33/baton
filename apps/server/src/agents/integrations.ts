@@ -557,7 +557,20 @@ export class Integrations {
     return { ...config, fingerprint: integrationSignature(config) };
   }
 
-  recertify(id: unknown, roles?: unknown, identityOnly = false) {
+  recertify(
+    id: unknown,
+    roles?: unknown,
+    identityOnly = false,
+    bindSingleRole?: (attemptId: string) => void,
+  ) {
+    if (
+      bindSingleRole &&
+      (this.registry.store.inTransaction ||
+        identityOnly ||
+        !Array.isArray(roles) ||
+        roles.length !== 1)
+    )
+      throw new IntegrationError(409, 'expected one role outside a transaction');
     if (typeof id !== 'string' || !id.trim())
       throw new IntegrationError(400, 'invalid integrationId');
     const existing = this.registry.store.get<Integration>('integrations', id);
@@ -623,6 +636,8 @@ export class Integrations {
     this.registry.store.tx(() => {
       this.registry.store.put('integrations', id, { ...existing, identityBlocked: true });
       this.saveCertify(state);
+      // Commit the request receipt together with the attempt, before any external probe.
+      bindSingleRole?.(state.attemptId!);
       if (setup) {
         setup.status = 'certifying';
         delete setup.failedStep;
@@ -630,6 +645,7 @@ export class Integrations {
       }
     });
     const includeCoordinator =
+      !bindSingleRole &&
       !identityOnly &&
       (existing.kind === 'claude' || existing.kind === 'codex') &&
       (roles === undefined || requested.includes('reviewer'));

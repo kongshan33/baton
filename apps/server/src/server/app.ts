@@ -67,6 +67,9 @@ import { CheckTrials, type TrialOptions } from '../checks/trial.js';
 import { DependencyCaches, type DependencyCachesOptions } from '../checks/deps.js';
 import type { Integration } from '../domain/types.js';
 import { fleetAgents } from './fleet.js';
+import { recoveryHandlers } from './resolve-action.js';
+import { recoveryInFlight } from '../store/recovery.js';
+import { taskStopReceipt } from './task-stop.js';
 import { checkHandlers } from './check-handlers.js';
 import { hash } from '../domain/hash.js';
 import { sameReport } from '../domain/report-version.js';
@@ -475,6 +478,7 @@ export class App {
     this.registerAll(this.systemHandlers());
     this.registerAll(this.projectHandlers());
     this.registerAll(this.taskHandlers());
+    this.registerAll(recoveryHandlers(this));
     this.registerAll(this.contractRevisionHandlers());
     this.registerAll(this.messageHandlers());
     this.registerAll(this.contextHandlers());
@@ -2975,7 +2979,8 @@ export class App {
             task.inputSeq !== request.meta.inputSeq ||
             (pipeline?.candidateId ?? null) !== request.meta.candidateId ||
             pipeline?.policyVersion !== request.meta.policyVersion ||
-            this.store.db.prepare('SELECT 1 FROM ownership WHERE task_id=?').get(t.id)
+            taskStopReceipt(this.store, task, false).executionHeld ||
+            recoveryInFlight(this.store, task.id, request.id)
           )
             throw new ApiError(409, 'routing request is stale or execution is still active');
           const reason = routeBlock(previewRouting(this.store, task));

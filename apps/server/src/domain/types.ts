@@ -784,6 +784,93 @@ export interface RoutingRetry {
   reason: 'quota_limited' | 'no_eligible';
   decisionId: string;
 }
+/** R40. A settings return locator never grants permission to retry or start work. */
+export interface ResolveTarget {
+  projectId: string;
+  taskId: string;
+  itemId: string;
+  requestId: string;
+}
+export interface ResolveBinding extends ResolveTarget {
+  requestVersion: string;
+  decisionId: string | null;
+  phase: Phase;
+  taskVersion: number;
+  specVersion: number;
+  inputSeq: number;
+  candidateId: string | null;
+  policyVersion: number | null;
+  evidenceVersion: string;
+}
+export interface RoleFingerprint {
+  integrationId: string;
+  role: CertificationRole;
+  version: string;
+  fingerprint: string;
+  /** Signature of the locally resolved files at selection, using the registered version. */
+  launcherFingerprint: string | null;
+  observationVersion: string;
+}
+export interface DependencyPreview {
+  ecosystem: 'npm' | 'uv';
+  previousLockfileHash: string | null;
+  lockfileHash: string;
+  changes: { name: string; from: string | null; to: string | null }[];
+  files: string[];
+  network: boolean;
+  scripts: boolean;
+  scope: 'one_cache_build';
+  digest: string;
+}
+export type ResolveCommand = ResolveTarget & { version: string; idempotencyKey: string } & (
+    | { action: 'reverify'; roleKey: string; continueAfterPass: boolean }
+    | { action: 'retry_routing' }
+    | { action: 'approve_dependency' | 'reject_dependency'; previewDigest: string }
+  );
+export interface RecoveryIntent {
+  actor: { id: string; generation: number };
+  binding: ResolveBinding;
+  attemptId: string;
+  role: RoleFingerprint;
+  continueAfterPass: boolean;
+}
+export interface ResolveReceipt extends ResolveTarget {
+  ticket: string;
+  action: ResolveCommand['action'];
+  duplicate: boolean;
+  attemptId: string | null;
+  certification:
+    | 'none'
+    | 'certifying'
+    | 'ready'
+    | 'certification_failed'
+    | 'certification_blocked'
+    | 'unknown';
+  continuation: 'none' | 'manual' | 'pending' | 'invalidated' | 'requeued';
+  dependency: 'none' | 'approved' | 'rejected';
+  buildJobId: string | null;
+}
+/** Implemented by the workflow. The server supplies current authority and the original requeue transaction. */
+export interface RecoveryHooks {
+  current(original: Pick<RecoveryIntent, 'actor' | 'binding'>): boolean;
+  requeue(intent: RecoveryIntent): void;
+  build(
+    original: Pick<RecoveryIntent, 'actor' | 'binding'>,
+    preview: DependencyPreview,
+    ticket: string,
+  ): string;
+}
+export interface RecoveryWorkflow {
+  preview(binding: ResolveBinding): DependencyPreview | null;
+  decide(
+    binding: ResolveBinding,
+    actor: RecoveryIntent['actor'],
+    ticket: string,
+    digest: string,
+    approve: boolean,
+  ): void;
+  advance(): void;
+}
 export interface QueueWait {
   reason:
     | 'project_max_parallel'

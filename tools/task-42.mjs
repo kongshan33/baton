@@ -112,6 +112,8 @@ const shared = [
   'apps/server/tests/fixtures/merge-recovery.ts',
   'apps/server/tests/fixtures/draft-handoff.ts',
   'apps/server/tests/fixtures/today.ts',
+  'apps/server/tests/fixtures/resolve-action.ts',
+  'apps/server/tests/unit/resolve-action.test.ts',
   'apps/server/tests/unit/today-shared.test.ts',
   'apps/server/tests/unit/draft-handoff.test.ts',
   'apps/server/tests/unit/service.test.ts',
@@ -125,6 +127,11 @@ const shared = [
     'domain/report-version',
     'store/today-views',
     'server/today-shared',
+    'agents/integrations',
+    'store/recovery',
+    'server/fleet',
+    'server/resolve-action',
+    'server/task-stop',
     'store/migrations',
     'store/store',
     'core/core',
@@ -183,6 +190,17 @@ function verifyLane(code, branch, release) {
       'apps/server/src/server/needs-you.ts',
       'apps/server/src/workflow/report.ts',
       'apps/server/src/workflow/report-actions.ts',
+    );
+  if (code === 'B4')
+    protectedPaths.push(
+      'apps/server/tests/fixtures/recovery-entry.ts',
+      'apps/server/tests/unit/recovery-entry.test.ts',
+    );
+  if (code === 'D4')
+    protectedPaths.push(
+      'apps/server/src',
+      'apps/server/tests/fixtures/recovery-workflow.ts',
+      'apps/server/tests/unit/recovery-workflow.test.ts',
     );
   const changed = [
     git('diff', '--name-only', base, '--', ...protectedPaths),
@@ -243,7 +261,7 @@ function show() {
     section(read('docs/internals/architecture.md'), '### 主线必须保留的边界', /^### /m),
     section(guide, '### 共同约定'),
     round && section(guide, '### 第 ' + round + ' 轮', /^#{2,3} /m),
-    [1, 2, 3].includes(round) && read('docs/reports/p6/42/round-' + round + '.md'),
+    [1, 2, 3, 4].includes(round) && read('docs/reports/p6/42/round-' + round + '.md'),
     '以下是原始要求。只实现本卡分工，其他内容用于理解前因后果。',
   );
   const screenIds = new Set();

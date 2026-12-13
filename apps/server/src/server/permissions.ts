@@ -67,6 +67,8 @@ export const HIGH_RISK = {
   waiver_issue: 'waiver_issue',
   delivery_audit: 'command_center_only',
   today_view_set: 'command_center_only',
+  resolve_action_set: 'command_center_only',
+  task_stop_request: 'command_center_only',
   circuit_break_extend: 'circuit_break_extend',
   circuit_break_handoff: 'circuit_break_handoff',
   circuit_break_abandon: 'circuit_break_abandon',

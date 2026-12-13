@@ -2,6 +2,8 @@ import type {
   AcceptanceItem,
   CertificationRole,
   RoleCertification,
+  ResolveTarget,
+  DependencyPreview,
   RoutingRetry,
   QueueWait,
   Assumption,
@@ -150,6 +152,59 @@ export interface NeedsYouItem {
   noticeSummary: string;
   createdAt: number;
   link: string;
+}
+export interface ResolveRole {
+  roleKey: string;
+  integrationId: string;
+  role: CertificationRole;
+  version: string;
+  status: RoleCertification['status'];
+  reason:
+    | 'login'
+    | 'quota'
+    | 'offline'
+    | 'cleanup_unconfirmed'
+    | 'busy'
+    | 'identity_changed'
+    | 'ineligible'
+    | 'certification'
+    | 'passed';
+  canRetry: boolean;
+  expectedCertificationRuns: 1;
+  mayConsumeModelQuota: true;
+}
+export interface ResolveAction extends ResolveTarget {
+  kind: 'routing' | 'dependency';
+  returnId: string;
+  version: string;
+  path: string;
+  candidateId: string | null;
+  blockedBy:
+    | 'owner_required'
+    | 'stop_pending'
+    | 'service_draining'
+    | 'preview_unavailable'
+    | 'certifying'
+    | null;
+  roles: ResolveRole[];
+  canContinueAfterPass: boolean;
+  canRetryRouting: boolean;
+  queueOnly: boolean;
+  dependency: DependencyPreview | null;
+}
+export interface TaskStopReceipt {
+  projectId: string;
+  taskId: string;
+  version: string;
+  operationId: string | null;
+  attemptId: string | null;
+  status: Status;
+  accepted: boolean;
+  stopConfirmed: boolean;
+  executionHeld: boolean;
+  state: 'active' | 'requested' | 'unknown' | 'stopped' | 'inactive';
+  canCancel: boolean;
+  duplicate: boolean;
 }
 export interface NeedsYouListView {
   /** Account-wide totals only on the authorized, unfiltered first page. */
