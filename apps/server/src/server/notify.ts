@@ -13,11 +13,13 @@ import {
   type Task,
 } from '../domain/types.js';
 import { expiredNeedTarget, isMergeBlockNeed, needTarget } from './needs-you.js';
-import { allNeedsYou, formatNoticeSummary } from '../projects/projects.js';
+import { allNeedsYou, formatNoticeSummary, readProjectRow } from '../projects/projects.js';
 import type { Store } from '../store/store.js';
 import { hasProjectAccess } from './auth.js';
 import { redact } from './redact.js';
-import { ApiError, type Principal } from './types.js';
+import { identityOf } from './permissions.js';
+import { reportTarget, type TodayNoticeProvider } from './today-shared.js';
+import { ApiError, type Principal, type TodayNoticeTarget } from './types.js';
 
 export type NotificationCategory = 'needs_you' | 'completed' | 'failed' | 'info';
 export type NotificationChannel = 'in_app' | 'desktop';
@@ -51,7 +53,13 @@ const NEEDS_YOU_EVENT_KINDS = new Set([
   'project.repo_unavailable',
 ]);
 
-export interface NoticeRecord extends Notice {
+interface OriginalTarget {
+  /** Undefined on pre-A3 rows. Never replace a missing binding with the latest result. */
+  result?: TodayNoticeTarget;
+  requestPath?: string;
+}
+
+export interface NoticeRecord extends Notice, OriginalTarget {
   projectId: string;
   category: NotificationCategory;
   channel: NotificationChannel;
@@ -62,7 +70,7 @@ export interface NoticeRecord extends Notice {
   createdAt: number;
 }
 
-export interface NoticeDeliveryDoc {
+export interface NoticeDeliveryDoc extends OriginalTarget {
   noticeId: string;
   channel: NotificationChannel;
   taskId: string;
@@ -176,12 +184,25 @@ function canReadNotice(p: Principal, notice: Pick<NoticeDeliveryDoc, 'projectId'
   return hasProjectAccess(p, notice.projectId) && (!p.taskIds || p.taskIds.includes(notice.taskId));
 }
 
-// Keep the task goal, Git output, original ref and any operation details off the lock screen.
-function mergeNoticeSummary(projectName: string, reason: MergeBlock['reason']) {
+function canReadDesktop(p: Principal, d: Pick<NoticeDeliveryDoc, 'projectId' | 'taskId'>) {
+  return (
+    p.role === 'owner' &&
+    identityOf(p) === 'user' &&
+    (p.channelClass ?? 'local') === 'local' &&
+    canReadNotice(p, d)
+  );
+}
+
+function safeProjectName(projectName: string) {
   const name =
     !scan(projectName).length && !/[/\\`\r\n]/.test(projectName)
       ? sanitizeNotificationBody(projectName, 60)
       : '';
+  return name || tr('项目', 'Project');
+}
+
+// Keep the task goal, Git output, original ref and any operation details off the lock screen.
+function mergeNoticeSummary(projectName: string, reason: MergeBlock['reason']) {
   const reasons = {
     target_missing: tr(
       '合并暂停，原目标分支不存在',
@@ -196,14 +217,91 @@ function mergeNoticeSummary(projectName: string, reason: MergeBlock['reason']) {
       'Merge paused. Unable to verify merge conditions.',
     ),
   };
-  return formatNoticeSummary(name || tr('项目', 'Project'), reasons[reason]);
+  return formatNoticeSummary(safeProjectName(projectName), reasons[reason]);
+}
+
+type NoticeSource = Pick<NotifyEventInput, 'projectId' | 'taskId' | 'sourceEventId'>;
+
+// The provider owns the original event and evidence checks. Rebuild the path from
+// the typed fields so that no callback, extra parameter or foreign object survives.
+function resultForEvent(
+  store: Store,
+  source: NoticeSource,
+  provider: TodayNoticeProvider | undefined,
+  now: number,
+): TodayNoticeTarget | null {
+  const { projectId, taskId, sourceEventId } = source;
+  const task = store.get<Task>('tasks', taskId);
+  if (
+    !provider ||
+    !task ||
+    task.projectId !== projectId ||
+    task.status !== 'DONE' ||
+    readProjectRow(store, projectId)?.lifecycle !== 'active'
+  )
+    return null;
+  const result = provider(store, { projectId, taskId, sourceEventId }, now);
+  if (
+    !result ||
+    result.kind !== 'candidate' ||
+    result.projectId !== projectId ||
+    result.taskId !== taskId ||
+    !result.itemId ||
+    result.itemId.length > 512 ||
+    !/^[a-f0-9]{64}$/.test(result.resultVersion) ||
+    !/^[a-f0-9]{64}$/.test(result.reportVersion)
+  )
+    return null;
+  const { itemId, resultVersion, reportVersion } = result;
+  const path = reportTarget({
+    projectId,
+    taskId,
+    candidateId: itemId,
+    specVersion: task.specVersion,
+    resultVersion,
+    reportVersion,
+  });
+  if (result.path !== path) return null;
+  return { kind: 'candidate', projectId, taskId, itemId, resultVersion, reportVersion, path };
+}
+
+function resultKey(projectId: string, taskId: string, version: string) {
+  return 'notice:result:' + hash(JSON.stringify([projectId, taskId, version]));
+}
+
+function sameResult(saved: TodayNoticeTarget, current: TodayNoticeTarget | null) {
+  return (
+    !!current &&
+    saved.kind === current.kind &&
+    saved.projectId === current.projectId &&
+    saved.taskId === current.taskId &&
+    saved.itemId === current.itemId &&
+    saved.resultVersion === current.resultVersion &&
+    saved.reportVersion === current.reportVersion &&
+    saved.path === current.path
+  );
 }
 
 /** Resolves a safe same-origin target path for clicking a notice (R31.17, R23.8). */
 export function resolveNoticeTarget(
   store: Store,
-  delivery: Pick<NoticeDeliveryDoc, 'projectId' | 'taskId' | 'todoId' | 'category'>,
+  delivery: Pick<NoticeDeliveryDoc, 'projectId' | 'taskId' | 'todoId' | 'category'> &
+    Partial<Pick<NoticeDeliveryDoc, 'sourceEventId'>> &
+    OriginalTarget,
+  provider?: TodayNoticeProvider,
+  now = Date.now(),
 ): { itemId: string; projectId: string; taskId: string; target: string } {
+  const { projectId, taskId, result, sourceEventId } = delivery;
+  if (result || delivery.category === 'completed') {
+    const itemId = result?.itemId ?? taskId;
+    const current =
+      result && sourceEventId
+        ? resultForEvent(store, { projectId, taskId, sourceEventId }, provider, now)
+        : null;
+    const target =
+      result && sameResult(result, current) ? result.path : expiredNeedTarget(projectId, itemId);
+    return { projectId, taskId, itemId, target };
+  }
   if (delivery.category === 'needs_you') {
     if (delivery.todoId?.startsWith('merge:')) {
       const item = mergeNoticeItem(store, delivery);
@@ -224,6 +322,10 @@ export function resolveNoticeTarget(
         n.taskId === delivery.taskId &&
         (delivery.todoId ? n.requestId === delivery.todoId : !n.requestId),
     );
+    if (delivery.requestPath && (!item || needTarget(item) !== delivery.requestPath)) {
+      const itemId = new URLSearchParams(delivery.requestPath.slice(2)).get('itemId') || taskId;
+      return { projectId, taskId, itemId, target: expiredNeedTarget(projectId, itemId) };
+    }
     if (item)
       return {
         itemId: item.itemId,
@@ -262,7 +364,8 @@ export function computeNoticeId(sourceEventId: string, channel: NotificationChan
 /** Infers notification category from event kind. */
 export function classifyEventCategory(eventKind: string): NotificationCategory {
   if (NEEDS_YOU_EVENT_KINDS.has(eventKind)) return 'needs_you';
-  if (eventKind === 'task.done' || eventKind === 'merge.merged') return 'completed';
+  if (eventKind === 'task.completed' || eventKind === 'task.done' || eventKind === 'merge.merged')
+    return 'completed';
   if (eventKind === 'task.failed' || eventKind === 'merge.failed' || eventKind === 'push.failed') {
     return 'failed';
   }
@@ -366,7 +469,65 @@ export class Notifier {
   constructor(
     readonly store: Store,
     readonly now: () => number = Date.now,
+    readonly todayNotice?: TodayNoticeProvider,
   ) {}
+
+  /**
+   * I3 calls this for report notifications at both exchange and redemption.
+   * The latter already has the approved path and can recover itemId from it.
+   * A versioned path by itself is never proof that a notification was issued.
+   */
+  resolveResultNotice(
+    p: Principal,
+    input: {
+      projectId: string;
+      taskId: string;
+      itemId?: string;
+      target?: string;
+      noticeId?: string;
+    },
+  ): string {
+    const { projectId, taskId, target } = input;
+    if (!canReadDesktop(p, input)) throw new ApiError(403, 'notice access denied');
+    const task = this.store.get<Task>('tasks', taskId);
+    if (task && task.projectId !== projectId) throw new ApiError(403, 'notice access denied');
+    const params = new URLSearchParams(target?.slice(2));
+    const itemId = input.itemId ?? params.get('candidate');
+    const expired = expiredNeedTarget(projectId, taskId);
+    const version = params.get('resultVersion');
+    if (!task || !itemId || !version || !/^[a-f0-9]{64}$/.test(version)) return expired;
+    const first = this.store.get<{ sourceEventId: string }>(
+      'service_meta',
+      resultKey(projectId, taskId, version),
+    );
+    if (!first) return expired;
+    const id = computeNoticeId(first.sourceEventId, 'desktop');
+    const d = this.store.get<NoticeRecord>('notices', id);
+    if (
+      !d?.result ||
+      d.id !== id ||
+      d.channel !== 'desktop' ||
+      d.status === 'dropped' ||
+      d.projectId !== projectId ||
+      d.taskId !== taskId ||
+      d.sourceEventId !== first.sourceEventId ||
+      d.result.itemId !== itemId ||
+      d.result.path !== target ||
+      (input.noticeId !== undefined && input.noticeId !== id)
+    )
+      return expired;
+    return resolveNoticeTarget(this.store, d, this.todayNotice, this.now()).target;
+  }
+
+  private stale(d: NoticeDeliveryDoc, now: number): string | null {
+    const stale = checkStaleSuppression(this.store, d);
+    if (stale) return stale;
+    if (d.result && !sameResult(d.result, resultForEvent(this.store, d, this.todayNotice, now)))
+      return 'result_expired';
+    if (d.requestPath && resolveNoticeTarget(this.store, d).target !== d.requestPath)
+      return 'request_expired';
+    return null;
+  }
 
   /**
    * Maps an event through NotificationRule into `notices`, per-channel `notice_deliveries`,
@@ -376,29 +537,67 @@ export class Notifier {
     const merge = input.eventKind === 'merge_blocked' || input.todoId?.startsWith('merge:');
     const item = merge ? mergeNoticeItem(this.store, input) : undefined;
     if (merge && !item) return [];
+    const completion = input.eventKind === 'task.completed' || input.eventKind === 'task.done';
     const category = item
       ? 'needs_you'
-      : (input.category ?? classifyEventCategory(input.eventKind));
+      : completion
+        ? 'completed'
+        : (input.category ?? classifyEventCategory(input.eventKind));
     const rules = getNotificationRules(this.store)[category];
     const enabledChannels = CHANNELS.filter((ch) => rules[ch]);
-    const summary = item
-      ? mergeNoticeSummary(item.projectName, item.mergeBlock.reason)
-      : formatNoticeSummary(
-          input.projectName,
-          sanitizeNotificationBody(input.summary) || notificationTitle(category),
-        );
-    // A replay may have a new event cursor. The generation is the original event identity.
-    const sourceEventId = item?.itemId ?? input.sourceEventId;
     const ts = input.now ?? this.now();
 
     return this.store.tx(() => {
       const task = this.store.get<Task>('tasks', input.taskId);
+      const { projectId, taskId } = input;
+      const result = completion ? resultForEvent(this.store, input, this.todayNotice, ts) : null;
+      if (completion && !result) return [];
+      const request =
+        !item && category === 'needs_you' && input.todoId
+          ? allNeedsYou(this.store, { projectId, taskIds: [taskId] }).find(
+              (need) => need.taskId === taskId && need.requestId === input.todoId,
+            )
+          : undefined;
+      const binding: OriginalTarget = result
+        ? { result }
+        : request
+          ? { requestPath: needTarget(request) }
+          : {};
+      const summary = item
+        ? mergeNoticeSummary(item.projectName, item.mergeBlock.reason)
+        : formatNoticeSummary(
+            safeProjectName(input.projectName),
+            result
+              ? tr(
+                  '有一项结果等你验收，请在 Baton 查看证据。',
+                  'A result is ready for review in Baton.',
+                )
+              : category === 'needs_you'
+                ? tr('有一项请求需要你决定。', 'A request needs your decision.')
+                : notificationTitle(category),
+          );
+
+      // Keep the real cursor for provider revalidation. A second cursor for the
+      // same result/request reuses its first channel IDs, even after a restart.
+      const key = result
+        ? resultKey(projectId, taskId, result.resultVersion)
+        : !item && category === 'needs_you' && input.todoId
+          ? 'notice:request:' + hash(JSON.stringify([projectId, taskId, input.todoId]))
+          : null;
+      const first = key && this.store.get<{ sourceEventId: string }>('service_meta', key);
+      const sourceEventId = item?.itemId ?? (first ? first.sourceEventId : input.sourceEventId);
+      if (key && !first) {
+        if (CHANNELS.some((ch) => this.store.get('notices', computeNoticeId(sourceEventId, ch))))
+          return [];
+        this.store.put('service_meta', key, { sourceEventId });
+      }
       const taskVersion = input.taskVersion ?? task?.version ?? null;
       const policyVersion = this.store.get<Policy>('policies', input.projectId)?.version ?? 1;
       const specVersion = task?.specVersion ?? 1;
       const results: NoticeDeliveryDoc[] = [];
       // The in-app channel is mandatory. Enabling desktop later must not replay a past event.
-      const replay = item && this.store.get('notices', computeNoticeId(sourceEventId, 'in_app'));
+      const replay =
+        first || (item && this.store.get('notices', computeNoticeId(sourceEventId, 'in_app')));
 
       for (const channel of enabledChannels) {
         const noticeId = computeNoticeId(sourceEventId, channel);
@@ -406,12 +605,14 @@ export class Notifier {
           .prepare('SELECT doc FROM notice_deliveries WHERE notice_id = ? AND channel = ?')
           .get(noticeId, channel) as { doc: string } | undefined;
         if (existing) {
-          results.push(JSON.parse(String(existing.doc)) as NoticeDeliveryDoc);
+          const d = JSON.parse(String(existing.doc)) as NoticeDeliveryDoc;
+          if (d.projectId === projectId && d.taskId === taskId) results.push(d);
           continue;
         }
         if (replay) continue;
 
         const noticeRec: NoticeRecord = {
+          ...binding,
           id: noticeId,
           taskId: input.taskId,
           projectId: input.projectId,
@@ -429,6 +630,7 @@ export class Notifier {
         this.store.put('notices', noticeId, noticeRec);
 
         const delivery: NoticeDeliveryDoc = {
+          ...binding,
           noticeId,
           channel,
           taskId: input.taskId,
@@ -512,7 +714,7 @@ export class Notifier {
       return delivery;
     }
 
-    const staleReason = checkStaleSuppression(this.store, delivery);
+    const staleReason = this.stale(delivery, now);
     if (staleReason !== null) {
       return this.updateDeliveryState(delivery, 'suppressed', now, {
         suppressedReason: staleReason,
@@ -540,8 +742,7 @@ export class Notifier {
 
   /** The service feed can outlive the generation, a desktop receipt or the viewer's grant. */
   canStreamDesktopNotice(p: Principal, notice: DesktopNoticePayload): boolean {
-    if (!canReadNotice(p, notice)) return false;
-    if (!notice.itemId.startsWith('merge:')) return true;
+    if (!canReadDesktop(p, notice)) return false;
     const row = this.store.db
       .prepare(
         "SELECT doc FROM notice_deliveries WHERE notice_id=? AND channel='desktop' AND state='pending'",
@@ -549,13 +750,31 @@ export class Notifier {
       .get(notice.noticeId);
     if (!row) return false;
     const delivery = JSON.parse(String(row.doc)) as NoticeDeliveryDoc;
+    if (
+      delivery.projectId !== notice.projectId ||
+      delivery.taskId !== notice.taskId ||
+      delivery.category !== notice.category ||
+      delivery.noticeId !== notice.noticeId ||
+      delivery.channel !== notice.channel ||
+      delivery.sentAt == null ||
+      !getNotificationRules(this.store)[delivery.category].desktop ||
+      this.stale(delivery, this.now()) !== null
+    )
+      return false;
+    const expected = this.desktopTarget(delivery);
     return (
-      delivery.projectId === notice.projectId &&
-      delivery.taskId === notice.taskId &&
-      delivery.todoId === notice.itemId &&
-      getNotificationRules(this.store).needs_you.desktop &&
-      checkStaleSuppression(this.store, delivery) === null
+      expected.itemId === notice.itemId &&
+      expected.target === notice.target &&
+      notice.body === sanitizeNotificationBody(delivery.summary)
     );
+  }
+
+  // Called only after stale() verified the original event against today's provider.
+  private desktopTarget(delivery: NoticeDeliveryDoc) {
+    const { result, projectId, taskId } = delivery;
+    return result
+      ? { projectId, taskId, itemId: result.itemId, target: result.path }
+      : resolveNoticeTarget(this.store, delivery);
   }
 
   /**
@@ -571,32 +790,28 @@ export class Notifier {
       .get(noticeId) as { doc: string } | undefined;
     if (!row) return null;
     const delivery = JSON.parse(String(row.doc)) as NoticeDeliveryDoc;
-    if (delivery.state === 'sent' || delivery.state === 'suppressed') return null;
-
-    const merge = delivery.todoId?.startsWith('merge:');
-    if (merge && delivery.state !== 'pending') return null;
-    const staleReason =
-      merge && !getNotificationRules(this.store).needs_you.desktop
-        ? 'desktop_disabled'
-        : checkStaleSuppression(this.store, delivery);
+    if (delivery.state !== 'pending') return null;
+    const staleReason = !getNotificationRules(this.store)[delivery.category].desktop
+      ? 'desktop_disabled'
+      : this.stale(delivery, now);
     if (staleReason !== null) {
       this.updateDeliveryState(delivery, 'suppressed', now, { suppressedReason: staleReason });
       return { ok: false, suppressedReason: staleReason };
     }
 
-    if (merge && delivery.sentAt != null) return null;
-    if (delivery.sentAt == null) {
-      this.updateDeliveryState(delivery, 'pending', now, { sentAt: now });
-    }
+    if (delivery.sentAt != null) return null;
+    this.updateDeliveryState(delivery, 'pending', now, { sentAt: now });
 
-    const resolved = resolveNoticeTarget(this.store, delivery);
+    const resolved = this.desktopTarget(delivery);
     return {
       ok: true,
       payload: {
         noticeId: delivery.noticeId,
         channel: 'desktop',
         category: delivery.category,
-        title: notificationTitle(delivery.category),
+        title: delivery.result
+          ? tr('有一项结果等你验收', 'Ready for review')
+          : notificationTitle(delivery.category),
         body: sanitizeNotificationBody(delivery.summary),
         projectId: resolved.projectId,
         taskId: resolved.taskId,
@@ -628,7 +843,7 @@ export class Notifier {
       throw new ApiError(403, 'notice access denied');
     if (!delivery) throw new Conflict(`notice delivery not found: ${noticeId}:${channel}`);
     if (delivery.state === 'suppressed') return delivery;
-    if (delivery.state === 'sent' && input.status === 'sent') return delivery;
+    if (delivery.state === 'sent') return delivery;
 
     if (input.status === 'sent') {
       return this.updateDeliveryState(delivery, 'sent', now, {
