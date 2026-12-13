@@ -66,3 +66,24 @@
 各线按[回执格式](../../../internals/parallel-42.md#交接与恢复)本地提交并停写，接口缺口交 X。A 收齐后按 B3 → D3 → C3 接入。由 A 接线分页、会话、跨项目计数、通知、原报告解析、写入与事件刷新，核对 01 → 07 → 12 → 06 → 19 → 22 → 27 以及 20 → 21。不提前切换 42.5。
 
 A3 按仓库配置读取本轮 11 份 TypeScript 文件的语法和语义诊断，结果为 0。[共享用例](../../../../apps/server/tests/unit/today-shared.test.ts)与[迁移用例](../../../../apps/server/tests/unit/migrations.test.ts)已编写，尚未运行。I2、A3 和本轮普通支线按预算运行 0 组产品测试，V 集中回归，L 单列真实 MCP、通知、原生端及人工证据。没有迁移用户库，没有推送、部署或签收。
+
+## I3 接入 · i3.1
+
+2026-12-14 · 基线 `e21976f11ce5297e1f9e3502b50a0030504d6136`。B3、D3、C3 在原工作区通过 r3.1 的 `--ready`，已提交且工作区干净。四笔提交依次接入，暂存差异与原提交逐笔一致。A 的接线与用例提交为 `d0df8201936e9a0cb8dabe945da200a76bfbe040`。原分支和 [A0 图册](../../../prototypes/v3/README.md)保留。
+
+| 来源 | 原提交 | 集成提交 |
+| --- | --- | --- |
+| B3 首页和报告 | `a2c6e87b10a17a7b72499064e96c87c341d8435e` | `7ea0821f1c89268b27353706ee2b5b8c09de5159` |
+| D3 计数和通知 | `0774bb156c2ffe52a836f4e804decf8d44d4dabf` | `698067b62ee30d6fe489f3ae9c9ed77ea30925e3` |
+| D3 原生端 | `73e6d04031c631d63da0335d63bcd0ba0c9f9e68` | `403da0091874f17bcef8e289f525f07c8a4f01ec` |
+| C3 Web | `94d37e0e3a1a3f2233a0cc6106be085ee56eefc0` | `6a6dbdf898fc03877ab87b74acae77c7ea8b1d8e` |
+
+### 子项与接线
+
+- **42.4.1** [首页投影](../../../../apps/server/src/server/today.ts)按可见项目、任务和原请求归组。保留旧字段，首页、铃铛、通知共用逐条待办。稍后、暂存与恢复走带 Cookie 的用户视图命令。SSE 缺口重读快照，完整一页都被权限过滤也能找回后续服务事件。见[投影](../../../../apps/server/tests/unit/today-projection.test.ts)、[多请求](../../../../apps/server/tests/unit/today-needs.test.ts)与[分页和视图](../../../../apps/server/tests/unit/today-shared.test.ts)用例。R41 的只读来源尚未开放。
+- **42.4.2** [Web 指挥台](../../../../apps/web/src/Console.tsx)接入分区、分项处理、历史和停止进度。菜单按账号汇总有权项目，项目首页单独计数。完成事件只向原结果发通知。兑换与浏览器取链接两次核对原事项，过期不跟随新版本。超时回执保留历史，已处理的投递不重播。见 [Web 用例](../../../../apps/web/src/TodayProjection.test.tsx)、[HTTP 用例](../../../../apps/server/tests/unit/p7-notifications.test.ts)与[原生交接](../../p7/42/round-3.md)。
+- **42.4.3** 01 → 07 沿用 I2 的草稿确认，12 从运行页看停止进度，06 由原事件返回 19。报告先列本次证据与去向。入队和退回分别检查 Web 会话、项目、结果、报告版本及操作资格。22 → 27 分开读接受、入队、本地同步和推送。20 → 21 只可退回时保留原因，若同时撤销了排队，关联任务仍绑定原结果。重用键改动版本或动作拒绝，原请求重放只取已存在的记录。见[报告证据](../../../../apps/server/tests/unit/today-evidence.test.ts)、[写入与回读](../../../../apps/server/tests/unit/p0-rpc-wiring.test.ts)和[页面用例](../../../../apps/web/src/ReportDecision.test.tsx)。
+
+### 验证状态
+
+上述路径按源码、调用方和用例静态核对。Node v24.15.0，按仓库配置读取与 r3.1 基线相比改动的 24 份服务端、40 份 Web TypeScript 文件，语法和语义诊断均为 0。差异检查通过。支线与 I3 均为 0 组产品测试。未运行迁移、浏览器、Swift 套件、默认回归或真实入口，未升级用户数据库。V 和 L 分别补验证，42.4.1～3 均未签收。接续 A4。
