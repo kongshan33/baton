@@ -1,0 +1,41 @@
+{
+  "synthetic": true,
+  "protocol_version": "synthetic_v1",
+  "shared_costs": [
+    {"ref": "setup", "total_min": "3", "beneficiaries": [1, 2, 6]}
+  ],
+  "audit_receipts": {
+    "d1": [
+      {"ref": "gate1", "at": "2030-01-03T12:00:00Z", "outcome": "confirmed_pass"},
+      {"ref": "gate2", "at": "2030-01-08T10:00:00Z", "outcome": "confirmed_pass"},
+      {"ref": "review1", "at": "2030-01-04T12:00:00Z", "outcome": "caught"}
+    ],
+    "d2": [
+      {"ref": "gate3", "at": "2030-01-04T09:00:00Z", "outcome": "false_block"},
+      {"ref": "gate4", "at": "2030-01-04T09:00:00Z", "outcome": "confirmed_pass"},
+      {"ref": "review2", "at": "2030-01-05T10:00:00Z", "outcome": "missed"}
+    ]
+  },
+  "signals": [
+    {
+      "delivery_ref": "d2", "kind": "ci_failure", "source_ref": "ci1",
+      "occurred_at": "2030-01-02T10:00:00Z", "received_at": "2030-01-02T10:01:00Z"
+    },
+    {
+      "delivery_ref": "d2", "kind": "ci_failure", "source_ref": "ci1",
+      "occurred_at": "2030-01-02T10:00:00Z", "received_at": "2030-01-02T10:05:00Z"
+    },
+    {
+      "delivery_ref": "d2", "kind": "revert", "source_ref": "rollback1",
+      "occurred_at": "2030-01-04T12:00:00Z", "received_at": "2030-01-04T12:00:15Z"
+    },
+    {
+      "delivery_ref": "d1", "kind": "hotfix", "source_ref": "fix1",
+      "occurred_at": "2030-01-08T10:00:00Z", "received_at": "2030-01-08T10:00:20Z"
+    },
+    {
+      "delivery_ref": "d4", "kind": "hotfix", "source_ref": "fix2",
+      "occurred_at": "2030-01-12T10:00:00Z", "received_at": "2030-01-16T10:00:00Z"
+    }
+  ]
+}
