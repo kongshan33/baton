@@ -16,6 +16,7 @@
 | `docs/internals/specs/coordinator-command-center/` | 主规格：需求（requirements.md）、技术设计（design.md，唯一副本）、实施任务（tasks.md） | 需求或设计改变时先改这里，再同步下面的文档 |
 | `docs/internals/specs/cross-agent-memory/` | 跨 Agent 项目记忆独立规格草案（决策 0020） | 记忆检索与提取设计改变时更新 |
 | `docs/internals/roadmap.md` | 阶段顺序、依赖、出口与状态 | 阶段顺序、范围或状态改变 |
+| [任务 42 并行操作手册](internals/parallel-42.md) 与 [只读任务卡](../tools/task-42.mjs) | 各轮文件归属、操作指令、交接和验证分工 | 并行安排变化。断点仍在 TASK.md，产品验收仍在主规格 |
 | `docs/internals/product-spec.md` | 用户流程、产品规则、状态、P0～P7 验收清单 | 产品行为改变；验收勾选附证据 |
 | `docs/internals/architecture.md` | 边界、数据流、数据模型、D-01～D-03 详述 | 模块、契约或数据所有权改变 |
 | `docs/internals/design-system.md` | 设计原则、布局、组件行为、动效与交互规范 | 交互或行为规则改变 |
@@ -24,6 +25,7 @@
 | `docs/history/design-v0.6.md` | v0.6 设计基线 | 历史文档，不再更新 |
 | `docs/reports/pN/` | 阶段 README、REPORT、evidence.json、检查与测试输出 | 阶段验收时 |
 | `docs/prototypes/v2/README.md` | 原型页面、状态参数与对应需求 | 原型改变 |
+| [v3 委托与验收原型](prototypes/v3/README.md) | 任务 42 的交互入口、逐屏桌面与窄屏图、关键路径和需求映射 | 新增或修订原型时保留旧版本 |
 | `apps/web/`、决策 0016 | Web 指挥台的技术栈、目录规则与验证结果 | 前端依赖、构建方式或边界规则改变 |
 | `packages/harness/README.md` | Python 监管代码的目录、指纹约束与测试命令 | harness 目录、指纹范围或命令改变 |
 | `packages/harness/SETUP.md` | P0 实验与运行时 Python 的依赖安装、真实实验命令与权限边界 | 依赖、实验命令或边界改变 |

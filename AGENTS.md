@@ -9,6 +9,7 @@ Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库
 - 继续主线或只收到“执行 41.2”“执行 41.2.4”这类编号时，先在仓库根运行 `node tools/task-41.mjs`（默认当前阶段）或在末尾加指定编号。主线语境的“第 N 步”对应 41.N，明确点名历史计划的按该计划。读取决策 0027、`docs/internals/architecture.md`「总体架构」及主规格对应条目。核对本轮目标、涉及节点、必须保留的条件、反例和已有证据。
 - 默认连续开发、阶段末统一验收。“执行 41.2”覆盖该阶段全部未完成子项。按依赖顺序连续推进到阶段验收，不在子项之间停下等确认。遇到阻塞先继续能独立推进的工作，保留未验收项。只简报关键进展、实际阻塞和最终结果。
 - “执行 41.2.4”只处理指定子项及必要依赖。同一阶段分多次下达或跨会话接续时，复用已有工作和有效证据。子项完成只交接进度，全部子项完成或用户明确要求“验收 41.2”时统一验收。用户另有明确要求时优先执行。
+- 明确点名任务 42 的并行指令（如“执行 42 B1”）时，先运行 `node tools/task-42.mjs B1` 读取[分工和交接规则](docs/internals/parallel-42.md)，按实际操作码替换 B1。B/C/D 在各自工作区写入和交付前加 `--ready` 核对当轮基线。切换会话、压缩上下文后重读同一卡和最新交接。只执行点名范围，A 独占共享接口、接入、阶段验收及 TASK.md。代码和用例一起交付，支线默认不运行测试，必要的定向运行按手册登记。开发轮次与支线交接不触发全量回归。41 的断点独立保留。
 - 实现前读取 `docs/internals/specs/coordinator-command-center/` 中相关的 `requirements.md`、`design.md`、`tasks.md` 条目，以及对应源码、测试和阶段报告。不要求每次读取全部规格与历史报告。
 - 产品规则见 `docs/internals/product-spec.md`，架构见 `docs/internals/architecture.md`，阶段依赖见 `docs/internals/roadmap.md`。UI 工作还需查阅 `docs/internals/design-system.md`（交互与行为）、`docs/internals/visual-spec.md`（视觉令牌与组件外观）与 `docs/prototypes/v2/`。
 - `docs/history/design-v0.6.md` 是 v0.6 历史基线，不再作为当前实现依据或更新对象。文档统一放在 `docs/`（见 `docs/README.md`）。

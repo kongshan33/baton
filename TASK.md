@@ -6,6 +6,14 @@
 
 **按编号接续**　`node tools/task-41.mjs` 读取当前阶段。指定阶段或子项时追加编号，例如 `node tools/task-41.mjs 41.2.4`。只执行点名范围，按图中的节点和反例核对结果。
 
+## 任务 42 并行交接
+
+**42 调度**　prepared
+
+[任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行操作手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。A0 已固定[改版前版本、六组场景与观察口径](docs/reports/p6/42/baseline.md)，旧产品为 `4ad19ce272670025fec55b36a352053504afc921`。42.8.1 尚未演练。下一步 `执行 42 A1` 发布 42.1 的共享接口和三条支线。
+
+**进度**　尚未派发支线或启动产品验证。只有 A 更新此节，记录本轮交接、接口变化、已用的验证预算与下一条操作。保留 41.4.6 暂停与日常样本断点。
+
 ## 下一次从这里开始
 
 - **第三轮整合**　[版本与证据对照](docs/reports/p6/round-3-integration-20261213.md)。在主线 `40cab7e` 上依次接入 B 的 `080e8dc`、C 的 `b067bec` 和 `5bb53c3`。保留[原版浏览器记录](docs/reports/p6/decision-browser-20261212.md)和[改版专项](docs/reports/p6/decision-report-review-20261213.md)，两版按各自产品提交取证。

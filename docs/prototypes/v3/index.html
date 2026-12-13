@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Baton · 随时委托与验收 · 原型图册</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="book">
+    <header class="cover">
+      <div class="container">
+        <div class="coverline">
+          <b><i class="logo"></i>Baton</b><span>交互原型　/　v3　·　2026.12</span>
+        </div>
+        <h1>随时委托与验收</h1>
+        <p>从一段对话交出任务，或带着已有改动来检查。只在需要决定的时候回来。</p>
+        <div class="actions">
+          <a class="btn primary" href="walkthrough.html#01">从对话开始　→</a
+          ><a class="btn" href="walkthrough.html#11">打开今天</a
+          ><a class="btn" href="walkthrough.html#28">检查已有改动</a
+          ><a class="btn" href="walkthrough.html#34">首次使用</a>
+          <a class="btn" href="journeys.svg">查看流程图 ↗</a>
+        </div>
+      </div>
+    </header>
+    <main class="container album">
+      <div class="tools">
+        <p>36 个场景和 12 张细节图。点画面体验交互，点「原图」看完整长图。</p>
+        <div class="segments" aria-label="画册尺寸">
+          <button aria-pressed="true" data-mode="desktop">桌面</button
+          ><button aria-pressed="false" data-mode="mobile">窄屏</button>
+        </div>
+      </div>
+      <nav id="chapters" aria-label="章节"></nav>
+      <div id="pages"></div>
+      <section id="more">
+        <h2>展开状态与操作确认</h2>
+        <div id="extra" class="cards"></div>
+      </section>
+      <footer>BATON　/　设计评审用，示例不会读取仓库、调用模型或执行 Git 操作。</footer>
+    </main>
+    <script src="scenes.js"></script>
+    <script src="book.js"></script>
+  </body>
+</html>

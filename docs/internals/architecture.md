@@ -59,6 +59,10 @@ flowchart TD
 | V | `core/execution-view.ts`、`workflow/merge.ts` 的 `listMergeQueue`、`server/needs-you.ts`、`workflow/report.ts`、`workflow/report-actions.ts`、`workflow/metrics.ts`、`store/delivery-signals.ts` | 按当前候选投影三道门禁与改动归属。分别投影条目移出、候选入队和返工权限，与命令共用判定。[41.4 设计](specs/coordinator-command-center/design.md#414-用户决策与只读投影)说明版本和原事项约束。[41.5 设计](specs/coordinator-command-center/design.md#415-用户效果与证据归属)区分操作事件、日常投入与知识对照。 |
 | 全图 | [0027](../decisions/0027-delivery-first.md) 与 [P6 报告](../reports/p6/) | [41.6 架构复评](../reports/p6/delivery-assessment-20261213.md)逐项核对 14 个节点的实现、证据与风险，记录合并队首可能静默停滞的条件。0026 仍是提案。 |
 
+### 任务 42 的复用范围（planned）
+
+[入口与快照设计](specs/coordinator-command-center/design.md#design-42)复用上述节点。桌面、MCP 和 Web 仍通过 UI → API，业务确认仍由 Web 用户发出。队首受阻由 M 记录，V 为首页与通知提供同一事实。外部只读检查沿现有持久化队列进入检查与审查执行器，结果不能直接进入 M。只有另行授权的修复任务可走完整交付流程。总图节点、连线和 SQLite 写入者不变。
+
 ### 交付流程
 
 ![从授权、派工、执行与验收到用户入队、重放、Git 操作和观测](baton-delivery.svg)

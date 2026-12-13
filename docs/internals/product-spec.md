@@ -4,6 +4,21 @@
 > 相关文档：[architecture.md](architecture.md)（系统架构、模块职责与数据流）、[design-system.md](design-system.md)（视觉与交互规范）、[competitive.md](competitive.md)（竞品对照与差异化）、[技术设计](specs/coordinator-command-center/design.md)（v0.7 增量技术设计，规格 design.md）。
 > 文中指向 `p0/`～`p5/` 的相对链接沿用原路径，迁移目录后需要同步调整。
 
+## 随时委托与验收 · 任务 42 提案
+
+**planned**　[决策 0028](../decisions/0028-everyday-handoff.md) · [主需求](specs/coordinator-command-center/requirements.md#requirements-42) · [执行清单](specs/coordinator-command-center/tasks.md#task-42) · [逐屏设计](../prototypes/v3/README.md)。以下体验只描述目标。当前能力以 [PROJECT](../../PROJECT.md) 为准。
+
+| 场景 | 用户路径 | 保护条件 |
+| --- | --- | --- |
+| 已在 Codex 或 Claude Code 谈妥 | 提交方案 → 从回执直达 Web 草稿 → 确认并启动 | MCP 不代为决定。原方案、修改差异和未决问题可查 |
+| 临时想到任务 | 菜单栏、快捷输入或今天 → 选项目，写目标 → 核对一张确认卡 | 只附加用户选定的上下文。详情包含完整契约，风险和授权在外层 |
+| 暂时离开 | 关闭网页 → 有阻塞时回原事项 → 处理后按原授权恢复 | 可自行恢复的排队不要求操作，未知结果等待对账 |
+| 取回结果 | 今天或通知 → 等你验收 → 核对本次证据 → 入队或退回 | 入队后跟踪到实际合并、远端和本地同步。仅打开不消费结果 |
+| 已有改动 | 帮我检查 → 选择快照 → 读报告 → 可选帮我修好 | 只读报告无交付资格。修复另立草稿、另行授权与验证 |
+| 第一次打开 | 选仓库 → 写第一件事 → 确认必要设置 | 能起草、能启动与能完成独立审查分开。知识和偏好可后置 |
+
+以普通任务一次描述、两次关键决定、零主动巡检作为设计目标。按 R43 实测投入和判断正确性。下文历史流程中的四步向导、首页和菜单按原版本保留，v3 增量以 R36～R43 为准。
+
 ## 定位与当前阶段
 
 初始设计来源：[项目 Page](https://chatgpt.com/space/page_b11b112bc1808191b0ad51b18b119830)。本文是本地项目的设计基线；v0.6 本地更新尚未同步回初始 Page。

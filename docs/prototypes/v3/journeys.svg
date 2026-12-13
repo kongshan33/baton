@@ -1,0 +1,220 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 910" width="1440" height="910" role="group" aria-labelledby="title desc" lang="zh">
+  <title id="title">Baton v3 的两条委托路径和六种例外</title>
+  <link xmlns="http://www.w3.org/1999/xhtml" rel="icon" href="data:,"/>
+  <desc id="desc">点击画面编号可进入对应的本地交互原型。深色方块表示须由用户在 Web 授权的决定。</desc>
+  <style>
+    text{font-family:Inter,-apple-system,BlinkMacSystemFont,"PingFang SC",system-ui,sans-serif;font-size:15px;fill:#151515}
+    .name{font-size:21px;font-weight:600;letter-spacing:-.4px}
+    .section{font-weight:550;font-size:21px}
+    .title{font-size:18px;font-weight:550}
+    .num{font-size:13px;fill:#686868}
+    .sub{fill:#626262}
+    .node rect{stroke:#ddd;fill:white}
+    .decisive rect{stroke:#181818;fill:#181818}
+    .decisive .title{fill:white}
+    .decisive .sub,.decisive .num{fill:#ddd}
+    a:hover rect,a:focus rect{stroke:#266bc2;stroke-width:2px}
+    a:hover .section,a:hover .back{text-decoration:underline}
+  </style>
+  <rect width="1440" height="910" fill="#fbfbfb"/>
+  <rect x="48" y="34" width="28" height="28" rx="8" fill="#171717"/>
+  <path fill="none" stroke="white" stroke-width="3.6" stroke-linecap="round" d="M54 47l4 4m5 1 7-7"/>
+  <text x="87" y="56" class="name">Baton</text>
+  <text x="165" y="54" class="sub">/　v3　·　交互原型</text>
+  <a href="index.html"><text x="1392" y="54" text-anchor="end" class="back">返回图册　↗</text></a>
+  <text x="48" y="119" style="font-size:36px;font-weight:600">什么时候需要你决定？</text>
+  <rect x="988" y="102" width="13" height="13" rx="3" fill="#171717"/>
+  <text x="1010" y="115" class="sub">Web 中明确授权　　点击任意卡片，进入对应画面</text>
+  <g transform="translate(0,209)">
+    <text x="48" y="-24" class="section">01　已有方案，委托完整开发</text>
+    <text x="430" y="-25" class="sub">常规路径的两次决定是确认启动和验收后决定是否入队。</text>
+    <a href="walkthrough.html#01" aria-label="01 交出方案">
+      <g class="node" transform="translate(48,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">01　/　原型</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">交出方案</text>
+        <text class="sub" x="18" y="90">从原对话带入<tspan x="18" dy="23">目标、范围与约束</tspan></text>
+      </g>
+    </a>
+    <path d="M257 70h14m-5-5 5 5-5 5" fill="none" stroke="#858585" stroke-width="1.4"/>
+    <a href="walkthrough.html#07" aria-label="07 确认并启动">
+      <g class="node decisive" transform="translate(276,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">07　/　用户确认</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#ddd" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">确认并启动</text>
+        <text class="sub" x="18" y="90">核对允许的改动<tspan x="18" dy="23">和验收条件</tspan></text>
+      </g>
+    </a>
+    <path d="M485 70h14m-5-5 5 5-5 5" fill="none" stroke="#858585" stroke-width="1.4"/>
+    <a href="walkthrough.html#12" aria-label="12 后台完成工作">
+      <g class="node" transform="translate(504,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">12　/　原型</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">后台完成工作</text>
+        <text class="sub" x="18" y="90">开发、检查和审查<tspan x="18" dy="23">可关闭页面</tspan></text>
+      </g>
+    </a>
+    <path d="M713 70h14m-5-5 5 5-5 5" fill="none" stroke="#858585" stroke-width="1.4"/>
+    <a href="walkthrough.html#19" aria-label="19 验收结果">
+      <g class="node decisive" transform="translate(732,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">19　/　用户确认</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#ddd" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">验收结果</text>
+        <text class="sub" x="18" y="90">核对证据和偏差<tspan x="18" dy="23">选择入队或退回</tspan></text>
+      </g>
+    </a>
+    <path d="M941 70h14m-5-5 5 5-5 5" fill="none" stroke="#858585" stroke-width="1.4"/>
+    <a href="walkthrough.html#22" aria-label="22 按顺序交付">
+      <g class="node" transform="translate(960,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">22　/　原型</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">按顺序交付</text>
+        <text class="sub" x="18" y="90">复核目标和版本<tspan x="18" dy="23">变化时重新验证</tspan></text>
+      </g>
+    </a>
+    <path d="M1169 70h14m-5-5 5 5-5 5" fill="none" stroke="#858585" stroke-width="1.4"/>
+    <a href="walkthrough.html#27" aria-label="27 查看实际结果">
+      <g class="node" transform="translate(1188,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">27　/　原型</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">查看实际结果</text>
+        <text class="sub" x="18" y="90">合并、推送与本地<tspan x="18" dy="23">同步分别确认</tspan></text>
+      </g>
+    </a>
+  </g>
+  <g transform="translate(0,429)">
+    <text x="48" y="-24" class="section">02　已有改动，先检查再决定</text>
+    <text x="430" y="-25" class="sub">停在只读报告即可。选择修复后，原始差异与新增修改一起重新验收。</text>
+    <a href="walkthrough.html#18" aria-label="18 从已有代码开始">
+      <g class="node" transform="translate(48,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">18　/　原型</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">从已有代码开始</text>
+        <text class="sub" x="18" y="90">在今天选择<tspan x="18" dy="23">帮我检查</tspan></text>
+      </g>
+    </a>
+    <path d="M257 70h14m-5-5 5 5-5 5" fill="none" stroke="#858585" stroke-width="1.4"/>
+    <a href="walkthrough.html#28" aria-label="28 授权只读检查">
+      <g class="node decisive" transform="translate(276,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">28　/　用户确认</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#ddd" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">授权只读检查</text>
+        <text class="sub" x="18" y="90">选择来源和基线<tspan x="18" dy="23">核对文件与排除项</tspan></text>
+      </g>
+    </a>
+    <path d="M485 70h14m-5-5 5 5-5 5" fill="none" stroke="#858585" stroke-width="1.4"/>
+    <a href="walkthrough.html#29" aria-label="29 检查固定快照">
+      <g class="node" transform="translate(504,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">29　/　原型</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">检查固定快照</text>
+        <text class="sub" x="18" y="90">隔离运行，不改动<tspan x="18" dy="23">原文件与暂存区</tspan></text>
+      </g>
+    </a>
+    <path d="M713 70h14m-5-5 5 5-5 5" fill="none" stroke="#858585" stroke-width="1.4"/>
+    <a href="walkthrough.html#30" aria-label="30 查看发现">
+      <g class="node" transform="translate(732,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">30　/　原型</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">查看发现</text>
+        <text class="sub" x="18" y="90">给出失败行为与行号<tspan x="18" dy="23">报告没有合并权</tspan></text>
+      </g>
+    </a>
+    <path d="M941 70h14m-5-5 5 5-5 5" fill="none" stroke="#858585" stroke-width="1.4"/>
+    <a href="walkthrough.html#32" aria-label="32 可选，授权修复">
+      <g class="node decisive" transform="translate(960,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">32　/　用户确认</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#ddd" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">可选，授权修复</text>
+        <text class="sub" x="18" y="90">另建关联任务<tspan x="18" dy="23">明确原始改动归属</tspan></text>
+      </g>
+    </a>
+    <path d="M1169 70h14m-5-5 5 5-5 5" fill="none" stroke="#858585" stroke-width="1.4"/>
+    <a href="walkthrough.html#12" aria-label="12 进入完整流程">
+      <g class="node" transform="translate(1188,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">12　/　原型</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">进入完整流程</text>
+        <text class="sub" x="18" y="90">生成新候选<tspan x="18" dy="23">重新检查与独立审查</tspan></text>
+      </g>
+    </a>
+  </g>
+  <g transform="translate(0,649)">
+    <text x="48" y="-24" class="section">03　遇到例外，回到原事项</text>
+    <text x="430" y="-25" class="sub">下面是六个独立的处理入口。原请求失效时不转到新的请求。</text>
+    <a href="walkthrough.html#08" aria-label="08 有未决问题">
+      <g class="node" transform="translate(48,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">08　/　例外</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">有未决问题</text>
+        <text class="sub" x="18" y="90">一次回答一个<tspan x="18" dy="23">确认后再回草稿</tspan></text>
+      </g>
+    </a>
+    <a href="walkthrough.html#13" aria-label="13 审查资格失效">
+      <g class="node" transform="translate(276,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">13　/　例外</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">审查资格失效</text>
+        <text class="sub" x="18" y="90">只复验失效角色<tspan x="18" dy="23">保留已有候选</tspan></text>
+      </g>
+    </a>
+    <a href="walkthrough.html#15" aria-label="15 等待停写">
+      <g class="node" transform="translate(504,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">15　/　例外</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">等待停写</text>
+        <text class="sub" x="18" y="90">取消已受理<tspan x="18" dy="23">仍需确认执行结束</tspan></text>
+      </g>
+    </a>
+    <a href="walkthrough.html#20" aria-label="20 证据不够">
+      <g class="node" transform="translate(732,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">20　/　例外</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">证据不够</text>
+        <text class="sub" x="18" y="90">无法入队<tspan x="18" dy="23">指出缺口和修复方向</tspan></text>
+      </g>
+    </a>
+    <a href="walkthrough.html#23" aria-label="23 目标分支消失">
+      <g class="node" transform="translate(960,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">23　/　例外</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">目标分支消失</text>
+        <text class="sub" x="18" y="90">保留原条目<tspan x="18" dy="23">不改投其他分支</tspan></text>
+      </g>
+    </a>
+    <a href="walkthrough.html#25" aria-label="25 本地尚未同步">
+      <g class="node" transform="translate(1188,0)">
+        <rect width="204" height="140" rx="15"/>
+        <text class="num" x="18" y="26">25　/　例外</text>
+        <path d="M173 27l10-10m-9 0h9v9" fill="none" stroke="#777" stroke-width="1.4"/>
+        <text class="title" x="18" y="59">本地尚未同步</text>
+        <text class="sub" x="18" y="90">远端已收到提交<tspan x="18" dy="23">只处理本地同步</tspan></text>
+      </g>
+    </a>
+  </g>
+  <path d="M48 828H1392" stroke="#dedede"/>
+  <text x="48" y="868" class="sub">其他入口</text>
+  <a href="walkthrough.html#02"><text x="173" y="868" class="back">02　菜单栏 ↗</text></a>
+  <a href="walkthrough.html#03"><text x="373" y="868" class="back">03　桌面快速输入 ↗</text></a>
+  <a href="walkthrough.html#11"><text x="573" y="868" class="back">11　今天 ↗</text></a>
+  <a href="walkthrough.html#17"><text x="773" y="868" class="back">17　跨项目收件箱 ↗</text></a>
+  <a href="walkthrough.html#34"><text x="973" y="868" class="back">34　首次使用 ↗</text></a>
+  <a href="walkthrough.html#31"><text x="1173" y="868" class="back">31　来源变化 ↗</text></a>
+</svg>

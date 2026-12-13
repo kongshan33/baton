@@ -4,6 +4,12 @@
 每个阶段的出口条目在 [PRODUCT_SPEC](product-spec.md)「MVP 验收清单」，详细任务在
 [tasks.md](specs/coordinator-command-center/tasks.md)。
 
+## 随时委托与验收（任务 42 · planned）
+
+[主规格与逐项验收](specs/coordinator-command-center/tasks.md#task-42) · [体验原型](../prototypes/v3/README.md)。先修复 42.1 队首与同步反例，再贯通 42.2 对话和菜单、42.3 确认卡、42.4 首页与结果、42.5 原事项处理。42.6 先检查已提交改动，再做工作区选区与关联修复。42.7 按已具备能力精简首次使用。42.8 比较前后投入、正确率与质量，基线需在改动前确定。规划不勾选 41，不自动启动真实采样或试点。
+
+[并行开发](parallel-42.md)由 A 统一发布接口和接入，B、C、D 在同一版本分头工作。第 2 轮并做 42.2、42.3，第 5 轮的提交快照隔离验证通过后，第 6 轮再并做选区与关联修复。42.8 的准备与各轮同步。七轮开发共用一次阶段末默认回归，逐项报告未验证的真实路径。
+
 ## 当前开发顺序
 
 先读[总体架构](architecture.md#总体架构)。[41.1](specs/coordinator-command-center/tasks.md#task-41-1)负责 G、M 的写入验证，[41.2](specs/coordinator-command-center/tasks.md#task-41-2)统一 S，[41.3](specs/coordinator-command-center/tasks.md#task-41-3)补齐 Q 到 A、C、W 再经 R 返回 CORE 的路径，[41.4](specs/coordinator-command-center/tasks.md#task-41-4)核对 V 与用户操作，[41.5](specs/coordinator-command-center/tasks.md#task-41-5)实测使用效果，[41.6](specs/coordinator-command-center/tasks.md#task-41-6)按全图复评投入。
