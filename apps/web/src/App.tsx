@@ -23,7 +23,11 @@ export function App() {
   const entry =
     page.kind === 'draft' ? page.handoff : page.kind === 'home' ? page.prefill : undefined;
   const invalidEntry = page.kind === 'home' && page.invalidEntry;
-  const needsSession = !!entry || invalidEntry || page.kind === 'draft';
+  const invalidReport = page.kind === 'home' && page.invalidReport;
+  const result =
+    page.kind === 'report' ? page.locator : page.kind === 'inspection' ? page : undefined;
+  const needsSession =
+    !!entry || invalidEntry || page.kind === 'draft' || !!result || !!invalidReport;
   const [dismissedPendingId, setDismissedPendingId] = useState<string | null>(null);
   const client = useQueryClient();
   const prevLocale = useRef(locale);
@@ -37,14 +41,14 @@ export function App() {
   const autoConnectTried = useRef(false);
   const identity = useQuery({
     queryKey: ['identity'],
-    queryFn: () => api<IdentityView>('identity'),
+    queryFn: ({ signal }) => api<IdentityView>('identity', {}, signal),
   });
   const isWildcardOwner = Boolean(
     identity.data && identity.data.role === 'owner' && identity.data.projects.includes('*'),
   );
   const projects = useQuery({
     queryKey: ['projects'],
-    queryFn: () => api<ProjectView[]>('projects_list'),
+    queryFn: ({ signal }) => api<ProjectView[]>('projects_list', {}, signal),
     refetchInterval: 60_000,
     enabled: !!identity.data,
   });
@@ -52,9 +56,14 @@ export function App() {
   // visit so a background lastSelected change cannot replace a live editor.
   const visit = useRef<{ page: typeof page; projectId: string } | undefined>(undefined);
   const activeProjects =
-    projects.data?.filter((p) => !p.lifecycle || p.lifecycle === 'active') ?? [];
+    projects.data?.filter(
+      (p) =>
+        (!p.lifecycle || p.lifecycle === 'active') &&
+        (isWildcardOwner || identity.data?.projects.includes(p.id)),
+    ) ?? [];
   const wanted = new URLSearchParams(location.search).get('project');
   const boundProject =
+    result?.projectId ??
     entry?.projectId ??
     (page.kind === 'draft'
       ? (wanted ?? (visit.current?.page === page ? visit.current.projectId : null))
@@ -99,6 +108,56 @@ export function App() {
       autoConnectTried.current = false;
     }
   }, [unauthenticated, identity.data, reconnect, needsSession]);
+  const scope = JSON.stringify([
+    identity.data?.id,
+    identity.data?.role,
+    identity.data?.identity,
+    identity.data?.via,
+    identity.data?.channelClass,
+    identity.data?.projects.slice().sort(),
+  ]);
+  const previousScope = useRef(scope);
+  useEffect(() => {
+    if (previousScope.current === scope) return;
+    previousScope.current = scope;
+    client.removeQueries({
+      type: 'inactive',
+      predicate: (query) =>
+        [
+          'today',
+          'needs-you',
+          'task-report',
+          'task-detail',
+          'merge-queue',
+          'delivery-history',
+        ].includes(String(query.queryKey[0])),
+    });
+  }, [client, scope]);
+  if (
+    invalidReport ||
+    (result &&
+      (identity.error ||
+        projects.error ||
+        (identity.data &&
+          projects.data &&
+          (!project ||
+            identity.data.identity !== 'user' ||
+            identity.data.via !== 'command_center'))))
+  ) {
+    return (
+      <main className={s.standalone}>
+        <p role="alert">
+          {tr(
+            '结果链接已失效或当前无权访问。请从今天重新选择。',
+            'This result link has expired or is inaccessible. Choose a result from Today.',
+          )}
+        </p>
+        <a className={b.secondary} href="/">
+          {tr('返回今天', 'Back to Today')}
+        </a>
+      </main>
+    );
+  }
   if (
     invalidEntry ||
     (needsSession && ((!identity.data && identity.error) || (!projects.data && projects.error)))
@@ -129,15 +188,16 @@ export function App() {
       isWildcardOwner && pendingWizards.data?.length
         ? (pendingWizards.data.find((w) => w.projectId !== dismissedPendingId) ?? null)
         : null;
-    if (project && (!pending || needsSession))
+    if (project && (!pending || needsSession || page.need))
       return (
         <Console
-          key={JSON.stringify([user.id, project.id])}
-          sessionUnavailable={needsSession && (!!identity.error || !!projects.error)}
+          key={JSON.stringify([scope, project.id])}
+          scope={scope}
+          sessionUnavailable={!!identity.error || !!projects.error}
           page={page}
           openPage={openPage}
           identity={identity.data}
-          projects={projects.data}
+          projects={projects.data.filter((p) => isWildcardOwner || user.projects.includes(p.id))}
           project={project}
         />
       );

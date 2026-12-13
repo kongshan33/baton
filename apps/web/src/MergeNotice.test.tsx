@@ -139,14 +139,16 @@ describe('42.1.2 merge notices', () => {
   it('stops reporting an empty deck and bell when the connection drops', async () => {
     const service = installService();
     renderApp();
-    await screen.findByText('没有需要你处理的事项。');
-    await userEvent.setup().click(screen.getByRole('button', { name: '需要你处理的事项，0 项' }));
-    expect(screen.getByText(/没有待处理的通知/)).toBeVisible();
+    await screen.findByText('暂无待办，待验收数量未知。');
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: '需要你决定和等你验收的数量未知' }));
+    expect(screen.getByText(/^待验收数量未知。$/)).toBeVisible();
     act(() => {
       window.dispatchEvent(new Event('offline'));
     });
-    expect(screen.queryByText(/没有需要你处理的事项|没有待处理的通知/)).toBeNull();
-    expect(screen.queryByRole('button', { name: '需要你处理的事项，0 项' })).toBeNull();
+    expect(screen.queryByText(/暂无待办|没有待处理的通知/)).toBeNull();
+    expect(screen.getByRole('button', { name: '需要你决定和等你验收的数量未知' })).toBeVisible();
     let release!: () => void;
     const snapshot = new Promise<void>((resolve) => {
       release = resolve;
@@ -160,7 +162,7 @@ describe('42.1.2 merge notices', () => {
     });
     await waitFor(() => expect(FakeEventSource.live).toHaveLength(1));
     act(() => FakeEventSource.live[0].open());
-    expect(screen.queryByText(/没有需要你处理的事项|没有待处理的通知/)).toBeNull();
+    expect(screen.queryByText(/暂无待办|没有待处理的通知/)).toBeNull();
     await act(async () => release());
     expect(await screen.findByRole('button', { name: '需要你处理的事项，1 项' })).toBeVisible();
   });

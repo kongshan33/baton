@@ -1,0 +1,239 @@
+.warning {
+  composes: callout warn from '../styles/alert.module.css';
+  margin-top: 16px;
+}
+
+.review,
+.result,
+.location,
+.destination,
+.controls,
+.dialog header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+}
+
+.review,
+.layout,
+.decision,
+.dialog {
+  font-size: var(--text-sm);
+  line-height: 1.4rem;
+}
+
+.review {
+  margin-top: 12px;
+}
+.warning span {
+  display: block;
+}
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(280px, 1fr);
+  gap: 24px;
+  margin-top: 16px;
+  padding-block: 20px;
+  border-block: 1px solid var(--line);
+}
+.layout h2,
+.form h2,
+.dialog h2 {
+  font-size: var(--text-base);
+  font-weight: 500;
+  margin: 0 0 12px;
+}
+.layout section + section {
+  margin-top: 22px;
+}
+.layout section > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.layout section > ul > li {
+  margin: 8px 0;
+}
+.layout code,
+.detail,
+.controls > div > span,
+.receipts dt {
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+}
+.layout p,
+.decision p {
+  margin: 6px 0;
+}
+.basis {
+  padding-inline-start: 22px;
+  border-inline-start: 1px solid var(--line);
+}
+.result,
+.location,
+.dialog header {
+  justify-content: space-between;
+}
+.result > span:first-child {
+  flex: 1 1 160px;
+}
+.decision {
+  margin-top: 18px;
+}
+.receipts {
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--line);
+}
+.receipts dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0;
+}
+.receipts dd {
+  margin: 0;
+}
+.controls {
+  margin-top: 16px;
+  align-items: flex-start;
+  justify-content: flex-end;
+}
+.controls > div {
+  display: grid;
+  justify-items: end;
+  max-width: 36%;
+  gap: 4px;
+}
+.form {
+  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  padding-top: 20px;
+}
+.form fieldset {
+  padding: 0;
+  margin-block: 16px;
+  border: none;
+  min-width: 0;
+}
+.form legend {
+  margin-bottom: 8px;
+  padding: 0;
+}
+.form label {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 6px 0;
+}
+.feedback {
+  composes: control from '../styles/form.module.css';
+  width: 100%;
+  margin-bottom: 12px;
+}
+.dialog {
+  max-width: min(800px, calc(100vw - 32px));
+  width: 100%;
+  max-height: calc(100dvh - 48px);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  padding: 20px;
+  border-radius: var(--radius-xl);
+  overflow-wrap: anywhere;
+}
+.dialog::backdrop {
+  background: var(--gray-alpha-350);
+}
+.dialog h2 {
+  margin: 0;
+  flex: 1;
+}
+.dialog pre {
+  max-height: 60dvh;
+  font-size: var(--text-xs);
+  background: var(--fill);
+  overflow: auto;
+  padding: 12px;
+}
+.add {
+  color: var(--ok-ink);
+  background: var(--ok-bg);
+}
+.remove {
+  color: var(--danger-ink);
+  background: var(--danger-subtle);
+}
+@media (max-width: 730px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+  .basis {
+    border: 0;
+    padding: 16px 0 0;
+    border-top: 1px solid var(--line);
+  }
+  .controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .controls > span {
+    grid-column: 1/-1;
+  }
+  .controls > div {
+    max-width: none;
+    justify-items: stretch;
+  }
+}
+.layout .panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+}
+.layout section > .panel > li,
+.basis > .panel {
+  margin: 0;
+  padding: 12px 16px;
+}
+.basis > .panel > div {
+  margin: 0;
+}
+.panel > li + li,
+.file + .file {
+  border-top: 1px solid var(--line);
+}
+.result > span:first-child {
+  font-weight: 500;
+}
+.stat {
+  overflow: auto;
+  font-size: var(--text-xs);
+  padding: 10px;
+  background: var(--fill);
+}
+.file {
+  padding: 10px 0;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+.scope {
+  composes: callout from '../styles/alert.module.css';
+}
+.form {
+  max-width: 812px;
+  margin-inline: auto;
+}
+.form > div:last-child {
+  justify-content: flex-end;
+  margin-top: 18px;
+}
+.form fieldset label {
+  padding-block: 8px;
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+.form input[type='checkbox'] {
+  accent-color: var(--ink);
+}

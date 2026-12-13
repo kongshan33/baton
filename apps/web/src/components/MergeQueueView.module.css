@@ -439,3 +439,20 @@
     padding: 10px 12px;
   }
 }
+
+.record code {
+  overflow-wrap: anywhere;
+}
+
+@media (width < 600px) {
+  .record li {
+    flex-wrap: wrap;
+  }
+  .record li > :last-child {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  .recovery .actions button {
+    min-height: 44px;
+  }
+}

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { NeedsYouItem } from '../types';
 
+export const noticeId = (item: NeedsYouItem) => JSON.stringify([item.projectId, item.itemId]);
 export const needId = (item: NeedsYouItem) => item.itemId;
 
 /** Compare complete snapshots. A missing snapshot (e.g. a resync) resets the baseline. */

@@ -1,16 +1,93 @@
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { needId, useArrivals } from '../hooks/useArrivals';
 import m from '../styles/motion.module.css';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import { currentNeed, needHref, needKindLabel } from '../model';
 import b from '../styles/button.module.css';
+import a from '../styles/alert.module.css';
 import { Empty } from './Empty';
 import { mergeNoticeText } from './mergeRecovery';
 import d from './Deck.module.css';
 import sec from './Section.module.css';
-import type { NeedsYouItem } from '../types';
+import type { NeedsYouItem, TodayDecision, TodayNeed, TodayViewControl } from '../types';
 import { ErrorLine } from './Message';
+import s from './TodaySections.module.css';
+
+/** One card per object. Every request retains its own location and view revision. */
+export function DecisionRow({
+  row,
+  disabled,
+  onNeed,
+  renderView,
+}: {
+  row: TodayDecision;
+  disabled?: boolean;
+  onNeed: (item: TodayNeed, href: string) => void;
+  renderView?: (view: TodayViewControl) => ReactNode;
+}) {
+  const { tr, locale } = useI18n();
+  const groupId = useId();
+  const count = row.requests.length;
+  return (
+    <li className={s.row}>
+      <span aria-hidden="true" className={a.warningIcon} />
+      <div className={s.content}>
+        {count > 1 && (
+          <h3 id={groupId}>
+            {row.title}
+            <span className={s.count}>{tr(`${count} 条请求`, `${count} requests`)}</span>
+          </h3>
+        )}
+        {row.requests.map((item, index) => {
+          const label =
+            item.retry?.action === 'retry_routing'
+              ? tr('派工受阻', 'Dispatch blocked')
+              : needKindLabel(item.kind, locale);
+          const kind = label === item.kind ? tr('待处理', 'Action needed') : label;
+          const text = mergeNoticeText(item);
+          const title = count > 1 ? `${index + 1}. ${kind}` : row.title;
+          const description = [text, row.summary, kind].find((value) => value && value !== title);
+          const requestId = groupId + '-' + index;
+          const href = needHref(item);
+          return (
+            <div key={item.itemId} className={cx(s.request, s.entry)}>
+              <div id={requestId} className={s.content}>
+                <strong>{title}</strong>
+                {description && <p>{description}</p>}
+              </div>
+              <div className={s.actions}>
+                {renderView?.(item.view)}
+                <a
+                  className={cx(b.secondary, b.link)}
+                  href={disabled ? undefined : href}
+                  aria-disabled={disabled || undefined}
+                  aria-describedby={count > 1 ? groupId + ' ' + requestId : requestId}
+                  onClick={(event) => {
+                    if (disabled) return;
+                    if (
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey ||
+                      event.button !== 0
+                    )
+                      return;
+                    event.preventDefault();
+                    onNeed(item, href);
+                  }}
+                >
+                  {tr('处理', 'Review')}
+                </a>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </li>
+  );
+}
+
 interface Props {
   needs: NeedsYouItem[] | null;
   error: string | null;
@@ -101,6 +178,7 @@ export function NeedsYou({ needs, error, headingRef, onOpen }: Props) {
             <button
               type="button"
               className={b.ghost}
+              title={tr('仅调整本页顺序，刷新后恢复', 'Reorder this page until refresh')}
               onClick={() => {
                 depart({ item: card, count: n }, 'later');
                 setDeferred([...live.filter((id) => id !== card.itemId), card.itemId]);
@@ -120,14 +198,13 @@ export function NeedsYou({ needs, error, headingRef, onOpen }: Props) {
         <h2 id="h-needs" className={sec.title} tabIndex={-1} ref={headingRef}>
           {tr('需要你', 'Needs You')}
         </h2>
-        <span className={cx(sec.count, needs && !n && sec.zero)}>{needs ? n : '…'}</span>
+        <span className={sec.count}>{needs ? n || '—' : '…'}</span>
       </div>
       <ErrorLine text={error} />
       <div className={d.deck} aria-live="polite">
         {needs === null ? null : n === 0 ? (
           <Empty>
-            <span className={d.tick}>✓</span>
-            {tr('没有需要你处理的事项。', 'Nothing needs your attention.')}
+            {tr('暂无待办，待验收数量未知。', 'No pending requests. Review count unavailable.')}
           </Empty>
         ) : (
           card && (

@@ -713,3 +713,85 @@
 .gateItemFail .gateMeta {
   color: var(--danger-ink);
 }
+
+.wrap {
+  container: task-column / inline-size;
+}
+
+.pipe {
+  margin-top: 20px;
+  padding: 20px;
+  border-radius: var(--radius-card);
+  background: var(--gray-50);
+}
+
+.recent ol {
+  margin: 10px 0 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  list-style: none;
+}
+
+.recent li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.recent li + li {
+  border-top: 1px solid var(--line);
+}
+
+.recent time,
+.recent small {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  font-weight: 400;
+}
+
+.recent small {
+  display: block;
+  margin-top: 4px;
+}
+
+.recent time {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
+.cancelTitle,
+.cancelActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.cancelTitle {
+  justify-content: space-between;
+}
+
+.cancelDialog {
+  overflow-wrap: anywhere;
+}
+
+.cancelActions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  border-top: 1px solid var(--line);
+  margin-top: 24px;
+  padding-top: 16px;
+}
+
+@container task-column (width < 530px) {
+  .pipe {
+    padding: 14px 10px;
+  }
+  .stepSub {
+    display: none;
+  }
+}

@@ -1,3 +1,4 @@
+import { noticeId } from '../hooks/useArrivals';
 import m from '../styles/motion.module.css';
 import { cx } from '../cx';
 import { useI18n, type Locale } from '../i18n';
@@ -32,10 +33,7 @@ export function NeedsItems({ items, added, currentProjectId, onOpen, times = tru
         const href = needHref(item);
         const other = item.projectId !== currentProjectId;
         return (
-          <li
-            key={item.projectId + ':' + item.itemId}
-            className={added.has(item.itemId) ? m.arrival : undefined}
-          >
+          <li key={noticeId(item)} className={added.has(noticeId(item)) ? m.arrival : undefined}>
             <a
               className={s.row}
               href={href}

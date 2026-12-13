@@ -6,6 +6,17 @@
   font-variant-numeric: tabular-nums;
 }
 
+.versioned {
+  max-width: 1088px;
+}
+.versioned .headerRow {
+  flex-direction: column-reverse;
+  align-items: flex-start;
+}
+.versioned .title {
+  flex: none;
+  font-size: 1.5rem;
+}
 .loadingText {
   font-size: var(--text-sm);
   color: var(--ink-2);
@@ -220,40 +231,6 @@
 }
 
 /* Rework form */
-.reworkBox {
-  margin-top: 14px;
-  padding: 14px;
-  border-radius: var(--radius-xl);
-  background: var(--fill);
-}
-
-.reworkBox p {
-  margin: 0 0 8px;
-  font-size: var(--text-xs);
-  color: var(--ink-2);
-}
-
-.reworkForm {
-  composes: composer from '../styles/form.module.css';
-}
-
-.queuedBanner {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-top: 14px;
-  padding: 12px 14px;
-  border-radius: var(--radius-xl);
-  background: var(--ok-bg);
-  color: var(--ok-ink);
-  font-size: var(--text-sm);
-}
-
-.queuedBanner span {
-  flex: 1;
-}
-
 /* L1 Section */
 .allOkBtn {
   display: flex;

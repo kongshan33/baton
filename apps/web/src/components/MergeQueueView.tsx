@@ -1,5 +1,5 @@
-import { useQueryClient } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { useAction } from '../hooks/useAction';
 import { MergeRecoveryPanel } from './MergeRecoveryPanel';
@@ -23,11 +23,15 @@ import type {
   MergeRecoveryReply,
   MergeRecoveryRequest,
   MergeRecoveryView,
+  ReportActions,
+  ReportLocator,
 } from '../types';
 import { Mascot } from './Mascot';
 import { ErrorLine } from './Message';
 import b from '../styles/button.module.css';
 import s from './MergeQueueView.module.css';
+import d from './Dialog.module.css';
+import f from '../styles/form.module.css';
 import p from '../styles/page.module.css';
 import { PageHeader } from './PageHeader';
 import { Skeleton } from './Skeleton';
@@ -138,6 +142,7 @@ export interface MergeQueueViewProps {
   data?: MergeQueueData | null;
   onBack?: () => void;
   onOpenTask?: (taskId: string) => void;
+  onOpenReport?: (locator: ReportLocator) => void;
   onOpenOlderMerges?: () => void;
 }
 
@@ -220,9 +225,116 @@ function renderTrailers(
   );
 }
 
-/**
- * Merge Queue View (Tasks 29.5 & 37.4).
- */
+// Only the focused entry needs report evidence. Never infer acceptance from
+// queue membership or link a later candidate for the same task.
+function useEntryReport(projectId: string, entry?: MergeQueueEntry) {
+  return useQuery({
+    queryKey: [
+      'task-report',
+      'queue',
+      projectId,
+      entry?.taskId,
+      entry?.id,
+      entry?.candidateId,
+      entry?.specVersion,
+      entry?.recovery?.binding?.entryVersion,
+    ],
+    enabled: !!entry?.candidateId && entry.specVersion != null,
+    retry: false,
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
+      if (!entry) return null;
+      const result = await api<Partial<ReportActions> & { taskId: string }>(
+        'task_report_get',
+        { taskId: entry.taskId },
+        signal,
+      );
+      const decision = result.decision;
+      if (!decision)
+        return result.taskId === entry.taskId &&
+          result.candidateId === entry.candidateId &&
+          result.specVersion === entry.specVersion
+          ? ('history' as const)
+          : null;
+      const { locator, disposition } = decision;
+      if (
+        !locator ||
+        locator.projectId !== projectId ||
+        result.taskId !== entry.taskId ||
+        locator.taskId !== entry.taskId ||
+        locator.candidateId !== entry.candidateId ||
+        locator.specVersion !== entry.specVersion ||
+        locator.specVersion !== result.specVersion ||
+        locator.candidateId !== result.candidateId ||
+        !/^[0-9a-f]{64}$/.test(locator.reportVersion) ||
+        locator.reportVersion !== result.reportVersion ||
+        !/^[0-9a-f]{64}$/.test(locator.resultVersion) ||
+        disposition?.enqueued?.entryId !== entry.id
+      )
+        return null;
+      return { locator, accepted: disposition.accepted, enqueued: disposition.enqueued };
+    },
+  });
+}
+
+function ConfirmRemoval({
+  entry,
+  busy,
+  active,
+  onConfirm,
+}: {
+  entry: MergeQueueEntry;
+  busy: boolean;
+  active: boolean;
+  onConfirm: () => void;
+}) {
+  const { tr } = useI18n();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  return (
+    <>
+      <button
+        type="button"
+        className={b.ghostCompact}
+        disabled={busy}
+        onClick={() => dialog.current?.showModal()}
+      >
+        {active ? tr('请求取消', 'Request cancellation') : tr('移出队列', 'Remove from queue')}
+      </button>
+      <dialog ref={dialog} className={cx(f.surface, d.dialog)} aria-labelledby={heading}>
+        <h2 className={d.heading} id={heading}>
+          {tr('移出本条合并？', 'Remove this merge?')}
+        </h2>
+        <p>
+          {entry.title} · <code>{entry.id}</code>
+        </p>
+        <p>
+          {tr(
+            '提交请求后仍需核对停写。移出后，有效候选会回到「等你验收」，再次入队需要重新确认。',
+            'Wait for stop confirmation. Removed candidates return to review if still valid and need a new enqueue decision.',
+          )}
+        </p>
+        <div className={s.actions}>
+          <button type="button" className={b.ghost} onClick={() => dialog.current?.close()}>
+            {tr('取消', 'Cancel')}
+          </button>
+          <button
+            type="button"
+            className={b.primary}
+            disabled={busy}
+            onClick={() => {
+              dialog.current?.close();
+              onConfirm();
+            }}
+          >
+            {tr('确认移出', 'Confirm removal')}
+          </button>
+        </div>
+      </dialog>
+    </>
+  );
+}
+
 export function MergeQueueView({
   project,
   data: initialData,
@@ -233,6 +345,7 @@ export function MergeQueueView({
   canWrite: sessionCanWrite = false,
   onBack,
   onOpenTask,
+  onOpenReport,
   onOpenOlderMerges,
 }: MergeQueueViewProps) {
   const { tr } = useI18n();
@@ -252,11 +365,24 @@ export function MergeQueueView({
     (!originTaskId || originTaskId === target.taskId) &&
     (!originItem || matchesMergeNotice(target, originItem, project.id));
   const targeted = !!(entryId || originTaskId || originItem);
-  const canWrite = sessionCanWrite && (!targeted || hasTarget);
+  const report = useEntryReport(
+    project.id,
+    onOpenReport && hasTarget && target && validRecovery(target, project.id) ? target : undefined,
+  );
+  const lostReport =
+    report.error instanceof ApiError && [401, 403, 404, 409, 410].includes(report.error.status);
+  const resolved = !report.error && report.isFetchedAfterMount ? report.data : null;
+  const facts = resolved === 'history' ? null : resolved;
+  const canWrite =
+    sessionCanWrite &&
+    (!targeted || hasTarget) &&
+    !lostReport &&
+    !(report.isFetching && !report.isFetchedAfterMount);
   useEffect(() => {
     if (hasTarget) document.getElementById('merge-' + entryId)?.focus();
   }, [entryId, hasTarget]);
-  const targetBranch = data?.targetBranch ?? project.targetBranch ?? 'main';
+  const targetBranch =
+    data?.targetBranch ?? project.targetBranch ?? tr('目标未知', 'Target unknown');
 
   const [stopReceipts, setStopReceipts] = useState<Record<string, boolean>>({});
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -338,8 +464,9 @@ export function MergeQueueView({
       if (successMsg) setActionFeedback((prev) => ({ ...prev, [entryId]: successMsg }));
       await refresh();
     } catch (e) {
-      const stale = e instanceof ApiError && [403, 404, 409].includes(e.status);
-      if (stale && e.status === 403) void client.invalidateQueries({ queryKey: ['identity'] });
+      const stale = e instanceof ApiError && [401, 403, 404, 409].includes(e.status);
+      if (stale && [401, 403].includes(e.status))
+        void client.invalidateQueries({ queryKey: ['identity'] });
       const msg = stale
         ? tr('条目或权限已变化，请刷新后核对。', 'Entry or access changed. Refresh to review.')
         : e instanceof Error
@@ -410,13 +537,31 @@ export function MergeQueueView({
     )
       return null;
     if (!canWrite || entry.canCancel !== true) return null;
-    if (active && !execution?.allowedActions.includes('merge_cancel')) return null;
+    if (
+      active &&
+      (!execution?.allowedActions.includes('merge_cancel') ||
+        execution.stopRequested ||
+        execution.state === 'unknown' ||
+        execution.state === 'stopping' ||
+        (entry.recovery && entry.recovery.binding.operationId !== execution.operationId))
+    )
+      return null;
     return (
-      <button
-        type="button"
-        className={b.ghostCompact}
-        disabled={!!busyId}
-        onClick={() =>
+      <ConfirmRemoval
+        key={JSON.stringify([
+          project.id,
+          entry.id,
+          entry.taskId,
+          entry.candidateId,
+          entry.state,
+          entry.recovery?.binding,
+          execution?.operationId,
+          execution?.attemptId,
+        ])}
+        entry={entry}
+        active={active}
+        busy={!!busyId}
+        onConfirm={() =>
           void runEntryAction(entry.id, async () => {
             const result = await api<{
               cancelled: boolean;
@@ -436,9 +581,7 @@ export function MergeQueueView({
             );
           })
         }
-      >
-        {active ? tr('请求取消', 'Request cancellation') : tr('移出队列', 'Remove from queue')}
-      </button>
+      />
     );
   }
 
@@ -521,7 +664,7 @@ export function MergeQueueView({
             )}
       </p>
     ));
-  if (targeted && data && !hasTarget)
+  if (targeted && data && (!hasTarget || lostReport))
     return (
       <div className={s.page} data-testid="merge-queue-view">
         {header}
@@ -573,13 +716,24 @@ export function MergeQueueView({
         entry={entry}
         view={view}
         project={project}
-        order={focused && entry.state === 'queued' ? queue : undefined}
+        order={focused && queue.includes(entry) ? queue : undefined}
         canWrite={
           canWrite && !(sameAttempt && recovery.state === 'failed') && !stopReceipts[entry.id]
         }
         busy={!!busyId}
         onRecover={(action) => void recover(entry, action)}
-        onOpenTask={onOpenTask}
+        accepted={focused ? facts?.accepted : undefined}
+        enqueued={focused ? facts?.enqueued : undefined}
+        historyOnly={focused && resolved === 'history'}
+        onOpenTask={
+          focused && onOpenReport
+            ? facts
+              ? () => onOpenReport(facts.locator)
+              : resolved === 'history'
+                ? onOpenTask
+                : undefined
+            : onOpenTask
+        }
         onBack={focused ? onBack : undefined}
       >
         {entry.signingStatus === 'signed' && <div>{tr('已签名', 'Signed')}</div>}
@@ -597,6 +751,7 @@ export function MergeQueueView({
       entry.state !== 'reverted' &&
       (!validRecovery(entry, project.id) ||
         entry.recovery.block ||
+        (target === entry && ACTIVE_STAGES.includes(entry.state)) ||
         entry.state === 'queued' ||
         entry.state === 'merged' ||
         unknownPush(entry) ||

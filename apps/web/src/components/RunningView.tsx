@@ -2,7 +2,7 @@ import { rejectionLabel, waitLabel } from './routingLabels';
 import { ExecutionStatus, isExecuting } from './ExecutionStatus';
 import { DeliveryQuality } from './DeliveryQuality';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { useBatonReaction } from '../hooks/useBatonReaction';
 import { Mascot } from './Mascot';
 import { api, ApiError } from '../api';
@@ -19,6 +19,7 @@ import type {
   QueueWait,
   Status,
   Task,
+  TodayProcessing,
 } from '../types';
 import { ActionButton } from './ActionButton';
 import {
@@ -29,6 +30,7 @@ import {
 import { ErrorLine } from './Message';
 import f from '../styles/form.module.css';
 import s from './RunningView.module.css';
+import d from './Dialog.module.css';
 import p from '../styles/page.module.css';
 import { PageHeader } from './PageHeader';
 import { Skeleton } from './Skeleton';
@@ -150,6 +152,9 @@ export interface RunningTaskDetail {
   }>;
   candidates: Array<{
     id: string;
+    base?: string;
+    createdAt?: number;
+    purpose?: 'baseline' | 'implementation';
     tree?: string;
     specVersion?: number;
     excluded_generated?: string[];
@@ -181,6 +186,7 @@ export interface RunningTaskDetail {
 
 export interface RunningViewProps {
   taskId: string;
+  processing?: TodayProcessing | null;
   project: ProjectView;
   onBack: () => void;
   onOpenReport?: (taskId: string) => void;
@@ -559,11 +565,122 @@ function GenericNeedCard({
   );
 }
 
-/**
- * Running Task View (Tasks 29.3, 37.3 embedded, 37.4 Running v0.8 incremental fields).
- */
+function CancelTaskDialog({
+  task,
+  pending,
+  onClose,
+  onConfirm,
+}: {
+  task: Task;
+  pending: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  const { tr } = useI18n();
+  const ref = useRef<HTMLDialogElement>(null);
+  const heading = useId();
+  useEffect(() => {
+    if (!ref.current?.open) ref.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className={cx(f.surface, d.dialog, s.cancelDialog)}
+      aria-labelledby={heading}
+      onClose={onClose}
+      onCancel={(event) => {
+        if (pending) event.preventDefault();
+      }}
+    >
+      <div className={s.cancelTitle}>
+        <h2 className={d.heading} id={heading}>
+          {tr('请求取消任务？', 'Request task cancellation?')}
+        </h2>
+        <button
+          className={b.icon}
+          type="button"
+          aria-label={tr('关闭', 'Close')}
+          disabled={pending}
+          onClick={() => ref.current?.close()}
+        >
+          ×
+        </button>
+      </div>
+      <p>{task.title || task.goal}</p>
+      <p className={s.subNote}>
+        {tr(
+          '受理后仍须等待所有执行者停止写入。',
+          'After acceptance, all executors must still confirm they have stopped writing.',
+        )}
+      </p>
+      <div className={s.cancelActions}>
+        <button
+          type="button"
+          className={b.ghost}
+          disabled={pending}
+          onClick={() => ref.current?.close()}
+        >
+          {tr('不取消', 'Keep running')}
+        </button>
+        <button type="button" className={b.primary} disabled={pending} onClick={onConfirm}>
+          {pending ? tr('正在取消…', 'Cancelling…') : tr('确定取消', 'Confirm cancel')}
+        </button>
+      </div>
+    </dialog>
+  );
+}
+
+/** Never substitute the authorized scope or a baseline for a diff of the frozen candidate. */
+function CandidateDiff({
+  projectId,
+  taskId,
+  candidate,
+}: {
+  projectId: string;
+  taskId: string;
+  candidate: RunningTaskDetail['candidates'][number];
+}) {
+  const { tr } = useI18n();
+  const [open, setOpen] = useState(false);
+  const { id, base, tree } = candidate;
+  const diff = useQuery({
+    queryKey: ['candidate-diff', projectId, taskId, id, base, tree],
+    queryFn: ({ signal }) =>
+      api<{ diff: string }>(
+        'checkpoint_diff',
+        { taskId, fromCommit: base, toCommit: tree },
+        signal,
+      ),
+    gcTime: 0,
+    enabled: open,
+    retry: false,
+  });
+  return (
+    <details className={s.more} onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary className={s.moreSummary}>
+        {tr('查看本次改动', 'View changes')}
+        <code>{id.slice(0, 12)}</code>
+      </summary>
+      {open &&
+        (diff.error || (!diff.isPending && !diff.data?.diff) ? (
+          <p className={s.subNote}>
+            {tr(
+              '未取得候选差异，请核对检查点。',
+              'Candidate diff unavailable. Review the checkpoints.',
+            )}
+          </p>
+        ) : diff.isPending ? (
+          <p role="status">{tr('正在读取差异…', 'Loading diff…')}</p>
+        ) : (
+          <pre className={s.diffPre}>{diff.data?.diff}</pre>
+        ))}
+    </details>
+  );
+}
+
 export function RunningView({
   taskId,
+  processing,
   project,
   onBack,
   onOpenReport,
@@ -576,15 +693,18 @@ export function RunningView({
 }: RunningViewProps) {
   const { locale, tr } = useI18n();
   const client = useQueryClient();
+  const [cancelAccepted, setCancelAccepted] = useState(false);
 
   const detailQuery = useQuery({
-    queryKey: ['task-detail', taskId],
-    queryFn: () => api<RunningTaskDetail>('tasks_get', { taskId }),
+    queryKey: ['task-detail', taskId, project.id],
+    queryFn: ({ signal }) => api<RunningTaskDetail>('tasks_get', { taskId }, signal),
+    gcTime: 0,
     // A slot in a different project can be released without emitting a local task event.
     refetchInterval: (query) => {
       const t = query.state.data?.task;
       return t?.status === 'QUEUED' ||
         t?.stopRequested === 'cancel' ||
+        (cancelAccepted && t && !['DONE', 'CANCELLED', 'FAILED'].includes(t.status)) ||
         routingItem ||
         isExecuting(query.state.data?.execution)
         ? 2000
@@ -593,10 +713,11 @@ export function RunningView({
   });
 
   const checkpointsQuery = useQuery({
-    queryKey: ['checkpoints', taskId],
-    queryFn: async () => {
+    queryKey: ['checkpoints', taskId, project.id],
+    gcTime: 0,
+    queryFn: async ({ signal }) => {
       try {
-        return await api<RunningCheckpoint[]>('checkpoint_list', { taskId });
+        return await api<RunningCheckpoint[]>('checkpoint_list', { taskId }, signal);
       } catch (e) {
         if (e instanceof ApiError && e.status === 404) return [];
         throw e;
@@ -604,11 +725,15 @@ export function RunningView({
     },
   });
 
-  const detail = detailQuery.data ?? null;
+  const detail =
+    !detailQuery.error && detailQuery.isFetchedAfterMount ? (detailQuery.data ?? null) : null;
   const task = detail?.task ?? null;
   const { event, play } = useBatonReaction();
   const previousStatus = useRef<Status | undefined>(undefined);
-  const status = detailQuery.isError ? undefined : task?.status;
+  const status =
+    detailQuery.isError || (task?.status === 'DONE' && isExecuting(detail?.execution))
+      ? undefined
+      : task?.status;
   useEffect(() => {
     if (previousStatus.current && previousStatus.current !== 'DONE' && status === 'DONE') {
       play('celebrate');
@@ -616,19 +741,33 @@ export function RunningView({
     previousStatus.current = status;
   }, [status, play]);
 
+  const originRequestId = routingItem?.requestId ?? routingItem?.retry?.requestId;
+  const originRequest = detail?.requests.find(
+    (r) =>
+      r.id === originRequestId &&
+      r.status === 'open' &&
+      r.taskId === taskId &&
+      r.specVersion === task?.specVersion &&
+      routingItem?.projectId === project.id &&
+      routingItem.taskId === taskId &&
+      (!routingItem.retry || routingItem.retry.requestId === r.id),
+  );
+  const invalidModelRequest = (originRequest ? [originRequest] : detail?.requests)?.find(
+    (r) =>
+      r.status === 'open' &&
+      (r.kind === 'invalid_model' || r.meta?.failureKind === 'invalid_model'),
+  );
   const isInvalidModel = Boolean(
-    task &&
-      task.status === 'WAITING_INPUT' &&
-      (task.error?.includes('invalid_model') ||
-        detail?.requests.some(
-          (r) => r.status === 'open' && r.meta?.failureKind === 'invalid_model',
-        ) ||
-        detail?.attempts.some((a) => a.failureKind === 'invalid_model')),
+    task?.status === 'WAITING_INPUT' &&
+      (invalidModelRequest ||
+        (!originRequestId &&
+          (task.error?.includes('invalid_model') ||
+            detail?.attempts.some((a) => a.failureKind === 'invalid_model')))),
   );
 
   const modelsQuery = useQuery({
     queryKey: ['integration-models', project.id],
-    enabled: isInvalidModel,
+    enabled: isInvalidModel && userConsole && (!originRequestId || !!originRequest),
     queryFn: () =>
       api<{ integrations?: IntegrationModelsView[] } | IntegrationModelsView[]>(
         'integration_models_list',
@@ -637,7 +776,20 @@ export function RunningView({
   });
 
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
-  const [cancelAccepted, setCancelAccepted] = useState(false);
+  // A prompt may not survive loss of the visible task, operation or grant.
+  useEffect(() => {
+    setCancelTarget(null);
+  }, [
+    task?.id,
+    task?.version,
+    detail?.execution?.operationId,
+    detail?.execution?.attemptId,
+    detail?.execution?.state,
+    processing?.canCancel,
+    processing?.stopPending,
+    manage,
+    userConsole,
+  ]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   // invalid_model model-change state
@@ -670,27 +822,48 @@ export function RunningView({
       client.invalidateQueries({ queryKey: ['needs-you'] }),
     ]);
 
-  const cancelTaskAction = useAction(async () => {
-    try {
-      const current = await api<Task>('tasks_cancel', { taskId });
-      setCancelTarget(null);
-      setCancelAccepted(current.stopRequested === 'cancel');
-    } catch (error) {
-      if (error instanceof ApiError && [403, 409].includes(error.status)) {
-        setCancelTarget(null);
-        void client.invalidateQueries({ queryKey: ['identity'] });
-        throw new Error(
-          tr(
-            '取消未获确认，请刷新并核对执行记录与权限。',
-            'Cancellation unconfirmed. Refresh and check execution details and access.',
-          ),
-        );
+  const cancelTaskAction = useAction(
+    async (expectedStatus: Status) => {
+      try {
+        const current = await api<Task>('tasks_cancel', { taskId, expectedStatus });
+        if (
+          current.id !== taskId ||
+          current.projectId !== project.id ||
+          (current.status !== 'CANCELLED' && current.stopRequested !== 'cancel')
+        ) {
+          throw new Error(
+            tr(
+              '尚未核实取消结果，正在重新读取任务。',
+              'Cancellation unconfirmed. Checking the task.',
+            ),
+          );
+        }
+      } catch (error) {
+        if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
+          if ([401, 403].includes(error.status))
+            void client.invalidateQueries({ queryKey: ['identity'] });
+          throw new Error(
+            tr(
+              '取消未获确认，请刷新并核对执行记录与权限。',
+              'Cancellation unconfirmed. Refresh and check execution details and access.',
+            ),
+          );
+        }
+        throw error;
       }
-      throw error;
-    } finally {
-      await refreshAll();
-    }
-  });
+    },
+    {
+      onSuccess() {
+        setCancelTarget(null);
+        setCancelAccepted(true);
+        void refreshAll();
+      },
+      onError() {
+        setCancelTarget(null);
+        void refreshAll();
+      },
+    },
+  );
 
   const pauseTask = useAction(async () => {
     await api('tasks_pause', { taskId });
@@ -924,7 +1097,7 @@ export function RunningView({
     });
   }
 
-  if (detailQuery.isLoading) {
+  if (detailQuery.isLoading || (!detailQuery.error && !detailQuery.isFetchedAfterMount)) {
     return (
       <div className={s.wrap}>
         <button type="button" className={p.back} onClick={onBack}>
@@ -956,22 +1129,75 @@ export function RunningView({
 
   const isTerminal =
     task.status === 'DONE' || task.status === 'FAILED' || task.status === 'CANCELLED';
+  if (originRequestId && (!originRequest || isTerminal)) {
+    return (
+      <section
+        className={s.wrap}
+        aria-label={
+          originRequest
+            ? tr('原待办', 'Original request')
+            : routingItem?.retry
+              ? tr('派工受阻', 'Dispatch blocked')
+              : tr('待办已变化', 'Item changed')
+        }
+      >
+        {originRequest && <h2>{originRequest.question || routingItem?.summary}</h2>}
+        <p role="status">
+          {originRequest
+            ? tr(
+                '原请求尚未处理。任务已结束，当前不能答复。',
+                'This request is still open. The task has ended and cannot receive answers.',
+              )
+            : tr(
+                '原事项已处理、已变化或不再可见。',
+                'The selected item was resolved, changed or is no longer visible.',
+              )}
+        </p>
+        <button type="button" className={p.back} onClick={onBack}>
+          {tr('查看最新待办', 'View current items')}
+        </button>
+      </section>
+    );
+  }
   const execution = detail.execution;
+  const currentProcessing =
+    processing?.projectId === project.id &&
+    processing.taskId === taskId &&
+    processing.phase === task.phase &&
+    processing.status === task.status &&
+    !processing.mergeEntryId
+      ? processing
+      : undefined;
   const cancelPending = !isTerminal && (task.stopRequested === 'cancel' || cancelAccepted);
   const waitingForStop =
     cancelPending ||
+    !!currentProcessing?.stopPending ||
+    (isTerminal && isExecuting(execution)) ||
     (!isTerminal &&
       isExecuting(execution) &&
       (execution?.stopRequested ||
         execution?.state === 'stopping' ||
         execution?.state === 'unknown'));
-  const cancelKey = execution?.operationId ?? task.id;
+  const cancelKey = JSON.stringify([
+    project.id,
+    task.id,
+    task.specVersion,
+    task.version,
+    task.status,
+    task.activeRun,
+    execution?.operationId,
+    execution?.attemptId,
+  ]);
   const canCancel =
+    userConsole &&
     manage &&
     !isTerminal &&
-    !cancelPending &&
+    !waitingForStop &&
+    !task.stopRequested &&
+    (processing === undefined || currentProcessing?.canCancel === true) &&
+    cancelTaskAction.state !== 'pending' &&
     (execution
-      ? execution.allowedActions.includes('tasks_cancel')
+      ? isExecuting(execution) && execution.allowedActions.includes('tasks_cancel')
       : !task.activeRun &&
         !task.stopRequested &&
         task.status !== 'RUNNING' &&
@@ -997,30 +1223,52 @@ export function RunningView({
       (/^[a-zA-Z0-9_./-]+$/.test(handoffBranch)
         ? handoffBranch
         : "'" + handoffBranch.replaceAll("'", "'\"'\"'") + "'");
-  const latestCandidate = detail.candidates[detail.candidates.length - 1] ?? null;
-  const branchName = detail.branch || `baton/${task.id}`;
+  const latestCandidate =
+    detail.candidates.findLast(
+      (candidate) => candidate.specVersion === task.specVersion && candidate.purpose !== 'baseline',
+    ) ?? null;
+  const branchName = detail.branch || tr('分支待确认', 'Branch unconfirmed');
 
   // Scope violation detection
-  const scopeReq = detail.requests.find((r) => r.status === 'open' && r.kind === 'scope_violation');
+  // A task can have more than one request. A linked decision is scoped to the selected one.
+  const openRequests = originRequest
+    ? [originRequest]
+    : detail.requests.filter((r) => r.status === 'open');
+  const scopeReq = openRequests.find((r) => r.kind === 'scope_violation');
   const scopeViolationFiles: string[] = Array.isArray(scopeReq?.meta?.files)
     ? (scopeReq.meta.files as string[])
     : Array.isArray(scopeReq?.meta?.paths)
       ? (scopeReq.meta.paths as string[])
-      : (latestCandidate?.scopeViolations ?? []);
-  const hasScopeViolation = Boolean(scopeReq || scopeViolationFiles.length > 0);
+      : (detail.candidates.at(-1)?.scopeViolations ?? []);
+  const hasScopeViolation = Boolean(scopeReq || (!originRequest && scopeViolationFiles.length > 0));
 
   // Circuit break / Dependency SBOM / ESCALATE detection for CircuitBreakWaiverView (37.3)
   const {
     circuitBreak: circuitBreakCtx,
     dependencyApproval: dependencyCtx,
     escalations,
-  } = waiverContext(detail);
+  } = waiverContext(
+    originRequest
+      ? {
+          ...detail,
+          requests: openRequests,
+          dependencyApproval:
+            detail.dependencyApproval?.requestId === originRequest.id
+              ? detail.dependencyApproval
+              : null,
+          gateChecks: detail.gateChecks?.filter(
+            (check) =>
+              check.gateLevel === originRequest.meta?.gateLevel &&
+              (!originRequest.meta?.ruleId || check.ruleId === originRequest.meta.ruleId),
+          ),
+        }
+      : detail,
+  );
   const gate3Blocker = detail.requests.find(
     (r) => r.status === 'open' && r.meta?.gateLevel === 'GATE_3_SANDBOX_TEST',
   );
   const gateChecks = detail.gateChecks ?? [];
   // Unified "Needs You" decision cards (P0-2)
-  const openRequests = detail.requests.filter((r) => r.status === 'open');
   const routingRequest = openRequests.find((r) => r.meta?.action === 'retry_routing');
   const retry = routingItem?.retry;
   const currentRetry =
@@ -1126,7 +1374,7 @@ export function RunningView({
   ];
   const activeStepKey = task.phase === 'REPAIR' ? 'IMPLEMENT' : task.phase;
   const activeStepIndex =
-    task.status === 'DONE'
+    task.status === 'DONE' && !waitingForStop
       ? steps.length
       : Math.max(
           0,
@@ -1149,7 +1397,10 @@ export function RunningView({
   const codeFailChecks = gateChecks.filter((g) => g.status === 'FAIL');
 
   // Checkpoints
-  const checkpoints = checkpointsQuery.data ?? [];
+  const checkpoints =
+    !checkpointsQuery.error && checkpointsQuery.isFetchedAfterMount
+      ? (checkpointsQuery.data?.filter((cp) => cp.taskId === taskId) ?? [])
+      : [];
   const validCps = checkpoints.filter((c) => c.status === 'ok' && c.commit);
   const cpMap = new Map(checkpoints.map((c) => [c.n, c] as const));
 
@@ -1157,6 +1408,53 @@ export function RunningView({
     ? modelsQuery.data
     : (modelsQuery.data?.integrations ?? []);
 
+  const phase = PHASE_LABEL[task.phase];
+  const phaseLabel = phase ? tr(phase.zh, phase.en) : task.phase;
+  const subtitle =
+    !waitingForStop && task.status === 'RUNNING' && !openRequests.length
+      ? tr(
+          `${phaseLabel}中。可以关闭页面，有结果时再回来。`,
+          `${phaseLabel} in progress. You can leave and return when results are ready.`,
+        )
+      : undefined;
+  const recent = [
+    ...(detail.routingDecisions ?? [])
+      .filter((item) => item.chosen && item.createdAt != null)
+      .map((item) => ({
+        id: item.id,
+        at: item.createdAt!,
+        label: tr(`已选用 ${item.chosen}`, `${item.chosen} selected`),
+        note: PHASE_LABEL[item.phase]
+          ? tr(PHASE_LABEL[item.phase].zh, PHASE_LABEL[item.phase].en)
+          : item.phase,
+      })),
+    ...(latestCandidate?.createdAt != null
+      ? [
+          {
+            id: latestCandidate.id,
+            at: latestCandidate.createdAt,
+            label: tr('已冻结候选', 'Candidate frozen'),
+            note: latestCandidate.id.slice(0, 12),
+          },
+        ]
+      : []),
+    ...(task.statusChangedAt != null
+      ? [
+          {
+            id: 'status',
+            at: task.statusChangedAt,
+            label: tr(
+              `任务状态更新为${tr(statusInfo.text, statusInfo.en)}`,
+              `Task status changed to ${statusInfo.en}`,
+            ),
+            note: tr(`契约 v${task.specVersion}`, `Contract v${task.specVersion}`),
+          },
+        ]
+      : []),
+  ]
+    .filter((item) => Number.isFinite(new Date(item.at).getTime()))
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 3);
   const spentMin = Math.round(task.spentMs / 60_000);
   const budgetMin = Math.max(1, Math.round(task.maxMs / 60_000));
 
@@ -1173,10 +1471,11 @@ export function RunningView({
 
       <PageHeader
         title={task.title || task.goal}
+        sub={subtitle}
         meta={
           <>
             <span className={cx(s.tag, statusToneClass(statusInfo.tone))}>
-              {!isTerminal && execution?.state === 'unknown'
+              {execution?.state === 'unknown'
                 ? tr('执行状态未知', 'Execution unknown')
                 : cancelPending && execution?.stopConfirmed
                   ? tr('等待任务状态更新', 'Awaiting task update')
@@ -1252,18 +1551,48 @@ export function RunningView({
                 {tr('修改契约', 'Revise contract')}
               </button>
             )}
-            {canCancel && (
-              <button
-                type="button"
-                className={b.dangerText}
-                onClick={() => setCancelTarget(cancelKey)}
-              >
-                {tr('取消任务', 'Cancel task')}
-              </button>
-            )}
           </>
         }
       />
+
+      <div className={s.pipe} role="list" aria-label={tr('阶段进度条', 'Phase progress')}>
+        {steps.map((st, idx) => {
+          const isDone = idx < activeStepIndex;
+          const isCur = idx === activeStepIndex && !isTerminal;
+          const isNeed =
+            isCur &&
+            (task.status === 'WAITING_INPUT' || hasAnyNeedsCard || openRequests.length > 0);
+          const running = isCur && task.status === 'RUNNING' && !waitingForStop && !isNeed;
+          return (
+            <Fragment key={st.key}>
+              {idx > 0 && (
+                <span
+                  className={cx(s.stepLine, isDone && s.stepLineDone, running && s.stepFlow)}
+                  aria-hidden="true"
+                />
+              )}
+              <div
+                role="listitem"
+                aria-current={isCur ? 'step' : undefined}
+                data-phase={st.key}
+                className={cx(
+                  s.step,
+                  isDone && s.stepDone,
+                  isCur && !isNeed && s.stepCur,
+                  running && s.stepRunning,
+                  isNeed && s.stepNeed,
+                )}
+              >
+                <span className={s.dot} aria-hidden="true">
+                  {isDone ? '✓' : isNeed ? '!' : idx + 1}
+                </span>
+                <span className={s.stepName}>{st.label}</span>
+                <span className={s.stepSub}>{st.sub}</span>
+              </div>
+            </Fragment>
+          );
+        })}
+      </div>
 
       <div className={s.layout}>
         <div className={s.primary}>
@@ -1286,7 +1615,7 @@ export function RunningView({
                   type="button"
                   variant="ghost"
                   state={cancelTaskAction.state}
-                  onClick={() => void cancelTaskAction.run()}
+                  onClick={() => setCancelTarget(cancelKey)}
                 >
                   {tr('我已手动处理完，取消此任务', 'Finished manually, cancel this task')}
                 </ActionButton>
@@ -1321,36 +1650,15 @@ export function RunningView({
           )}
 
           <ErrorLine text={cancelTaskAction.error} />
-          {canCancel && cancelTarget === cancelKey && (
-            <div
-              className={s.confirmBox}
-              role="alertdialog"
-              aria-label={tr('确认取消任务', 'Confirm task cancellation')}
-            >
-              <span>
-                {tr(
-                  '确认后提交取消请求，执行者停写仍需服务确认。',
-                  'Submit a cancellation request. The service must still confirm that execution has stopped.',
-                )}
-              </span>
-              <button
-                type="button"
-                className={b.ghostCompact}
-                onClick={() => setCancelTarget(null)}
-              >
-                {tr('不取消', 'Keep running')}
-              </button>
-              <button
-                type="button"
-                className={b.danger}
-                disabled={cancelTaskAction.state === 'pending'}
-                onClick={() => void cancelTaskAction.run()}
-              >
-                {cancelTaskAction.state === 'pending'
-                  ? tr('正在取消…', 'Cancelling…')
-                  : tr('确定取消', 'Confirm cancel')}
-              </button>
-            </div>
+          {(canCancel || cancelTaskAction.state === 'pending') && cancelTarget === cancelKey && (
+            <CancelTaskDialog
+              task={task}
+              pending={cancelTaskAction.state === 'pending'}
+              onClose={() => setCancelTarget(null)}
+              onConfirm={() => {
+                if (canCancel) void cancelTaskAction.run(task.status);
+              }}
+            />
           )}
 
           {execution && (
@@ -1461,6 +1769,7 @@ export function RunningView({
             <section
               className={s.needCard}
               data-testid="invalid-model-card"
+              data-request-id={invalidModelRequest?.id}
               aria-label={tr('开发模型不可用', 'Developer model unavailable')}
             >
               <div className={s.needHead}>
@@ -1591,6 +1900,7 @@ export function RunningView({
             <section
               className={s.needCard}
               data-testid="scope-violation-card"
+              data-request-id={scopeReq?.id}
               aria-label={tr('越界改动确认', 'Out-of-scope change confirmation')}
             >
               <div className={s.needHead}>
@@ -1645,26 +1955,32 @@ export function RunningView({
             !waitingForStop &&
             !routingRequest &&
             (circuitBreakCtx || dependencyCtx || escalations.length > 0) && (
-              <CircuitBreakWaiverView
-                taskId={task.id}
-                projectId={project.id}
-                task={{
-                  id: task.id,
-                  goal: task.goal,
-                  status: task.status,
-                  specVersion: task.specVersion,
-                  repairRounds: task.repairRounds,
-                  maxRepairs: task.maxRepairs,
-                  circuitBreakExtended: task.circuitBreakExtended,
-                  handedOffBranch: task.handedOffBranch,
-                  branch: branchName,
-                }}
-                circuitBreak={circuitBreakCtx}
-                dependencyApproval={dependencyCtx}
-                escalations={escalations}
-                onOpenRevise={(paths) => openRevisionPanel(paths, 'manual')}
-                onResolved={() => void refreshAll()}
-              />
+              <div
+                data-request-id={
+                  circuitBreakCtx?.requestId ?? dependencyCtx?.requestId ?? originRequest?.id
+                }
+              >
+                <CircuitBreakWaiverView
+                  taskId={task.id}
+                  projectId={project.id}
+                  task={{
+                    id: task.id,
+                    goal: task.goal,
+                    status: task.status,
+                    specVersion: task.specVersion,
+                    repairRounds: task.repairRounds,
+                    maxRepairs: task.maxRepairs,
+                    circuitBreakExtended: task.circuitBreakExtended,
+                    handedOffBranch: task.handedOffBranch,
+                    branch: branchName,
+                  }}
+                  circuitBreak={circuitBreakCtx}
+                  dependencyApproval={dependencyCtx}
+                  escalations={escalations}
+                  onOpenRevise={(paths) => openRevisionPanel(paths, 'manual')}
+                  onResolved={() => void refreshAll()}
+                />
+              </div>
             )}
 
           {/* Unified "Needs You" decision cards (P0-2) */}
@@ -1962,47 +2278,40 @@ export function RunningView({
             </section>
           )}
 
-          {/* Progress Pipeline & Gate 1/2/3 Live Status (Task 29.3 + 37.4) */}
-          <section className={s.card} aria-label={tr('任务进度', 'Task progress')}>
-            <div className={s.pipe} role="list" aria-label={tr('阶段进度条', 'Phase progress')}>
-              {steps.map((st, idx) => {
-                const isDone = idx < activeStepIndex;
-                const isCur = idx === activeStepIndex && !isTerminal;
-                const isNeed =
-                  isCur &&
-                  (task.status === 'WAITING_INPUT' || hasAnyNeedsCard || openRequests.length > 0);
-                const running = isCur && task.status === 'RUNNING' && !waitingForStop && !isNeed;
-                return (
-                  <Fragment key={st.key}>
-                    {idx > 0 && (
-                      <span
-                        className={cx(s.stepLine, isDone && s.stepLineDone, running && s.stepFlow)}
-                        aria-hidden="true"
-                      />
-                    )}
-                    <div
-                      role="listitem"
-                      aria-current={isCur ? 'step' : undefined}
-                      data-phase={st.key}
-                      className={cx(
-                        s.step,
-                        isDone && s.stepDone,
-                        isCur && !isNeed && s.stepCur,
-                        running && s.stepRunning,
-                        isNeed && s.stepNeed,
-                      )}
-                    >
-                      <span className={s.dot} aria-hidden="true">
-                        {isDone ? '✓' : isNeed ? '!' : idx + 1}
-                      </span>
-                      <span className={s.stepName}>{st.label}</span>
-                      <span className={s.stepSub}>{st.sub}</span>
-                    </div>
-                  </Fragment>
-                );
-              })}
-            </div>
+          {!waitingForStop && !isTerminal && (
+            <section className={s.recent}>
+              <h2 className={s.sectionLabel}>{tr('最近进展', 'Recent activity')}</h2>
+              <ol>
+                {currentProcessing?.summary && (
+                  <li>
+                    <span>{currentProcessing.summary}</span>
+                  </li>
+                )}
+                {recent.map((item) => (
+                  <li key={item.id}>
+                    <span>
+                      {item.label}
+                      <small>{item.note}</small>
+                    </span>
+                    <time dateTime={new Date(item.at).toISOString()}>{formatTime(item.at)}</time>
+                  </li>
+                ))}
+                {!recent.length && !currentProcessing?.summary && (
+                  <li>{tr('尚无进展记录。', 'No activity recorded yet.')}</li>
+                )}
+              </ol>
+            </section>
+          )}
+          {latestCandidate?.base && latestCandidate.tree && (
+            <CandidateDiff
+              key={latestCandidate.id}
+              projectId={project.id}
+              taskId={taskId}
+              candidate={latestCandidate}
+            />
+          )}
 
+          <section className={s.card} aria-label={tr('任务进度', 'Task progress')}>
             {/* Gate 1 / 2 / 3 Live Status Badges (Task 37.4) */}
             <div className={s.gateStrip} data-testid="gate-status-strip">
               <h2 className={s.sectionLabel}>{tr('门禁状态', 'Gate status')}</h2>
@@ -2102,12 +2411,12 @@ export function RunningView({
             {gateChecks.some((g) => g.status === 'FAIL' || g.status === 'ESCALATE') && (
               <DeliveryQuality taskId={taskId} canWrite={userConsole} />
             )}
-            {task.status === 'DONE' && (
+            {task.status === 'DONE' && !waitingForStop && (
               <div className={s.doneCard}>
                 <span>
                   {tr(
-                    '任务已通过最终门禁，下一步由你决定是否合并。',
-                    'Task passed the final gate. Next, decide whether to merge.',
+                    '任务已完成。请在汇报中核对证据和交付状态。',
+                    'Task complete. Review evidence and delivery status in the report.',
                   )}
                 </span>
                 {onOpenReport && (
@@ -2120,6 +2429,31 @@ export function RunningView({
           </section>
         </div>
         <aside className={s.aside} aria-label={tr('任务详情侧栏', 'Task inspector')}>
+          <section>
+            <h2 className={s.sectionLabel}>{tr('任务信息', 'Task information')}</h2>
+            <dl className={s.dl}>
+              <div className={s.dlRow}>
+                <dt>{tr('项目', 'Project')}</dt>
+                <dd>{project.name}</dd>
+              </div>
+              <div className={s.dlRow}>
+                <dt>{tr('目标分支', 'Target branch')}</dt>
+                <dd>{project.targetBranch || tr('待核对', 'Unknown')}</dd>
+              </div>
+              <div className={s.dlRow}>
+                <dt>{tr('开发派工', 'Developer selected')}</dt>
+                <dd>{routingMap.get('IMPLEMENT')?.chosen || '—'}</dd>
+              </div>
+              <div className={s.dlRow}>
+                <dt>{tr('审查派工', 'Reviewer selected')}</dt>
+                <dd>{routingMap.get('REVIEW')?.chosen || '—'}</dd>
+              </div>
+              <div className={s.dlRow}>
+                <dt>{tr('门禁记录', 'Gate records')}</dt>
+                <dd>{detail.gateChecks?.length ?? '—'}</dd>
+              </div>
+            </dl>
+          </section>
           {/* Workspace, Branch & Candidate Identity (Task 29.3) */}
           <details className={s.more} open data-testid="workspace-section">
             <summary className={s.moreSummary}>
@@ -2166,8 +2500,8 @@ export function RunningView({
                       )}
                       <span className={s.subNote}>
                         {tr(
-                          `绑定契约 v${latestCandidate.specVersion ?? task.specVersion}；检查与审查均绑定在该候选上`,
-                          `Bound to contract v${latestCandidate.specVersion ?? task.specVersion}; checks and reviews are bound to this candidate`,
+                          `绑定契约 v${latestCandidate.specVersion ?? task.specVersion}；检查与审查结果请按候选核对`,
+                          `Bound to contract v${latestCandidate.specVersion ?? task.specVersion}; verify checks and reviews against this candidate`,
                         )}
                       </span>
                     </>
@@ -2368,13 +2702,18 @@ export function RunningView({
                             {tr('检查点缺失', 'Checkpoint missing')}
                           </span>
                         ) : (
-                          <button
-                            type="button"
-                            className={b.ghostCompact}
-                            onClick={() => setRollbackTarget(cp.n)}
-                          >
-                            {tr('回滚到检查点', 'Roll back')}
-                          </button>
+                          userConsole &&
+                          manage &&
+                          !isTerminal &&
+                          !waitingForStop && (
+                            <button
+                              type="button"
+                              className={b.ghostCompact}
+                              onClick={() => setRollbackTarget(cp.n)}
+                            >
+                              {tr('回滚到检查点', 'Roll back')}
+                            </button>
+                          )
                         )}
                       </li>
                     );
@@ -2413,37 +2752,41 @@ export function RunningView({
                   </span>
                 </div>
 
-                {rollbackTarget != null && (
-                  <div
-                    className={s.confirmBox}
-                    role="alertdialog"
-                    aria-label={tr('确认回滚到检查点', 'Confirm rollback to checkpoint')}
-                  >
-                    <span>
-                      {tr(
-                        `确认回滚工作区到检查点 #${rollbackTarget}？系统会先保存回滚前快照，且记录 1 次人工介入。`,
-                        `Roll back workspace to checkpoint #${rollbackTarget}? A pre-rollback snapshot will be saved and 1 manual intervention will be recorded.`,
-                      )}
-                    </span>
-                    <button
-                      type="button"
-                      className={b.ghostCompact}
-                      onClick={() => setRollbackTarget(null)}
+                {rollbackTarget != null &&
+                  userConsole &&
+                  manage &&
+                  !isTerminal &&
+                  !waitingForStop && (
+                    <div
+                      className={s.confirmBox}
+                      role="alertdialog"
+                      aria-label={tr('确认回滚到检查点', 'Confirm rollback to checkpoint')}
                     >
-                      {tr('取消', 'Cancel')}
-                    </button>
-                    <ActionButton
-                      type="button"
-                      state={rollbackAction.state}
-                      error={rollbackAction.error}
-                      timedOut={rollbackAction.timedOut}
-                      pendingLabel={tr('回滚中…', 'Rolling back…')}
-                      onClick={() => void rollbackAction.run()}
-                    >
-                      {tr('确认回滚', 'Confirm rollback')}
-                    </ActionButton>
-                  </div>
-                )}
+                      <span>
+                        {tr(
+                          `确认回滚工作区到检查点 #${rollbackTarget}？系统会先保存回滚前快照，且记录 1 次人工介入。`,
+                          `Roll back workspace to checkpoint #${rollbackTarget}? A pre-rollback snapshot will be saved and 1 manual intervention will be recorded.`,
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        className={b.ghostCompact}
+                        onClick={() => setRollbackTarget(null)}
+                      >
+                        {tr('取消', 'Cancel')}
+                      </button>
+                      <ActionButton
+                        type="button"
+                        state={rollbackAction.state}
+                        error={rollbackAction.error}
+                        timedOut={rollbackAction.timedOut}
+                        pendingLabel={tr('回滚中…', 'Rolling back…')}
+                        onClick={() => void rollbackAction.run()}
+                      >
+                        {tr('确认回滚', 'Confirm rollback')}
+                      </ActionButton>
+                    </div>
+                  )}
 
                 {diffError && <ErrorLine text={diffError} />}
                 {diffText != null && (
@@ -2492,6 +2835,16 @@ export function RunningView({
           </div>
         </aside>
       </div>
+      <footer className={s.cancelActions}>
+        {canCancel && (
+          <button type="button" className={b.dangerText} onClick={() => setCancelTarget(cancelKey)}>
+            {tr('取消任务', 'Cancel task')}
+          </button>
+        )}
+        <button className={b.secondary} type="button" onClick={onBack}>
+          {tr('回到今天', 'Back to Today')}
+        </button>
+      </footer>
     </div>
   );
 }

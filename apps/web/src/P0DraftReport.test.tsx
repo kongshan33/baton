@@ -1,3 +1,4 @@
+import { reportFixture } from './report-fixture';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -289,6 +290,22 @@ describe('P0 ReportView rework navigation & human approval', () => {
   it('calls task_rework and navigates to returned follow-up taskId via onOpenTask', async () => {
     const service = installService({
       task_rework: () => ({ taskId: 't-rework-2', status: 'QUEUED' }),
+      task_report_get: () =>
+        makeReport({
+          ...reportFixture(
+            { taskId: 't-done-1', candidateId: 'c-1', reportVersion: 'r2' },
+            {
+              disposition: {
+                accepted: null,
+                enqueued: null,
+                returned: { taskId: 't-rework-2', at: 1 },
+                delivery: null,
+              },
+            },
+          ),
+          canEnqueue: false,
+          canRework: false,
+        }),
     });
     const onOpenTask = vi.fn();
     const user = userEvent.setup();
@@ -297,15 +314,18 @@ describe('P0 ReportView rework navigation & human approval', () => {
         taskId="t-done-1"
         project={project}
         canWrite
-        report={makeReport()}
+        report={makeReport({
+          ...reportFixture({ taskId: 't-done-1', candidateId: 'c-1' }),
+          canEnqueue: false,
+        })}
         onOpenTask={onOpenTask}
       />,
     );
 
-    expect(screen.queryByRole('button', { name: '加入合并队列' })).toBeNull();
+    expect(screen.getByRole('button', { name: '加入合并队列' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: '退回修复' }));
     await user.type(screen.getByLabelText('退回原因'), '补充空值边界处理');
-    await user.click(screen.getByRole('button', { name: '确认退回' }));
+    await user.click(screen.getByRole('button', { name: '确认退回修复' }));
 
     await waitFor(() =>
       expect(service.calls).toContainEqual({
@@ -316,6 +336,8 @@ describe('P0 ReportView rework navigation & human approval', () => {
           candidateId: 'c-1',
           specVersion: 1,
           reportVersion: 'r1',
+          resultVersion: 'result-1',
+          idempotencyKey: expect.stringMatching(/^task_rework-/),
           reason: '补充空值边界处理',
         },
       }),

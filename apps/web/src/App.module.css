@@ -56,6 +56,9 @@
   }
 }
 @container workspace (min-width: 960px) {
+  .main[data-page='home'] {
+    max-width: 908px;
+  }
   .main {
     padding-inline: 48px;
   }

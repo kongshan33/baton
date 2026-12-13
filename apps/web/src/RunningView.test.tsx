@@ -14,7 +14,7 @@ import {
   type RunningTaskDetail,
 } from './components/RunningView';
 import { installService, project } from './test-helpers';
-import type { Task } from './types';
+import type { NeedsYouItem, Task, TodayProcessing } from './types';
 
 function makeTask(patch: Partial<Task> = {}): Task {
   return {
@@ -75,6 +75,8 @@ function renderRunning(
   detail: RunningTaskDetail,
   checkpoints: RunningCheckpoint[] = [],
   extraHandlers: Record<string, (params: Record<string, unknown>) => unknown> = {},
+  processing?: TodayProcessing,
+  routingItem?: NeedsYouItem,
 ) {
   const service = installService({
     tasks_get: () => detail,
@@ -114,6 +116,8 @@ function renderRunning(
         manage
         userConsole
         taskId={detail.task.id}
+        processing={processing}
+        routingItem={routingItem}
         project={project}
         onBack={onBack}
         onOpenReport={onOpenReport}
@@ -125,6 +129,78 @@ function renderRunning(
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe('42.4.2 original decision', () => {
+  const item: NeedsYouItem = {
+    projectId: project.id,
+    projectName: project.name,
+    taskId: 't-42',
+    itemId: 'task:t-42',
+    requestId: 'req/2',
+    kind: 'question',
+    summary: '第二个问题',
+    noticeSummary: '待答复',
+    link: '/?project=p&task=t-42',
+    createdAt: 123,
+  };
+  const task = makeTask({ status: 'WAITING_INPUT', activeRun: null });
+  const first = {
+    id: 'req/1',
+    question: '第一个问题',
+    options: ['答复一'],
+    taskId: task.id,
+    specVersion: 1,
+    status: 'open' as const,
+    answer: null,
+  };
+  const second = { ...first, id: 'req/2', question: '第二个问题', options: ['答复二'] };
+
+  it('keeps an open request discoverable when the task is DONE without enabling an answer', async () => {
+    renderRunning(
+      makeDetail({ task: { ...task, status: 'DONE' }, requests: [first, second] }),
+      [],
+      {},
+      undefined,
+      item,
+    );
+    expect(await screen.findByText('第二个问题')).toBeVisible();
+    expect(screen.queryByText('第一个问题')).toBeNull();
+    expect(screen.getByText(/任务已结束，当前不能答复/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: '答复二' })).toBeNull();
+  });
+
+  it('binds a reply to the selected request even if it is not first', async () => {
+    const { service } = renderRunning(
+      makeDetail({ task, requests: [first, second] }),
+      [],
+      { tasks_answer: () => ({ answered: true }) },
+      undefined,
+      item,
+    );
+    const card = await screen.findByTestId('decision-need-card');
+    expect(card).toHaveAttribute('data-request-id', item.requestId);
+    expect(screen.queryByText('第一个问题')).toBeNull();
+    await userEvent.setup().click(within(card).getByRole('button', { name: '答复二' }));
+    expect(service.calls.filter((call) => call.method === 'tasks_answer')).toEqual([
+      { method: 'tasks_answer', params: { taskId: task.id, requestId: second.id, text: '答复二' } },
+    ]);
+  });
+
+  it.each([{ status: 'answered' as const }, { specVersion: 2 }, { taskId: 'other' }])(
+    'does not switch a stale item to another open request %o',
+    async (patch) => {
+      renderRunning(
+        makeDetail({ task, requests: [first, { ...second, ...patch }] }),
+        [],
+        {},
+        undefined,
+        item,
+      );
+      expect(await screen.findByText(/原事项已处理、已变化/)).toBeVisible();
+      expect(screen.queryByTestId('decision-need-card')).toBeNull();
+    },
+  );
 });
 
 describe('RunningView (Task 29.3 & 37.4)', () => {
@@ -159,14 +235,19 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
         task: makeTask({ status: 'PAUSED', activeRun: null, handedOffBranch: 'baton/manual' }),
       }),
       [],
-      { tasks_cancel: () => ({}) },
+      { tasks_cancel: () => makeTask({ status: 'CANCELLED', activeRun: null }) },
     );
     expect(await screen.findByDisplayValue('git checkout baton/manual')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '继续' })).not.toBeInTheDocument();
     await userEvent
       .setup()
       .click(screen.getByRole('button', { name: '我已手动处理完，取消此任务' }));
-    expect(service.calls).toContainEqual({ method: 'tasks_cancel', params: { taskId: 't-42' } });
+    expect(service.calls.some((c) => c.method === 'tasks_cancel')).toBe(false);
+    await userEvent.setup().click(screen.getByRole('button', { name: '确定取消' }));
+    expect(service.calls).toContainEqual({
+      method: 'tasks_cancel',
+      params: { taskId: 't-42', expectedStatus: 'PAUSED' },
+    });
   });
 
   it('renders branch, worktree, candidate identity, and "无路由记录" when no routing decisions exist', async () => {
@@ -812,5 +893,81 @@ describe('CircuitBreakWaiverView (Task 37.3)', () => {
       ).toBe(true);
     });
     expect(await screen.findByText(/已签发豁免 · dec-w1/)).toBeInTheDocument();
+  });
+});
+
+describe('42.4.2 processing details', () => {
+  const row: TodayProcessing = {
+    key: 'task:t-42',
+    kind: 'processing',
+    projectId: 'p',
+    taskId: 't-42',
+    title: '登录超时',
+    summary: '正在处理登录回跳',
+    path: '/?project=p&running=t-42',
+    updatedAt: 123,
+    status: 'RUNNING',
+    phase: 'IMPLEMENT',
+    stopPending: false,
+    canCancel: true,
+    mergeEntryId: null,
+  };
+  const execution: NonNullable<RunningTaskDetail['execution']> = {
+    operationId: 'op1',
+    attemptId: 'a1',
+    executor: 'agent',
+    action: 'launch',
+    state: 'running',
+    stopConfirmed: false,
+    stopRequested: false,
+    allowedActions: ['tasks_cancel'],
+  };
+  it('reads changes only on expansion and only between the original candidate trees', async () => {
+    const base = 'a'.repeat(40),
+      tree = 'b'.repeat(40);
+    const { service } = renderRunning(
+      makeDetail({
+        execution,
+        candidates: [
+          { id: 'c1', specVersion: 1, base, tree, createdAt: 42 },
+          { id: 'base-only', specVersion: 1, base, tree: base, purpose: 'baseline' },
+          { id: 'old', specVersion: 0, base, tree: base },
+        ],
+      }),
+      [],
+      { checkpoint_diff: () => ({ diff: '+ restoreLogin()' }) },
+      row,
+    );
+    await screen.findByText(row.summary);
+    expect(service.calls.some((c) => c.method === 'checkpoint_diff')).toBe(false);
+    await userEvent.setup().click(screen.getByText('查看本次改动'));
+    expect(await screen.findByText('+ restoreLogin()')).toBeVisible();
+    expect(service.calls.filter((c) => c.method === 'checkpoint_diff')).toEqual([
+      { method: 'checkpoint_diff', params: { taskId: 't-42', fromCommit: base, toCommit: tree } },
+    ]);
+  });
+
+  it.each([
+    { canCancel: false },
+    { stopPending: true },
+    { mergeEntryId: 'entry-1' },
+    { projectId: 'other' },
+    { taskId: 'other' },
+    { phase: 'REVIEW' as const },
+  ])('does not reuse an absent or mismatched cancellation grant %o', async (delta) => {
+    const { service } = renderRunning(makeDetail({ execution }), [], {}, { ...row, ...delta });
+    await screen.findByRole('heading', { name: '修复登录超时后不跳转' });
+    expect(screen.queryByRole('button', { name: '取消任务' })).toBeNull();
+    expect(service.calls.some((c) => c.method === 'tasks_cancel')).toBe(false);
+  });
+
+  it('requires confirmation and does not count waiting for stop as finished', async () => {
+    const { service } = renderRunning(makeDetail({ execution }), [], {}, row);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '取消任务' }));
+    const dialog = screen.getByRole('dialog', { name: '请求取消任务？' });
+    expect(dialog).toHaveTextContent('等待所有执行者停止写入');
+    await user.click(within(dialog).getByRole('button', { name: '不取消' }));
+    expect(service.calls.some((c) => c.method === 'tasks_cancel')).toBe(false);
   });
 });

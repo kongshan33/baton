@@ -4,7 +4,14 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ACTION_TIMEOUT_MS, TIMEOUT_REASON } from './hooks/useAction';
-import { FakeEventSource, installService, renderApp, task, type Service } from './test-helpers';
+import {
+  FakeEventSource,
+  installService,
+  project,
+  renderApp,
+  task,
+  type Service,
+} from './test-helpers';
 
 let service: Service;
 const reload = vi.fn();
@@ -239,6 +246,7 @@ describe('cross-project NoticePanel and ProjectSwitcher (R23.1, R23.7, R23.8)', 
     });
     service = installService({
       identity: () => ({ id: 'owner', role: 'owner', projects: ['*'] }),
+      projects_list: () => [project, { ...project, id: 'q', name: 'Baton' }],
       needs_you_list: ({ cursor }) =>
         cursor
           ? { items: [item('q', '其他项目的检查'), item('p', '本项目的检查')], nextCursor: null }

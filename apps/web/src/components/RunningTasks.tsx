@@ -2,10 +2,62 @@ import { useArrivals } from '../hooks/useArrivals';
 import m from '../styles/motion.module.css';
 import { cx } from '../cx';
 import { useI18n } from '../i18n';
-import { allTasksUrl, taskUrl, type Row } from '../model';
+import { allTasksUrl, phaseLabel, stateLabel, taskUrl, type Row } from '../model';
+import type { TodayProcessing } from '../types';
 import { Empty } from './Empty';
 import sec from './Section.module.css';
 import t from './TaskList.module.css';
+import s from './TodaySections.module.css';
+
+/** The work can outlive its task status while merging or while awaiting a confirmed stop. */
+export function ProcessingRow({
+  row,
+  disabled,
+  onProcessing,
+}: {
+  row: TodayProcessing;
+  disabled?: boolean;
+  onProcessing: (item: TodayProcessing) => void;
+}) {
+  const { tr, locale } = useI18n();
+  const waiting = row.stopPending || row.status === 'QUEUED';
+  function progress() {
+    if (row.stopPending) return tr('等待停写', 'Awaiting stop');
+    if (row.mergeEntryId) return tr('合并队列', 'Merge queue');
+    if (row.status !== 'RUNNING') return stateLabel(row.status, locale);
+    if (row.phase === 'VERIFY') return tr('检查中', 'Checking');
+    return phaseLabel(row.phase, locale);
+  }
+  return (
+    <li className={s.row}>
+      <svg aria-hidden="true" viewBox="0 0 20 20">
+        {waiting ? (
+          <>
+            <circle cx="10" cy="10" r="8" />
+            <path d="M10 5v5l3 2" />
+          </>
+        ) : (
+          <path d="M10 2a8 8 0 0 1 0 16M5 16a8 8 0 0 1-3-6" />
+        )}
+      </svg>
+      <div className={s.entry}>
+        <div className={s.content}>
+          <strong>{row.title}</strong>
+          {row.summary !== row.title && <p>{row.summary}</p>}
+        </div>
+        <button
+          type="button"
+          disabled={disabled}
+          className={s.open}
+          onClick={() => onProcessing(row)}
+        >
+          {progress()}
+        </button>
+      </div>
+    </li>
+  );
+}
+
 const taskId = (row: Row) => row.task.id;
 interface Props {
   rows: Row[] | null;

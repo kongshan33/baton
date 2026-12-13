@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api } from '../api';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { api, ApiError } from '../api';
 import { cx } from '../cx';
 import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import type { Status } from '../types';
@@ -42,6 +42,8 @@ export interface TasksListResponse {
 export interface AllTasksViewProps {
   projectId: string;
   projectName?: string;
+  savedResults?: ReactNode;
+  onAccessDenied?: () => void;
   initialFilter?: TaskStatusFilter;
   onOpenDraft: (taskId: string) => void;
   onOpenRunning: (taskId: string) => void;
@@ -137,6 +139,8 @@ function formatDateGroup(localDate: string, locale: Locale): string {
 export function AllTasksView({
   projectId,
   projectName,
+  savedResults,
+  onAccessDenied,
   initialFilter = 'all',
   onOpenDraft,
   onOpenRunning,
@@ -151,7 +155,10 @@ export function AllTasksView({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [denied, setDenied] = useState(false);
   const reqSeq = useRef(0);
+  const accessDenied = useRef(onAccessDenied);
+  accessDenied.current = onAccessDenied;
 
   useEffect(() => {
     setFilter(initialFilter);
@@ -179,11 +186,18 @@ export function AllTasksView({
         if (cursor) params.cursor = cursor;
         const res = await api<TasksListResponse>('tasks_list', params);
         if (seq !== reqSeq.current) return;
+        setDenied(false);
         const pageRows = Array.isArray(res?.rows) ? res.rows : [];
         setRows((prev) => (append ? [...prev, ...pageRows] : pageRows));
         setNextCursor(res?.nextCursor ?? null);
       } catch (e) {
         if (seq !== reqSeq.current) return;
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          setRows([]);
+          setNextCursor(null);
+          setDenied(true);
+          accessDenied.current?.();
+        }
         setError(
           e instanceof Error ? e.message : tr('加载任务列表失败', 'Failed to load task list'),
         );
@@ -199,6 +213,9 @@ export function AllTasksView({
 
   useEffect(() => {
     void fetchPage(null, false);
+    return () => {
+      reqSeq.current++;
+    };
   }, [fetchPage]);
 
   const groups = useMemo(() => {
@@ -232,6 +249,7 @@ export function AllTasksView({
         inTopBar
         title={[tr('全部任务', 'All Tasks'), projectName].filter(Boolean).join(' · ')}
       />
+      {!denied && savedResults}
 
       <label className={s.search}>
         <svg
@@ -276,6 +294,10 @@ export function AllTasksView({
       <div aria-live="polite">
         {loading && !rows.length ? (
           <Skeleton rows={4} label={tr('正在加载任务…', 'Loading tasks…')} />
+        ) : error && !rows.length ? (
+          <button type="button" className={b.secondary} onClick={() => void fetchPage(null, false)}>
+            {tr('重新加载任务', 'Reload tasks')}
+          </button>
         ) : !rows.length ? (
           <div className={s.empty}>{tr('没有符合条件的任务。', 'No matching tasks.')}</div>
         ) : (
@@ -323,13 +345,13 @@ export function AllTasksView({
         <button
           type="button"
           className={s.more}
-          disabled={loadingMore}
+          disabled={loading || loadingMore}
           onClick={() => void fetchPage(nextCursor, true)}
         >
           {loadingMore ? tr('正在加载…', 'Loading…') : tr('加载更早的任务', 'Load older tasks')}
         </button>
       )}
-      <TaskStats projectId={projectId} />
+      {!denied && <TaskStats projectId={projectId} />}
     </section>
   );
 }

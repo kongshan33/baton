@@ -106,3 +106,31 @@
   margin-top: 14px;
   flex-wrap: wrap;
 }
+
+.dialog.sheet {
+  width: min(480px, calc(100vw - 32px));
+  padding: 22px;
+}
+.sheet .close {
+  float: inline-end;
+  margin: -4px -6px 0 8px;
+}
+.sheet h2 {
+  margin-bottom: 20px;
+}
+.sheet label {
+  font-weight: 500;
+}
+.sheet textarea {
+  min-height: 108px;
+  font-weight: 400;
+}
+.sheet .actions {
+  margin-top: 24px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line-strong);
+  justify-content: flex-end;
+}
+.sheet [role='alert'] {
+  font-size: var(--text-sm);
+}

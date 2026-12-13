@@ -1,5 +1,10 @@
 import { api } from './api';
-import type { DraftPrefillTakeRequest, DraftResolveRequest, TaskStatusFilter } from './types';
+import type {
+  DraftPrefillTakeRequest,
+  DraftResolveRequest,
+  ReportLocator,
+  TaskStatusFilter,
+} from './types';
 /** Only the local user's choice is remembered as the last project (`project_select`). */
 export interface Remember {
   canSelect: boolean;
@@ -37,14 +42,21 @@ interface NeedOrigin {
 }
 export type ConsolePage = Page & { need?: NeedOrigin };
 type Page =
-  | { kind: 'home'; focusNeeds?: boolean; prefill?: DraftPrefillTakeRequest; invalidEntry?: true }
+  | {
+      kind: 'home';
+      focusNeeds?: boolean;
+      prefill?: DraftPrefillTakeRequest;
+      invalidEntry?: true;
+      invalidReport?: true;
+    }
   | { kind: 'agents'; routingTask?: string }
-  | { kind: 'merge'; entry?: string }
+  | { kind: 'merge'; entry?: string; originTaskId?: string }
   | { kind: 'task'; taskId: string }
   | { kind: 'draft'; taskId: string; handoff?: DraftResolveRequest }
   | { kind: 'running'; taskId: string }
   | { kind: 'waiver'; taskId: string }
-  | { kind: 'report'; taskId: string }
+  | { kind: 'report'; taskId: string; locator?: ReportLocator }
+  | { kind: 'inspection'; projectId: string; inspectionId: string; reportVersion: string }
   | { kind: 'onboarding'; projectId?: string }
   | { kind: 'all-tasks'; filter?: TaskStatusFilter }
   | {
@@ -74,8 +86,53 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
   'global',
 ]);
 
+const versionKeys = ['candidate', 'specVersion', 'resultVersion', 'reportVersion'];
+const digest = /^[0-9a-f]{64}$/;
+const validId = (s: string) => s.length > 0 && s.trim() === s && s.length <= 512;
+
+// Accept only complete, unambiguous notification targets. A partial version
+// must never be parsed as an ordinary "latest report" history route.
+function readResult(params: URLSearchParams): ConsolePage {
+  const invalid = { kind: 'home', invalidReport: true } as const;
+  const projectId = params.get('project') ?? '';
+  const reportVersion = params.get('reportVersion') ?? '';
+  if (!validId(projectId) || !digest.test(reportVersion)) return invalid;
+  const inspectionId = params.get('inspection');
+  if (inspectionId !== null)
+    return params.size === 3 && validId(inspectionId)
+      ? { kind: 'inspection', projectId, inspectionId, reportVersion }
+      : invalid;
+  const taskId = params.get('report') ?? '';
+  const candidateId = params.get('candidate');
+  const resultVersion = params.get('resultVersion') ?? '';
+  const revision = params.get('specVersion') ?? '';
+  const specVersion = Number(revision);
+  if (
+    params.size !== (candidateId === null ? 5 : 6) ||
+    !validId(taskId) ||
+    (candidateId !== null && !validId(candidateId)) ||
+    !digest.test(resultVersion) ||
+    !Number.isSafeInteger(specVersion) ||
+    specVersion < 1 ||
+    String(specVersion) !== revision
+  )
+    return invalid;
+  return {
+    kind: 'report',
+    taskId,
+    locator: { projectId, taskId, candidateId, specVersion, resultVersion, reportVersion },
+  };
+}
+
 export function readConsolePage(search: string = location.search): ConsolePage {
   const params = new URLSearchParams(search);
+  if (
+    params.has('inspection') ||
+    versionKeys.some((k) => params.has(k)) ||
+    (params.has('report') &&
+      (params.getAll('report').length !== 1 || params.getAll('project').length > 1))
+  )
+    return readResult(params);
   // Resolve these before legacy routes. An ambiguous URL must never open an unbound draft.
   if (params.has('handoff') || params.has('revision') || params.has('prefill')) {
     const projectId = params.get('project') ?? '';
@@ -83,7 +140,6 @@ export function readConsolePage(search: string = location.search): ConsolePage {
     const revision = params.get('revision') ?? '';
     const marker = params.get('prefill') ?? '';
     const validId = (value: string) => !!value.trim() && value.length <= 200;
-    const digest = /^[0-9a-f]{64}$/;
     // Every required value is nonempty so exact size also excludes duplicate and unknown keys.
     if (validId(projectId)) {
       if (params.size === 3 && validId(taskId) && digest.test(revision))
@@ -102,11 +158,14 @@ export function readConsolePage(search: string = location.search): ConsolePage {
   if (!itemId && !blocked) return page;
   // An incomplete or ambiguous notification must never turn into a plain queue link.
   const invalid =
-    blocked &&
-    (page.kind !== 'merge' ||
-      ['project', 'view', 'entry', 'itemId', 'generation'].some(
-        (key) => !params.get(key) || params.getAll(key).length !== 1,
-      ));
+    ['project', 'itemId', 'requestId', 'decisionId', 'needAt', 'needKind', 'needTask'].some(
+      (k) => params.getAll(k).length > 1,
+    ) ||
+    (blocked &&
+      (page.kind !== 'merge' ||
+        ['project', 'view', 'entry', 'itemId', 'generation'].some(
+          (key) => !params.get(key) || params.getAll(key).length !== 1,
+        )));
   return {
     ...page,
     need: {
@@ -179,7 +238,11 @@ function parsePage(params: URLSearchParams): Page {
     case 'report':
       return { kind: 'all-tasks', filter: 'done' };
     case 'merge':
-      return { kind: 'merge', ...(params.get('entry') ? { entry: params.get('entry')! } : {}) };
+      return {
+        kind: 'merge',
+        ...(params.get('entry') ? { entry: params.get('entry')! } : {}),
+        ...(params.get('originTask') ? { originTaskId: params.get('originTask')! } : {}),
+      };
     default:
       return { kind: 'home' };
   }
@@ -190,6 +253,33 @@ export function buildConsolePageUrl(
   currentSearch: string = location.search,
   pathname: string = location.pathname || '/',
 ): string {
+  if (page.kind === 'report' && page.locator) {
+    const { projectId, taskId, candidateId, specVersion, resultVersion, reportVersion } =
+      page.locator;
+    return (
+      pathname +
+      '?' +
+      new URLSearchParams({
+        project: projectId,
+        report: taskId,
+        ...(candidateId ? { candidate: candidateId } : {}),
+        specVersion: String(specVersion),
+        resultVersion,
+        reportVersion,
+      })
+    );
+  }
+  if (page.kind === 'inspection') {
+    return (
+      pathname +
+      '?' +
+      new URLSearchParams({
+        project: page.projectId,
+        inspection: page.inspectionId,
+        reportVersion: page.reportVersion,
+      })
+    );
+  }
   if (page.kind === 'draft' && page.handoff) {
     const { projectId, taskId, revision } = page.handoff;
     return pathname + '?' + new URLSearchParams({ project: projectId, handoff: taskId, revision });
@@ -205,6 +295,9 @@ export function buildConsolePageUrl(
     'prefill',
     'view',
     'entry',
+    'originTask',
+    'inspection',
+    ...versionKeys,
     'routingTask',
     'itemId',
     'generation',
@@ -233,6 +326,7 @@ export function buildConsolePageUrl(
   if (page.kind === 'agents' || page.kind === 'merge') params.set('view', page.kind);
   if (page.kind === 'agents' && page.routingTask) params.set('routingTask', page.routingTask);
   if (page.kind === 'merge' && page.entry) params.set('entry', page.entry);
+  if (page.kind === 'merge' && page.originTaskId) params.set('originTask', page.originTaskId);
   if (page.kind === 'home' && page.focusNeeds) params.set('view', 'needs');
   if (page.kind === 'task') params.set('task', page.taskId);
   else if (page.kind === 'draft') params.set('draft', page.taskId);

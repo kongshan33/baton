@@ -7,6 +7,7 @@ import {
   FakeEventSource,
   httpError,
   installService,
+  owner,
   renderApp,
   task,
   type Service,
@@ -83,6 +84,7 @@ describe('project selection', () => {
         { id: 'p', name: 'First', workflow: { developer: 'a', reviewers: [] } },
         { id: 'q', name: second.name, workflow: { developer: 'a', reviewers: [] } },
       ],
+      identity: () => ({ ...owner, projects: ['p', 'q'] }),
     });
     vi.stubGlobal('location', { search: '?project=q', reload, assign: vi.fn() });
     renderApp();
@@ -102,6 +104,7 @@ describe('project selection', () => {
         { id: 'p', name: 'First', workflow: { developer: 'a', reviewers: [] } },
         { id: 'q', name: 'Second', workflow: { developer: 'a', reviewers: [] } },
       ],
+      identity: () => ({ ...owner, projects: ['p', 'q'] }),
     });
     renderApp();
     await waitForHome();
@@ -129,7 +132,7 @@ describe('needs you', () => {
     service = installService();
     renderApp();
     await waitForHome();
-    expect(await screen.findByText('没有需要你处理的事项。')).toBeInTheDocument();
+    expect(await screen.findByText('暂无待办，待验收数量未知。')).toBeInTheDocument();
     expect(screen.getByText('没有进行中的任务。')).toBeInTheDocument();
     expect(screen.queryByText(/^\d+$/, { selector: '[class*=badge]' })).not.toBeInTheDocument();
   });

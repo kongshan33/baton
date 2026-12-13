@@ -27,7 +27,7 @@ function locations(changes: Change[]) {
   return [...new Set(changes.map((h) => h.file + ':' + h.line))];
 }
 
-function reviewPoints(report: TaskReportData, criteria: Map<string, string>, tr: Translate) {
+export function reviewPoints(report: TaskReportData, criteria: Map<string, string>, tr: Translate) {
   const a = report.assurance;
   const points: { reason: string; behavior: string; files: string[] }[] = [];
   for (const gate of report.gates ?? []) {
@@ -97,7 +97,7 @@ function reviewPoints(report: TaskReportData, criteria: Map<string, string>, tr:
   return points;
 }
 
-function GateRows({ gates }: { gates: ReportGate[] }) {
+export function GateRows({ gates }: { gates: ReportGate[] }) {
   const { tr } = useI18n();
   return (
     <div

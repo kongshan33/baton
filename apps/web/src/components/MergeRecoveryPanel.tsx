@@ -6,6 +6,7 @@ import type {
   MergeRecoveryAction,
   MergeRecoveryView,
   ProjectView,
+  ReportDisposition,
 } from '../types';
 import {
   blockGuidance,
@@ -26,10 +27,13 @@ interface Props {
   view: MergeRecoveryView;
   project: ProjectView;
   order?: MergeQueueEntry[];
+  accepted?: ReportDisposition['accepted'];
+  enqueued?: ReportDisposition['enqueued'];
   canWrite: boolean;
   busy: boolean;
   onRecover: (action: MergeRecoveryAction) => void;
   onOpenTask?: (id: string) => void;
+  historyOnly?: boolean;
   onBack?: () => void;
   children: ReactNode;
 }
@@ -39,18 +43,22 @@ export function MergeRecoveryPanel({
   view,
   project,
   order,
+  accepted,
+  enqueued,
   canWrite,
   busy,
   onRecover,
   onBack,
   onOpenTask,
+  historyOnly,
   children,
 }: Props) {
-  const { tr } = useI18n();
+  const { tr, locale } = useI18n();
   const { block, receipt, binding } = view;
   const { push, localSync, remoteName, targetRef, revision } = receipt;
   const queued = entry.state === 'queued' && !revision && (push === null || push === 'not_pushed');
-  const checkTarget = block || queued;
+  const preparing = ['rebasing', 'verifying', 'merging'].includes(entry.state) && !revision;
+  const checkTarget = block || queued || preparing;
   const summary = receiptSummary(view);
   const permitted = (action: MergeRecoveryAction) => canWrite && permitsRecovery(entry, action);
   const withdraw = permitted('withdraw');
@@ -64,7 +72,21 @@ export function MergeRecoveryPanel({
   const dialog = useRef<HTMLDialogElement>(null);
   const headingId = useId();
   const active = isExecuting(entry.execution);
-  const done = entry.state === 'merged' && push === 'pushed' && localSync === 'synced';
+  const awaitingStop =
+    entry.cancelDisabledReason === 'stop_requested' ||
+    (active &&
+      (entry.execution?.stopRequested ||
+        entry.execution?.state === 'unknown' ||
+        entry.execution?.state === 'stopping'));
+  const completeReceipt = !!revision && !!remoteName && push === 'pushed' && localSync === 'synced';
+  const done = entry.state === 'merged' && completeReceipt && !active && !awaitingStop && !block;
+  const stamp = (at?: number | null) =>
+    at != null && Number.isFinite(at) ? new Date(at).toLocaleString(locale) : null;
+  const acceptedAt = accepted?.eventId ? stamp(accepted.at) : null;
+  const enqueuedAt = stamp(enqueued?.at);
+  const acceptance = accepted?.eventId
+    ? tr('已明确接受', 'Explicitly accepted')
+    : tr('接受记录待核对', 'Acceptance unverified');
   const first = order?.[0]?.id === entry.id;
   const failed = push === 'failed';
   const attention = !!block || push === 'unknown' || localSync === 'pending';
@@ -83,7 +105,7 @@ export function MergeRecoveryPanel({
                 ? tr('合并队列', 'Merge queue')
                 : tr('交付回执', 'Delivery receipt')}
         </span>{' '}
-        {project.name} ·{' '}
+        {project.name} · <code>{entry.id}</code> ·{' '}
         {onOpenTask && !done ? (
           <button type="button" className={s.titleBtn} onClick={() => onOpenTask(entry.taskId)}>
             {entry.title}
@@ -96,11 +118,21 @@ export function MergeRecoveryPanel({
       <h3>
         {block
           ? blockReason(block)
-          : queued
-            ? first
-              ? tr('正在核对目标分支', 'Checking the target branch')
-              : tr('已入队', 'Queued')
-            : summary.label}
+          : awaitingStop
+            ? tr('等待停写确认', 'Waiting for stop confirmation')
+            : queued
+              ? first
+                ? tr('正在核对目标分支', 'Checking the target branch')
+                : tr('已入队', 'Queued')
+              : preparing
+                ? entry.state === 'rebasing'
+                  ? tr('正在重放改动', 'Replaying changes')
+                  : entry.state === 'verifying'
+                    ? tr('正在重新验证', 'Verifying changes')
+                    : tr('正在准备合并提交', 'Preparing merge commit')
+                : !done && push === 'pushed' && localSync === 'synced'
+                  ? tr('交付记录待核对', 'Delivery needs verification')
+                  : summary.label}
       </h3>
       {block && (
         <div className={s.guide}>
@@ -149,12 +181,17 @@ export function MergeRecoveryPanel({
             </>
           )}
           {!block && (
-            <p className={s.sub}>
-              {tr(
-                '已同意入队，尚未合并。目标分支前进后会重放并重新验证。',
-                'Enqueue approved. Merge pending. Changes will be replayed and verified again if the target advances.',
-              )}
-            </p>
+            <div className={s.guide}>
+              <strong>
+                {acceptance} · {tr('已入队，尚未合并', 'Enqueued, not yet merged')}
+              </strong>
+              <span>
+                {tr(
+                  '目标分支前进后会重放并重新验证，原检查不能批准变化后的代码。',
+                  'If the target advances, changes are replayed and verified again. Earlier checks cannot approve changed code.',
+                )}
+              </span>
+            </div>
           )}
         </>
       ) : (
@@ -162,8 +199,13 @@ export function MergeRecoveryPanel({
           <h4>{tr('交付记录', 'Delivery record')}</h4>
           <ul className={s.record}>
             <li>
-              <span>{tr('已同意入队', 'Enqueue approved')}</span>
+              <span>{acceptance}</span>
+              <span>{acceptedAt ?? accepted?.eventId ?? '—'}</span>
+            </li>
+            <li>
+              <span>{tr('已入队', 'Enqueued')}</span>
               <span>
+                {enqueuedAt && enqueuedAt + ' · '}
                 {tr('原候选', 'Original candidate')} {entry.candidateId ?? tr('未知', 'Unknown')}
               </span>
             </li>
@@ -180,16 +222,34 @@ export function MergeRecoveryPanel({
                 {push === 'unknown' ? tr('远端待核实', 'Remote unverified') : pushLabel(push)}
               </span>
               <code>
-                {remoteName ?? tr('远端未知', 'Remote unknown')}/{targetRef}
+                <span>
+                  {remoteName ?? tr('远端未知', 'Remote unknown')}/{targetRef}
+                </span>
+                {push === 'pushed' && revision && <span> · {revision.slice(0, 12)}</span>}
               </code>
             </li>
             <li>
               <span>{syncLabel(localSync)}</span>
-              <code>{targetRef}</code>
+              <code>
+                {targetRef}
+                {localSync === 'synced' && revision && ' · ' + revision.slice(0, 12)}
+              </code>
             </li>
           </ul>
           {push === 'failed' && entry.pushError && <p className={s.errInline}>{entry.pushError}</p>}
-          <div className={cx(s.guide, push === 'failed' && s.boxDanger)}>{summary.detail}</div>
+          <div className={cx(s.guide, push === 'failed' && s.boxDanger)}>
+            {done
+              ? tr(
+                  '后续 CI 结果尚需另行核对，交付回执不包含后续检查结论。',
+                  'Check subsequent CI separately. This delivery receipt does not include later checks.',
+                )
+              : push === 'pushed' && localSync === 'synced' && !completeReceipt
+                ? tr(
+                    '交付记录缺少合并提交或远端信息，请先核对原条目。',
+                    'The merge commit or remote is missing. Check the original entry.',
+                  )
+                : summary.detail}
+          </div>
         </>
       )}
       <ExecutionStatus execution={entry.execution} />
@@ -212,6 +272,17 @@ export function MergeRecoveryPanel({
         {binding.operationId && (
           <div>
             {tr('原操作', 'Original operation')} <code>{binding.operationId}</code>
+          </div>
+        )}
+        {accepted?.eventId && (
+          <div>
+            {tr('接受事件', 'Acceptance event')} <code>{accepted.eventId}</code>
+            {acceptedAt && ' · ' + acceptedAt}
+          </div>
+        )}
+        {enqueuedAt && (
+          <div>
+            {tr('入队时间', 'Enqueued at')} {enqueuedAt}
           </div>
         )}
         {entry.mergedAt && (
@@ -243,7 +314,9 @@ export function MergeRecoveryPanel({
       <div className={s.actions}>
         {done && onOpenTask && (
           <button type="button" className={b.ghost} onClick={() => onOpenTask(entry.taskId)}>
-            {tr('查看交付依据', 'View evidence')}
+            {historyOnly
+              ? tr('查看任务历史', 'View task history')
+              : tr('查看交付依据', 'View evidence')}
           </button>
         )}
         {withdraw && (
@@ -275,8 +348,8 @@ export function MergeRecoveryPanel({
               </p>
               <p className={s.sub}>
                 {tr(
-                  '移出后保留原候选，本条目不会继续写入目标。再次入队需要重新确认。',
-                  'The candidate will be retained. This entry will not write to the target. Enqueuing again requires a new approval.',
+                  '移出后保留原候选，本条目不会继续写入目标。仍有效的候选将回到「等你验收」，再次入队需要重新确认。',
+                  'Removal keeps the candidate and stops this entry from writing to the target. A valid candidate returns for review. Enqueueing again requires a new approval.',
                 )}
               </p>
               <div className={s.actions}>

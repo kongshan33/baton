@@ -78,30 +78,43 @@ export function useTodayEvents(
       clearTimeout(timer);
       stream?.close();
       if (gone) return;
-      stream = new EventSource(query());
-      stream.onopen = async () => {
-        setConnectionKind('connected');
-        const recovering = dropped && !resyncing;
-        dropped = false;
-        refusals = 0;
-        // Keep the offline banner (and unknown inbox count) until the new snapshot arrives.
-        const source = stream;
+      const source = new EventSource(query());
+      stream = source;
+      let recovering = false;
+      let refreshId = 0;
+      async function refreshSource() {
+        const id = ++refreshId;
         await change.current();
-        if (recovering && !gone && !dropped && source === stream) {
+        // An event can supersede the first reconnect read. Only the most
+        // recent refresh can lift the offline state and reveal the inbox.
+        if (id === refreshId && recovering && !gone && !dropped && source === stream) {
+          recovering = false;
           setBanner('caught-up');
           later(() => setBanner((b) => (b === 'caught-up' ? null : b)), CAUGHT_UP_MS);
         }
+      }
+      source.onopen = () => {
+        if (gone || source !== stream) return;
+        setConnectionKind('connected');
+        recovering = dropped && !resyncing;
+        dropped = false;
+        refusals = 0;
+        return refreshSource();
       };
-      stream.onerror = () => {
+      source.onerror = () => {
+        if (gone || source !== stream) return;
         dropped = true;
         setConnectionKind('reconnecting');
         if (!resyncing) setBanner('reconnecting');
         // CONNECTING means the browser retries with Last-Event-ID; CLOSED means it gave up.
         if (stream && stream.readyState === 2) void diagnose();
       };
-      stream.onmessage = (e) => {
-        sessionStorage.setItem(key, String(JSON.parse(e.data).cursor));
-        change.current();
+      source.onmessage = (e) => {
+        if (gone || source !== stream || dropped) return;
+        const cursor = JSON.parse(e.data).cursor;
+        if (Number.isSafeInteger(cursor) && cursor > Number(sessionStorage.getItem(key) ?? 0))
+          sessionStorage.setItem(key, String(cursor));
+        void refreshSource();
       };
     };
     const diagnose = async () => {
@@ -124,7 +137,10 @@ export function useTodayEvents(
       if (gone) return;
       if (status === 0 || status === 200) return later(open, RETRY_MS);
       // A signed-out session: the next snapshot read answers 401 and the page starts over.
-      if (status === 401) return void resync.current();
+      if (status === 401)
+        return void resync.current().catch(() => {
+          if (!gone) setBanner('resync-failed');
+        });
       const cursor = (body as { cursor?: unknown } | null)?.cursor;
       if (status === 410 && typeof cursor === 'number' && Number.isSafeInteger(cursor))
         sessionStorage.setItem(key, String(cursor));

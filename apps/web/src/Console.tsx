@@ -20,15 +20,24 @@ import { PolicyDiffDrawer } from './components/PolicyDiffDrawer';
 import { ReportView } from './components/ReportView';
 import { RunningTasks } from './components/RunningTasks';
 import { RunningView } from './components/RunningView';
+import { TodaySections, SavedResults } from './components/TodaySections';
+import { TodayViewActions } from './components/TodayViewActions';
 import { SettingsView } from './components/SettingsView';
 import { useRescueFocus } from './hooks/useRescueFocus';
 import { useAction } from './hooks/useAction';
 import { useHomeReaction } from './hooks/useBatonReaction';
 import { useTodayEvents } from './hooks/useTodayEvents';
+import { useTodayProjection } from './hooks/useTodayProjection';
 import { ConnectionBanner } from './components/ConnectionBanner';
 import { NoticePanel } from './components/NoticePanel';
-import { useNeedsYou, canReadAllProjects } from './hooks/useNeedsYou';
-import { openIn, projectHref, readConsolePage, type ConsolePage } from './navigate';
+import { useNeedsYou, canReadAllProjects, accountMatches } from './hooks/useNeedsYou';
+import {
+  buildConsolePageUrl,
+  openIn,
+  projectHref,
+  readConsolePage,
+  type ConsolePage,
+} from './navigate';
 import { useI18n } from './i18n';
 import b from './styles/button.module.css';
 import { needEntryId } from './components/deliveryStatus';
@@ -40,7 +49,9 @@ import type {
   NeedsYouItem,
   PolicyStatusView,
   ProjectView,
-  TodayView,
+  ReportLocator,
+  TodayResult,
+  TodayViewControl,
 } from './types';
 
 interface Props {
@@ -48,6 +59,7 @@ interface Props {
   sessionUnavailable?: boolean;
   openPage: (page: ConsolePage, replace?: boolean) => void;
   identity: IdentityView;
+  scope: string;
   projects: ProjectView[];
   project: ProjectView;
 }
@@ -89,6 +101,7 @@ function matchesNeed(page: ConsolePage, item: NeedsYouItem) {
 /** The signed-in "today" page for one project. */
 export function Console({
   identity,
+  scope,
   projects,
   project,
   page,
@@ -97,10 +110,12 @@ export function Console({
 }: Props) {
   const { locale, tr } = useI18n();
   const client = useQueryClient();
-  const today = useQuery({
-    queryKey: ['today', project.id],
-    queryFn: () => api<TodayView>('today_get', { projectId: project.id }),
-  });
+  const active = useMemo(
+    () => projects.filter((p) => !p.lifecycle || p.lifecycle === 'active'),
+    [projects],
+  );
+  const access = JSON.stringify([scope, active.map((p) => p.id).sort()]);
+  const { today, queryKey, loading, onMore } = useTodayProjection(project.id, access);
   const policyStatus = useQuery({
     queryKey: ['policy-status', project.id],
     queryFn: async () => {
@@ -112,9 +127,21 @@ export function Console({
       }
     },
   });
-  const needsQuery = useNeedsYou(identity, project.id);
-  const refresh = () =>
-    Promise.all([
+  const needsQuery = useNeedsYou(identity, project.id, access);
+  const refresh = () => {
+    // Invalidation alone reuses an outstanding first read. A preceding
+    // snapshot must not win after the stream has advanced past its cursor.
+    void client.cancelQueries({
+      type: 'active',
+      fetchStatus: 'fetching',
+      predicate: (q) =>
+        q.state.data === undefined &&
+        ((q.queryKey[0] === 'today' && q.queryKey[1] === project.id) ||
+          ['needs-you', 'task-report', 'task-detail', 'merge-queue'].includes(
+            String(q.queryKey[0]),
+          )),
+    });
+    return Promise.all([
       client.invalidateQueries({ queryKey: ['today', project.id] }),
       client.invalidateQueries({ queryKey: ['draft'], type: 'active' }),
       client.invalidateQueries({ queryKey: ['policy-status', project.id] }),
@@ -122,22 +149,87 @@ export function Console({
       client.invalidateQueries({ queryKey: ['delivery-history', project.id] }),
       client.invalidateQueries({ queryKey: ['needs-you'] }),
       client.invalidateQueries({ queryKey: ['projects'] }),
-      ...(sessionUnavailable ? [client.invalidateQueries({ queryKey: ['identity'] })] : []),
+      client.invalidateQueries({ queryKey: ['identity'] }),
       ...['task-detail', 'checkpoints', 'task-report', 'agents'].map((key) =>
         client.invalidateQueries({ queryKey: [key] }),
       ),
     ]);
+  };
   const live = useTodayEvents(identity.id, project.id, refresh, async () => {
     await refresh();
-    if (client.getQueryState(['today', project.id])?.status !== 'success')
+    if (client.getQueryState(queryKey)?.status !== 'success')
       throw new Error('snapshot unavailable');
   });
   const [bell, setBell] = useState<HTMLButtonElement | null>(null);
-  const data = live.stale ? null : (today.data ?? null);
-  const rows = useMemo(() => (data ? deriveRows(data, locale) : null), [data, locale]);
   const awaitingSnapshot =
-    live.stale || live.banner === 'reconnecting' || live.banner === 'resync-failed';
-  const items = awaitingSnapshot ? null : needsQuery.items;
+    !!sessionUnavailable ||
+    live.stale ||
+    live.banner === 'reconnecting' ||
+    live.banner === 'resync-failed';
+  const scopeLost =
+    !!needsQuery.today && !needsQuery.today.projects.some((p) => p.projectId === project.id);
+  const unavailable = awaitingSnapshot || !!today.error || !!needsQuery.error || scopeLost;
+  const data = unavailable || !today.isFetchedAfterMount ? null : (today.data ?? null);
+  const rows = useMemo(() => (data ? deriveRows(data, locale) : null), [data, locale]);
+  const projection = data?.projection;
+  const allProjects = canReadAllProjects(identity);
+  const account =
+    projection &&
+    needsQuery.items &&
+    allProjects &&
+    needsQuery.today &&
+    accountMatches(needsQuery.today, active, projection, needsQuery.items)
+      ? needsQuery.today
+      : undefined;
+  const reconciled = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (account || !today.data?.projection || !needsQuery.today || awaitingSnapshot) {
+      reconciled.current = undefined;
+      return;
+    }
+    const pair = JSON.stringify([
+      today.data.projection.snapshotId,
+      needsQuery.today.projects.map((p) => p.snapshotId),
+    ]);
+    if (reconciled.current === pair) return;
+    reconciled.current = pair;
+    void client.invalidateQueries({ queryKey: ['today', project.id] });
+    void client.invalidateQueries({ queryKey: ['needs-you'] });
+    void client.invalidateQueries({ queryKey: ['projects'] });
+    if (scopeLost) void client.invalidateQueries({ queryKey: ['identity'] });
+  }, [
+    account,
+    today.data?.projection,
+    needsQuery.today,
+    client,
+    project.id,
+    scopeLost,
+    awaitingSnapshot,
+  ]);
+  const items = useMemo(() => {
+    if (!data || !needsQuery.items) return null;
+    const visible = new Set(active.map((p) => p.id));
+    const mayShowOtherProjects = allProjects && (account || (!projection && !needsQuery.today));
+    return needsQuery.items.filter(
+      (item) =>
+        visible.has(item.projectId) && (item.projectId === project.id || mayShowOtherProjects),
+    );
+  }, [
+    data,
+    needsQuery.items,
+    needsQuery.today,
+    projection,
+    project.id,
+    account,
+    active,
+    allProjects,
+  ]);
+  const counts =
+    unavailable || (!projection && !items?.length)
+      ? null
+      : allProjects
+        ? (account ?? (projection ? null : undefined))
+        : projection?.counts;
   const needs = useMemo(
     () => items?.filter((item) => item.projectId === project.id) ?? null,
     [items, project.id],
@@ -153,6 +245,8 @@ export function Console({
     page.kind === 'agents' ? page.routingTask : 'taskId' in page ? page.taskId : undefined;
   const isOwner = identity.role === 'owner';
   const userConsole = identity.identity === 'user' && identity.via === 'command_center';
+  const current = !!data && !!items;
+  const canWrite = current && userConsole && isOwner;
   const canDraft =
     userConsole &&
     (isOwner || identity.role === 'coordinator') &&
@@ -165,7 +259,7 @@ export function Console({
   const watching = page.kind === 'home' && live.connection.connected && !live.stale;
   const { event, play } = useHomeReaction(
     project.id,
-    watching && !needsQuery.error ? (needs?.length ?? null) : null,
+    watching && !needsQuery.error ? (projection?.counts.decisions ?? needs?.length ?? null) : null,
     watching && !today.error ? (data?.summary?.delivered ?? null) : null,
   );
   const openDraft = useCallback(
@@ -311,6 +405,79 @@ export function Console({
     },
     [identity.role, navigateLocalHref, project.id],
   );
+  const openReport = (locator: ReportLocator) => {
+    if (current && locator.projectId === project.id)
+      openPage({ kind: 'report', taskId: locator.taskId, locator });
+  };
+  const onResult = (item: TodayResult) => {
+    if (!current || !active.some((p) => p.id === item.projectId)) return;
+    const target: ConsolePage =
+      item.kind === 'candidate'
+        ? { kind: 'report', taskId: item.taskId, locator: item.locator }
+        : {
+            kind: 'inspection',
+            projectId: item.projectId,
+            inspectionId: item.inspectionId,
+            reportVersion: item.reportVersion,
+          };
+    setBell(null);
+    if (item.projectId === project.id) openPage(target);
+    else if (allProjects)
+      void openIn(item.projectId, buildConsolePageUrl(target, '', '/'), project.id, {
+        canSelect: isOwner,
+      });
+  };
+  const renderView = (control: TodayViewControl) => (
+    <TodayViewActions
+      control={control}
+      disabled={!canWrite || today.isFetching || control.key.projectId !== project.id}
+    />
+  );
+  const list = projection
+    ? { projection, onMore, loading, onResult, renderView, disabled: !current }
+    : undefined;
+  const inspection =
+    page.kind === 'inspection'
+      ? [
+          ...(projection?.sections.acceptance?.items ?? []),
+          ...(projection?.sections.saved?.items ?? []),
+        ].find(
+          (row) =>
+            row.kind === 'inspection' &&
+            row.projectId === page.projectId &&
+            row.inspectionId === page.inspectionId &&
+            row.reportVersion === page.reportVersion,
+        )
+      : null;
+  // A bookmark or a cross-project click can land beyond either first page.
+  // Never substitute a different report for the same inspection ID.
+  const lastLookup = useRef<string | undefined>(undefined);
+  const lookupSection =
+    page.kind === 'inspection' && !inspection && projection
+      ? (['acceptance', 'saved'] as const).find((name) => projection.sections[name]?.nextCursor)
+      : undefined;
+  const lookup = lookupSection
+    ? JSON.stringify([
+        page,
+        projection?.snapshotId,
+        lookupSection,
+        projection?.sections[lookupSection]?.nextCursor,
+      ])
+    : undefined;
+  useEffect(() => {
+    if (page.kind !== 'inspection' || inspection) lastLookup.current = undefined;
+    if (
+      !current ||
+      !lookupSection ||
+      !lookup ||
+      loading ||
+      today.isFetching ||
+      lastLookup.current === lookup
+    )
+      return;
+    lastLookup.current = lookup;
+    void onMore(lookupSection);
+  }, [page, inspection, current, loading, lookup, lookupSection, onMore, today.isFetching]);
   const { notify, toast } = useToast();
   const heading = useRef<HTMLHeadingElement>(null);
   useRescueFocus(heading);
@@ -319,7 +486,7 @@ export function Console({
       heading.current?.focus({ preventScroll: true });
       heading.current?.scrollIntoView?.({ block: 'start' });
     }
-  }, [page]);
+  }, [page, !!data]);
   const mergeNeeds =
     needs?.filter(
       (item) => item.taskId && new URLSearchParams(item.link.split('?')[1]).get('view') === 'merge',
@@ -329,8 +496,7 @@ export function Console({
     (data?.mergeQueue?.length ?? 0) +
     mergeNeeds.filter((item) => !queuedTasks.has(item.taskId!)).length;
   // A draft or quick input may contain the only copy of unsaved text.
-  const expired =
-    !!sessionUnavailable || (today.error instanceof ApiError && today.error.status === 401);
+  const expired = today.error instanceof ApiError && today.error.status === 401;
   const keepEditor = page.kind === 'draft' || (page.kind === 'home' && !!page.prefill);
   useEffect(() => {
     if (expired && !keepEditor) location.reload();
@@ -341,11 +507,15 @@ export function Console({
         projects={projects}
         project={project}
         page={page}
-        onNavigate={openPage}
+        onNavigate={(target) => {
+          setBell(null);
+          openPage(target);
+        }}
         mergeCount={mergeCount}
         mergeNeedsCount={mergeNeeds.length}
         summary={data?.summary}
         needs={items}
+        counts={counts}
         connection={live.connection}
         canSelect={identity.role === 'owner'}
         onBell={(button) => setBell(bell ? null : button)}
@@ -356,10 +526,15 @@ export function Console({
               currentProjectId={project.id}
               data={{
                 items,
-                allProjects: canReadAllProjects(identity),
-                error: needsQuery.error,
+                allProjects,
+                account,
+                projects: active,
+                scope: access,
+                current: { projection, loading, onMore },
+                error: needsQuery.error ?? today.error?.message ?? null,
               }}
               onOpen={openNeedItem}
+              onResult={onResult}
               onClose={(restore) => {
                 setBell(null);
                 if (restore) bell.focus();
@@ -380,7 +555,7 @@ export function Console({
           </>
         }
       >
-        {expired && keepEditor && (
+        {(expired || sessionUnavailable) && keepEditor && (
           <p role="alert">
             {tr(
               '当前无法核对会话，已保留输入并暂停提交。请从菜单栏重新连接。',
@@ -426,7 +601,35 @@ export function Console({
             </button>
           </section>
         )}
-        {page.kind === 'home' && page.prefill ? (
+        {page.kind === 'inspection' ? (
+          <section>
+            {inspection && inspection.kind === 'inspection' ? (
+              <>
+                <h1>{inspection.title}</h1>
+                <p>{tr('检查报告 · 只读摘要', 'Inspection report · Read-only summary')}</p>
+                <p>{inspection.summary}</p>
+                {renderView(inspection.view)}
+              </>
+            ) : today.isPending ||
+              (lookup && (loading || today.isFetching || lastLookup.current !== lookup)) ? (
+              <p role="status">{tr('正在核对检查报告…', 'Checking the inspection report…')}</p>
+            ) : (
+              <p role="status">
+                {tr(
+                  '无法核对此版检查报告，请返回列表查看。',
+                  'Unable to verify this inspection. Return to the list.',
+                )}
+              </p>
+            )}
+            <button
+              type="button"
+              className={b.secondary}
+              onClick={() => openPage({ kind: 'home' }, true)}
+            >
+              {tr('返回今天', 'Back to Today')}
+            </button>
+          </section>
+        ) : page.kind === 'home' && page.prefill ? (
           <QuickDraft
             key={page.prefill.marker}
             request={page.prefill}
@@ -454,7 +657,7 @@ export function Console({
               {(repair) => (
                 <DraftView
                   taskId={page.taskId}
-                  canWrite={canDraft && !expired && !awaitingSnapshot && !missingNotice}
+                  canWrite={canDraft && !unavailable && !missingNotice}
                   expectedRevision={page.handoff?.revision}
                   onRevisionAccepted={
                     page.handoff || page.need
@@ -477,9 +680,36 @@ export function Console({
               )}
             </DraftWorkspace>
           </div>
+        ) : (today.error || needsQuery.error || sessionUnavailable || scopeLost) &&
+          ['running', 'report', 'merge', 'all-tasks'].includes(page.kind) ? (
+          <section>
+            <p role="alert">
+              {tr(
+                '无法核对项目和权限。请刷新后重试。',
+                'Could not verify project access. Refresh and try again.',
+              )}
+            </p>
+            <button type="button" className={b.secondary} onClick={() => void refresh()}>
+              {tr('刷新', 'Refresh')}
+            </button>
+            <button
+              type="button"
+              className={b.ghost}
+              onClick={() => openPage({ kind: 'home' }, true)}
+            >
+              {tr('返回今天', 'Back to Today')}
+            </button>
+          </section>
         ) : page.kind === 'running' ? (
           <RunningView
-            key={page.taskId}
+            key={JSON.stringify([project.id, page.taskId])}
+            processing={
+              projection
+                ? (projection.sections.processing?.items.find(
+                    (row) => row.taskId === page.taskId,
+                  ) ?? null)
+                : undefined
+            }
             taskId={page.taskId}
             project={project}
             onBack={() => openPage({ kind: 'home' })}
@@ -494,9 +724,9 @@ export function Console({
                     (item) => item.taskId === page.taskId && item.retry?.action === 'retry_routing',
                   )
             }
-            owner={isOwner}
-            manage={isOwner || identity.role === 'coordinator'}
-            userConsole={userConsole}
+            owner={current && isOwner}
+            manage={current && (isOwner || identity.role === 'coordinator')}
+            userConsole={current && userConsole}
             onRoutingResolved={() => {
               if (page.need) openPage({ kind: 'running', taskId: page.taskId }, true);
             }}
@@ -514,7 +744,11 @@ export function Console({
           />
         ) : page.kind === 'report' ? (
           <ReportView
-            key={page.taskId}
+            key={JSON.stringify([project.id, page.taskId, page.locator, page.need?.itemId])}
+            locator={page.locator}
+            approvalRequestId={
+              originItem?.kind === 'human_acceptance' ? (originItem.requestId ?? '') : undefined
+            }
             taskId={page.taskId}
             needs={needs}
             onSampleResolved={
@@ -522,8 +756,8 @@ export function Console({
                 ? () => openPage({ kind: 'report', taskId: page.taskId }, true)
                 : undefined
             }
-            allowApproval={isOwner && userConsole}
-            canWrite={userConsole}
+            allowApproval={canWrite && (!originItem || originItem.kind === 'human_acceptance')}
+            canWrite={canWrite}
             project={project}
             onBack={() => openPage({ kind: 'home' })}
             onOpenMergeQueue={(entry) => {
@@ -536,7 +770,8 @@ export function Console({
                     item.mergeBlock?.entryId === entry,
                 );
               if (notice) openNeedItem(notice, needHref(notice));
-              else openPage({ kind: 'merge', entry });
+              else
+                openPage({ kind: 'merge', entry, originTaskId: entry ? page.taskId : undefined });
             }}
             onOpenTask={openTask}
           />
@@ -594,8 +829,13 @@ export function Console({
               void client.invalidateQueries({ queryKey: ['wizard-pending'] });
             }}
           />
+        ) : page.kind === 'all-tasks' && !current ? (
+          <p role="status">{tr('正在核对历史记录…', 'Checking history…')}</p>
         ) : page.kind === 'all-tasks' ? (
           <AllTasksView
+            key={access}
+            onAccessDenied={() => void refresh()}
+            savedResults={list && <SavedResults {...list} />}
             projectId={project.id}
             projectName={project.name}
             initialFilter={page.filter ?? 'all'}
@@ -609,13 +849,26 @@ export function Console({
             {page.kind === 'home' && (
               <div>
                 <Hero
+                  projected={!!today.data?.projection}
+                  empty={
+                    !!projection &&
+                    !data?.tasks.length &&
+                    !data?.summary?.delivered &&
+                    !data?.mergeQueue?.length &&
+                    !Object.values(projection.counts).some(Boolean)
+                  }
+                  disabled={unavailable}
                   celebrating={event?.reaction === 'celebrate'}
                   startedGoal={
                     event?.reaction === 'celebrate' && event.taskId
                       ? rows?.find((row) => row.task.id === event.taskId)?.task.goal
                       : undefined
                   }
-                  mood={data && needs ? mood(needs.length, data) : 'idle'}
+                  mood={
+                    data && needs
+                      ? mood(projection?.counts.decisions ?? needs.length, data)
+                      : 'idle'
+                  }
                   greeting={hello}
                   canAsk={canDraft}
                   goal={goal}
@@ -627,20 +880,47 @@ export function Console({
                 />
                 <ErrorLine text={createDraft.error} />
                 {userConsole && <DraftFinder project={project} onOpen={openHandoff} />}
-                <NeedsYou
-                  needs={needs}
-                  key={project.id}
-                  headingRef={heading}
-                  error={needsQuery.error}
-                  onOpen={openNeedItem}
-                />
-                <RunningTasks
-                  key={project.id}
-                  rows={rows}
-                  projectId={project.id}
-                  onOpenAllTasks={() => openPage({ kind: 'all-tasks' })}
-                  onOpenTask={openTask}
-                />
+                {list ? (
+                  <TodaySections
+                    {...list}
+                    headingRef={heading}
+                    onNeed={openNeedItem}
+                    onDraft={(draft) => openDraft(draft.taskId)}
+                    onProcessing={(row) =>
+                      openPage(
+                        row.mergeEntryId
+                          ? { kind: 'merge', entry: row.mergeEntryId, originTaskId: row.taskId }
+                          : { kind: 'running', taskId: row.taskId },
+                      )
+                    }
+                    onHistory={() => openPage({ kind: 'all-tasks' })}
+                    onImport={canDraft ? () => setImportOpen(true) : undefined}
+                  />
+                ) : today.data?.projection ? (
+                  <p role="status">
+                    {tr(
+                      '当前待办和验收数量未知。',
+                      'Current decision and review counts unavailable.',
+                    )}
+                  </p>
+                ) : (
+                  <>
+                    <NeedsYou
+                      needs={needs}
+                      key={project.id}
+                      headingRef={heading}
+                      error={needsQuery.error}
+                      onOpen={openNeedItem}
+                    />
+                    <RunningTasks
+                      key={project.id}
+                      rows={rows}
+                      projectId={project.id}
+                      onOpenAllTasks={() => openPage({ kind: 'all-tasks' })}
+                      onOpenTask={openTask}
+                    />
+                  </>
+                )}
                 {toast}
               </div>
             )}
@@ -649,10 +929,11 @@ export function Console({
                 key={JSON.stringify([project.id, page.entry, page.need?.itemId])}
                 project={project}
                 entryId={page.entry}
-                originTaskId={originItem?.taskId}
+                originTaskId={originItem?.taskId ?? page.originTaskId}
+                onOpenReport={openReport}
                 originItem={originItem}
                 needs={needs}
-                canWrite={userConsole && !awaitingSnapshot && !needsQuery.error}
+                canWrite={canWrite}
                 onBack={() => openPage({ kind: 'home' })}
                 onOpenTask={openTask}
                 onOpenOlderMerges={() => openPage({ kind: 'all-tasks', filter: 'merged' })}
@@ -681,6 +962,10 @@ export function Console({
       />
       {canDraft && (
         <ImportDiscussionDialog
+          key={project.id}
+          projected={!!today.data?.projection}
+          disabled={unavailable}
+          onUncertain={() => void refresh()}
           open={importOpen}
           projectId={project.id}
           onClose={() => setImportOpen(false)}

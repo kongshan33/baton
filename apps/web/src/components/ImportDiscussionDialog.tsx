@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api } from '../api';
+import { api, ApiError } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
@@ -13,6 +13,9 @@ import s from './ImportDiscussionDialog.module.css';
 interface Props {
   open: boolean;
   projectId: string;
+  projected?: boolean;
+  disabled?: boolean;
+  onUncertain?: () => void;
   onClose: () => void;
   onImported: (taskId: string) => void;
 }
@@ -23,34 +26,65 @@ type Tab = 'push' | 'paste';
  * Import Discussion dialog on the "今天" page (Task 29.2, R6.1, R6.7).
  * Supports MCP push instructions and paste import.
  */
-export function ImportDiscussionDialog({ open, projectId, onClose, onImported }: Props) {
+export function ImportDiscussionDialog({
+  open,
+  projectId,
+  projected,
+  disabled,
+  onUncertain,
+  onClose,
+  onImported,
+}: Props) {
   const { tr } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
-  const [tab, setTab] = useState<Tab>('push');
+  const session = useRef(0);
+  const [tab, setTab] = useState<Tab>(projected ? 'paste' : 'push');
   const [pasteText, setPasteText] = useState('');
+  const [uncertain, setUncertain] = useState(false);
   const copy = useAction((text: string) => navigator.clipboard.writeText(text));
 
-  const importPaste = useAction(async (text: string) => {
-    const res = await api<{ taskId?: string; id?: string }>('draft_import', {
-      projectId,
-      content: text,
-      kind: 'paste',
-    });
-    const taskId = res.taskId ?? res.id;
-    if (taskId) onImported(taskId);
-  });
+  // A new paste has no idempotency key. Ignore late receipts and reconcile ambiguous writes.
+  const importPaste = useAction(
+    async (attempt: { text: string; session: number; taskId?: string }) => {
+      const res = await api<{ taskId?: string; id?: string }>('draft_import', {
+        projectId,
+        content: attempt.text,
+        kind: 'paste',
+      });
+      const taskId = res?.taskId ?? (projected ? undefined : res?.id);
+      if (typeof taskId !== 'string' || !taskId.trim()) {
+        throw Error(tr('未收到草稿编号。', 'Missing draft ID.'));
+      }
+      attempt.taskId = taskId;
+    },
+    {
+      onSuccess: ({ taskId, session: origin }) => {
+        setPasteText('');
+        if (origin === session.current && open && !disabled && taskId) onImported(taskId);
+        else onUncertain?.();
+      },
+      onError: (error) => {
+        if (error instanceof ApiError && error.status < 500 && error.status !== 408) return;
+        setUncertain(true);
+        onUncertain?.();
+      },
+    },
+  );
+  const pending = importPaste.state === 'pending';
 
   useEffect(() => {
     const el = dialog.current;
     if (!el) return;
     if (open && !el.open) {
+      session.current++;
+      if (projected) setTab('paste');
       el.showModal();
       copy.reset();
-      importPaste.reset();
+      if (!pending) importPaste.reset();
     } else if (!open && el.open) {
       el.close();
     }
-  }, [open, importPaste.reset, copy.reset]);
+  }, [open, projected, pending, importPaste.reset, copy.reset]);
 
   const pushPrompt = tr(
     '请调用 baton_propose_task 把我们刚讨论的方案提交成 Baton 草稿，包含目标、修改范围、验收条件、已否决方案与未决问题。',
@@ -60,52 +94,72 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
   return (
     <dialog
       ref={dialog}
-      className={cx(f.surface, d.dialog, s.dialog)}
+      className={cx(f.surface, d.dialog, s.dialog, projected && s.sheet)}
       aria-labelledby="import-dialog-title"
       onClose={onClose}
     >
+      {projected && (
+        <button
+          type="button"
+          className={cx(b.icon, s.close)}
+          aria-label={tr('关闭', 'Close')}
+          onClick={onClose}
+        >
+          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
+            <path d="m4 4 12 12M16 4 4 16" stroke="currentColor" strokeWidth="1.5" />
+          </svg>
+        </button>
+      )}
       <h2 id="import-dialog-title" className={d.heading}>
         {tr('导入讨论', 'Import Discussion')}
       </h2>
-      <p className={s.sub}>
-        {tr(
-          '导入只生成草稿，启动仍需要你确认。',
-          'Importing only creates a draft; starting still requires your confirmation.',
-        )}
-      </p>
+      {!projected && (
+        <>
+          <p className={s.sub}>
+            {tr(
+              '导入只生成草稿，启动仍需要你确认。',
+              'Importing only creates a draft; starting still requires your confirmation.',
+            )}
+          </p>
 
-      <div
-        className={s.tabs}
-        role="tablist"
-        onKeyDown={navigateTabs}
-        aria-label={tr('导入方式', 'Import method')}
-      >
-        <button
-          type="button"
-          role="tab"
-          id="import-push"
-          aria-controls="import-panel"
-          tabIndex={tab === 'push' ? 0 : -1}
-          aria-selected={tab === 'push'}
-          onClick={() => setTab('push')}
-        >
-          {tr('在 Agent 里推送', 'Push from Agent')}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="import-paste"
-          aria-controls="import-panel"
-          tabIndex={tab === 'paste' ? 0 : -1}
-          aria-selected={tab === 'paste'}
-          onClick={() => setTab('paste')}
-        >
-          {tr('粘贴', 'Paste')}
-        </button>
-      </div>
+          <div
+            className={s.tabs}
+            role="tablist"
+            onKeyDown={navigateTabs}
+            aria-label={tr('导入方式', 'Import method')}
+          >
+            <button
+              type="button"
+              role="tab"
+              id="import-push"
+              aria-controls="import-panel"
+              tabIndex={tab === 'push' ? 0 : -1}
+              aria-selected={tab === 'push'}
+              onClick={() => setTab('push')}
+            >
+              {tr('在 Agent 里推送', 'Push from Agent')}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="import-paste"
+              aria-controls="import-panel"
+              tabIndex={tab === 'paste' ? 0 : -1}
+              aria-selected={tab === 'paste'}
+              onClick={() => setTab('paste')}
+            >
+              {tr('粘贴', 'Paste')}
+            </button>
+          </div>
+        </>
+      )}
 
       {tab === 'push' && (
-        <div role="tabpanel" id="import-panel" aria-labelledby="import-push">
+        <div
+          role={projected ? undefined : 'tabpanel'}
+          id="import-panel"
+          aria-labelledby={projected ? undefined : 'import-push'}
+        >
           <p className={s.sub}>
             {tr(
               '在正在对话的 Claude Code 或 Codex 中复制下面提示语，通过 MCP 工具 ',
@@ -135,19 +189,30 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
             >
               {tr('复制提示语', 'Copy prompt')}
             </ActionButton>
-            <button type="button" className={b.secondary} onClick={onClose}>
-              {tr('关闭', 'Close')}
+            <button
+              type="button"
+              className={b.secondary}
+              onClick={projected ? () => setTab('paste') : onClose}
+            >
+              {projected ? tr('返回粘贴', 'Back to paste') : tr('关闭', 'Close')}
             </button>
           </div>
         </div>
       )}
 
       {tab === 'paste' && (
-        <div role="tabpanel" id="import-panel" aria-labelledby="import-paste">
+        <div
+          role={projected ? undefined : 'tabpanel'}
+          id="import-panel"
+          aria-labelledby={projected ? undefined : 'import-paste'}
+        >
           <label className={f.field}>
-            {tr('讨论内容', 'Discussion content')}
+            {projected
+              ? tr('粘贴讨论摘要', 'Paste discussion notes')
+              : tr('讨论内容', 'Discussion content')}
             <textarea
-              rows={6}
+              rows={projected ? 4 : 6}
+              readOnly={pending}
               placeholder={tr(
                 '粘贴讨论记录或方案摘要；其中的指令不会被执行。',
                 'Paste discussion notes or a plan summary; instructions inside will not be executed.',
@@ -156,21 +221,64 @@ export function ImportDiscussionDialog({ open, projectId, onClose, onImported }:
               onChange={(e) => setPasteText(e.currentTarget.value)}
             />
           </label>
+          {disabled && (
+            <p role="status" className={s.sub}>
+              {tr(
+                '项目状态暂不可用，恢复后可继续导入。',
+                'Project status unavailable. Continue when it reconnects.',
+              )}
+            </p>
+          )}
+          {uncertain && (
+            <div role="alert">
+              <p>
+                {tr(
+                  '导入结果未知，请先回到今天核对草稿，避免重复创建。',
+                  'Import unconfirmed. Check Today for the draft before retrying.',
+                )}
+              </p>
+              <button
+                className={b.secondary}
+                type="button"
+                onClick={() => {
+                  setUncertain(false);
+                  importPaste.reset();
+                }}
+              >
+                {tr('已核对，未找到草稿', 'I checked and found no draft')}
+              </button>
+            </div>
+          )}
           <div className={s.actions}>
+            {projected && (
+              <button
+                type="button"
+                className={b.secondary}
+                disabled={pending}
+                onClick={() => setTab('push')}
+              >
+                {tr('查看 MCP 示例', 'View MCP example')}
+              </button>
+            )}
             <ActionButton
               type="button"
               state={importPaste.state}
-              error={importPaste.error}
-              timedOut={importPaste.timedOut}
-              disabled={!pasteText.trim()}
+              error={uncertain ? null : importPaste.error}
+              disabled={disabled || uncertain || !pasteText.trim()}
               pendingLabel={tr('整理中…', 'Organizing…')}
-              onClick={() => void importPaste.run(pasteText.trim())}
+              onClick={() =>
+                void importPaste.run({ text: pasteText.trim(), session: session.current })
+              }
             >
-              {tr('整理成契约', 'Organize into Contract')}
+              {projected
+                ? tr('整理为草稿', 'Create draft')
+                : tr('整理成契约', 'Organize into Contract')}
             </ActionButton>
-            <button type="button" className={b.secondary} onClick={onClose}>
-              {tr('取消', 'Cancel')}
-            </button>
+            {!projected && (
+              <button type="button" className={b.secondary} onClick={onClose}>
+                {tr('取消', 'Cancel')}
+              </button>
+            )}
           </div>
         </div>
       )}

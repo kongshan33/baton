@@ -10,6 +10,7 @@ import {
   type TaskReportData,
 } from './components/ReportView';
 import { installService, project } from './test-helpers';
+import { reportFixture } from './report-fixture';
 
 function renderWithQuery(ui: React.ReactElement) {
   const client = new QueryClient({
@@ -224,6 +225,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
   it('shows execution, review-only ACs, exclusions, applied waivers and the observed rate on opening a DONE report', async () => {
     installService();
     const report = baseReport({
+      ...reportFixture(),
       deviations: ['遗漏一项检查'],
       enqueueDisabledReason: '先核对候选版本',
       assurance: {
@@ -273,7 +275,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     const order = [
       screen.getByRole('heading', { level: 1, name: report.title }),
       screen.getByTestId('report-l0'),
-      screen.getByText(/需要你：决定是否加入合并队列/),
+      screen.getByTestId('decision-summary'),
       enqueue,
       screen.getByText('先核对候选版本'),
       screen.getByTestId('report-deviations'),
@@ -594,6 +596,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
   it('only labels a candidate ready when explicit permission is present', () => {
     installService();
     const report = baseReport({
+      ...reportFixture(),
       l0Parts: { result: '已完成', evidence: '检查 1/1', action: '核对候选' },
     });
     renderWithQuery(<ReportView canWrite taskId="t-101" project={project} report={report} />);
@@ -604,16 +607,39 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
   it('edits commit message inline and submits merge_enqueue', async () => {
     const service = installService({
       merge_enqueue: () => ({ id: 'me-1', state: 'queued' }),
+      task_report_get: () =>
+        baseReport({
+          ...reportFixture(
+            { reportVersion: 'r2' },
+            {
+              disposition: {
+                accepted: null,
+                enqueued: { entryId: 'me-1', state: 'queued', at: 1 },
+                returned: null,
+                delivery: null,
+              },
+            },
+          ),
+          canEnqueue: false,
+          canRework: false,
+        }),
     });
     const user = userEvent.setup();
-    renderWithQuery(<ReportView canWrite taskId="t-101" project={project} report={baseReport()} />);
+    renderWithQuery(
+      <ReportView
+        canWrite
+        taskId="t-101"
+        project={project}
+        report={baseReport({ ...reportFixture(), canRework: false })}
+      />,
+    );
 
     await user.click(screen.getByRole('button', { name: '查看/编辑提交说明' }));
     const textarea = screen.getByLabelText('提交说明');
     await user.clear(textarea);
     await user.type(textarea, 'fix(auth): keep redirect query after relogin');
 
-    expect(screen.queryByRole('button', { name: '退回修复' })).toBeNull();
+    expect(screen.getByRole('button', { name: '退回修复' })).toBeDisabled();
     await user.click(screen.getByRole('button', { name: '加入合并队列' }));
     await waitFor(() =>
       expect(service.calls).toContainEqual(
@@ -625,6 +651,8 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
             candidateId: 'c-81b2',
             specVersion: 1,
             reportVersion: 'r1',
+            resultVersion: 'result-1',
+            idempotencyKey: expect.stringMatching(/^merge_enqueue-/),
             commitMessage: 'fix(auth): keep redirect query after relogin',
           }),
         }),
@@ -1259,6 +1287,8 @@ describe('41.4.4 delivery decisions', () => {
     });
     renderWithQuery(<MergeQueueView project={project} canWrite />);
     await userEvent.setup().click(await screen.findByRole('button', { name: '移出队列' }));
+    expect(service.calls.some((c) => c.method === 'merge_cancel')).toBe(false);
+    await userEvent.setup().click(screen.getByRole('button', { name: '确认移出' }));
     expect(await screen.findByText('当前没有排队中的任务。')).toBeVisible();
     expect(service.calls.filter((c) => c.method === 'merge_cancel')).toEqual([
       { method: 'merge_cancel', params: { entryId: row.id } },
@@ -1352,6 +1382,8 @@ describe('41.4.4 delivery decisions', () => {
       await userEvent
         .setup()
         .click(await screen.findByRole('button', { name: started ? '请求取消' : '移出队列' }));
+      expect(service.calls.some((c) => c.method === 'merge_cancel')).toBe(false);
+      await userEvent.setup().click(screen.getByRole('button', { name: '确认移出' }));
       expect(await screen.findByText(/仍保留占用/)).toBeVisible();
       expect(screen.getByText('取消已受理，等待停写确认。')).toBeVisible();
       expect(screen.queryByText(/已确认停写/)).toBeNull();

@@ -25,6 +25,7 @@ export function AppShell({
   notices,
   connection,
   needs,
+  counts,
   onBell,
   ...navigation
 }: Props) {
@@ -73,6 +74,7 @@ export function AppShell({
     task: tr('任务', 'Task'),
     running: tr('进行中', 'In progress'),
     report: tr('任务汇报', 'Task report'),
+    inspection: tr('检查报告', 'Inspection report'),
     waiver: tr('熔断处理', 'Circuit break'),
   };
   const title =
@@ -120,6 +122,7 @@ export function AppShell({
             connection={connection}
             notices={notices}
             needs={needs}
+            counts={counts}
             onBell={onBell}
           >
             {(narrow || collapsed) && (

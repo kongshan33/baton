@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { cx } from '../cx';
 import { useMotion } from '../hooks/useMotion';
 import { useI18n } from '../i18n';
 import type { Mood } from '../model';
@@ -8,6 +9,9 @@ import { Mascot } from './Mascot';
 import s from './Hero.module.css';
 interface Props {
   mood: Mood;
+  projected?: boolean;
+  empty?: boolean;
+  disabled?: boolean;
   celebrating?: boolean;
   startedGoal?: string;
   greeting: string;
@@ -55,7 +59,10 @@ function GoalInput({
   goal,
   busy,
   onGoal,
-}: Pick<Props, 'goal' | 'busy' | 'onGoal'> & { input: React.RefObject<HTMLInputElement | null> }) {
+  projected,
+}: Pick<Props, 'goal' | 'busy' | 'onGoal' | 'projected'> & {
+  input: React.RefObject<HTMLInputElement | null>;
+}) {
   const { tr, isEn } = useI18n();
   const motion = useMotion();
   const [focused, setFocused] = useState(false);
@@ -110,9 +117,11 @@ function GoalInput({
         (idle && example) ||
         (tiny
           ? tr('目标', 'Goal')
-          : compact
-            ? tr('描述任务目标', 'Task goal')
-            : tr('用一句话描述任务目标', 'Describe your task goal in one sentence'))
+          : projected
+            ? tr('写下你想完成的事…', 'What would you like to do?')
+            : compact
+              ? tr('描述任务目标', 'Task goal')
+              : tr('用一句话描述任务目标', 'Describe your task goal in one sentence'))
       }
       disabled={busy}
       name="goal"
@@ -128,6 +137,9 @@ function GoalInput({
 
 export function Hero({
   mood,
+  projected,
+  empty,
+  disabled,
   celebrating,
   startedGoal,
   greeting,
@@ -144,16 +156,37 @@ export function Hero({
   const manualLabel = tr('手工填写契约', 'Enter contract manually');
   const importLabel = tr('导入讨论', 'Import discussion');
   const sendLabel = tr('交给 Baton', 'Hand to Baton');
+  const headline =
+    projected && canAsk
+      ? empty
+        ? tr('第一件事，想交给我做什么？', 'What should we start with?')
+        : tr('今天想完成什么？', 'What would you like to do today?')
+      : greeting;
+  const blocked = busy || disabled;
+  const manual = (
+    <button
+      className={s.manual}
+      type="button"
+      disabled={blocked}
+      onClick={onManual}
+      aria-label={manualLabel}
+      title={manualLabel}
+    >
+      <svg viewBox="0 0 20 20" aria-hidden="true">
+        <path d="M10 3v14M3 10h14" />
+      </svg>
+    </button>
+  );
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!busy && goal.trim()) onAsk();
+    if (!blocked && goal.trim()) onAsk();
   };
   return (
-    <section className={s.hero}>
+    <section className={cx(s.hero, projected && s.projected)}>
       <Mascot mood={mood} input={input} reaction={celebrating ? 'celebrate' : undefined} />
       <h1 className={s.title}>
         {/* Each clause wraps as a unit, so the line break falls after the comma. */}
-        {greeting.split(/(?<=[，,])\s*/).map((part, i) => (
+        {headline.split(/(?<=[，,])\s*/).map((part, i) => (
           <span key={i} className={s.clause}>
             {part}
             {i === 0 && /,$/.test(part) ? ' ' : ''}
@@ -162,43 +195,54 @@ export function Hero({
       </h1>
       {canAsk && (
         <form className={s.ask} autoComplete="off" onSubmit={submit}>
-          <GoalOrb />
-          <button
-            className={s.manual}
-            type="button"
-            disabled={busy}
-            onClick={onManual}
-            aria-label={manualLabel}
-            title={manualLabel}
-          >
-            <svg viewBox="0 0 20 20" aria-hidden="true">
-              <path d="M10 3v14M3 10h14" />
-            </svg>
-          </button>
-          <GoalInput input={input} goal={goal} busy={busy} onGoal={onGoal} />
+          {projected ? (
+            <div className={s.mode}>
+              <strong>{tr('帮我完成', 'Complete a task')}</strong>
+              <span>
+                {tr(
+                  '检查和修复已有改动暂未开放',
+                  'Checking and repairing existing changes are unavailable',
+                )}
+              </span>
+            </div>
+          ) : (
+            <GoalOrb />
+          )}
+          {!projected && manual}
+          <GoalInput input={input} goal={goal} busy={busy} onGoal={onGoal} projected={projected} />
+          {projected && manual}
           {startedGoal && <TaskFlight goal={startedGoal} />}
           {onImport && (
             <button
               type="button"
-              className={s.importButton}
-              disabled={busy}
+              className={projected ? s.importIcon : s.importButton}
+              disabled={blocked}
               onClick={onImport}
               aria-label={importLabel}
               title={importLabel}
               aria-haspopup="dialog"
             >
-              <span>{importLabel}</span>
-              <span>{tr('导入', 'Import')}</span>
+              {projected ? (
+                <svg viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M7 6 4 9a4.25 4.25 0 0 0 6 6l2-2M13 14l3-3a4.25 4.25 0 0 0-6-6L8 7M7 13l6-6" />
+                </svg>
+              ) : (
+                <>
+                  <span>{importLabel}</span>
+                  <span>{tr('导入', 'Import')}</span>
+                </>
+              )}
             </button>
           )}
           <DictationButton input={input} busy={busy} onGoal={onGoal} />
           <button
             className={s.send}
             type="submit"
-            disabled={busy || !goal.trim()}
+            disabled={blocked || !goal.trim()}
             aria-label={sendLabel}
             title={sendLabel}
           >
+            {projected && sendLabel}
             <svg viewBox="0 0 20 20" aria-hidden="true">
               <path d="M10 17V3M4 9l6-6 6 6" />
             </svg>
