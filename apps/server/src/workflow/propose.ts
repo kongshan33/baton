@@ -759,7 +759,7 @@ export class ProposeError extends Error {
 
 export interface ProposeTaskResult {
   taskId: string;
-  status: 'DRAFT';
+  status: Task['status'];
   merged: boolean;
   deduplicated: boolean;
   unmergedReason?: DraftRefUnmergedReason;
@@ -904,20 +904,42 @@ export function proposeTask(
 
   // Idempotency check by (projectId, inputId) BEFORE rate limit so retries succeed cleanly.
   const idemKey = `propose:${actor.projectId}:${proposed.inputId}`;
-  const existingSub = store.get<{ id: string; taskId: string; merged: boolean }>(
+  const existingSub = store.get<Pick<ProposeTaskResult, 'taskId' | 'merged' | 'unmergedReason'>>(
     'submissions',
     idemKey,
   );
   if (existingSub) {
+    // An input identifies the original task, even if a retry supplies a different draftRef.
+    // Losing access or leaving DRAFT must never turn a replay into a fresh proposal.
+    const task = store.get<Task>('tasks', existingSub.taskId);
+    if (
+      !task ||
+      task.id !== existingSub.taskId ||
+      task.projectId !== actor.projectId ||
+      (actor.taskIds && !actor.taskIds.includes(task.id))
+    )
+      throw new ProposeError(403, 'draft_access_denied', 'draft access denied');
     return {
-      taskId: existingSub.taskId,
-      status: 'DRAFT',
+      taskId: task.id,
+      status: task.status,
       merged: existingSub.merged,
+      unmergedReason: existingSub.unmergedReason,
       deduplicated: true,
       suggestions: [],
       triggerVerify: false,
     };
   }
+
+  // A2 can only reconcile proposal IDs up to 200 code units. Keep older keys
+  // readable above, but never accept a new MCP write that cannot be looked up.
+  if (actor.via === 'mcp' && proposed.inputId.length > 200)
+    throw new ProposeError(400, 'invalid_schema', 'inputId must be at most 200 characters');
+
+  const resolved = resolveDraftRef(proposed.draftRef, actor.projectId, (id) =>
+    store.get<Task>('tasks', id),
+  );
+  if (actor.taskIds && (resolved.create || !actor.taskIds.includes(resolved.task.id)))
+    throw new ProposeError(403, 'draft_access_denied', 'draft access denied');
 
   // Per-project rate limit: at most 10 pushes per 10 minutes (R6.7a).
   const windowStart = now - PROPOSE_RATE_WINDOW_MS;
@@ -958,10 +980,6 @@ export function proposeTask(
   const checked = checkPaths(asRoundOutput(proposed), repoIndex);
   const redactedRaw = redactText(serialized);
   const digest = hash(redactedRaw);
-
-  const resolved = resolveDraftRef(proposed.draftRef, actor.projectId, (id) =>
-    store.get<Task>('tasks', id),
-  );
 
   if (!resolved.create) {
     const existing = resolved.task as Task & Record<string, unknown>;
@@ -1237,7 +1255,13 @@ export function proposeTask(
       );
     }
 
-    store.put('submissions', idemKey, { id: idemKey, taskId, merged: false, at: now });
+    store.put('submissions', idemKey, {
+      id: idemKey,
+      taskId,
+      merged: false,
+      unmergedReason: resolved.reason,
+      at: now,
+    });
     appendProposeEvent(
       store,
       actor.projectId,
