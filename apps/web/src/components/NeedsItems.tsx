@@ -3,6 +3,7 @@ import { cx } from '../cx';
 import { useI18n, type Locale } from '../i18n';
 import { needHref, needKindLabel } from '../model';
 import type { NeedsYouItem } from '../types';
+import { mergeNoticeText } from './mergeRecovery';
 import s from './NeedsItems.module.css';
 interface Props {
   items: NeedsYouItem[];
@@ -46,8 +47,10 @@ export function NeedsItems({ items, added, currentProjectId, onOpen, times = tru
             >
               <span className={s.dot} aria-hidden="true" />
               <span className={s.main}>
-                <span className={s.summary}>{item.taskTitle ?? item.summary}</span>
-                {item.taskTitle && <span>{item.summary}</span>}
+                <span className={s.summary}>
+                  {item.taskTitle ?? (item.mergeBlock && item.taskId) ?? item.summary}
+                </span>
+                {(item.taskTitle || item.mergeBlock) && <span>{mergeNoticeText(item)}</span>}
                 <span className={s.meta}>
                   <span className={cx(s.project, other && s.other)}>
                     {item.projectName}

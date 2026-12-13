@@ -158,6 +158,7 @@ export const needKinds: Record<string, string> = {
   signing_wait: '等待签名',
   message_wait: '提交信息待确认',
   push_failed: '推送失败',
+  merge_blocked: '合并受阻',
   local_sync_pending: '本地待同步',
   check_trial_baseline_fail: '检查基线失败',
   check_trial_timeout: '检查超时',
@@ -178,6 +179,7 @@ const needKindsEn: Record<string, string> = {
   signing_wait: 'Signature needed',
   message_wait: 'Commit message needed',
   push_failed: 'Push failed',
+  merge_blocked: 'Merge blocked',
   local_sync_pending: 'Local sync pending',
   check_trial_baseline_fail: 'Baseline check failed',
   check_trial_timeout: 'Check timed out',
@@ -210,6 +212,7 @@ export function needHref(
   url.searchParams.set('project', item.projectId);
   url.searchParams.set('itemId', item.itemId);
   url.searchParams.set('needKind', item.kind);
+  if (item.kind === 'merge_blocked' && item.taskId) url.searchParams.set('needTask', item.taskId);
   if (item.createdAt != null) url.searchParams.set('needAt', String(item.createdAt));
   if (item.requestId) url.searchParams.set('requestId', item.requestId);
   if (item.retry) {

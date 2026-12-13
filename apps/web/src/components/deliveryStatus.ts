@@ -1,5 +1,13 @@
 import { useQuery } from '@tanstack/react-query';
 import { isExecuting } from './ExecutionStatus';
+import {
+  blockGuidance,
+  blockReason,
+  matchesBlock,
+  receiptSummary,
+  unknownPush,
+  validRecovery,
+} from './mergeRecovery';
 import { api } from '../api';
 import { tr } from '../i18n';
 import type { NeedsYouItem } from '../types';
@@ -36,6 +44,7 @@ export function needEntryId(item: NeedsYouItem) {
 }
 
 export function entryNeedsSync(entry: MergeQueueEntry, needs?: NeedsYouItem[] | null) {
+  if (entry.recovery) return entry.recovery.receipt?.localSync === 'pending';
   return needs?.some(
     (item) =>
       item.taskId === entry.taskId &&
@@ -51,14 +60,38 @@ export function useMergeQueue(projectId: string, enabled: boolean) {
     enabled,
     refetchInterval: (q) => {
       const view = q.state.data;
-      return view &&
-        [...view.queue, ...view.merged].some(
-          (entry) => isExecuting(entry.execution) || entry.pushStatus === 'pushing',
+      if (!view) return false;
+      const entries = [...view.queue, ...view.merged];
+      if (
+        entries.some(
+          (entry) =>
+            isExecuting(entry.execution) ||
+            (entry.recovery
+              ? entry.recovery.receipt?.push === 'pushing'
+              : entry.pushStatus === 'pushing'),
         )
-        ? 2000
+      )
+        return 2000;
+      // A target, repository identity or checkout can change without a task event.
+      return entries.some(
+        (entry) =>
+          unknownPush(entry) ||
+          (entry.recovery &&
+            (entry.state === 'queued' || entry.recovery.receipt?.localSync === 'pending')),
+      )
+        ? 5000
         : false;
     },
   });
+}
+
+interface TaskDelivery {
+  label: string;
+  detail?: string;
+  entryId?: string;
+  execution?: MergeQueueEntry['execution'];
+  unmerged?: boolean;
+  fromRecovery?: boolean;
 }
 
 export function useTaskDelivery(
@@ -66,11 +99,14 @@ export function useTaskDelivery(
   taskId: string,
   completed: boolean,
   needs?: NeedsYouItem[] | null,
-) {
+): TaskDelivery | null {
   const queue = useMergeQueue(projectId, completed);
   const view = completed && !queue.error ? queue.data : undefined;
   const need = needs?.find(
-    (n) => n.projectId === projectId && n.taskId === taskId && needEntryId(n),
+    (n) =>
+      n.projectId === projectId &&
+      n.taskId === taskId &&
+      (n.kind === 'merge_blocked' || needEntryId(n)),
   );
   const target = need && needEntryId(need);
   const matches = (row: MergeQueueEntry) => row.taskId === taskId && (!target || row.id === target);
@@ -83,6 +119,42 @@ export function useTaskDelivery(
   });
   const row = history.error ? null : history.data;
   if (!completed) return null;
+  if (!view && need?.kind === 'merge_blocked')
+    return {
+      label: queue.error
+        ? tr('合并状态未知', 'Merge status unknown')
+        : tr('正在核对合并记录', 'Checking merge history'),
+    };
+  const entry = active ?? merged;
+  if (
+    (need?.kind === 'merge_blocked' && (!active || !matchesBlock(active, need))) ||
+    (entry?.recovery && !validRecovery(entry, projectId))
+  )
+    return {
+      label: tr('合并事项待核对', 'Check merge item'),
+      detail: tr(
+        '原条目已变化，请查看最新待办。',
+        'The original entry changed. Check current items.',
+      ),
+    };
+  if (entry?.recovery && entry.state !== 'reverted' && !entry.revertedByTaskId) {
+    const { block, receipt } = entry.recovery;
+    const link = { entryId: entry.id, execution: entry.execution, fromRecovery: true };
+    if (block)
+      return {
+        ...link,
+        label: tr('合并受阻', 'Merge blocked'),
+        detail: [blockReason(block), receipt.targetRef, blockGuidance(block)].join(' · '),
+      };
+    if (!active || (receipt.push && receipt.push !== 'not_pushed')) {
+      const { label, detail } = receiptSummary(entry.recovery);
+      return {
+        ...link,
+        label,
+        detail: [receipt.push === 'failed' && entry.pushError, detail].filter(Boolean).join(' · '),
+      };
+    }
+  }
   if (
     need &&
     ((!active && !merged) ||
@@ -101,6 +173,16 @@ export function useTaskDelivery(
     const entryId = merged.id;
     if (merged.state === 'reverted' || merged.revertedByTaskId)
       return { label: tr('已撤销', 'Reverted'), entryId };
+    if (unknownPush(merged))
+      return {
+        label: tr('推送结果未知', 'Push outcome unknown'),
+        entryId,
+        execution: merged.execution,
+        detail: tr(
+          '等待服务核对原推送记录，请勿重复推送。',
+          'Awaiting reconciliation. Do not push again.',
+        ),
+      };
     if (merged.pushStatus === 'failed')
       return {
         label: tr('已合并 · 推送失败', 'Merged · Push failed'),

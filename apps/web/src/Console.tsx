@@ -30,6 +30,7 @@ import { openIn, projectHref, readConsolePage, type ConsolePage } from './naviga
 import { useI18n } from './i18n';
 import b from './styles/button.module.css';
 import { needEntryId } from './components/deliveryStatus';
+import { validBlockNotice } from './components/mergeRecovery';
 import { deriveRows, greeting, mood, needHref } from './model';
 import type { IdentityView, NeedsYouItem, PolicyStatusView, ProjectView, TodayView } from './types';
 
@@ -59,6 +60,14 @@ function matchesNeed(page: ConsolePage, item: NeedsYouItem) {
     (origin.createdAt && origin.createdAt !== String(item.createdAt))
   )
     return false;
+  if (item.kind === 'merge_blocked' || origin.generation !== undefined)
+    return (
+      page.kind === 'merge' &&
+      validBlockNotice(item) &&
+      page.entry === item.mergeBlock?.entryId &&
+      origin.generation === String(item.mergeBlock?.generation) &&
+      (!origin.needTask || origin.needTask === item.taskId)
+    );
   if (page.kind === 'agents') return !!page.routingTask && item.taskId === page.routingTask;
   if (page.kind === 'merge') return !!page.entry && needEntryId(item) === page.entry;
   if (page.kind === 'task') return item.taskId === page.taskId;
@@ -108,7 +117,9 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
   const [bell, setBell] = useState<HTMLButtonElement | null>(null);
   const data = live.stale ? null : (today.data ?? null);
   const rows = useMemo(() => (data ? deriveRows(data, locale) : null), [data, locale]);
-  const items = live.stale ? null : needsQuery.items;
+  const awaitingSnapshot =
+    live.stale || live.banner === 'reconnecting' || live.banner === 'resync-failed';
+  const items = awaitingSnapshot ? null : needsQuery.items;
   const needs = useMemo(
     () => items?.filter((item) => item.projectId === project.id) ?? null,
     [items, project.id],
@@ -444,7 +455,16 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
             project={project}
             onBack={() => openPage({ kind: 'home' })}
             onOpenMergeQueue={(entry) => {
-              openPage({ kind: 'merge', entry });
+              const notice =
+                entry &&
+                needs?.find(
+                  (item) =>
+                    item.kind === 'merge_blocked' &&
+                    item.taskId === page.taskId &&
+                    item.mergeBlock?.entryId === entry,
+                );
+              if (notice) openNeedItem(notice, needHref(notice));
+              else openPage({ kind: 'merge', entry });
             }}
             onOpenTask={openTask}
           />
@@ -553,11 +573,14 @@ export function Console({ identity, projects, project, page, openPage }: Props) 
             )}
             {page.kind === 'merge' && (
               <MergeQueueView
+                key={JSON.stringify([project.id, page.entry, page.need?.itemId])}
                 project={project}
                 entryId={page.entry}
                 originTaskId={originItem?.taskId}
+                originItem={originItem}
                 needs={needs}
-                canWrite={userConsole}
+                canWrite={userConsole && !awaitingSnapshot && !needsQuery.error}
+                onBack={() => openPage({ kind: 'home' })}
                 onOpenTask={openTask}
                 onOpenOlderMerges={() => openPage({ kind: 'all-tasks', filter: 'merged' })}
               />

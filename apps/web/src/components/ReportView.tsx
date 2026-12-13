@@ -826,7 +826,7 @@ export function ReportView({
     ? tr('等待停写确认', 'Waiting for stop confirmation')
     : enqueued && !delivery?.entryId
       ? tr('已入队', 'Queued')
-      : canEnqueue && !report?.enqueueDisabledReason
+      : canEnqueue && !report?.enqueueDisabledReason && !delivery?.fromRecovery
         ? tr('可入队', 'Ready to enqueue')
         : (delivery?.label ??
           (initialReport === undefined && !task
@@ -1427,7 +1427,9 @@ export function ReportView({
             )}
 
             {/* Squash commit hash, signing & push status */}
-            {(report.squashCommitHash || report.signingStatus || report.pushStatus) && (
+            {(report.squashCommitHash ||
+              report.signingStatus ||
+              (report.pushStatus && !delivery?.fromRecovery)) && (
               <div className={s.metaBar} data-testid="report-delivery-meta">
                 {report.squashCommitHash && (
                   <span>
@@ -1448,7 +1450,7 @@ export function ReportView({
                     {signingText(report.signingStatus, locale)}
                   </span>
                 )}
-                {report.pushStatus && (
+                {report.pushStatus && !delivery?.fromRecovery && (
                   <span
                     className={cx(
                       s.pill,
@@ -1467,7 +1469,9 @@ export function ReportView({
                     )}
                   </span>
                 )}
-                {report.pushError && <span className={s.commitHintBad}>{report.pushError}</span>}
+                {report.pushError && !delivery?.fromRecovery && (
+                  <span className={s.commitHintBad}>{report.pushError}</span>
+                )}
               </div>
             )}
           </article>

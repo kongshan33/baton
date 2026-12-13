@@ -313,3 +313,129 @@
 .boxPlain::before {
   content: 'i' / '';
 }
+
+.focused {
+  max-width: 812px;
+  margin: 16px auto 0;
+}
+
+.recovery {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+
+.recovery h3 {
+  margin: 8px 0 12px;
+  font: 600 var(--text-lg) / 1.35 var(--font-display);
+}
+
+.focused h3 {
+  font-size: var(--text-2xl);
+}
+
+.recovery h4 {
+  font-size: var(--text-base);
+  margin: 20px 0 8px;
+}
+
+.guide {
+  composes: callout from '../styles/alert.module.css';
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.record {
+  padding: 0;
+  margin: 0;
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.record li {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding: 12px 16px;
+}
+
+.record li + li {
+  border-top: 1px solid var(--line);
+}
+
+.record li > :first-child {
+  font-weight: 500;
+}
+
+.record li > :last-child,
+.candidate,
+.evidence {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+
+.candidate {
+  display: block;
+  font-weight: 400;
+  margin-top: 4px;
+}
+
+.evidence {
+  composes: disclosure from '../styles/motion.module.css';
+  padding: 12px 16px;
+  margin-top: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
+.evidence summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.evidence > div {
+  margin-top: 8px;
+}
+
+.actions:not(:empty) {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.recovery dialog .titleRow {
+  justify-content: space-between;
+}
+
+@media (max-width: 600px) {
+  .focused h3 {
+    font-size: var(--text-xl);
+  }
+
+  .recovery button {
+    min-height: 44px;
+  }
+
+  .row {
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 12px;
+  }
+
+  .body {
+    flex-basis: calc(100% - 32px);
+  }
+
+  .record li {
+    padding: 10px 12px;
+  }
+}

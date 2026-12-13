@@ -32,6 +32,8 @@ interface NeedOrigin {
   decisionId?: string;
   createdAt?: string;
   kind?: string;
+  generation?: string;
+  needTask?: string;
 }
 export type ConsolePage = Page & { need?: NeedOrigin };
 type Page =
@@ -75,13 +77,26 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
 export function readConsolePage(search: string = location.search): ConsolePage {
   const params = new URLSearchParams(search);
   const page = parsePage(params);
-  const itemId = params.get('itemId');
-  if (!itemId) return page;
+  const itemId = params.get('itemId') ?? '';
+  const blocked =
+    params.has('generation') ||
+    params.get('needKind') === 'merge_blocked' ||
+    itemId.startsWith('merge:');
+  if (!itemId && !blocked) return page;
+  // An incomplete or ambiguous notification must never turn into a plain queue link.
+  const invalid =
+    blocked &&
+    (page.kind !== 'merge' ||
+      ['project', 'view', 'entry', 'itemId', 'generation'].some(
+        (key) => !params.get(key) || params.getAll(key).length !== 1,
+      ));
   return {
     ...page,
     need: {
       projectId: params.get('project') ?? '',
-      itemId,
+      itemId: invalid ? '' : itemId,
+      generation: params.get('generation') ?? undefined,
+      needTask: params.get('needTask') ?? undefined,
       requestId: params.get('requestId') ?? undefined,
       decisionId: params.get('decisionId') ?? undefined,
       createdAt: params.get('needAt') ?? undefined,
@@ -164,6 +179,8 @@ export function buildConsolePageUrl(
     'entry',
     'routingTask',
     'itemId',
+    'generation',
+    'needTask',
     'requestId',
     'decisionId',
     'needKind',
@@ -211,6 +228,8 @@ export function buildConsolePageUrl(
     const origin = page.need;
     params.set('project', origin.projectId);
     params.set('itemId', origin.itemId);
+    if (origin.generation !== undefined) params.set('generation', origin.generation);
+    if (origin.needTask) params.set('needTask', origin.needTask);
     if (origin.kind) params.set('needKind', origin.kind);
     if (origin.createdAt) params.set('needAt', origin.createdAt);
     if (origin.requestId) params.set('requestId', origin.requestId);

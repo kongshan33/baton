@@ -6,6 +6,7 @@ import { useI18n } from '../i18n';
 import { currentNeed, needHref, needKindLabel } from '../model';
 import b from '../styles/button.module.css';
 import { Empty } from './Empty';
+import { mergeNoticeText } from './mergeRecovery';
 import d from './Deck.module.css';
 import sec from './Section.module.css';
 import type { NeedsYouItem } from '../types';
@@ -73,10 +74,17 @@ export function NeedsYou({ needs, error, headingRef, onOpen }: Props) {
               ? tr('派工受阻', 'Dispatch blocked')
               : needKindLabel(card.kind, locale)}
           </span>
-          <b className={d.title}>{card.taskTitle ?? card.summary}</b>
+          <b className={d.title}>
+            {card.taskTitle ?? (card.mergeBlock && card.taskId) ?? card.summary}
+          </b>
           {n > 1 && <span className={d.more}>{tr(`还有 ${n - 1} 项`, `${n - 1} more`)}</span>}
         </div>
-        {card.taskTitle && <p className={d.text}>{card.summary}</p>}
+        {(card.taskTitle || card.mergeBlock) && (
+          <p className={d.text}>
+            {card.mergeBlock && card.projectName + ' · '}
+            {mergeNoticeText(card)}
+          </p>
+        )}
         <div className={d.acts}>
           <a
             className={cx(b.primary, b.link)}

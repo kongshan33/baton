@@ -35,7 +35,7 @@ const RETRY_MS = 3000;
 export function useTodayEvents(
   identityId: string | null,
   projectId: string | null,
-  onChange: () => void,
+  onChange: () => void | Promise<unknown>,
   onResync: () => Promise<unknown> = async () => onChange(),
 ): LiveState {
   const { tr } = useI18n();
@@ -79,15 +79,18 @@ export function useTodayEvents(
       stream?.close();
       if (gone) return;
       stream = new EventSource(query());
-      stream.onopen = () => {
+      stream.onopen = async () => {
         setConnectionKind('connected');
-        if (dropped && !resyncing) {
+        const recovering = dropped && !resyncing;
+        dropped = false;
+        refusals = 0;
+        // Keep the offline banner (and unknown inbox count) until the new snapshot arrives.
+        const source = stream;
+        await change.current();
+        if (recovering && !gone && !dropped && source === stream) {
           setBanner('caught-up');
           later(() => setBanner((b) => (b === 'caught-up' ? null : b)), CAUGHT_UP_MS);
         }
-        dropped = false;
-        refusals = 0;
-        change.current();
       };
       stream.onerror = () => {
         dropped = true;
