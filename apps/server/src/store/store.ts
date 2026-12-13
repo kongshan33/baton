@@ -12,6 +12,7 @@ export class Store {
   private readonly lock: DatabaseSync;
   readonly hasOperations: boolean;
   readonly hasMergeBlocks: boolean;
+  readonly hasTodayViews: boolean;
   fault?: (point: CrashPoint) => void;
   private depth = 0;
   private savepoint = 0;
@@ -36,6 +37,7 @@ export class Store {
       const { to } = migrate(this.db, canonical, Date.now, options.schemaVersion);
       this.hasOperations = to >= 10;
       this.hasMergeBlocks = to >= 11;
+      this.hasTodayViews = to >= 12;
     } catch (e) {
       if (db?.isOpen) db.close();
       this.lock.close();

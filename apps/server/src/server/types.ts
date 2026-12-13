@@ -21,6 +21,8 @@ import type {
   Pipeline,
   ReviewerIndependence,
   RiskLevel,
+  ReportLocator,
+  TodayViewControl,
   Status,
   Task,
   TaskFieldSources,
@@ -149,6 +151,8 @@ export interface NeedsYouItem {
   link: string;
 }
 export interface NeedsYouListView {
+  /** Account-wide totals only on the authorized, unfiltered first page. */
+  today?: TodayMenuCounts;
   items: NeedsYouItem[];
   nextCursor: string | null;
 }
@@ -216,7 +220,119 @@ export interface TodayRequest {
   taskId: string;
   question: string;
 }
+export type TodaySection = 'decisions' | 'acceptance' | 'processing' | 'drafts' | 'saved';
+export interface TodayQuery {
+  projectId: string;
+  section?: TodaySection;
+  cursor?: string;
+  limit?: number;
+}
+export interface TodayCounts {
+  /** Number of open items, not the number of grouped cards. */
+  decisions: number;
+  decisionCards: number;
+  acceptance: number;
+  /** Subset of acceptance. */
+  inspections: number;
+  processing: number;
+  drafts: number;
+  saved: number;
+}
+export interface TodayNeed extends NeedsYouItem {
+  view: TodayViewControl;
+}
+interface TodayRow {
+  /** Stable across section changes, scoped to one project. */
+  key: string;
+  projectId: string;
+  title: string;
+  summary: string;
+  updatedAt: number;
+  path: string;
+}
+export interface TodayDecision extends TodayRow {
+  kind: 'decision';
+  taskId: string | null;
+  requests: TodayNeed[];
+}
+export interface TodayCandidate extends TodayRow {
+  kind: 'candidate';
+  taskId: string;
+  locator: ReportLocator;
+  /** A stale result remains discoverable with an explanation. */
+  invalidReason: string | null;
+  view: TodayViewControl | null;
+}
+export interface TodayInspection extends TodayRow {
+  kind: 'inspection';
+  taskId: string | null;
+  inspectionId: string;
+  reportVersion: string;
+  view: TodayViewControl;
+}
+export interface TodayProcessing extends TodayRow {
+  kind: 'processing';
+  taskId: string;
+  status: Status;
+  phase: Phase;
+  stopPending: boolean;
+  canCancel: boolean;
+  mergeEntryId: string | null;
+}
+export interface TodayDraft extends TodayRow {
+  kind: 'draft';
+  taskId: string;
+}
+export type TodayResult = TodayCandidate | TodayInspection;
+export interface TodayRows {
+  decisions: TodayDecision[];
+  acceptance: TodayResult[];
+  processing: TodayProcessing[];
+  drafts: TodayDraft[];
+  saved: TodayResult[];
+}
+export type TodayItem = TodayRows[TodaySection][number];
+export interface TodayPage<T extends TodayItem> {
+  items: T[];
+  nextCursor: string | null;
+}
+export interface TodayProjection {
+  projectId: string;
+  snapshotId: string;
+  counts: TodayCounts;
+  sections: { [K in TodaySection]?: TodayPage<TodayRows[K][number]> };
+}
+export interface TodayProjectCounts {
+  projectId: string;
+  counts: TodayCounts;
+  snapshotId: string;
+}
+export interface TodayMenuCounts {
+  scope: 'account';
+  projects: TodayProjectCounts[];
+  decisions: number;
+  acceptance: number;
+}
+export interface TodayMenubarStatus {
+  running: boolean;
+  activeRuns: number;
+  draining: boolean;
+  needsYou: number | null;
+  awaitingAcceptance: number | null;
+  today: TodayMenuCounts | null;
+}
+export interface TodayNoticeTarget {
+  kind: 'candidate' | 'inspection';
+  projectId: string;
+  taskId: string | null;
+  itemId: string;
+  resultVersion: string;
+  reportVersion: string;
+  path: string;
+}
 export interface TodayView {
+  /** Absent on older servers. Missing data must not be reported as an empty inbox. */
+  projection?: TodayProjection;
   /** Local calendar day, scoped to the tasks visible to the caller. */
   summary?: { delivered: number; interventions: number };
   mergeQueue?: { taskId: string; state: string }[];

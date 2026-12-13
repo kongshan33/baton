@@ -66,6 +66,7 @@ export const HIGH_RISK = {
   policy_trust: 'policy_trust',
   waiver_issue: 'waiver_issue',
   delivery_audit: 'command_center_only',
+  today_view_set: 'command_center_only',
   circuit_break_extend: 'circuit_break_extend',
   circuit_break_handoff: 'circuit_break_handoff',
   circuit_break_abandon: 'circuit_break_abandon',

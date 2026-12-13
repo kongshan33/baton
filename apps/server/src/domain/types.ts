@@ -833,7 +833,89 @@ export interface ExecutionPlatform {
   release: string;
   runner: 'seatbelt';
 }
+/** A view mutation never constitutes acceptance, delivery or permission to write code. */
+export type TodayViewKind = 'request' | 'candidate' | 'inspection';
+export interface TodayViewKey {
+  projectId: string;
+  taskId: string | null;
+  kind: TodayViewKind;
+  objectId: string;
+  version: string;
+}
+export type TodayViewAction =
+  | 'defer'
+  | 'clear_defer'
+  | 'save'
+  | 'restore'
+  | 'mark_read'
+  | 'mark_unread';
+export interface TodayViewState {
+  revision: number;
+  laterAt: number | null;
+  savedAt: number | null;
+  readAt: number | null;
+}
+export interface TodayViewControl extends TodayViewState {
+  key: TodayViewKey;
+  allowed: TodayViewAction[];
+}
+export interface TodayViewChange {
+  key: TodayViewKey;
+  expectedRevision: number;
+  action: TodayViewAction;
+}
+export interface TodayViewReceipt {
+  applied: true;
+  duplicate: boolean;
+  revision: number;
+}
+
+/** Result identity is independent of who can enqueue it. */
+export interface ReportLocator {
+  projectId: string;
+  taskId: string;
+  candidateId: string | null;
+  specVersion: number;
+  resultVersion: string;
+  reportVersion: string;
+}
+export interface ReportActionBinding extends ReportLocator {
+  candidateId: string;
+  idempotencyKey: string;
+}
+export interface ReportDisposition {
+  /** Use only explicit, version-bound evidence. Null means no evidence available. */
+  accepted: { eventId: string; at: number | null } | null;
+  enqueued: { entryId: string; state: string; at: number | null } | null;
+  returned: { taskId: string; at: number | null } | null;
+  delivery: MergeDeliveryReceipt | null;
+}
+export interface ReportReviewSummary {
+  required: ReviewerIndependence | null;
+  actual: ('L0' | ReviewerIndependence)[] | null;
+  missingEvidence: string[];
+  waivers: string[];
+  deviations: string[];
+  baseline: 'passed' | 'failed' | 'unknown' | 'not_required';
+  evidenceRefs: string[];
+}
+export interface ReportDecisionView {
+  locator: ReportLocator;
+  review: ReportReviewSummary;
+  disposition: ReportDisposition;
+  /** Server text describing the current destination and remote side effects. */
+  destination: {
+    targetRef: string | null;
+    targetHead: string | null;
+    pushAfterMerge: boolean | null;
+    remote: string | null;
+    text: string;
+  };
+  view: TodayViewControl | null;
+}
 export interface ReportActions {
+  /** Populated with the full report. Only the server evaluates the two action gates. */
+  decision?: ReportDecisionView;
   reportVersion: string;
   specVersion: number;
   candidateId: string | null;

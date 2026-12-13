@@ -16,6 +16,7 @@ import {
 import { resolve } from 'node:path';
 import fc from 'fast-check';
 import { Store } from '../../src/store/store.js';
+import { todayControl, writeTodayView } from '../../src/store/today-views.js';
 import {
   clearMergeBlock,
   readMergeBlock,
@@ -108,7 +109,7 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
       assert.equal(version(copy), 4);
       assert.equal(copy.prepare('SELECT count(*) n FROM tasks').get()!.n, 1);
       copy.close();
-      // One backup taken before the first step; v4 -> v11 records each level against it.
+      // One backup taken before the first step; v4 -> v12 records each level against it.
       const log = db.prepare('SELECT * FROM migration_log ORDER BY from_version').all();
       assert.deepEqual(
         log.map((l) => [l.from_version, l.to_version, l.backup_path]),
@@ -120,6 +121,7 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
           [8, 9, backupPath],
           [9, 10, backupPath],
           [10, 11, backupPath],
+          [11, 12, backupPath],
         ],
       );
       assert.equal(log[0].from_version, 4);
@@ -408,6 +410,63 @@ test('42.1.2 v11 preserves v10 queue facts and fences old block generations acro
     assert.deepEqual(store.db.prepare('SELECT * FROM merge_entries').get(), original);
     store.sql("DELETE FROM merge_entries WHERE id='e'");
     assert.equal(store.db.prepare('SELECT COUNT(*) AS n FROM merge_entry_blocks').get()!.n, 0);
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('42.4.1 v12 backs up v11 and retains scoped view revisions across restart and undo', () => {
+  const dir = tempDir();
+  const path = resolve(dir, 'control.sqlite');
+  const key = {
+    projectId: 'p',
+    taskId: 't',
+    kind: 'candidate' as const,
+    objectId: 'c',
+    version: '1'.repeat(64),
+  };
+  const change = { key, expectedRevision: 0, action: 'save' as const };
+  const task = { id: 't', projectId: 'p', status: 'DONE' };
+  let store = new Store(path, { schemaVersion: 11 });
+  try {
+    store.put('projects', 'p', { id: 'p', name: 'P' });
+    store.put('tasks', 't', task);
+    assert.deepEqual(todayControl(store, 'a', key, true).allowed, []);
+    store.close();
+    store = new Store(path);
+    const backup = store.db
+      .prepare('SELECT backup_path FROM migration_log WHERE from_version=11 AND to_version=12')
+      .get()!;
+    const copy = new DatabaseSync(String(backup.backup_path), { readOnly: true });
+    try {
+      assert.equal(version(copy), 11);
+      assert.ok(!tables(copy).includes('today_views'));
+    } finally {
+      copy.close();
+    }
+    const read = () => todayControl(store, 'a', key, true);
+    assert.deepEqual(read().allowed, ['save']);
+    assert.throws(() => writeTodayView(store, 'a', change, 10, ['save']), /transaction/);
+    const save = () => store.tx(() => writeTodayView(store, 'a', change, 10, read().allowed));
+    assert.deepEqual(save(), { applied: true, duplicate: false, revision: 1 });
+    store.close();
+    store = new Store(path);
+    assert.equal(read().savedAt, 10);
+    assert.deepEqual(save(), { applied: true, duplicate: true, revision: 1 });
+    assert.equal(todayControl(store, 'b', key, true).savedAt, null);
+    assert.equal(todayControl(store, 'a', { ...key, version: '2'.repeat(64) }, true).revision, 0);
+    const restore = { key, action: 'restore' as const, expectedRevision: 1 };
+    store.tx(() => writeTodayView(store, 'a', restore, 20, read().allowed));
+    assert.equal(read().revision, 2);
+    assert.equal(read().savedAt, null);
+    assert.throws(save, /stale/);
+    assert.deepEqual(store.get('tasks', 't'), task);
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM merge_entries').get()!.n, 0);
+    assert.equal(
+      store.db.prepare('SELECT count(*) AS n FROM migration_log WHERE to_version=12').get()!.n,
+      1,
+    );
   } finally {
     store.close();
     rmSync(dir, { recursive: true, force: true });

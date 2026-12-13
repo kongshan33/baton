@@ -20,7 +20,7 @@ import { V6_CHECKS, V6_CORE, V6_PROJECTS, V6_TASK_SEARCH } from './schema-v6.js'
 import { V7_SCHEMA } from './schema-v7.js';
 
 /** Highest schema this build understands (DD-7). */
-export const LATEST_VERSION = 11;
+export const LATEST_VERSION = 12;
 /** Default stop-confirmation window for tasks (R4.3, R19.10). */
 export const STOP_CONFIRM_TIMEOUT_MS = 120_000;
 /** Default reassignment budget per task (R4). */
@@ -483,6 +483,40 @@ const steps: Step[] = [
       ).run(
         `migration:v11:${ctx.now}`,
         JSON.stringify({ from: 10, to: 11, at: ctx.now, backup: ctx.backup }),
+      );
+    },
+  },
+  {
+    to: 12,
+    run(db, ctx) {
+      // Keep the revision even when a user reverses the last change.
+      db.exec(`CREATE TABLE today_views(
+        principal_id TEXT NOT NULL,
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK(kind IN ('request','candidate','inspection')),
+        object_id TEXT NOT NULL, version TEXT NOT NULL,
+        revision INTEGER NOT NULL CHECK(revision > 0),
+        later_at INTEGER, saved_at INTEGER, read_at INTEGER,
+        last_action TEXT NOT NULL,
+        PRIMARY KEY(principal_id,project_id,kind,object_id,version),
+        CHECK (
+          (kind='request' AND last_action IN ('defer','clear_defer') AND saved_at IS NULL AND read_at IS NULL)
+          OR (kind='candidate' AND task_id IS NOT NULL AND last_action IN ('save','restore') AND later_at IS NULL AND read_at IS NULL)
+          OR (kind='inspection' AND last_action IN ('mark_read','mark_unread') AND later_at IS NULL AND saved_at IS NULL)
+        )
+      ) STRICT;
+      CREATE INDEX today_views_task ON today_views(task_id);
+      CREATE INDEX today_views_project ON today_views(project_id);`);
+      if (ctx.backup)
+        db.prepare(
+          'INSERT INTO migration_log(id,from_version,to_version,backup_path,backup_sha256,migrated_ids,at) VALUES (?,?,?,?,?,?,?)',
+        ).run(randomUUID(), 11, 12, ctx.backup.path, ctx.backup.sha256, '[]', ctx.now);
+      db.prepare(
+        "INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,'',NULL,'migration.applied',?)",
+      ).run(
+        `migration:v12:${ctx.now}`,
+        JSON.stringify({ from: 11, to: 12, at: ctx.now, backup: ctx.backup }),
       );
     },
   },

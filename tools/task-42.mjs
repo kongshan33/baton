@@ -106,10 +106,13 @@ const shared = [
   'docs/decisions',
   'docs/prototypes',
   'docs/reports/p6/42',
+  'docs/reports/p7/42',
   'tools/task-42.mjs',
   'apps/server/src/store/merge-blocks.ts',
   'apps/server/tests/fixtures/merge-recovery.ts',
   'apps/server/tests/fixtures/draft-handoff.ts',
+  'apps/server/tests/fixtures/today.ts',
+  'apps/server/tests/unit/today-shared.test.ts',
   'apps/server/tests/unit/draft-handoff.test.ts',
   'apps/server/tests/unit/service.test.ts',
   'apps/server/tests/unit/migrations.test.ts',
@@ -119,6 +122,9 @@ const shared = [
   'apps/web/package.json',
   ...[
     'domain/types',
+    'domain/report-version',
+    'store/today-views',
+    'server/today-shared',
     'store/migrations',
     'store/store',
     'core/core',
@@ -165,6 +171,18 @@ function verifyLane(code, branch, release) {
     protectedPaths.push(
       'apps/server/src/workflow/contract.ts',
       'apps/server/src/workflow/routing-facts.ts',
+    );
+  if (code === 'B3')
+    protectedPaths.push(
+      'apps/server/src/server/menubar-status.ts',
+      'apps/server/src/server/notify.ts',
+    );
+  if (code === 'D3')
+    protectedPaths.push(
+      'apps/server/src/server/today.ts',
+      'apps/server/src/server/needs-you.ts',
+      'apps/server/src/workflow/report.ts',
+      'apps/server/src/workflow/report-actions.ts',
     );
   const changed = [
     git('diff', '--name-only', base, '--', ...protectedPaths),
@@ -225,7 +243,7 @@ function show() {
     section(read('docs/internals/architecture.md'), '### 主线必须保留的边界', /^### /m),
     section(guide, '### 共同约定'),
     round && section(guide, '### 第 ' + round + ' 轮', /^#{2,3} /m),
-    (round === 1 || round === 2) && read('docs/reports/p6/42/round-' + round + '.md'),
+    [1, 2, 3].includes(round) && read('docs/reports/p6/42/round-' + round + '.md'),
     '以下是原始要求。只实现本卡分工，其他内容用于理解前因后果。',
   );
   const screenIds = new Set();

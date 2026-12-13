@@ -8,15 +8,17 @@
 
 ## 任务 42 并行交接
 
-**42 调度**　i2.1
+**42 调度**　r3.1
 
 [任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。42.8.1 尚未演练。
 
 **第一轮**　[I1 接入与回验](docs/reports/p6/42/round-1.md#i1-接入--i12)已完成，产品提交 `96e0b2fe6737e251fbec73576b76a42df0698866`。42.1.1～3 还未签收。I1 回执提交 `3ca8cce9cc3d652d12eb5845f37c4d96511054fc`。
 
-**第二轮**　[I2 接入](docs/reports/p6/42/round-2.md#i2-接入--i21)已完成，产品提交 `3a999ca75c893d0be0baebfa955f60b8cdfcf8f2`。42.2.1～3 与 42.3.1～3 尚未签收。[原生端记录](docs/reports/p7/42/round-2.md)保留实机欠项。下一步由 A 发布 A3。
+**第二轮**　[I2 接入](docs/reports/p6/42/round-2.md#i2-接入--i21)已完成，产品提交 `3a999ca75c893d0be0baebfa955f60b8cdfcf8f2`。42.2.1～3 与 42.3.1～3 尚未签收。[原生端记录](docs/reports/p7/42/round-2.md)保留实机欠项。I2 回执提交 `2a70db1bb71cdba7d34aa321f2c670df4f542631`。
 
-**验证**　I1 队列首次 4/5，修正随机抽检干扰后失败项复测 1/1。I2 只做静态核对，服务端 29 份和 Web 27 份 TypeScript 诊断为 0。迁移、通知、浏览器、Swift 和默认回归留待 V，真实 MCP 和原生端演练留待 L。41.4.6 与日常样本继续暂停。
+**第三轮**　[A3 接口、投影表与分工](docs/reports/p6/42/round-3.md)已发布。共同起点用 `git rev-parse codex/42-r3.1-base` 取得。保留旧 today_get 字段，增加分区、计数、结果与报告版本、可撤销的个人视图及 v12 迁移。真实投影、页面和菜单尚待接入，42.4.1～3 未签收。三个原目录分别执行 `执行 42 B3`、`执行 42 C3`、`执行 42 D3`。回执齐备后 A 按 B3 → D3 → C3 执行 I3。
+
+**验证**　I1 队列首次 4/5，修正随机抽检干扰后失败项复测 1/1。I2 只做静态核对，服务端 29 份和 Web 27 份 TypeScript 诊断为 0。A3 另核对 11 份服务端 TypeScript，诊断为 0。I2、A3 未运行产品测试。迁移、通知、浏览器、Swift 和默认回归留待 V，真实 MCP 和原生端演练留待 L。41.4.6 与日常样本继续暂停。
 
 ## 下一次从这里开始
 
