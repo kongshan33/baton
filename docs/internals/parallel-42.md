@@ -193,17 +193,17 @@ node tools/task-42.mjs
 
 ### A1～A7 发布和分配
 
-A 每轮先对上一次 I 的接入结果和依赖负责。共享接口、迁移、样例、消费方与本轮交接在同一发布提交中。`TASK.md` 调度行用 `**42 调度**　r1.1` 表示第 1 轮第 1 版。该行下记录上轮接入提交、受阻范围、接口路径、未测项、已执行的定向验证及下一条操作。发布提交本身用同名只读基线分支引用，避免在提交里写自身 SHA。
+A 每轮先对上一次 I 的接入结果和依赖负责。共享接口、迁移、样例、消费方与本轮交接在同一发布提交中。`TASK.md` 调度行用 `**42 调度**　r1.2` 表示第 1 轮第 2 版。该行下记录上轮接入提交、受阻范围、接口路径、未测项、已执行的定向验证及下一条操作。发布提交本身用同名只读基线分支引用，避免在提交里写自身 SHA。
 
-在 A 的集成工作区操作。以下以第一轮为例。`release` 取本轮调度值。先核对 `git status`、当前分支、已有 worktree 和同名引用。每轮只建一次基线引用，不移动旧引用。不要在分支或目录已存在时盲目重复创建。
+在 A 的集成工作区操作。第一轮已发布并关联三个目录，以下创建命令只供复核。后续轮次直接复用 Git 列出的工作区。`release` 取本轮调度值。先核对 `git status`、当前分支、已有 worktree 和同名引用。每轮只建一次基线引用，不移动旧引用。不要在分支或目录已存在时盲目重复创建。
 
 ```sh
-release=r1.1
+release=r1.2
 base=$(git rev-parse HEAD)
 git branch "codex/42-$release-base" "$base"
-git worktree add -b "codex/42-$release-b" /Users/river/.codex/worktrees/baton-42-b/Baton "$base"
-git worktree add -b "codex/42-$release-c" /Users/river/.codex/worktrees/baton-42-c/Baton "$base"
-git worktree add -b "codex/42-$release-d" /Users/river/.codex/worktrees/baton-42-d/Baton "$base"
+git worktree add -b "codex/42-$release-b" /Users/river/.codex/worktrees/42b1/Baton "$base"
+git worktree add -b "codex/42-$release-c" /Users/river/.codex/worktrees/42c1/Baton "$base"
+git worktree add -b "codex/42-$release-d" /Users/river/.codex/worktrees/42d1/Baton "$base"
 ```
 
 每次新建 worktree 后，按 Codex 桌面规则用 `attach_worktree` 关联到当前聊天。工具不可用时使用 `create_attachment`，类型为 `worktree`，路径为新目录。随后让对应会话在该目录执行。A 返回目录、分支、完整基线 SHA 和对应短指令。首次依赖缺失时在各自目录按 Node 版本执行 `npm ci --ignore-scripts`。不共用构建目录、服务状态、端口、样本库或模型登录目录。
@@ -214,9 +214,9 @@ git worktree add -b "codex/42-$release-d" /Users/river/.codex/worktrees/baton-42
 release=r2.1
 base=$(git rev-parse HEAD)
 git branch "codex/42-$release-base" "$base"
-git -C /Users/river/.codex/worktrees/baton-42-b/Baton switch -c "codex/42-$release-b" "$base"
-git -C /Users/river/.codex/worktrees/baton-42-c/Baton switch -c "codex/42-$release-c" "$base"
-git -C /Users/river/.codex/worktrees/baton-42-d/Baton switch -c "codex/42-$release-d" "$base"
+git -C /Users/river/.codex/worktrees/42b1/Baton switch -c "codex/42-$release-b" "$base"
+git -C /Users/river/.codex/worktrees/42c1/Baton switch -c "codex/42-$release-c" "$base"
+git -C /Users/river/.codex/worktrees/42d1/Baton switch -c "codex/42-$release-d" "$base"
 ```
 
 ### B、C、D 领取
@@ -237,7 +237,7 @@ node tools/task-42.mjs B1 --ready
 2. 在集成分支检查每条线的范围。以下以 B1 为例。
 
 ```sh
-release=r1.1
+release=r1.2
 base=$(git rev-parse "codex/42-$release-base")
 tip=$(git rev-parse "codex/42-$release-b")
 git merge-base --is-ancestor "$base" "$tip"
@@ -255,7 +255,7 @@ A 先记录原版、差异、理由、受影响的屏和子项。改变需求或
 
 ## 交接与恢复
 
-**支线的回执随分支走。** 每个功能提交正文写子项、范围、接口依赖、验证状态和下一步。最后一笔提交后把下方回执回传给 A。A 从分支 tip 读取完整 SHA，不依赖某个聊天窗口。未提交就要暂停时，将相同格式的临时断点写在该工作区的 `work/42/当前调度值/操作码.md`，例如 `work/42/r1.1/B1.md`。该目录被忽略，只用于原目录恢复。A 将有效记录纳入本轮报告。
+**支线的回执随分支走。** 每个功能提交正文写子项、范围、接口依赖、验证状态和下一步。最后一笔提交后把下方回执回传给 A。A 从分支 tip 读取完整 SHA，不依赖某个聊天窗口。未提交就要暂停时，将相同格式的临时断点写在该工作区的 `work/42/当前调度值/操作码.md`，例如 `work/42/r1.2/B1.md`。该目录被忽略，只用于原目录恢复。A 将有效记录纳入本轮报告。
 
 ```text
 操作码 / 发布版本 / 基线 SHA / 分支和按顺序接入的 SHA

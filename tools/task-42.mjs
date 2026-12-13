@@ -210,7 +210,7 @@ function show() {
     section(read('docs/internals/architecture.md'), '### 主线必须保留的边界', /^### /m),
     section(guide, '### 共同约定'),
     round && section(guide, '### 第 ' + round + ' 轮', /^#{2,3} /m),
-    round === 1 && release === 'r1.1' && read('docs/reports/p6/42/round-1.md'),
+    round === 1 && read('docs/reports/p6/42/round-1.md'),
     '以下是原始要求。只实现本卡分工，其他内容用于理解前因后果。',
   );
   const screenIds = new Set();
