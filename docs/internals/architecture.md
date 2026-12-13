@@ -56,7 +56,7 @@ flowchart TD
 | DB、Q | `store/store.ts`、`store/migrations.ts`、`core/core.ts`、`core/operations.ts`、合并条目与产物归档 | 41.3 业务状态与执行意图一致，跨进程执行可追溯，不增加第二个业务写者 |
 | A、C、W | `agents/native-driver.ts` 与 `packages/harness/`、`workflow/operation-worker.ts`、`workspace/offline-check.ts`、`git/` | 41.3 先处理慢检查，再逐类验证派发、停止和恢复，保留 41.1 的 Git 保证 |
 | R | `Core.recover`、`reconcileOperations`、`Workflow.tick`、`processMergeEntry` | 41.1～3 按实际运行、操作标识、版本、外部引用对账，处理部分成功 |
-| V | `core/execution-view.ts`、`workflow/merge.ts` 的 `listMergeQueue`、`server/needs-you.ts`、`workflow/report.ts`、`workflow/report-actions.ts`、`workflow/metrics.ts`、`store/delivery-signals.ts` | 按当前候选投影三道门禁与改动归属。分别投影条目移出、候选入队和返工权限，与命令共用判定。[41.4 设计](specs/coordinator-command-center/design.md#414-用户决策与只读投影)说明版本和原事项约束 |
+| V | `core/execution-view.ts`、`workflow/merge.ts` 的 `listMergeQueue`、`server/needs-you.ts`、`workflow/report.ts`、`workflow/report-actions.ts`、`workflow/metrics.ts`、`store/delivery-signals.ts` | 按当前候选投影三道门禁与改动归属。分别投影条目移出、候选入队和返工权限，与命令共用判定。[41.4 设计](specs/coordinator-command-center/design.md#414-用户决策与只读投影)说明版本和原事项约束。[41.5 设计](specs/coordinator-command-center/design.md#415-用户效果与证据归属)区分操作事件、日常投入与知识对照。 |
 | 全图 | [0027](../decisions/0027-delivery-first.md) 与 [P6 报告](../reports/p6/) | 41.6 用结果决定下一步，0026 仍是提案 |
 
 ### 交付流程

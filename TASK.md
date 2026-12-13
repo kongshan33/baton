@@ -11,10 +11,12 @@
 - **第三轮整合**　[版本与证据对照](docs/reports/p6/round-3-integration-20261213.md)。在主线 `40cab7e` 上依次接入 B 的 `080e8dc`、C 的 `b067bec` 和 `5bb53c3`。保留[原版浏览器记录](docs/reports/p6/decision-browser-20261212.md)和[改版专项](docs/reports/p6/decision-report-review-20261213.md)，两版按各自产品提交取证。
 - **断点 41.4.6**　用户暂不计时。改版真人效果与 P6-11 未验证，41.4 未签收。原版[三次真人选择](docs/reports/p6/user-decisions-20261213.csv)分别用时 10、10、5 秒，正确 2/3，误判 1/3，超时 0/3。不得用原版或自动化结果代签。
 - **恢复真人验收时**　用户同意后，运行 `node tools/task-41.mjs 41.4.6`。主持人按[改版操作说明](docs/reports/p6/decision-timing-20261213/facilitator.md)核对版本、隔离展示，另存[空表](docs/reports/p6/decision-timing-20261213/timing.csv)逐张记录。参与者只看[参与说明](docs/reports/p6/decision-timing-20261213/participant.md)与当次卡片。保留首次动作、秒数、正误、是否超过 10 秒和追问。
-- **41.5 仅准备**　[离线复算](docs/reports/p6/sampling-calculation-20261213.md)使用 10 个合成目标。真实任务入组 **0/30**，尚无真实对照或用户收益结论。开始前仍需确定授权范围、版本分组、配对、窗口与分摊。P5-02/03 单独保留。未启动第四轮。
+- **指定范围 41.5.1～6**　[逐项核对与未测项](docs/reports/p6/user-impact-20261213.md)。已确定 [daily_v1 采样方法](docs/reports/p6/sampling-v1/README.md)，复算 B 的合成输入，修复知识对照的重复计数。41.4 未签收，继续保留主线断点。41.5 缺真实证据，未转入 41.6。
+- **日常记录尚未入组**　Baton **0/30**，单 Agent 对照 0，真实人工分钟与质量均未知。取得获准的脱敏来源后再登记起点和项目范围，按[筛选流水](docs/reports/p6/sampling-v1/screening.csv)连续记录，另存[主表](docs/reports/p6/sampling-template-20261212.csv)。[P5-02/03](docs/reports/p6/user-impact-20261213.md#p5)另核同版知识对照与四类日常问题。不得用演练、合成样例或计时题补样。
 
 ### 已有实现与验证
 
+- **41.5 本轮验证**　`875759a` 加本轮工作树，[集成验证](docs/reports/p6/user-impact-20261213.md#集成验证)一次通过 `npm run check` 和 `npm test`，服务端及默认浏览器 611/611，Web 196/196。独立复算合成数据 5/5 组一致。P5-02 历史每组仅 2 件，95% 区间重叠。P5-03 四类问题均缺日常观测。
 - **第三轮主线**　基线 `dbf37bd`，联调 `8f9d939`，集成 `f404c0e`。[用户决策记录](docs/reports/p6/user-decisions-20261213.md)分列版本、样本与验证。41.4.1 已核对五种任务与证据来源。41.4.2 按角色依赖识别失效、未测、受阻、失败与额度。41.4.3 通知携原请求返回，角色恢复后通过原任务重试。未确认停写时保留资源。
 - **汇报改版**　41.4.4 的 `task_report_get` 分别返回入队和返工授权、原因与版本，点击后重新核对。修复续签时钟 `cd350a4`。服务端 `d5fea92`、联调 `ec51c41` 首屏逐道展示三道门禁与人工审查位置。独立性、验收、缺证、豁免与历史指标分开。41.4.5 保留原版 Chrome 记录。改版 4 项专项均有通过记录，含键盘开合、缺证与实际检查失败。原生菜单到真实阻塞的恢复已跑通，未手点通知中心横幅。
 - **验证**　`f404c0e` 的 `npm run check` 通过。`npm test` 服务端和 Chrome 首次 606/610，4 个失败项定向通过。补跑 Web 194/196，2 个失败项定向通过。保留[原始结果和复测范围](docs/reports/p6/user-decisions-20261213.md#集成验证与复测)，整合未重复全量。

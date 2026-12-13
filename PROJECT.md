@@ -21,7 +21,7 @@
 
 [第三轮整合](docs/reports/p6/round-3-integration-20261213.md)收录了[原版](docs/reports/p6/decision-browser-20261212.md)与[改版](docs/reports/p6/decision-report-review-20261213.md)的隔离浏览器用例和计时材料。两版分别有 9 项和 4 项自动化通过记录。原生菜单与 Web 回到同一阻塞的路径经本机程序触发验证，系统通知横幅未手测。原版 3 次真人选择有 1 次误判。按用户意愿暂不计时，改版 41.4.6 与 P6-11 未验证，41.4 未签收。
 
-41.5 仅完成采样准备。[离线工具](tools/sampling/recalculate.py)按第二轮 72 列模板复算[合成样例](docs/reports/p6/sampling-calculation-20261213.md)的主动分钟、介入、首次可合并耗时和交付质量。真实日常任务入组 **0/30**。没有真实对照或节省时间的结论。两版计时题均不入组，P5-02/03 仍须独立验证。
+[41.5 日常效果核对](docs/reports/p6/user-impact-20261213.md)已确定[入组、配对与随访方法](docs/reports/p6/sampling-v1/README.md)，复用[72 列空表](docs/reports/p6/sampling-template-20261212.csv)。真实任务入组 **0/30**，无实际人工成本和质量结论。合成复算、41.4 计时与真实组分别留存。知识对照 `memoryAB` 按任务 ID 去重，跨组重复拒绝比较。历史两组各 2 个样本，不足以证明收益。P5-02/03 与 41.5 均未签收。
 
 ## 已实现并验收
 
