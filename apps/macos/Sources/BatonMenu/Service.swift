@@ -32,6 +32,8 @@ struct Service {
     self.state = state.resolvingSymlinksInPath()
     config.httpShouldSetCookies = false
     config.connectionProxyDictionary = [:]
+    config.urlCache = nil
+    config.requestCachePolicy = .reloadIgnoringLocalCacheData
     session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
   }
 
@@ -48,9 +50,14 @@ struct Service {
     } catch let error as CocoaError where error.code == .fileReadNoSuchFile { return nil }
   }
 
-  func health() async throws -> Instance? {
+  func health(requireQuickInput: Bool = false) async throws -> Instance? {
     guard let record = try recorded(), kill(record.pid, 0) == 0 || errno != ESRCH else {
       return nil
+    }
+    if requireQuickInput {
+      guard let port = record.url.port, (1...65535).contains(port),
+        record.url.absoluteString == "http://127.0.0.1:\(port)"
+      else { throw QuickServiceError.unavailable }
     }
     let request = URLRequest(url: record.url.appendingPathComponent("health"), timeoutInterval: 2)
     let (data, response) = try await session.data(for: request)
@@ -70,6 +77,20 @@ struct Service {
         tr(
           "发现文件与服务协议版本不一致，请检查 Baton 安装",
           "Discovery file protocol version mismatches service; check Baton installation"))
+    }
+    if requireQuickInput {
+      struct Capabilities: Decodable {
+        let ok: Bool
+        let lifecycle: String
+        let draftPrefillVersion: Int
+        let draftIntents: [String]
+      }
+      guard health.protocolVersion == Self.version,
+        let capabilities = try? JSONDecoder().decode(Capabilities.self, from: data),
+        capabilities.ok, capabilities.lifecycle == "running",
+        capabilities.draftPrefillVersion == Self.prefillVersion,
+        capabilities.draftIntents.contains("complete")
+      else { throw QuickServiceError.unavailable }
     }
     return record
   }

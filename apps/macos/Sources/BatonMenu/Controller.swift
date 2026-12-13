@@ -3,7 +3,7 @@ import ServiceManagement
 import SwiftUI
 
 @MainActor
-final class Controller: ObservableObject {
+final class Controller: NSObject, ObservableObject, NSApplicationDelegate {
   @Published var status = Status.stopped
   @Published var message: String?
   @Published var busy = false
@@ -13,6 +13,8 @@ final class Controller: ObservableObject {
   @Published var notificationPermission: NotificationPermission = .unknown
   @Published var locale: AppLocale = AppLocale.current()
   private let service = Result { try Service() }
+  let shortcut = QuickHotKey()
+  private let panels = QuickPanels()
   private let agent = SMAppService.agent(plistName: "dev.baton.service.plist")
   private var notifications: NotificationManager?
   private var instance: Instance?
@@ -24,7 +26,7 @@ final class Controller: ObservableObject {
   private var generation = 0
   private var wake: NSObjectProtocol?
 
-  init() {
+  func applicationDidFinishLaunching(_ notification: Notification) {
     if let id = Bundle.main.bundleIdentifier,
       let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
         .first(where: { $0.processIdentifier < ProcessInfo.processInfo.processIdentifier })
@@ -33,6 +35,7 @@ final class Controller: ObservableObject {
       NSApp.terminate(nil)
       return
     }
+    shortcut.start { [weak self] in self?.quickInput() }
     if let data = UserDefaults.standard.data(forKey: "lastServiceInstance") {
       instance = try? JSONDecoder().decode(Instance.self, from: data)
     }
@@ -61,6 +64,18 @@ final class Controller: ObservableObject {
     }
   }
 
+  func quickInput() {
+    panels.showInput(api: try? service.get())
+  }
+
+  func configureShortcut() {
+    panels.showSettings(shortcut)
+  }
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    panels.closeInput() ? .terminateNow : .terminateCancel
+  }
+
   func setLocale(_ next: AppLocale) {
     locale = next
     next.save()
@@ -83,6 +98,15 @@ final class Controller: ObservableObject {
   private func refresh() async throws {
     generation += 1
     let ticket = generation
+    do {
+      try await refresh(ticket: ticket)
+    } catch {
+      if ticket == generation { available = false }
+      throw error
+    }
+  }
+
+  private func refresh(ticket: Int) async throws {
     let api = try service.get()
     let current = try await api.health()
     guard ticket == generation else { throw CancellationError() }
@@ -294,6 +318,7 @@ final class Controller: ObservableObject {
   }
 
   func stop(quit: Bool = false, restart: Bool = false) async throws {
+    if quit && !panels.closeInput() { return }
     let api = try service.get()
     if !restart { try await refresh() }
     guard let current = instance else {

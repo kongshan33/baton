@@ -3,7 +3,7 @@ import SwiftUI
 
 @main
 struct BatonMenu: App {
-  @StateObject private var model = Controller()
+  @NSApplicationDelegateAdaptor(Controller.self) private var model
   private var statusText: String {
     if let message = model.message { return message }
     if !model.available { return tr("正在检查服务…", "Checking service…", locale: model.locale) }
@@ -25,7 +25,7 @@ struct BatonMenu: App {
         switch item {
         case .status:
           Text(statusText)
-          if model.status.activeRuns > 0 {
+          if model.available && !model.mismatch && model.status.activeRuns > 0 {
             Text(tr("休眠期间任务暂停", "Tasks pause during sleep", locale: model.locale))
           }
           if shouldShowNotificationWarning(model.notificationPermission) {
@@ -39,17 +39,22 @@ struct BatonMenu: App {
               model.perform { try await model.stop(restart: true) }
             }
           }
+        case .quick:
+          QuickMenuItem(shortcut: model.shortcut, action: model.quickInput)
+        case .shortcut:
+          Button(tr("快捷键设置…", "Shortcut Settings…", locale: model.locale)) {
+            model.configureShortcut()
+          }
         case .open:
           Button(tr("打开 Baton", "Open Baton", locale: model.locale)) {
             model.perform { try await model.open() }
           }.disabled(model.mismatch)
         case .needsYou:
-          Button(
-            tr(
-              "需要你（\(model.status.needsYou)）",
-              "Needs You (\(model.status.needsYou))",
-              locale: model.locale)
-          ) { model.perform { try await model.open(needsYou: true) } }
+          let count = model.status.needsYouCount(available: model.available && !model.mismatch)
+          let value = count.map(String.init) ?? tr("数量未知", "unknown", locale: model.locale)
+          Button(tr("需要你（\(value)）", "Needs You (\(value))", locale: model.locale)) {
+            model.perform { try await model.open(needsYou: true) }
+          }
           .disabled(model.mismatch)
         case .start:
           Button(tr("启动服务", "Start Service", locale: model.locale)) {
@@ -85,6 +90,18 @@ struct BatonMenu: App {
       }.disabled(model.busy)
     } label: {
       Image(nsImage: menuBarIcon(available: model.available, status: model.status))
+    }
+  }
+}
+
+private struct QuickMenuItem: View {
+  @ObservedObject var shortcut: QuickHotKey
+  let action: () -> Void
+
+  var body: some View {
+    Button(tr("快速委托", "Quick Input") + (shortcut.label.map { "   " + $0 } ?? ""), action: action)
+    if shortcut.conflict {
+      Text(tr("快捷键被占用，请在快捷键设置中更换", "Shortcut unavailable. Choose another in Shortcut Settings."))
     }
   }
 }

@@ -6,15 +6,19 @@ public struct Status: Codable, Equatable {
   public var activeRuns: Int
   public var draining: Bool
   public static let stopped = Status(running: false, needsYou: 0, activeRuns: 0, draining: false)
+
+  public func needsYouCount(available: Bool) -> Int? {
+    available && running ? needsYou : nil
+  }
 }
 
 public enum MenuItem: Hashable {
-  case status, open, needsYou, start, stop
+  case status, quick, open, needsYou, start, stop, shortcut
   case login(Bool)
   case quit
 }
 public func menuModel(_ status: Status, loginItem: Bool) -> [MenuItem] {
-  [.status, .open, .needsYou, status.running ? .stop : .start, .login(loginItem), .quit]
+  [.status, .quick, .open, .needsYou, .login(loginItem), .shortcut, status.running ? .stop : .start, .quit]
 }
 
 public enum Icon: String {
