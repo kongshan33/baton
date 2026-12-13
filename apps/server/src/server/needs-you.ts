@@ -1,11 +1,12 @@
-import type { MergeBlock } from '../domain/types.js';
+import { tr } from '../domain/i18n.js';
+import type { InputRequest, MergeBlock, RoutingRetry, Task } from '../domain/types.js';
 import type { Store } from '../store/store.js';
 import {
   allNeedsYou,
   formatNoticeSummary,
   inProgress,
-  listNeedsYou,
   needsYou,
+  readAllProjectRows,
   type MergeEntrySnapshot,
   type NeedsYouContext,
   type NeedsYouListItem,
@@ -17,7 +18,6 @@ import { ApiError, type Principal } from './types.js';
 export {
   formatNoticeSummary,
   inProgress,
-  listNeedsYou,
   needsYou,
   type MergeEntrySnapshot,
   type NeedsYouContext,
@@ -30,6 +30,189 @@ export function requireWildcardProjects(p: Principal) {
   if (p.role !== 'owner' || !p.projects.includes('*')) {
     throw new ApiError(403, 'cross-project summary requires wildcard project access');
   }
+}
+
+function routingRetry(request: InputRequest): RoutingRetry | undefined {
+  const meta = request.meta;
+  if (
+    meta?.action === 'retry_routing' &&
+    typeof meta.decisionId === 'string' &&
+    (meta.reason === 'no_eligible' || meta.reason === 'quota_limited')
+  )
+    return {
+      action: 'retry_routing',
+      requestId: request.id,
+      decisionId: meta.decisionId,
+      reason: meta.reason,
+    };
+}
+
+interface NeedScope {
+  projectId?: string;
+  taskIds?: string[];
+}
+
+function compareId(a: string, b: string) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+// The project switcher summarizes tasks. Today and the bell count requests instead.
+// Keep the shared notices and queue generations, replacing only the first-request shortcut.
+function inboxItems(store: Store, scope: NeedScope, principal?: Principal): NeedsYouListItem[] {
+  if (!store.db.isOpen) throw new ApiError(503, 'inbox unavailable');
+  const projects = new Map(
+    readAllProjectRows(store)
+      .filter(
+        (p) =>
+          p.lifecycle === 'active' &&
+          (scope.projectId === undefined || p.id === scope.projectId) &&
+          (!principal || hasProjectAccess(principal, p.id)),
+      )
+      .map((p) => [p.id, p.name]),
+  );
+  if (!projects.size) return [];
+  const permitted = scope.taskIds && new Set(scope.taskIds);
+  const tasks = new Map(
+    store
+      .all<Task>('tasks')
+      .filter((task) => projects.has(task.projectId) && (!permitted || permitted.has(task.id)))
+      .map((task) => [task.id, task]),
+  );
+  const items = new Map<string, NeedsYouListItem>();
+  const add = (item: NeedsYouListItem) => {
+    const key = JSON.stringify([item.projectId, item.itemId]);
+    if (!items.has(key)) items.set(key, { ...item, link: needTarget(item) });
+  };
+
+  // Limit repository policy observations to authorized projects, even on the menu path.
+  const shared =
+    principal && !(principal.role === 'owner' && principal.projects.includes('*'))
+      ? [...projects.keys()].flatMap((projectId) => allNeedsYou(store, { ...scope, projectId }))
+      : allNeedsYou(store, scope);
+  for (const item of shared) {
+    if (item.requestId || !projects.has(item.projectId)) continue;
+    if (item.taskId !== null && tasks.get(item.taskId)?.projectId !== item.projectId) continue;
+    add(item);
+  }
+
+  function addRequest(
+    task: Task,
+    itemId: string,
+    requestId: string,
+    kind: string,
+    summary: string,
+    createdAt: number,
+    retry?: RoutingRetry,
+  ) {
+    const projectId = task.projectId;
+    const projectName = projects.get(projectId)!;
+    add({
+      itemId,
+      requestId,
+      projectId,
+      projectName,
+      taskId: task.id,
+      kind,
+      summary,
+      createdAt,
+      ...(retry ? { retry } : {}),
+      ...(task.goal && task.goal !== summary ? { taskTitle: task.goal } : {}),
+      noticeSummary: formatNoticeSummary(projectName, summary),
+      link: '/?' + new URLSearchParams({ project: projectId, task: task.id }),
+    });
+  }
+
+  // Store.all follows insertion order. Include closed requests so that a sibling never
+  // inherits the original task-level ID. Only a routing retry can replace a consumed one.
+  const taskNotices = new Map<string, 'retry' | 'taken'>();
+  for (const request of store.all<InputRequest & { createdAt?: number }>('requests')) {
+    const task = tasks.get(request.taskId);
+    if (!task || task.status === 'CANCELLED' || task.status === 'FAILED') continue;
+    const retry = routingRetry(request);
+    const previous = taskNotices.get(task.id);
+    const original = !previous || (previous === 'retry' && !!retry);
+    if (original)
+      taskNotices.set(
+        task.id,
+        retry && request.status === 'answered' && request.answer === 'retry_routing'
+          ? 'retry'
+          : 'taken',
+      );
+    if (request.status !== 'open') continue;
+    addRequest(
+      task,
+      original && task.status !== 'DONE' ? 'task:' + task.id : 'request:' + request.id,
+      request.id,
+      request.kind === 'acceptance' ? 'human_acceptance' : 'question',
+      request.question,
+      request.createdAt ?? 0,
+      retry,
+    );
+  }
+  for (const row of store.db
+    .prepare("SELECT id, task_id, created_at, doc FROM open_questions WHERE state='open'")
+    .all()) {
+    const task = tasks.get(String(row.task_id));
+    if (!task || task.status === 'CANCELLED' || task.status === 'FAILED') continue;
+    let summary = tr('有待确认的问题', 'Question awaiting confirmation');
+    try {
+      const q = JSON.parse(String(row.doc));
+      const text = q.text ?? q.question ?? q.prompt;
+      if (typeof text === 'string' && text) summary = text;
+    } catch {
+      // A damaged prompt must not hide an outstanding question.
+    }
+    addRequest(
+      task,
+      'question:' + row.id,
+      String(row.id),
+      'open_question',
+      summary,
+      Number(row.created_at),
+    );
+  }
+  return [...items.values()].sort(
+    (a, b) =>
+      a.createdAt - b.createdAt ||
+      compareId(a.itemId, b.itemId) ||
+      compareId(a.projectId, b.projectId),
+  );
+}
+
+/** Preserve the needs_you_list cursor independently of Today and service event cursors. */
+export function listNeedsYou(
+  store: Store,
+  options: NeedScope & { cursor?: string; limit?: number } = {},
+) {
+  let after: { createdAt: number; itemId: string } | undefined;
+  if (options.cursor) {
+    try {
+      after = JSON.parse(Buffer.from(options.cursor, 'base64url').toString('utf8'));
+    } catch {
+      throw new ApiError(400, 'invalid cursor');
+    }
+    if (!after || !Number.isFinite(after.createdAt) || typeof after.itemId !== 'string')
+      throw new ApiError(400, 'invalid cursor');
+  }
+  const all = inboxItems(store, options);
+  const start = after
+    ? all.findIndex(
+        (n) =>
+          n.createdAt > after.createdAt ||
+          (n.createdAt === after.createdAt && n.itemId > after.itemId),
+      )
+    : 0;
+  if (start < 0) return { items: [], nextCursor: null };
+  const limit = Math.min(Math.max(options.limit ?? 200, 1), 500);
+  const items = all.slice(start, start + limit);
+  const last = items.at(-1);
+  const nextCursor =
+    last && start + items.length < all.length
+      ? Buffer.from(JSON.stringify({ createdAt: last.createdAt, itemId: last.itemId })).toString(
+          'base64url',
+        )
+      : null;
+  return { items, nextCursor };
 }
 
 // An outstanding Git result is not a new human action. Don't invent a todo or
@@ -74,23 +257,25 @@ export function handleNeedsYouList(
   const limit =
     typeof args.limit === 'number' && Number.isInteger(args.limit) ? args.limit : undefined;
   if (!store.db.isOpen) throw new ApiError(503, 'inbox unavailable');
-  let page;
-  try {
-    page = listNeedsYou(store, { cursor, limit, projectId, taskIds: principal.taskIds });
-  } catch (e) {
-    if (cursor) throw new ApiError(400, 'invalid cursor');
-    throw e;
-  }
+  const page = listNeedsYou(store, { cursor, limit, projectId, taskIds: principal.taskIds });
   if (!cursor && !page.items.length) checkEmptyInbox(store, principal, projectId);
   return page;
 }
 
 export function visibleNeeds(store: Store, p: Principal) {
-  if (!store.db.isOpen) throw new ApiError(503, 'inbox unavailable');
-  const items = allNeedsYou(store, { taskIds: p.taskIds }).filter((item) =>
-    hasProjectAccess(p, item.projectId),
-  );
+  const items = inboxItems(store, { taskIds: p.taskIds }, p);
   if (!items.length) checkEmptyInbox(store, p);
+  return items;
+}
+
+export function projectNeeds(
+  store: Store,
+  principal: Principal,
+  projectId: string,
+): NeedsYouListItem[] {
+  projectAccess(principal, projectId);
+  const items = inboxItems(store, { projectId, taskIds: principal.taskIds });
+  if (!items.length) checkEmptyInbox(store, principal, projectId);
   return items;
 }
 
@@ -163,11 +348,14 @@ export function resolveNeed(
   projectAccess(p, projectId);
   if (taskId && p.taskIds && !p.taskIds.includes(taskId))
     throw new ApiError(403, 'task access denied');
-  const item = allNeedsYou(store, { projectId, taskIds: p.taskIds }).find(
+  const item = inboxItems(store, { projectId, taskIds: p.taskIds }).find(
     (n) =>
       n.projectId === projectId &&
       (!taskId || n.taskId === taskId) &&
-      (n.itemId === itemId || n.requestId === itemId),
+      (n.itemId === itemId ||
+        n.requestId === itemId ||
+        (n.taskId && itemId === 'task:' + n.taskId && n.requestId === query.get('requestId'))) &&
+      (!query.has('requestId') || n.requestId === query.get('requestId')),
   );
   if (item) {
     const target = needTarget(item);
@@ -191,7 +379,9 @@ export function resolveNeed(
     if (
       (!item.requestId || item.requestId === itemId || query.get('requestId') === item.requestId) &&
       ['requestId', 'decisionId', 'needKind', 'needAt', 'entry'].every(
-        (key) => !query.has(key) || query.get(key) === current.get(key),
+        (key) =>
+          !query.has(key) ||
+          (query.getAll(key).length === 1 && query.get(key) === current.get(key)),
       )
     )
       return target;

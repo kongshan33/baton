@@ -1,17 +1,30 @@
+import { readRequiredChecks } from '../core/gate.js';
+import { resultMatchesCondition, taskAcceptanceIds } from '../domain/acceptance.js';
+import { verifyEvidenceChain } from '../domain/evidence-chain.js';
+import { hash } from '../domain/hash.js';
+import { REQUIRED_CAPABILITIES } from '../domain/integration.js';
+import { listTaskWaivers } from '../gate/triage.js';
 import { readAcceptanceRuns } from '../store/acceptance-runs.js';
+import { latestObservation } from '../store/observations.js';
+import { latestPolicySnapshot, listGateCheckResults, listTamperEvents } from '../store/v08.js';
 import type {
+  Approval,
   Attempt,
   Candidate,
   DeliveryAssurance,
   ReportCheck,
   ReportGate,
+  ReportReviewSummary,
   CheckRun,
+  Finding,
   Gate,
   GateCheckResult,
   GateStatus,
+  Integration,
   Phase,
   Pipeline,
   Review,
+  RiskTier,
   Status,
   Task,
 } from '../domain/types.js';
@@ -1112,4 +1125,494 @@ export function collectReportFacts(
     contractTests,
     waivers,
   };
+}
+
+type CompletionGate = Gate & {
+  tree?: string | null;
+  base?: string | null;
+  evidenceHead?: string | null;
+  reviewIds?: string[];
+  riskTier?: RiskTier | null;
+};
+
+type ReportCandidate = Candidate & { purgedAt?: number | null };
+
+/** Explicit human decisions only. A completion or queue entry is not an approval. */
+export function reportApproval(
+  store: Store,
+  task: Task,
+  candidateId: string,
+  policyVersion: number | undefined,
+): Approval[] {
+  if (policyVersion == null) return [];
+  return store.db
+    .prepare(
+      `SELECT doc FROM approvals WHERE json_extract(doc,'$.taskId')=?
+        AND json_extract(doc,'$.candidateId')=? AND id=json_extract(doc,'$.id')
+        ORDER BY json_extract(doc,'$.createdAt'), id`,
+    )
+    .all(task.id, candidateId)
+    .map((row) => JSON.parse(String(row.doc)) as Approval)
+    .filter(
+      (a) =>
+        a.specVersion === task.specVersion &&
+        a.inputSeq === task.inputSeq &&
+        a.policyVersion === policyVersion &&
+        a.ineligibleAt == null &&
+        Number.isSafeInteger(a.createdAt) &&
+        a.source?.trim(),
+    );
+}
+
+/** The original baseline and the optional acceptance replay are separate observations. */
+function boundRuns(
+  store: Store,
+  p: Pipeline,
+  candidate: ReportCandidate | undefined,
+  ids: string[],
+) {
+  if (!candidate || candidate.purgedAt != null) return [];
+  return ids.flatMap((id) => {
+    const run = store.get<CheckRun>('checks', id);
+    return run &&
+      run.id === id &&
+      run.taskId === p.id &&
+      run.candidateId === candidate.id &&
+      (run.checkSetVersion ?? 0) === (p.checkSetVersion ?? 0)
+      ? [run]
+      : [];
+  });
+}
+
+interface ResultFacts {
+  store: Store;
+  task: Task;
+  p: Pipeline;
+  candidate: ReportCandidate;
+  gate: CompletionGate;
+  high: boolean;
+  review: ReportReviewSummary;
+}
+
+function reviewEvidence({ store, task, p, candidate, gate, high, review }: ResultFacts) {
+  const { required, evidenceRefs, deviations, missingEvidence } = review;
+  const candidateId = candidate.id;
+  const ids = [p.firstReviewId, p.reviewId].filter((id): id is string => !!id);
+  const reviewIds = gate.reviewIds ?? ids;
+  const reviews = [...new Set(reviewIds)].map((id) => store.get<Review>('reviews', id));
+  if (JSON.stringify(reviewIds) !== JSON.stringify(ids))
+    missingEvidence.push(tr('审查记录与完成时不符', 'Review IDs differ from completion'));
+  if (reviews.length < (high ? 2 : 1))
+    missingEvidence.push(
+      high
+        ? tr('缺少第二份独立审查', 'Second independent review missing')
+        : tr('缺少审查记录', 'Review missing'),
+    );
+  const valid = reviews.filter((r, i): r is Review => {
+    if (
+      !r ||
+      r.id !== reviewIds[i] ||
+      r.taskId !== task.id ||
+      r.candidateId !== candidateId ||
+      r.specVersion !== task.specVersion ||
+      r.inputSeq !== task.inputSeq ||
+      r.policyVersion !== p.policyVersion ||
+      r.ineligibleAt != null ||
+      r.purgedAt != null ||
+      r.placeholder ||
+      !r.valid ||
+      !r.integrationId ||
+      (r.reviewKind === 'same_source' ? !r.sameSourceSettingAtStart : !r.independent) ||
+      r.output?.candidate_id !== candidateId ||
+      r.output.spec_version !== task.specVersion
+    ) {
+      missingEvidence.push(
+        tr('审查记录缺失或失效', 'Missing or invalid review') + ' · ' + reviewIds[i],
+      );
+      return false;
+    }
+    return true;
+  });
+  for (const r of valid) {
+    evidenceRefs.push('review:' + r.id);
+    const level = r.independenceLevel;
+    if (level) {
+      (review.actual ??= []).push(level);
+      if (required && level < required)
+        deviations.push(
+          tr(`要求 ${required}，实际 ${level}`, `Required ${required}, observed ${level}`) +
+            ' · ' +
+            r.id,
+        );
+    } else missingEvidence.push(tr('缺少独立性记录', 'Independence unknown') + ' · ' + r.id);
+    if (r.output?.verdict !== 'pass')
+      deviations.push(tr('审查未通过', 'Review did not pass') + ' · ' + r.id);
+    for (const [i, id] of taskAcceptanceIds(task).entries()) {
+      if (
+        !r.output?.acceptance_results?.some(
+          (a) => a.status === 'pass' && resultMatchesCondition(task, i, a.id),
+        )
+      )
+        missingEvidence.push(id + ' · review:' + r.id);
+    }
+  }
+
+  for (const item of computeReportDeviations({ task, reviews: valid }).deviations) {
+    if (item.kind !== 'missing_item') deviations.push(item.label + ' · ' + item.detail);
+  }
+
+  // Bind only the reviewer role's latest persisted observations. Do not probe
+  // launchers, inspect binaries, or invalidate the card on unrelated role tests.
+  const reviewers = valid.map((r) => {
+    const integration = store.get<Integration>('integrations', r.integrationId);
+    const capabilities = REQUIRED_CAPABILITIES.reviewer.map((key) =>
+      latestObservation(store, r.integrationId, key),
+    );
+    if (
+      integration &&
+      (integration.removed ||
+        integration.identityBlocked ||
+        integration.fingerprint !== r.fingerprint ||
+        capabilities.some(
+          (o) =>
+            !o ||
+            o.result !== 'pass' ||
+            o.evidenceLevel !== 'verified' ||
+            o.harnessVersion !== integration.version ||
+            o.envFingerprint !== integration.fingerprint,
+        ))
+    )
+      missingEvidence.push(
+        tr('审查者资格已变化', 'Reviewer eligibility changed') + ' · ' + r.integrationId,
+      );
+    return [
+      integration?.kind,
+      integration?.version,
+      integration?.fingerprint,
+      integration?.removed,
+      integration?.identityBlocked,
+      capabilities,
+    ];
+  });
+  return { reviews, reviewers };
+}
+
+function checkEvidence(
+  { store, task, p, candidate, review }: ResultFacts,
+  inventoryKnown: boolean,
+) {
+  const { evidenceRefs, deviations, missingEvidence } = review;
+  const checks = boundRuns(store, p, candidate, p.checkIds);
+  const checkResults = reportChecks(p, checks);
+  const inventory = readRequiredChecks(store, task, p);
+  if (!checkResults.length || (inventory && !inventory.length))
+    missingEvidence.push(tr('缺少必需检查清单', 'Required checks unavailable'));
+  for (const item of inventory ?? []) {
+    const definition = p.checks.find((d) => d.itemKey === item.key);
+    if (
+      !definition ||
+      JSON.stringify(item.argv) !== JSON.stringify(definition.argv) ||
+      JSON.stringify(item.knownFailures) !== JSON.stringify(p.knownFailures?.[item.key] ?? null)
+    )
+      missingEvidence.push(tr('检查定义已变化', 'Check definition changed') + ' · ' + item.key);
+  }
+  const base = p.baselineCandidateId
+    ? store.get<ReportCandidate>('candidates', p.baselineCandidateId)
+    : undefined;
+  const baseline =
+    base &&
+    base.purpose === 'baseline' &&
+    base.id === p.baselineCandidateId &&
+    base.taskId === task.id &&
+    base.projectId === task.projectId &&
+    base.specVersion === task.specVersion &&
+    base.base === candidate.base
+      ? boundRuns(store, p, base, p.baselineIds)
+      : [];
+  const original = reportChecks(p, baseline);
+  review.baseline = !original.length
+    ? inventoryKnown
+      ? 'not_required'
+      : 'unknown'
+    : original.some((c) => c.status === 'fail' || c.status === 'baseline')
+      ? 'failed'
+      : original.some((c) => c.status === 'unknown')
+        ? 'unknown'
+        : 'passed';
+  for (const [rows, label] of [
+    [checkResults, tr('候选', 'Candidate')],
+    [original, tr('基线', 'Baseline')],
+  ] as const) {
+    for (const run of rows) {
+      const name = label + ' · ' + run.id;
+      if (run.sourceRef) evidenceRefs.push(run.sourceRef);
+      if (run.status === 'unknown') missingEvidence.push(name);
+      if (run.status === 'baseline')
+        deviations.push(name + ' · ' + tr('仅有已知失败', 'Known failures only'));
+      if (run.status === 'fail') deviations.push(name + ' · ' + tr('失败', 'Failed'));
+    }
+  }
+
+  return { checks, checkResults, inventory, base, baseline };
+}
+
+function gateEvidence(
+  { store, task, p, candidate, gate, high, review }: ResultFacts,
+  checkResults: ReportCheck[],
+) {
+  const { evidenceRefs, deviations, missingEvidence } = review;
+  const chain = listGateCheckResults(store, task.id);
+  const integrity = verifyEvidenceChain(chain);
+  const intact = integrity.ok && (!gate.evidenceHead || integrity.digest === gate.evidenceHead);
+  if (!intact) missingEvidence.push(tr('门禁证据链与完成记录不符', 'Gate evidence chain mismatch'));
+  const current = chain.filter(
+    (r) =>
+      r.taskId === task.id &&
+      r.candidateId === candidate.id &&
+      r.specVersion === task.specVersion &&
+      r.candidateTreeHash === candidate.tree &&
+      r.checkSetVersion === (p.checkSetVersion ?? 0) &&
+      r.invalidatedAt == null &&
+      (!candidate.risk || r.policyHash === candidate.risk.policyHash),
+  );
+  const receipts = intact ? current : [];
+  const gates = reportGates(candidate, p, checkResults, receipts);
+  if (high) {
+    const quality = receipts.findLast((r) => r.ruleId === 'gate3.acceptance_quality');
+    if (
+      quality?.status !== 'PASS' ||
+      JSON.stringify(quality.acceptanceQuality?.checkIds) !== JSON.stringify(p.checkIds)
+    )
+      missingEvidence.push('gate3.acceptance_quality');
+  }
+  const waived = new Set<string>();
+  for (const g of gates) {
+    if (g.status === 'MISSING') missingEvidence.push(g.gateLevel);
+    for (const rule of g.rules) {
+      evidenceRefs.push(rule.sourceRef);
+      if (rule.status === 'WAIVED') waived.add(rule.sourceRef);
+      else if (rule.status !== 'PASS' || rule.flaky)
+        deviations.push(rule.ruleId + ' · ' + (rule.flaky ? 'FLAKY' : rule.status));
+    }
+  }
+  const used = new Set(gate.waiverDecisionIds);
+  for (const receipt of receipts.filter((r) => waived.has('gate_check:' + r.id))) {
+    const decisions = receipt.waiverDecisionIds ?? [receipt.waiverDecisionId];
+    for (const id of decisions) {
+      if (id && (!gate.waiverDecisionIds || used.has(id))) used.add(id);
+      else missingEvidence.push('waiver:' + receipt.ruleId);
+    }
+  }
+  const waivers = listTaskWaivers(store, task.id).filter(
+    (w) =>
+      used.has(w.id) &&
+      w.taskId === task.id &&
+      w.candidateId === candidate.id &&
+      w.specVersion === task.specVersion,
+  );
+  for (const id of used) {
+    const w = waivers.find((w) => w.id === id);
+    if (w) {
+      evidenceRefs.push('waiver:' + id);
+      review.waivers.push([w.ruleId, w.file, w.reason].join(' · '));
+    } else missingEvidence.push('waiver:' + id);
+  }
+
+  return { receipts, current, integrity, waivers };
+}
+
+function acceptanceEvidence(
+  { store, task, p, candidate, high, review }: ResultFacts,
+  checks: CheckRun[],
+  checkResults: ReportCheck[],
+  receipts: GateCheckResult[],
+) {
+  const { evidenceRefs, missingEvidence } = review;
+  const runs = task.acceptanceItems?.some((a) => a.verify.kind === 'acceptance_test')
+    ? readAcceptanceRuns(store, p)
+    : undefined;
+  const tests = contractTestEvidence(
+    task,
+    candidate,
+    p.checkSetVersion ?? 0,
+    receipts,
+    checks.filter((c) => c.purgedAt == null && c.ineligibleAt == null).map((c) => c.id),
+    runs,
+  );
+  for (const test of tests) if (!test.evidence) missingEvidence.push(test.label);
+  const approvals = reportApproval(store, task, candidate.id, p.policyVersion);
+  if (
+    (high || p.humanRequired || task.acceptanceItems?.some((a) => a.verify.kind === 'manual')) &&
+    !approvals.length
+  )
+    missingEvidence.push(tr('缺少人工确认记录', 'Manual approval missing'));
+  for (const approval of approvals) evidenceRefs.push('approval:' + approval.id);
+  for (const ac of task.acceptanceItems ?? []) {
+    const verify = ac.verify;
+    if (
+      verify.kind === 'command' &&
+      !checkResults.some(
+        (c, i) =>
+          c.status === 'pass' &&
+          (c.id === verify.checkId ||
+            p.checks[i].id === verify.checkId ||
+            c.sourceRef === 'check:' + verify.checkId),
+      )
+    )
+      missingEvidence.push(ac.id + ' · ' + verify.checkId);
+  }
+  return { approvals, runs: runs ? [...runs.values()] : [] };
+}
+
+/**
+ * SQLite-only projection of the original completion. The live merge gate separately
+ * checks current eligibility, expirations and the candidate archive before writing.
+ * Hash persisted inputs, never the translated summary or project-wide statistics.
+ */
+export function reportEvidence(
+  store: Store,
+  task: Task,
+  candidateId: string | null,
+): { review: ReportReviewSummary; digest: string } {
+  const completion = store.db
+    .prepare(
+      "SELECT body FROM events WHERE task_id=? AND kind='task.completed' ORDER BY cursor DESC LIMIT 1",
+    )
+    .get(task.id);
+  const gate: CompletionGate | undefined = completion && JSON.parse(String(completion.body)).gate;
+  const candidate = candidateId ? store.get<ReportCandidate>('candidates', candidateId) : undefined;
+  const stored = store.get<Pipeline>('pipelines', task.id);
+  const p = stored && {
+    ...stored,
+    checks: stored.checks ?? [],
+    checkIds: stored.checkIds ?? [],
+    baselineIds: stored.baselineIds ?? [],
+  };
+  const floor = store.db
+    .prepare(
+      "SELECT json_extract(doc,'$.independentReviewFloor') AS floor FROM authorizations WHERE task_id=? ORDER BY spec_version LIMIT 1",
+    )
+    .get(task.id)?.floor;
+  const high = [gate?.riskTier, p?.riskFloor, candidate?.risk?.tier, task.riskLevel].includes(
+    'high',
+  );
+  const floors = [task.minReviewerIndependence, p?.reviewerFloor, floor, high ? 'L2' : null];
+  const required = (['L3', 'L2', 'L1'] as const).find((level) => floors.includes(level)) ?? null;
+  const review: ReportReviewSummary = {
+    required,
+    actual: null,
+    missingEvidence: [],
+    waivers: [],
+    deviations: [],
+    baseline: 'unknown',
+    evidenceRefs: [],
+  };
+  const { missingEvidence, deviations, evidenceRefs } = review;
+  const binding = [
+    task.id,
+    task.projectId,
+    task.specVersion,
+    task.inputSeq,
+    candidateId,
+    task.acceptance,
+    task.acceptanceIds,
+    task.acceptanceItems,
+    task.blindChecks,
+    task.invariants,
+    floors,
+    gate,
+    candidate,
+    stored?.checks != null,
+    p && [
+      p.id,
+      p.candidateId,
+      p.inputSeq,
+      p.specVersion,
+      p.policyVersion,
+      p.riskFloor,
+      p.humanRequired,
+      p.firstReviewId,
+      p.reviewId,
+      p.checkSetVersion,
+      p.checks,
+      p.knownFailures,
+      p.checkIds,
+      p.baselineCandidateId,
+      p.baselineIds,
+      p.acceptanceReplay,
+      p.changeAuditVersion,
+      p.redTestEvidence,
+    ],
+  ];
+  if (
+    task.status !== 'DONE' ||
+    !candidate ||
+    candidate.id !== candidateId ||
+    candidate.taskId !== task.id ||
+    candidate.projectId !== task.projectId ||
+    candidate.kind === 'replay' ||
+    candidate.purpose === 'baseline' ||
+    candidate.purgedAt != null ||
+    candidate.specVersion !== task.specVersion ||
+    (candidate.inputSeq != null && candidate.inputSeq !== task.inputSeq) ||
+    !gate ||
+    gate.candidateId !== candidate.id ||
+    gate.specVersion !== task.specVersion ||
+    gate.inputSeq !== task.inputSeq ||
+    (gate.tree != null && gate.tree !== candidate.tree) ||
+    (gate.base != null && gate.base !== candidate.base) ||
+    !p ||
+    p.id !== task.id ||
+    p.candidateId !== candidate.id ||
+    p.specVersion !== task.specVersion ||
+    p.inputSeq !== task.inputSeq ||
+    (candidate.policyVersion != null && candidate.policyVersion !== p.policyVersion)
+  ) {
+    missingEvidence.push(
+      tr(
+        '缺少与本次完成记录匹配的候选或流水线',
+        'No matching candidate or pipeline for this completion',
+      ),
+    );
+    return { review, digest: hash(JSON.stringify(binding)) };
+  }
+  evidenceRefs.push('candidate:' + candidate.id);
+  if (!gate.checksPassed || !gate.reviewPassed || gate.unresolvedFindings !== 0)
+    missingEvidence.push(tr('完成门禁未通过', 'Completion gate did not pass'));
+
+  const facts = { store, task, candidate, p, gate, high, review };
+  const reviews = reviewEvidence(facts);
+  const checks = checkEvidence(facts, stored?.checks != null);
+  const gates = gateEvidence(facts, checks.checkResults);
+  const acceptance = acceptanceEvidence(facts, checks.checks, checks.checkResults, gates.receipts);
+  const tamper = listTamperEvents(store, task.id).filter((e) => !e.resolved);
+  for (const event of tamper) deviations.push('tamper:' + event.id);
+  const findings = store.db
+    .prepare("SELECT doc FROM findings WHERE json_extract(doc,'$.taskId')=? ORDER BY id")
+    .all(task.id)
+    .map((row) => JSON.parse(String(row.doc)) as Finding)
+    .filter((f) => f.severity !== 'low' || f.sourceCandidate === candidate.id);
+  for (const f of findings) {
+    if (f.severity !== 'low' && (f.status !== 'resolved' || f.resolvedCandidate !== candidate.id))
+      deviations.push(tr('尚未解决', 'Unresolved') + ' · finding:' + f.id);
+  }
+  const digest = hash(
+    JSON.stringify([
+      binding,
+      task.reassignments,
+      task.repairRounds,
+      task.spentMs,
+      task.maxMs,
+      reviews,
+      checks,
+      gates.current,
+      gates.integrity,
+      gates.waivers,
+      acceptance,
+      tamper,
+      findings,
+      latestPolicySnapshot(store, task.projectId)?.policyHash,
+    ]),
+  );
+  return { review, digest };
 }
