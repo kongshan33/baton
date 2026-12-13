@@ -1,4 +1,4 @@
-# 当前交接 · 41.4 用户决策（未启动）
+# 当前交接 · 41.4 用户决策（改版真人验收未验证）
 
 **目标**　在保证实际交付可信的前提下，降低每个用户接受结果的人工时间。目标和取舍见 [0027](docs/decisions/0027-delivery-first.md)，验收逐条对照[任务 41](docs/internals/specs/coordinator-command-center/tasks.md#41-可信交付收口)。本页是唯一执行断点，旧对话无需恢复。
 
@@ -12,8 +12,10 @@
 - **验证范围**　`npm run check` 通过，`npm test` 服务端和 Chrome 初次 593/604。修复后 11 项失败与新增用例定向 12/12，修订相关 9/9，占用保护相关 8/8，Vitest 补跑 154/154。未重复全量。 [时间线与回执](docs/reports/p6/execution-20261212.json)记录释放前 6/6、恢复矩阵 27/27、Python 监管 37/37、跨进程 SIGKILL 以及真实 SSH 与本地裸库。未测 OpenPGP、外部模型和生产远端。
 - **交接**　保留 [41.1 合并保证](docs/reports/p6/merge-delivery-20261212.md)、[41.2 阻塞矩阵与恢复](docs/reports/p6/routing-20261212.md#支线交接用阻塞矩阵)、[派工唯一性](docs/reports/p6/routing-20261212.json)及[第一轮慢检查原始观测](docs/reports/p6/slow-operations-prep-20261212.json)。已向 C 交接[展示字段和允许动作](docs/reports/p6/execution-20261212.md#服务端交接)，类型提交 `55e04e7`，执行提交 `08fd2f9`。保留[用户决策对照表](docs/reports/p6/user-decision-matrix-20261212.md)与[字段清单](docs/reports/p6/user-decision-fields-20261212.md)作为原始准备资料。
 - **第二轮整合**　[交接与定向验证](docs/reports/p6/round-2-integration-20261212.md)。以 `4193663` 为主线，按提交接入 B 的 `88b5f15` 和 C 的 `b51b5bf`。`beca4f4` 对齐正式 `ExecutionView`，合并条目的 `canCancel`、`cancelDisabledReason` 与实际取消共用规则。受理后等待停写确认，推送结果重读同一条目。B 的[采样说明](docs/reports/p6/sampling-prep-20261212.md)、[字段](docs/reports/p6/sampling-fields-20261212.md)和[空表](docs/reports/p6/sampling-template-20261212.csv)仅作准备，未入组。
-- **第三轮起点**　41.3 必需项无遗留。按第二轮整合后的 `origin/main` 建立共同基线，待明确指令后从 [41.4.1](docs/internals/specs/coordinator-command-center/tasks.md#task-41-4) 核对页面与服务端事实。未确认停写时保留资源，不凭超时重派。41.4、41.5 未启动、未签收。
-- **优先补齐 41.4.4**　当前 `task_report_get` 缺少操作授权，真实完成卡不显示入队和返工入口。服务端分别复用对应命令的资格规则，提供 `canEnqueue`、`enqueueDisabledReason`、`canRework`、`reworkDisabledReason`。前端透传四字段，返工不再共用 `canEnqueue`。不能仅凭 DONE 放行。执行时服务端重新校验身份、渠道、项目、候选、版本和当前状态。
+- **第三轮主线**　基线 `dbf37bd`，联调 `8f9d939`，集成 `f404c0e`。[用户决策记录](docs/reports/p6/user-decisions-20261213.md)分列版本、样本与验证。41.4.1 已核对五种任务与证据来源。41.4.2 按角色依赖识别失效、未测、受阻、失败与额度。41.4.3 通知携原请求返回，角色恢复后通过原任务重试。未确认停写时保留资源。
+- **汇报改版**　41.4.4 的 `task_report_get` 分别返回入队和返工授权、原因与版本，点击后重新核对。修复续签时钟 `cd350a4`。服务端 `d5fea92`、联调 `ec51c41` 首屏逐道展示三道门禁与人工审查位置。独立性、验收、缺证、豁免与历史指标分开。41.4.5 保留原版 Chrome 记录。改版 4 项专项均有通过记录，含键盘开合、缺证与实际检查失败。原生菜单到真实阻塞的恢复已跑通，未手点通知中心横幅。
+- **验证**　`npm run check` 通过。`npm test` 服务端和 Chrome 首次 606/610，4 个失败项定向通过。补跑 Web 194/196，2 个失败项定向通过。保留[原始结果和复测范围](docs/reports/p6/user-decisions-20261213.md#集成验证与复测)，不重跑全量。
+- **断点 41.4.6**　原版[真人记录](docs/reports/p6/user-decisions-20261213.csv)为 10、10、5 秒，2/3 正确，误判一次，无超时。用户明确先不计时。改版真人效果与 P6-11 仍未验证，不签收 41.4。后续用户愿意参与时再用 C 的新材料按样本独立计时，严禁用旧版或自动化代签。41.5 未启动，B 的准备材料不计入组。
 
 ## 交接与遗留事项
 

@@ -48,7 +48,7 @@ flowchart TD
 
 | 节点 | 目前的责任入口 | 需要验证或收口的工作 |
 | --- | --- | --- |
-| UI、API | `apps/web/`、`apps/macos/`、`cli/mcp.ts`、`server/server.ts`、`server/permissions.ts` | 41.4 保持同一项目范围，明确可操作原因，权限在服务端复核 |
+| UI、API | `apps/web/`、`apps/macos/`、`cli/mcp.ts`、`server/server.ts`、`server/permissions.ts` | 菜单栏经本机一次性兑换打开原事项。Web 保留项目、任务、事项和请求，命令再核对身份、渠道及当前状态 |
 | CMD、CORE | `server/app.ts` 的 `dispatch` 与 `tick`、`workflow/contract.ts`、`workflow/workflow.ts`、`core/core.ts` | 41.2～3 收敛分散判断，逐步分离慢操作，保留恢复语义 |
 | S | `projects/discover.ts`、`agents/registry.ts`、`workflow/routing-facts.ts`、`workflow/scheduler.ts`、`workflow/router.ts`、`workflow/dispatch.ts` | 41.2 共用资格判断与等待原因，实际派工复核版本和容量 |
 | G | `core/gate.ts`、`gate/`、`workflow/bound-checks.ts`、`workflow/reviews.ts` | 41.1、41.3 复用候选、验收与策略版本校验，拒绝过期证据 |
@@ -56,7 +56,7 @@ flowchart TD
 | DB、Q | `store/store.ts`、`store/migrations.ts`、`core/core.ts`、`core/operations.ts`、合并条目与产物归档 | 41.3 业务状态与执行意图一致，跨进程执行可追溯，不增加第二个业务写者 |
 | A、C、W | `agents/native-driver.ts` 与 `packages/harness/`、`workflow/operation-worker.ts`、`workspace/offline-check.ts`、`git/` | 41.3 先处理慢检查，再逐类验证派发、停止和恢复，保留 41.1 的 Git 保证 |
 | R | `Core.recover`、`reconcileOperations`、`Workflow.tick`、`processMergeEntry` | 41.1～3 按实际运行、操作标识、版本、外部引用对账，处理部分成功 |
-| V | `core/execution-view.ts`、`workflow/merge.ts` 的 `listMergeQueue`、`server/needs-you.ts`、`workflow/report.ts`、`workflow/metrics.ts`、`store/delivery-signals.ts` | 区分执行动作与条目移出权限，复用命令判定。41.4～5 展示可信事实，另采集人工耗时、明确接受和交付后覆盖率 |
+| V | `core/execution-view.ts`、`workflow/merge.ts` 的 `listMergeQueue`、`server/needs-you.ts`、`workflow/report.ts`、`workflow/report-actions.ts`、`workflow/metrics.ts`、`store/delivery-signals.ts` | 按当前候选投影三道门禁与改动归属。分别投影条目移出、候选入队和返工权限，与命令共用判定。[41.4 设计](specs/coordinator-command-center/design.md#414-用户决策与只读投影)说明版本和原事项约束 |
 | 全图 | [0027](../decisions/0027-delivery-first.md) 与 [P6 报告](../reports/p6/) | 41.6 用结果决定下一步，0026 仍是提案 |
 
 ### 交付流程
