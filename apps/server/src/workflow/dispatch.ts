@@ -1,7 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import type { Core } from '../core/core.js';
+import { activeOperation } from '../core/operations.js';
 import type { Pipeline, Task } from '../domain/types.js';
 import { tr } from '../domain/i18n.js';
+import { finishRecoveryDispatch, recoveryDispatchCurrent } from './recovery.js';
 import { Scheduler, type PlannedDispatch } from './scheduler.js';
 import { routeBlock, type FullRoutingDecision, type FullRejectionReason } from './router.js';
 
@@ -108,8 +110,22 @@ export function blockRouting(core: Core, expected: Task, scheduler: Scheduler) {
     if (t.status !== 'QUEUED' || t.activeRun || t.version !== expected.version || t.stopRequested)
       return;
     const skip = scheduler.plan(t).skipped.find((s) => s.taskId === t.id);
-    if (!skip?.decision || (skip.reason !== 'quota_limited' && skip.reason !== 'no_eligible'))
+    if (!skip || (skip.reason !== 'quota_limited' && skip.reason !== 'no_eligible')) return;
+    if (!skip.decision) {
+      // The fleet may still be eligible even though the user's one-time grant has expired.
+      // Never invent a negative fleet decision or silently leave this task in the queue.
+      if (recoveryDispatchCurrent(core.store, t)) return;
+      core.ask(
+        t.id,
+        tr(
+          '自动接续已失效，尚未派工。请核对当前权限、任务和认证证据，再手动恢复。',
+          'Automatic continuation expired before dispatch. Review access, task and certification evidence before resuming manually.',
+        ),
+        'blocker',
+      );
+      finishRecoveryDispatch(core.store, t);
       return;
+    }
     askRouting(core, t, skip.decision, skip.reason);
   });
 }
@@ -135,6 +151,7 @@ export function askRouting(
       policyVersion: p?.policyVersion,
     },
   });
+  finishRecoveryDispatch(core.store, t);
 }
 
 export class DispatchCommitError extends Error {}
@@ -153,9 +170,14 @@ export function launchPlanned(
       const t = core.task(expected.id);
       const current = core.store.get<Pipeline>('pipelines', t.id);
       if (
+        planned.taskId !== t.id ||
+        planned.projectId !== t.projectId ||
+        planned.integrationId !== planned.decision.chosen ||
+        p.id !== t.id ||
         t.status !== 'QUEUED' ||
         t.activeRun ||
         t.stopRequested ||
+        activeOperation(core.store, 'task:' + t.id) ||
         t.version !== expected.version ||
         t.phase !== expected.phase ||
         t.specVersion !== p.specVersion ||
@@ -173,6 +195,7 @@ export function launchPlanned(
       const fresh = new Scheduler(core.store, core.now).allocation(t);
       if (
         !fresh ||
+        fresh.integrationId !== planned.integrationId ||
         fresh.decision.inputDigest !== planned.decision.inputDigest ||
         fresh.integrationId !== core.driver.identity.name
       )
@@ -195,6 +218,7 @@ export function launchPlanned(
       if (!runId) return false;
       record(core, t, decision, runId, decisionId);
       update(runId, decision);
+      finishRecoveryDispatch(core.store, t);
       return true;
     });
   } catch (cause) {

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { Registry } from '../agents/registry.js';
+import { recoveryDispatchCurrent } from './recovery.js';
 import { routingTask } from './routing-facts.js';
-import type { Phase, Task, QueueWait } from '../domain/types.js';
+import type { Phase, Pipeline, Task, QueueWait } from '../domain/types.js';
 import type { Store } from '../store/store.js';
 import {
   routeFull,
@@ -40,6 +41,8 @@ export interface SchedulerQueuedTask {
   workspace?: string | null;
   developerPreference?: DeveloperPreference | null;
   failedIntegrationId?: string | null;
+  workspaceReserved?: boolean;
+  recoveryExpired?: boolean;
   /** Active non-overlap blocking reasons (`waiting_merge` or `predecessor_terminated`). */
   blockedReasons: Array<'waiting_merge' | 'predecessor_terminated'>;
 }
@@ -170,6 +173,12 @@ export function planSchedule(snapshot: SchedulerSnapshot): SchedulePlan {
       ruleVersion: snapshot.ruleVersion,
     });
 
+    // An expired continuation requires a new user decision, even if a different
+    // agent now qualifies. Preserve genuine routing failures for retry.
+    if (task.recoveryExpired && (decision.chosen || routeBlock(decision) === 'no_slot')) {
+      skipped.push({ taskId: task.id, reason: 'no_eligible' });
+      continue;
+    }
     if (!decision.chosen) {
       skipped.push({ taskId: task.id, reason: routeBlock(decision)!, decision });
       continue;
@@ -180,7 +189,7 @@ export function planSchedule(snapshot: SchedulerSnapshot): SchedulePlan {
       continue;
     }
 
-    if (task.workspace && busyWorkspaces.has(task.workspace)) {
+    if (task.workspaceReserved || (task.workspace && busyWorkspaces.has(task.workspace))) {
       skipped.push({ taskId: task.id, reason: 'workspace_busy' });
       continue;
     }
@@ -251,6 +260,71 @@ export function syncScopeOverlapBlocks(
       now,
     );
   }
+}
+
+/** Only stages that enter operationTurn may reclaim a pending check after a restart. */
+function canResumeCheck(store: Store, id: string, workspace: string) {
+  const task = store.get<Task>('tasks', id);
+  if (task?.status !== 'QUEUED' || task.stopRequested || task.workspace !== workspace) return false;
+  const p = store.get<Pipeline>('pipelines', id);
+  return (
+    p?.stage === 'check' ||
+    (p?.stage === 'author_tests' && !!p.qaRunId) ||
+    (p?.stage === 'develop' && !p.runId && p.baselineIds.length < p.checks.length)
+  );
+}
+
+/** Reserve every durable workspace, even if a task lost its activeRun projection. */
+function executionHolds(store: Store) {
+  const owners = new Map<string, string | null>();
+  // A reservation can permit resuming a check. launchPlanned still refuses the operation.
+  const reservations = new Map<string, string | null>();
+  const hold = (taskId: string, workspace: string | null) => {
+    if (!owners.has(taskId)) owners.set(taskId, workspace);
+    if (workspace) reservations.set(workspace, null);
+  };
+  for (const row of store.db
+    .prepare(
+      `SELECT task_id, workspace FROM ownership
+       UNION ALL
+       SELECT json_extract(a.doc,'$.taskId'), json_extract(e.doc,'$.payload.workspace')
+       FROM attempts a LEFT JOIN effects e ON e.id='launch:' || a.id
+       WHERE json_extract(a.doc,'$.status') IN ('starting','running')
+         AND NOT EXISTS (SELECT 1 FROM ownership WHERE run_id=a.id)`,
+    )
+    .all())
+    hold(String(row.task_id), row.workspace ? String(row.workspace) : null);
+  if (store.hasOperations) {
+    for (const op of store.db
+      .prepare(
+        `SELECT task_id, owner, resource, state, cancel_by, json_extract(doc,'$.action') AS action,
+                json_extract(doc,'$.binding.workspace') AS bound
+         FROM operations WHERE state IN ('pending','running','unknown')`,
+      )
+      .all()) {
+      const id = String(op.task_id);
+      const resource = String(op.resource);
+      const workspace = resource.startsWith('workspace:')
+        ? resource.slice('workspace:'.length)
+        : null;
+      if (op.owner !== 'task:' + id) {
+        if (workspace) reservations.set(workspace, null);
+      } else if (
+        workspace &&
+        workspace === op.bound &&
+        op.state === 'pending' &&
+        op.action === 'check' &&
+        !op.cancel_by &&
+        canResumeCheck(store, id, workspace)
+      ) {
+        if (!reservations.has(workspace)) reservations.set(workspace, id);
+      } else {
+        if (op.bound && op.bound !== workspace) hold(id, String(op.bound));
+        hold(id, workspace);
+      }
+    }
+  }
+  return { owners, reservations };
 }
 
 /**
@@ -356,35 +430,21 @@ export class Scheduler {
     }>;
     const queueKeys = new Map(qKeyRows.map((r) => [r.id, r.queue_key]));
 
-    const ownershipTasks = new Map(
-      this.store.db
-        .prepare('SELECT task_id, workspace FROM ownership')
-        .all()
-        .map((r) => [String(r.task_id), String(r.workspace)]),
-    );
-
-    if (this.store.hasOperations)
-      for (const r of this.store.db
-        .prepare(
-          "SELECT task_id,json_extract(doc,'$.binding.workspace') AS workspace FROM operations WHERE owner LIKE 'task:%' AND state IN ('running','unknown')",
-        )
-        .all())
-        ownershipTasks.set(String(r.task_id), String(r.workspace));
+    const { owners, reservations } = executionHolds(this.store);
     const runningTasks: SchedulerHolderTask[] = [];
     const queuedTasks: SchedulerQueuedTask[] = [];
 
     for (const t of this.store.all<Task>('tasks')) {
       const proj = projects[t.projectId];
       // Certification fixtures may leave orphan task rows. A durable owner, however, still blocks its workspace.
-      if (t.status !== 'QUEUED' && proj?.lifecycle !== 'active' && !ownershipTasks.has(t.id))
-        continue;
+      if (t.status !== 'QUEUED' && proj?.lifecycle !== 'active' && !owners.has(t.id)) continue;
       const scopePaths = t.scopePaths ?? [];
-      if (t.status === 'RUNNING' || t.activeRun || ownershipTasks.has(t.id)) {
+      if (t.status === 'RUNNING' || t.activeRun || owners.has(t.id)) {
         runningTasks.push({
           id: t.id,
           projectId: t.projectId,
           scopePaths,
-          workspace: ownershipTasks.get(t.id) ?? (t.workspace || null),
+          workspace: owners.get(t.id) ?? (t.workspace || null),
         });
       } else if (t.status === 'QUEUED' && proj && !t.stopRequested) {
         queuedTasks.push({
@@ -395,6 +455,9 @@ export class Scheduler {
           queueKey: queueKeys.get(t.id) ?? t.queueKey ?? t.createdAt ?? 0,
           scopePaths,
           workspace: t.workspace || null,
+          workspaceReserved:
+            reservations.has(t.workspace) && reservations.get(t.workspace) !== t.id,
+          recoveryExpired: !recoveryDispatchCurrent(this.store, t),
           developerPreference: t.developerPreference ?? null,
           failedIntegrationId: t.pendingReassign?.failedIntegrationId ?? null,
           blockedReasons: blocksByTask.get(t.id) ?? [],
