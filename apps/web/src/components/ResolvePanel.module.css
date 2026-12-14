@@ -1,0 +1,137 @@
+.panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 20px;
+  max-width: 812px;
+  margin: 20px auto 32px;
+  overflow-wrap: anywhere;
+}
+
+.panel :where(h2, h3, p, ul, dl, dd) {
+  margin: 0;
+}
+
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.heading h2 {
+  font: 500 var(--text-xl) / 1.35 var(--font-display);
+}
+
+.note {
+  composes: callout from '../styles/alert.module.css';
+}
+
+.warning {
+  composes: callout warn from '../styles/alert.module.css';
+}
+
+.roles {
+  composes: fieldset from './Dialog.module.css';
+}
+
+.roles legend {
+  padding: 0 0 10px;
+  font-weight: 500;
+}
+
+.list {
+  list-style: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xl);
+  padding: 0;
+}
+
+.list li {
+  padding: 12px 16px;
+}
+
+.list li + li,
+.scope div + div {
+  border-top: 1px solid var(--line);
+}
+
+.list code {
+  display: block;
+}
+
+.list p,
+.panel label + p,
+.panel label + p + p {
+  margin-top: 4px;
+  font-size: var(--text-sm);
+  line-height: 1.25rem;
+  color: var(--ink-2);
+}
+
+.panel label,
+.actions,
+.dialog header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.panel label {
+  font-weight: 500;
+}
+
+.panel input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+}
+
+.scope div {
+  display: grid;
+  grid-template-columns: 30% minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  font-size: var(--text-sm);
+}
+
+.scope dt {
+  color: var(--ink-2);
+}
+
+.actions {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+
+.dialog {
+  composes: surface from '../styles/form.module.css';
+  composes: dialog from './Dialog.module.css';
+  overflow-wrap: anywhere;
+}
+
+.dialog header {
+  justify-content: space-between;
+}
+
+.dialog .note {
+  margin-block: 20px;
+}
+
+@media (max-width: 480px) {
+  .panel {
+    gap: 16px;
+  }
+  .actions {
+    gap: 6px;
+  }
+  .actions button {
+    padding-inline: 10px;
+    height: auto;
+    min-height: 44px;
+    white-space: normal;
+  }
+}

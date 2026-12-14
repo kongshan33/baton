@@ -19,6 +19,7 @@ import { PolicyBanner } from './components/PolicyBanner';
 import { PolicyDiffDrawer } from './components/PolicyDiffDrawer';
 import { ReportView } from './components/ReportView';
 import { RunningTasks } from './components/RunningTasks';
+import { OriginalRequest, ReturnToRequest } from './components/OriginalRequest';
 import { RunningView } from './components/RunningView';
 import { TodaySections, SavedResults } from './components/TodaySections';
 import { TodayViewActions } from './components/TodayViewActions';
@@ -76,7 +77,8 @@ function matchesNeed(page: ConsolePage, item: NeedsYouItem) {
     !origin ||
     origin.projectId !== item.projectId ||
     origin.itemId !== item.itemId ||
-    (origin.requestId && origin.requestId !== (item.requestId ?? item.retry?.requestId)) ||
+    (origin.requestId ?? '') !== (item.requestId ?? item.retry?.requestId ?? '') ||
+    (origin.needTask && origin.needTask !== item.taskId) ||
     (origin.decisionId && origin.decisionId !== item.retry?.decisionId) ||
     (origin.kind && origin.kind !== item.kind) ||
     (origin.createdAt && origin.createdAt !== String(item.createdAt))
@@ -90,6 +92,11 @@ function matchesNeed(page: ConsolePage, item: NeedsYouItem) {
       origin.generation === String(item.mergeBlock?.generation) &&
       (!origin.needTask || origin.needTask === item.taskId)
     );
+  if (origin.returnId && (page.kind === 'agents' || page.kind === 'settings')) {
+    const taskId = page.kind === 'agents' ? page.routingTask : origin.needTask;
+    return !!taskId && !!origin.requestId && item.taskId === taskId;
+  }
+  if (item.retry && origin.decisionId !== item.retry.decisionId) return false;
   if (page.kind === 'agents') return !!page.routingTask && item.taskId === page.routingTask;
   if (page.kind === 'merge') return !!page.entry && needEntryId(item) === page.entry;
   if (page.kind === 'task') return item.taskId === page.taskId;
@@ -241,8 +248,21 @@ export function Console({
     if (page.kind === 'draft' && originItem) setOpenedNotice(page);
   }, [page, originItem]);
   const missingNotice = !!page.need && !originItem;
-  const previousTaskId =
-    page.kind === 'agents' ? page.routingTask : 'taskId' in page ? page.taskId : undefined;
+  const selectedTask =
+    page.kind === 'running'
+      ? page.taskId
+      : page.kind === 'agents'
+        ? page.routingTask
+        : page.need?.needTask;
+  const selectedTarget =
+    selectedTask && page.need?.itemId && page.need.requestId && page.need.projectId === project.id
+      ? {
+          projectId: project.id,
+          taskId: selectedTask,
+          itemId: page.need.itemId,
+          requestId: page.need.requestId,
+        }
+      : null;
   const isOwner = identity.role === 'owner';
   const userConsole = identity.identity === 'user' && identity.via === 'command_center';
   const current = !!data && !!items;
@@ -563,44 +583,53 @@ export function Console({
             )}
           </p>
         )}
-        {page.need && !originItem && (
-          <section role="status">
-            <p>
-              {needsQuery.error
-                ? tr(
-                    '无法核对当前事项，请刷新。',
-                    'Unable to verify this item. Refresh to try again.',
-                  )
-                : !needs
-                  ? tr('正在核对待办…', 'Checking this item…')
-                  : tr(
-                      '原事项已处理、已变化或不在当前权限范围内。请查看最新待办。',
-                      'This item was resolved, changed or is no longer available. Review current items.',
+        {missingNotice &&
+          (!needs ? (
+            <section role="status">
+              {needsQuery.error || unavailable ? (
+                <>
+                  <p>
+                    {tr(
+                      '无法核对当前事项，请刷新。',
+                      'Unable to verify this item. Refresh to try again.',
                     )}
-            </p>
-            {needsQuery.error && (
-              <button type="button" className={b.secondary} onClick={() => void refresh()}>
-                {tr('刷新', 'Refresh')}
-              </button>
-            )}
-            {needs && previousTaskId && page.need.projectId === project.id && (
-              <button
-                type="button"
-                className={b.secondary}
-                onClick={() => openPage({ kind: 'task', taskId: previousTaskId }, true)}
-              >
-                {tr('查看任务现状', 'View current task')}
-              </button>
-            )}
-            <button
-              type="button"
-              className={b.ghost}
-              onClick={() => openPage({ kind: 'home', focusNeeds: true }, true)}
-            >
-              {tr('查看最新待办', 'View current items')}
-            </button>
-          </section>
-        )}
+                  </p>
+                  <button type="button" className={b.secondary} onClick={() => void refresh()}>
+                    {tr('刷新', 'Refresh')}
+                  </button>
+                </>
+              ) : (
+                tr('正在核对待办…', 'Checking this item…')
+              )}
+            </section>
+          ) : (
+            <OriginalRequest
+              key={JSON.stringify([page, canWrite])}
+              onInbox={() => openPage({ kind: 'home', focusNeeds: true }, true)}
+              lookup={
+                canWrite && selectedTarget && page.kind === 'running'
+                  ? {
+                      actor: identity.id,
+                      target: selectedTarget,
+                      returnId: page.need?.returnId,
+                      navigate: openPage,
+                      refresh,
+                    }
+                  : undefined
+              }
+            />
+          ))}
+        {originItem &&
+          selectedTarget &&
+          page.need?.returnId &&
+          (page.kind === 'agents' || page.kind === 'settings') && (
+            <ReturnToRequest
+              key={JSON.stringify([selectedTarget, page.need.returnId, page.kind])}
+              target={selectedTarget}
+              returnId={page.need.returnId}
+              navigate={(next) => openPage(next, true)}
+            />
+          )}
         {page.kind === 'inspection' ? (
           <section>
             {inspection && inspection.kind === 'inspection' ? (
@@ -702,7 +731,8 @@ export function Console({
           </section>
         ) : page.kind === 'running' ? (
           <RunningView
-            key={JSON.stringify([project.id, page.taskId])}
+            key={JSON.stringify([project.id, page.taskId, page.need])}
+            actorId={identity.id}
             processing={
               projection
                 ? (projection.sections.processing?.items.find(
@@ -717,19 +747,13 @@ export function Console({
             onOpenAgents={() =>
               openPage({ kind: 'agents', routingTask: page.taskId, need: page.need })
             }
-            routingItem={
-              page.need
-                ? originItem
-                : needs?.find(
-                    (item) => item.taskId === page.taskId && item.retry?.action === 'retry_routing',
-                  )
-            }
+            routingItem={originItem}
+            requestItems={needs ?? []}
+            returnId={page.need?.returnId}
+            navigate={openPage}
             owner={current && isOwner}
             manage={current && (isOwner || identity.role === 'coordinator')}
             userConsole={current && userConsole}
-            onRoutingResolved={() => {
-              if (page.need) openPage({ kind: 'running', taskId: page.taskId }, true);
-            }}
           />
         ) : page.kind === 'waiver' ? (
           <CircuitBreakWaiverView
@@ -780,8 +804,13 @@ export function Console({
             workflow={project.workflow}
             manage={isOwner && userConsole}
             routingTask={page.routingTask}
-            onOpenTask={(id) =>
-              page.need ? openPage({ kind: 'running', taskId: id, need: page.need }) : openTask(id)
+            onOpenTask={
+              page.need?.returnId
+                ? undefined
+                : (id) =>
+                    page.need
+                      ? openPage({ kind: 'running', taskId: id, need: page.need })
+                      : openTask(id)
             }
           />
         ) : page.kind === 'settings' ? (

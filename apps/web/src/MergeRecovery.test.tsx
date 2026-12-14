@@ -5,7 +5,7 @@ import { MergeQueueView } from './components/MergeQueueView';
 import { ReportView } from './components/ReportView';
 import { ACTION_TIMEOUT_MS, TIMEOUT_REASON } from './hooks/useAction';
 import { httpError, installService, project, renderWithQuery } from './test-helpers';
-import type { MergeQueueEntry, MergeRecoveryView } from './types';
+import type { MergeQueueEntry, MergeRecoveryView, NeedsYouItem } from './types';
 
 const targetRef = 'release';
 const revision = '2'.repeat(40);
@@ -143,8 +143,15 @@ describe('42.1.2 queue recovery', () => {
 
   it('rereads a 409 once and never replays an action on the new cause', async () => {
     let current = target;
+    let unlock: (() => void) | undefined;
+    let pause = false;
     const service = installService({
-      merge_queue_list: () => queue(current),
+      merge_queue_list: () =>
+        pause
+          ? new Promise((resolve) => {
+              unlock = () => resolve(queue(current));
+            })
+          : queue(current),
       merge_recover: () => {
         current = identity;
         throw httpError(409, 'stale');
@@ -154,6 +161,15 @@ describe('42.1.2 queue recovery', () => {
     fireEvent.click(await screen.findByRole('button', { name: '重新检查' }));
     expect(await screen.findByText(/user.email/)).toBeVisible();
     expect(screen.getByText(/条目或权限已变化/)).toBeVisible();
+    await waitFor(() => expect(button('刷新队列')).toBeEnabled());
+    pause = true;
+    fireEvent.click(button('刷新队列'));
+    expect(button('重新检查')).toBeDisabled();
+    fireEvent.click(button('重新检查'));
+    await waitFor(() => expect(unlock).toBeDefined());
+    await act(async () => unlock!());
+    await waitFor(() => expect(button('重新检查')).toBeEnabled());
+    expect(screen.queryByText(/条目或权限已变化/)).toBeNull();
     expect(writes(service)).toEqual([
       { method: 'merge_recover', params: { ...target.binding, action: 'recheck' } },
     ]);
@@ -170,6 +186,7 @@ describe('42.1.2 queue recovery', () => {
     fireEvent.click(await screen.findByRole('button', { name: '移出队列' }));
     fireEvent.click(button('移出'));
     expect(await screen.findByText(/条目或权限已变化/)).toBeVisible();
+    expect(screen.queryByText(/user.email|原预期提交|核对目标和交付依据/)).toBeNull();
     expect(screen.queryByRole('button', { name: /移出队列|重新检查/ })).toBeNull();
     expect(service.calls.map(({ method }) => method)).toEqual([
       'merge_queue_list',
@@ -319,6 +336,7 @@ describe('42.1.3 remote receipt and local sync', () => {
       await vi.advanceTimersByTimeAsync(ACTION_TIMEOUT_MS);
     });
     expect(screen.getByText(TIMEOUT_REASON)).toBeVisible();
+    expect(screen.getByText(/未重发操作/)).toBeVisible();
     await act(async () => late({ entryId: 'e1', accepted: true }));
     expect(screen.queryByText(/请求已受理/)).toBeNull();
     expect(service.calls.map((c) => c.method)).toEqual([
@@ -352,5 +370,137 @@ describe('42.1.3 remote receipt and local sync', () => {
     renderWithQuery(<ReportView project={project} taskId="t1" needs={[]} />);
     await waitFor(() => expect(screen.getByTestId('report-l0')).toHaveTextContent(label));
     expect(screen.getByTestId('decision-summary')).toHaveTextContent(detail);
+  });
+});
+
+describe('42.5 original queue exception', () => {
+  const need: NeedsYouItem = {
+    itemId: 'merge:e1:1',
+    projectId: project.id,
+    projectName: project.name,
+    taskId: 't1',
+    kind: 'merge_blocked',
+    createdAt: target.block!.firstSeen,
+    mergeBlock: target.block!,
+    summary: '原目标分支缺失',
+    noticeSummary: '合并受阻',
+    link: '/?project=p&view=merge&entry=e1&itemId=merge%3Ae1%3A1&generation=1',
+  };
+
+  it('shows the retained work and the original generation in expanded evidence', () => {
+    renderWithQuery(
+      <MergeQueueView
+        project={project}
+        data={queue(target)}
+        entryId="e1"
+        originItem={need}
+        canWrite
+      />,
+    );
+    expect(screen.getByText(/原候选和排队位置已保留/)).toBeVisible();
+    const summary = screen.getByText('核对目标和交付依据');
+    fireEvent.click(summary);
+    const evidence = summary.closest('details')!;
+    expect(evidence).toHaveTextContent('Libitu · 原目标 release → origin/release');
+    expect(evidence).toHaveTextContent('第 1 次阻塞');
+    expect(evidence).toHaveTextContent('原候选 c1');
+    expect(button('重新检查')).toBeEnabled();
+  });
+
+  it.each([
+    { link: need.link + '&generation=2' },
+    { link: need.link + '&entry=e2' },
+    { createdAt: 1 },
+    { mergeBlock: { ...need.mergeBlock!, expectedHead: 'changed' } },
+  ])('keeps an ambiguous or replaced notice off the queue controls %#', (patch) => {
+    renderWithQuery(
+      <MergeQueueView
+        project={project}
+        data={queue(target)}
+        entryId="e1"
+        originItem={{ ...need, ...patch }}
+        canWrite
+      />,
+    );
+    expect(screen.getByText(/原条目已变化/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /重新检查|移出队列/ })).toBeNull();
+  });
+
+  it('cannot apply a delayed acknowledgement to a replacement block at the same entry', async () => {
+    let finish!: (reply: unknown) => void;
+    const service = installService({
+      merge_recover: () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    });
+    const page = (view: MergeRecoveryView) => (
+      <MergeQueueView project={project} data={queue(view)} entryId="e1" canWrite />
+    );
+    const { rerender } = renderWithQuery(page(target));
+    fireEvent.click(button('重新检查'));
+    rerender(page(identity));
+    expect(button('重新检查')).toBeDisabled();
+    await act(async () => finish({ entryId: 'e1', accepted: true }));
+    expect(screen.getByText(/原记录已变化/)).toBeVisible();
+    expect(screen.queryByText(/请求已受理/)).toBeNull();
+    expect(screen.getByText(/user.email/)).toBeVisible();
+    expect(writes(service)).toEqual([
+      { method: 'merge_recover', params: { ...target.binding, action: 'recheck' } },
+    ]);
+  });
+
+  it('discards a late access refusal after leaving the original project', async () => {
+    let reject!: (error: Error) => void;
+    const other = { ...project, id: 'other', name: 'Other' };
+    const service = installService({
+      merge_queue_list: ({ projectId }) =>
+        queue(
+          projectId === other.id
+            ? { ...identity, binding: { ...identity.binding, projectId: other.id } }
+            : target,
+        ),
+      merge_recover: () =>
+        new Promise((_, fail) => {
+          reject = fail;
+        }),
+    });
+    const page = (selected: typeof project) => (
+      <MergeQueueView key={selected.id} project={selected} entryId="e1" canWrite />
+    );
+    const { rerender } = renderWithQuery(page(project));
+    fireEvent.click(await screen.findByRole('button', { name: '重新检查' }));
+    rerender(page(other));
+    await screen.findByText(/user.email/);
+    await act(async () => reject(httpError(403, 'forbidden')));
+    expect(screen.queryByText(/条目或权限已变化/)).toBeNull();
+    expect(button('重新检查')).toBeEnabled();
+    expect(writes(service)).toEqual([
+      { method: 'merge_recover', params: { ...target.binding, action: 'recheck' } },
+    ]);
+  });
+
+  it.each([
+    { remoteName: 'another' },
+    { commitHash: '1'.repeat(40) },
+    { pushError: 'awaiting_remote_proof' },
+  ])('hides remote retry when the receipt contradicts the row %#', (patch) => {
+    renderWithQuery(<MergeQueueView project={project} data={queue(failed, patch)} canWrite />);
+    expect(screen.getByText(/无法核实原条目/)).toBeVisible();
+    expect(screen.queryByRole('button', { name: /推送|检查本地|撤销合并/ })).toBeNull();
+  });
+
+  it.each([
+    ['auth', '远端认证失败'],
+    ['protected', '远端分支受保护'],
+    ['hook_failed', '推送钩子未通过'],
+  ])('explains the %s refusal and limits recovery to the original push', (pushError, reason) => {
+    renderWithQuery(
+      <MergeQueueView project={project} data={queue(failed, { pushError })} canWrite />,
+    );
+    expect(screen.getByText(new RegExp(reason))).toBeVisible();
+    expect(screen.getByText(/原合并提交已保留/)).toBeVisible();
+    expect(button('重试推送')).toBeEnabled();
+    expect(screen.queryByRole('button', { name: /检查本地|移出队列/ })).toBeNull();
   });
 });

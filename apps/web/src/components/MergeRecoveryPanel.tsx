@@ -59,7 +59,6 @@ export function MergeRecoveryPanel({
   const queued = entry.state === 'queued' && !revision && (push === null || push === 'not_pushed');
   const preparing = ['rebasing', 'verifying', 'merging'].includes(entry.state) && !revision;
   const checkTarget = block || queued || preparing;
-  const summary = receiptSummary(view);
   const permitted = (action: MergeRecoveryAction) => canWrite && permitsRecovery(entry, action);
   const withdraw = permitted('withdraw');
   const primary = permitted('recheck')
@@ -69,6 +68,7 @@ export function MergeRecoveryPanel({
       : permitted('retry_push')
         ? 'retry_push'
         : null;
+  const summary = receiptSummary(view, primary === 'retry_push');
   const dialog = useRef<HTMLDialogElement>(null);
   const headingId = useId();
   const active = isExecuting(entry.execution);
@@ -89,6 +89,24 @@ export function MergeRecoveryPanel({
     : tr('接受记录待核对', 'Acceptance unverified');
   const first = order?.[0]?.id === entry.id;
   const failed = push === 'failed';
+  const refusal =
+    failed &&
+    (entry.pushError === 'auth'
+      ? tr(
+          '远端认证失败。请先在原 Git 工具恢复登录和写入权限。',
+          'Remote authentication failed. Restore sign-in and write access in your Git tool.',
+        )
+      : entry.pushError === 'protected'
+        ? tr(
+            '远端分支受保护。请先核对原分支的推送规则。',
+            'The remote branch is protected. Review its push rules first.',
+          )
+        : entry.pushError === 'hook_failed'
+          ? tr(
+              '推送钩子未通过。请先核对仓库的钩子要求。',
+              'A push hook failed. Review the repository hook requirements first.',
+            )
+          : null);
   const attention = !!block || push === 'unknown' || localSync === 'pending';
 
   return (
@@ -138,8 +156,8 @@ export function MergeRecoveryPanel({
         <div className={s.guide}>
           <strong>
             {tr(
-              '队首已暂停，本项目后续合并将等待。',
-              'This queue is paused. Later merges in this project will wait.',
+              '队首已暂停，原候选和排队位置已保留。本项目后续合并将等待。',
+              'The queue is paused. The original candidate keeps its place. Later merges in this project will wait.',
             )}
           </strong>
           <span>{blockGuidance(block)}</span>
@@ -236,7 +254,7 @@ export function MergeRecoveryPanel({
               </code>
             </li>
           </ul>
-          {push === 'failed' && entry.pushError && <p className={s.errInline}>{entry.pushError}</p>}
+          {refusal && <p className={s.errInline}>{refusal}</p>}
           <div className={cx(s.guide, push === 'failed' && s.boxDanger)}>
             {done
               ? tr(
@@ -255,6 +273,21 @@ export function MergeRecoveryPanel({
       <ExecutionStatus execution={entry.execution} />
       <details className={s.evidence}>
         <summary>{tr('核对目标和交付依据', 'Review target and delivery evidence')}</summary>
+        <div>
+          {project.name} · {tr('原目标', 'Original target')} <code>{targetRef}</code>
+          {remoteName && (
+            <span>
+              {' '}
+              → {remoteName}/{targetRef}
+            </span>
+          )}
+        </div>
+        {block && (
+          <div>
+            {tr(`第 ${block.generation} 次阻塞`, `Block generation ${block.generation}`)} ·{' '}
+            {tr('首次发现', 'First seen')} {stamp(block.firstSeen) ?? '—'}
+          </div>
+        )}
         <div>
           {tr('条目', 'Entry')} <code>{entry.id}</code> · {tr('任务', 'Task')}{' '}
           <code>{entry.taskId}</code>

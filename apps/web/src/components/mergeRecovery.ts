@@ -4,6 +4,7 @@ import type {
   MergeDeliveryReceipt,
   MergeQueueEntry,
   MergeRecoveryAction,
+  MergeRecoveryBinding,
   MergeRecoveryView,
   NeedsYouItem,
 } from '../types';
@@ -53,16 +54,29 @@ export function mergeNoticeText(item: NeedsYouItem) {
     .join(' · ');
 }
 
+function mergeLink(item: NeedsYouItem) {
+  if (!item.link.startsWith('/?')) return null;
+  const params = new URLSearchParams(item.link.slice(2));
+  if (
+    ['project', 'view', 'entry'].some((name) => params.getAll(name).length !== 1) ||
+    params.get('view') !== 'merge' ||
+    params.get('project') !== item.projectId
+  )
+    return null;
+  return params;
+}
+
 export function validBlockNotice(item: NeedsYouItem) {
   const block = item.mergeBlock;
-  if (!block || !item.taskId || !item.link.startsWith('/?')) return false;
-  const params = new URLSearchParams(item.link.slice(2));
+  const params = mergeLink(item);
+  if (!block || !item.taskId || !params) return false;
   return (
     item.kind === 'merge_blocked' &&
+    item.createdAt === block.firstSeen &&
     item.itemId === `merge:${block.entryId}:${block.generation}` &&
-    params.get('view') === 'merge' &&
-    params.get('project') === item.projectId &&
     params.get('entry') === block.entryId &&
+    params.getAll('itemId').length === 1 &&
+    params.getAll('generation').length === 1 &&
     params.get('itemId') === item.itemId &&
     params.get('generation') === String(block.generation)
   );
@@ -82,6 +96,8 @@ export function matchesBlock(entry: MergeQueueEntry, item: NeedsYouItem) {
     entry.id === origin.entryId &&
     block.generation === origin.generation &&
     block.reason === origin.reason &&
+    block.firstSeen === origin.firstSeen &&
+    block.expectedHead === origin.expectedHead &&
     block.targetRef === origin.targetRef &&
     block.operationId === origin.operationId
   );
@@ -90,6 +106,8 @@ export function matchesBlock(entry: MergeQueueEntry, item: NeedsYouItem) {
 export function matchesMergeNotice(entry: MergeQueueEntry, item: NeedsYouItem, projectId: string) {
   if (item.projectId !== projectId || !item.taskId || entry.taskId !== item.taskId) return false;
   if (item.kind === 'merge_blocked') return matchesBlock(entry, item);
+  const params = mergeLink(item);
+  if (!params || params.get('entry') !== entry.id || params.has('generation')) return false;
   if (entry.recovery && (!validRecovery(entry, projectId) || entry.recovery.block)) return false;
   if (entry.state === 'reverted' || entry.revertedByTaskId) return false;
   if (item.kind === 'push_unknown') return unknownPush(entry);
@@ -108,8 +126,23 @@ export function matchesMergeNotice(entry: MergeQueueEntry, item: NeedsYouItem, p
 // Older projections encoded a missing remote receipt as a push error.
 export function unknownPush(entry: MergeQueueEntry) {
   if (entry.recovery) return entry.recovery.receipt?.push === 'unknown';
+  return missingPushProof(entry.pushError);
+}
+
+function missingPushProof(reason?: string) {
   return ['unconfirmed', 'awaiting_remote_proof', 'unknown', 'timeout', 'network'].includes(
-    entry.pushError ?? '',
+    reason ?? '',
+  );
+}
+
+export function sameRecovery(a: MergeRecoveryBinding, b?: MergeRecoveryBinding) {
+  return (
+    !!b &&
+    a.projectId === b.projectId &&
+    a.entryId === b.entryId &&
+    a.entryVersion === b.entryVersion &&
+    a.generation === b.generation &&
+    a.operationId === b.operationId
   );
 }
 
@@ -126,6 +159,9 @@ export function validRecovery(entry: MergeQueueEntry, projectId: string) {
       (typeof binding.operationId === 'string' && !!binding.operationId)) &&
     !!receipt.targetRef &&
     (!entry.targetBranch || entry.targetBranch === receipt.targetRef) &&
+    (!entry.remoteName || entry.remoteName === receipt.remoteName) &&
+    (!entry.commitHash || !receipt.revision || entry.commitHash === receipt.revision) &&
+    (!missingPushProof(entry.pushError) || receipt.push === 'unknown') &&
     (block === null
       ? binding.generation === null
       : !!block &&
@@ -193,8 +229,11 @@ export function syncLabel(local: MergeDeliveryReceipt['localSync']) {
       : tr('无本地同步回执', 'No local sync receipt');
 }
 
-export function receiptSummary({ receipt, allowedActions }: MergeRecoveryView) {
-  const { push, localSync, targetRef } = receipt;
+export function receiptSummary(
+  view: MergeRecoveryView,
+  retry = view.allowedActions.includes('retry_push'),
+) {
+  const { push, localSync, targetRef } = view.receipt;
   if (push === 'unknown')
     return {
       label: pushLabel(push),
@@ -209,10 +248,10 @@ export function receiptSummary({ receipt, allowedActions }: MergeRecoveryView) {
         localSync === 'synced'
           ? tr('本地已合并 · 推送失败', 'Merged locally · Push failed')
           : tr('推送失败', 'Push failed'),
-      detail: allowedActions.includes('retry_push')
+      detail: retry
         ? tr(
-            '远端拒绝推送。修复原因后可重试原提交，不会强制推送。',
-            'The remote rejected the push. Resolve the cause before retrying the same commit. No force push.',
+            '远端拒绝推送。原合并提交已保留。解决问题后只向原远端重试该提交，不会强制推送。',
+            'The remote rejected the push. The merge commit is preserved. Resolve the cause before retrying that commit on the same remote. No force push.',
           )
         : tr('请核对推送记录，当前不能重试。', 'Review the push record. A retry is unavailable.'),
     };

@@ -137,58 +137,6 @@
   min-width: 180px;
 }
 
-.sbomList {
-  list-style: none;
-  margin: 0 0 12px;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-btn);
-  overflow: hidden;
-  font:
-    12px/1.6 ui-monospace,
-    Menlo,
-    monospace;
-}
-
-.sbomItem {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
-  border-bottom: 1px solid var(--line);
-}
-
-.sbomItem:last-child {
-  border-bottom: 0;
-}
-
-.sbomAdd {
-  background: var(--gray-alpha-100);
-  color: var(--ink);
-}
-
-.sbomUpdate {
-  background: var(--warn-bg);
-  color: var(--warn-ink);
-}
-
-.sbomRemove {
-  color: var(--neutral);
-  text-decoration: line-through;
-}
-
-.sbomMark {
-  font-weight: 500;
-  width: 14px;
-  flex: none;
-}
-
-.sbomLicense {
-  margin-left: auto;
-  color: var(--ink-2);
-  font-size: var(--text-2xs);
-}
-
 .escalateList {
   display: grid;
   gap: 10px;

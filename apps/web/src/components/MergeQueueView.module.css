@@ -319,6 +319,13 @@
   margin: 16px auto 0;
 }
 
+.response {
+  max-width: 812px;
+  margin: 16px auto;
+  overflow-wrap: anywhere;
+  font-size: var(--text-sm);
+}
+
 .recovery {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -438,21 +445,17 @@
   .record li {
     padding: 10px 12px;
   }
-}
 
-.record code {
-  overflow-wrap: anywhere;
-}
-
-@media (width < 600px) {
-  .record li {
-    flex-wrap: wrap;
+  .focused ul.record li {
+    flex-direction: column;
   }
+
   .record li > :last-child {
     max-width: 100%;
     overflow-wrap: anywhere;
   }
-  .recovery .actions button {
+
+  .response button {
     min-height: 44px;
   }
 }

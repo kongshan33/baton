@@ -80,6 +80,20 @@ function renderRunning(
 ) {
   const service = installService({
     tasks_get: () => detail,
+    task_stop_get: () => ({
+      projectId: project.id,
+      taskId: detail.task.id,
+      version: 'stop-v1',
+      operationId: detail.execution?.operationId ?? null,
+      attemptId: detail.execution?.attemptId ?? null,
+      status: detail.task.status,
+      accepted: false,
+      stopConfirmed: false,
+      executionHeld: !!detail.execution,
+      state: detail.execution ? 'active' : 'inactive',
+      canCancel: true,
+      duplicate: false,
+    }),
     checkpoint_list: () => checkpoints,
     integration_models_list: () => [
       {
@@ -230,24 +244,56 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
   });
 
   it('shows the checkout command and closes a manually handed-off task', async () => {
-    const { service } = renderRunning(
-      makeDetail({
-        task: makeTask({ status: 'PAUSED', activeRun: null, handedOffBranch: 'baton/manual' }),
-      }),
-      [],
-      { tasks_cancel: () => makeTask({ status: 'CANCELLED', activeRun: null }) },
-    );
+    const detail = makeDetail({
+      task: makeTask({ status: 'PAUSED', activeRun: null, handedOffBranch: 'baton/manual' }),
+    });
+    const stop = {
+      projectId: project.id,
+      taskId: detail.task.id,
+      operationId: null,
+      attemptId: null,
+      version: 'stop-v1',
+      status: 'PAUSED',
+      accepted: false,
+      stopConfirmed: false,
+      executionHeld: false,
+      state: 'inactive',
+      canCancel: true,
+      duplicate: false,
+    };
+    const closed = {
+      ...stop,
+      status: 'CANCELLED',
+      canCancel: false,
+      accepted: true,
+      stopConfirmed: true,
+      state: 'stopped',
+    };
+    const { service } = renderRunning(detail, [], {
+      task_stop_get: ({ idempotencyKey }) => (idempotencyKey ? closed : stop),
+      task_stop_request: () => {
+        detail.task = makeTask({ status: 'CANCELLED', activeRun: null });
+        return closed;
+      },
+    });
     expect(await screen.findByDisplayValue('git checkout baton/manual')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '继续' })).not.toBeInTheDocument();
     await userEvent
       .setup()
-      .click(screen.getByRole('button', { name: '我已手动处理完，取消此任务' }));
-    expect(service.calls.some((c) => c.method === 'tasks_cancel')).toBe(false);
+      .click(await screen.findByRole('button', { name: '我已手动处理完，取消此任务' }));
+    expect(service.calls.some((c) => c.method === 'task_stop_request')).toBe(false);
     await userEvent.setup().click(screen.getByRole('button', { name: '确定取消' }));
     expect(service.calls).toContainEqual({
-      method: 'tasks_cancel',
-      params: { taskId: 't-42', expectedStatus: 'PAUSED' },
+      method: 'task_stop_request',
+      params: {
+        projectId: project.id,
+        taskId: 't-42',
+        version: 'stop-v1',
+        idempotencyKey: expect.any(String),
+      },
     });
+    expect(await screen.findByText('已确认停写，任务已取消')).toBeVisible();
+    expect(service.calls.some((c) => c.method === 'tasks_cancel')).toBe(false);
   });
 
   it('renders branch, worktree, candidate identity, and "无路由记录" when no routing decisions exist', async () => {
@@ -813,41 +859,31 @@ describe('CircuitBreakWaiverView (Task 37.3)', () => {
     );
   });
 
-  it('approves new dependency SBOM diff and triggers cache rebuild', async () => {
-    const user = userEvent.setup();
-    const { service } = renderWaiver({
-      dependencyApproval: {
-        ecosystem: 'npm',
-        lockfileHash: 'sha256-lock-abc123',
-        sbomDiff: [
-          { name: 'zod', change: 'added', toVersion: '3.24.0', license: 'MIT' },
-          {
-            name: 'vitest',
-            change: 'updated',
-            fromVersion: '2.0.0',
-            toVersion: '2.1.0',
-            dev: true,
+  it('routes dependency decisions to the inbox without exposing a legacy preview or direct build', async () => {
+    const service = installService({
+      tasks_get: () =>
+        makeDetail({
+          dependencyApproval: {
+            ecosystem: 'npm',
+            lockfileHash: 'sha256-lock-abc123',
+            sbomDiff: [{ name: 'zod', change: 'added', toVersion: '3.24.0' }],
           },
-        ],
-      },
+        }),
     });
-
-    const card = screen.getByTestId('dependency-sbom-card');
-    expect(card).toHaveTextContent('zod 3.24.0');
-    expect(card).toHaveTextContent('vitest 2.0.0 → 2.1.0 (dev)');
-
-    await user.click(within(card).getByRole('button', { name: '批准并重建依赖缓存' }));
-    await waitFor(() => {
-      expect(
-        service.calls.some(
-          (c) =>
-            c.method === 'deps_cache_build' &&
-            c.params.projectId === project.id &&
-            c.params.ecosystem === 'npm' &&
-            c.params.lockfileHash === 'sha256-lock-abc123',
-        ),
-      ).toBe(true);
-    });
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <CircuitBreakWaiverView taskId="t-42" projectId={project.id} />
+      </QueryClientProvider>,
+    );
+    const card = await screen.findByTestId('dependency-sbom-card');
+    expect(card).not.toHaveTextContent(/zod|sha256-lock/);
+    expect(within(card).queryByRole('button')).toBeNull();
+    expect(within(card).getByRole('link', { name: '查看最新待办' })).toHaveAttribute(
+      'href',
+      '/?project=p&view=needs',
+    );
+    expect(service.calls.some((c) => c.method === 'deps_cache_build')).toBe(false);
   });
 
   it('issues hunk-bound Waiver (waiver_issue) or opens contract revision on ESCALATE', async () => {
@@ -958,7 +994,9 @@ describe('42.4.2 processing details', () => {
     const { service } = renderRunning(makeDetail({ execution }), [], {}, { ...row, ...delta });
     await screen.findByRole('heading', { name: '修复登录超时后不跳转' });
     expect(screen.queryByRole('button', { name: '取消任务' })).toBeNull();
-    expect(service.calls.some((c) => c.method === 'tasks_cancel')).toBe(false);
+    expect(
+      service.calls.some((c) => c.method === 'tasks_cancel' || c.method === 'task_stop_request'),
+    ).toBe(false);
   });
 
   it('requires confirmation and does not count waiting for stop as finished', async () => {
@@ -968,6 +1006,8 @@ describe('42.4.2 processing details', () => {
     const dialog = screen.getByRole('dialog', { name: '请求取消任务？' });
     expect(dialog).toHaveTextContent('等待所有执行者停止写入');
     await user.click(within(dialog).getByRole('button', { name: '不取消' }));
-    expect(service.calls.some((c) => c.method === 'tasks_cancel')).toBe(false);
+    expect(
+      service.calls.some((c) => c.method === 'tasks_cancel' || c.method === 'task_stop_request'),
+    ).toBe(false);
   });
 });

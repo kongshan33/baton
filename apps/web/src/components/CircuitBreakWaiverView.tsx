@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import type { RunningTaskDetail } from './RunningView';
 import { useState } from 'react';
 import { api } from '../api';
-import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
@@ -68,7 +67,7 @@ export interface CircuitBreakWaiverViewProps {
   projectId: string;
   task?: CircuitBreakTaskSummary | null;
   circuitBreak?: CircuitBreakContext | null;
-  dependencyApproval?: DependencyApprovalContext | null;
+  hasDependency?: boolean;
   escalations?: EscalationItem[];
   onResolved?: (
     kind: 'circuit_break' | 'dependency' | 'waiver' | 'revise',
@@ -85,7 +84,7 @@ function makeIdempotencyKey(prefix: string, suffix: string): string {
 /**
  * Human adjudication view for v0.8 (Task 37.3, R32.4, R32.5, R32.9, R34.6):
  * 1. Circuit break 3-way choice: extend 1 round / handoff branch / abandon
- * 2. New dependency SBOM diff approval & cache rebuild
+ * 2. Direct dependency decisions back to the bound inbox request
  * 3. Anti-sabotage / protected-path ESCALATE hunk-bound Waiver issuance or contract revision
  */
 export function waiverContext(detail: RunningTaskDetail) {
@@ -104,20 +103,6 @@ export function waiverContext(detail: RunningTaskDetail) {
   const depReq = detail.requests.find(
     (r) => r.status === 'open' && r.kind === 'dependency_cache_missing',
   );
-  const dependencyCtx: DependencyApprovalContext | null =
-    detail.dependencyApproval ??
-    (depReq
-      ? {
-          requestId: depReq.id,
-          ecosystem: String(depReq.meta?.ecosystem ?? 'npm'),
-          lockfileHash: depReq.lockfileHash ?? String(depReq.meta?.lockfileHash ?? 'unknown'),
-          summary: depReq.question,
-          sbomDiff: Array.isArray(depReq.meta?.sbomDiff)
-            ? (depReq.meta.sbomDiff as SbomDiffEntry[])
-            : [],
-        }
-      : null);
-
   const escalations: EscalationItem[] = (detail.gateChecks ?? [])
     .filter((g) => g.status === 'ESCALATE')
     .map((g) => ({
@@ -128,7 +113,11 @@ export function waiverContext(detail: RunningTaskDetail) {
       offending: g.offending ?? [],
     }));
 
-  return { circuitBreak: circuitBreakCtx, dependencyApproval: dependencyCtx, escalations };
+  return {
+    circuitBreak: circuitBreakCtx,
+    hasDependency: !!(detail.dependencyApproval || depReq),
+    escalations,
+  };
 }
 
 export function CircuitBreakWaiverView(props: CircuitBreakWaiverViewProps) {
@@ -138,17 +127,24 @@ export function CircuitBreakWaiverView(props: CircuitBreakWaiverViewProps) {
 function WaiverDetail(props: CircuitBreakWaiverViewProps) {
   const { tr } = useI18n();
   const query = useQuery({
-    queryKey: ['task-detail', props.taskId],
+    queryKey: ['task-detail', props.taskId, props.projectId],
     queryFn: () => api<RunningTaskDetail>('tasks_get', { taskId: props.taskId }),
   });
-  if (!query.data)
+  if (
+    !query.data ||
+    query.error ||
+    query.data.task.id !== props.taskId ||
+    query.data.task.projectId !== props.projectId
+  )
     return (
       <div>
         <button type="button" className={p.back} onClick={props.onBack}>
           {tr('← 返回', '← Back')}
         </button>
         <p role={query.error ? 'alert' : 'status'}>
-          {query.error?.message ?? tr('正在读取任务…', 'Loading task…')}
+          {query.error || query.data
+            ? tr('无法核对原任务，请返回待办。', 'Cannot verify this task. Return to the inbox.')
+            : tr('正在读取任务…', 'Loading task…')}
         </p>
       </div>
     );
@@ -166,7 +162,7 @@ function WaiverControls({
   projectId,
   task,
   circuitBreak,
-  dependencyApproval,
+  hasDependency,
   escalations = [],
   onResolved,
   onOpenRevise,
@@ -177,7 +173,6 @@ function WaiverControls({
   const [handoffBranch, setHandoffBranch] = useState(defaultBranch);
   const [confirmAbandon, setConfirmAbandon] = useState(false);
   const [cbResult, setCbResult] = useState<string | null>(null);
-  const [depResult, setDepResult] = useState<string | null>(null);
   const [waiverReasons, setWaiverReasons] = useState<Record<string, string>>({});
   const [waivedKeys, setWaivedKeys] = useState<Record<string, string>>({});
   const [waiverError, setWaiverError] = useState<Record<string, string | null>>({});
@@ -224,24 +219,6 @@ function WaiverControls({
     onResolved?.('circuit_break', res);
   });
 
-  const depRebuildAction = useAction(async () => {
-    if (!dependencyApproval) return;
-    const res = await api('deps_cache_build', {
-      projectId,
-      ecosystem: dependencyApproval.ecosystem,
-      lockfileHash: dependencyApproval.lockfileHash,
-      idempotencyKey: makeIdempotencyKey('deps_cache_build', dependencyApproval.lockfileHash),
-    });
-    const shortHash = dependencyApproval.lockfileHash.slice(0, 12);
-    setDepResult(
-      tr(
-        `已批准依赖变更并触发缓存重建（${shortHash}）。`,
-        `Dependency change approved; cache rebuild triggered (${shortHash}).`,
-      ),
-    );
-    onResolved?.('dependency', res);
-  });
-
   async function handleIssueWaiver(item: EscalationItem, hunk: EscalationHunk, key: string) {
     const reason = (waiverReasons[key] ?? '').trim();
     if (!reason) {
@@ -275,7 +252,7 @@ function WaiverControls({
     }
   }
 
-  const hasAny = Boolean(circuitBreak || dependencyApproval || escalations.length > 0);
+  const hasAny = Boolean(circuitBreak || hasDependency || escalations.length > 0);
 
   const heading = onBack && (
     <div>
@@ -465,83 +442,23 @@ function WaiverControls({
         </article>
       )}
 
-      {dependencyApproval && (
+      {hasDependency && (
         <article className={s.card} data-testid="dependency-sbom-card">
-          <div className={s.cardHeader}>
-            <span className={s.kindTag}>{tr('新增依赖审批', 'Dependency approval')}</span>
-            <h2 className={s.title}>
-              {tr('核对 SBOM 差异并重建依赖缓存', 'Review SBOM diff and rebuild dependency cache')}
-            </h2>
-          </div>
+          <h2 className={s.title}>
+            {tr('依赖构建需要单独批准', 'Dependency build requires separate approval')}
+          </h2>
           <p className={s.desc}>
-            {dependencyApproval.summary ||
-              tr(
-                '候选改动引入了新的或变更的第三方依赖，需在指挥台核对 SBOM 差异后批准重建依赖缓存。',
-                'Candidate changes introduced new or updated third-party dependencies. Review the SBOM diff before approving a dependency cache rebuild.',
-              )}
+            {tr(
+              '请从原待办核对包版本、锁文件和本次构建范围，再决定是否批准。',
+              'Open the original item to review versions, lockfiles and scope before deciding.',
+            )}
           </p>
-          <div className={s.metaRow}>
-            <span>
-              {tr('生态：', 'Ecosystem: ')}
-              <code>{dependencyApproval.ecosystem}</code>
-            </span>
-            <span>
-              {tr('Lockfile 哈希：', 'Lockfile hash: ')}
-              <code>{dependencyApproval.lockfileHash}</code>
-            </span>
-          </div>
-
-          {dependencyApproval.sbomDiff.length > 0 ? (
-            <ul className={s.sbomList} aria-label={tr('依赖 SBOM 差异', 'Dependency SBOM diff')}>
-              {dependencyApproval.sbomDiff.map((dep, i) => (
-                <li
-                  key={`${dep.name}-${i}`}
-                  className={cx(
-                    s.sbomItem,
-                    dep.change === 'added' && s.sbomAdd,
-                    dep.change === 'updated' && s.sbomUpdate,
-                    dep.change === 'removed' && s.sbomRemove,
-                  )}
-                >
-                  <span className={s.sbomMark} aria-hidden="true">
-                    {dep.change === 'added' ? '+' : dep.change === 'removed' ? '-' : '~'}
-                  </span>
-                  <span>
-                    {dep.name}{' '}
-                    {dep.change === 'updated'
-                      ? `${dep.fromVersion ?? '?'} → ${dep.toVersion ?? '?'}`
-                      : (dep.toVersion ?? dep.fromVersion ?? '')}
-                    {dep.dev ? ' (dev)' : ''}
-                  </span>
-                  {dep.license && <span className={s.sbomLicense}>{dep.license}</span>}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className={s.desc}>
-              {tr(
-                '未提供逐项包清单，请核对上方 lockfile 哈希后决定是否重建缓存。',
-                'No package-level diff provided. Verify the lockfile hash above before rebuilding the cache.',
-              )}
-            </p>
-          )}
-
-          <ActionButton
-            type="button"
-            state={depRebuildAction.state}
-            error={depRebuildAction.error}
-            timedOut={depRebuildAction.timedOut}
-            pendingLabel={tr('重建缓存中…', 'Rebuilding cache…')}
-            onClick={() => void depRebuildAction.run()}
+          <a
+            className={b.secondary}
+            href={'/?' + new URLSearchParams({ project: projectId, view: 'needs' })}
           >
-            {tr('批准并重建依赖缓存', 'Approve & rebuild cache')}
-          </ActionButton>
-
-          {depResult && (
-            <p className={s.resultNote} role="status">
-              {depResult}
-            </p>
-          )}
+            {tr('查看最新待办', 'View current items')}
+          </a>
         </article>
       )}
 

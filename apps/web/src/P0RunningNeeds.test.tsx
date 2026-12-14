@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RunningView, type RunningTaskDetail } from './components/RunningView';
 import { installService, project, renderApp, httpError } from './test-helpers';
 import { needHref } from './model';
-import type { Task, NeedsYouItem } from './types';
+import type { Task, NeedsYouItem, ResolveAction, ResolveReceipt } from './types';
 
 function makeTask(patch: Partial<Task> = {}): Task {
   return {
@@ -315,24 +315,69 @@ const blocked = () =>
     ],
   });
 
+const target = { projectId: 'p', taskId: 't-p0', itemId: item.itemId, requestId: 'r/1' };
+const retryDetail: ResolveAction = {
+  ...target,
+  kind: 'routing',
+  path: needHref(item),
+  returnId: 'original',
+  version: 'current',
+  candidateId: 'c-99',
+  roles: [],
+  canRetryRouting: true,
+  canContinueAfterPass: false,
+  blockedBy: null,
+  dependency: null,
+  queueOnly: false,
+};
+const retryReceipt: ResolveReceipt = {
+  ...target,
+  ticket: 'original-ticket',
+  action: 'retry_routing',
+  duplicate: true,
+  attemptId: null,
+  certification: 'none',
+  continuation: 'requeued',
+  dependency: 'none',
+  buildJobId: null,
+};
+
 describe('41.4.3 Web decision origin', () => {
-  it('resolves a task notification against the current item before enabling the original request', async () => {
-    history.replaceState(null, '', '/?project=p&task=t-p0&itemId=task%3At-p0');
+  it.each([
+    '/?project=p&task=t-p0&itemId=task%3At-p0',
+    needHref(item) + '&requestId=other',
+    needHref(item) + '&running=other',
+    needHref(item) + '&task=other',
+  ])(
+    'does not upgrade an incomplete or ambiguous notification to a current decision %s',
+    async (url) => {
+      history.replaceState(null, '', url);
+      const service = installService({
+        identity: () => consoleOwner,
+        tasks_get: blocked,
+        resolve_action_get: () => retryDetail,
+      });
+      service.needs = [item];
+      renderApp();
+      expect(await screen.findByText(/原事项已处理、已变化/)).toBeVisible();
+      expect(
+        service.calls.some((c) => ['tasks_get', 'resolve_action_get'].includes(c.method)),
+      ).toBe(false);
+    },
+  );
+  it('resolves a complete generic task notification to the original request', async () => {
+    history.replaceState(null, '', needHref(item).replace('running=', 'task='));
     const service = installService({
       identity: () => consoleOwner,
       tasks_get: blocked,
       checkpoint_list: () => [],
+      resolve_action_get: () => retryDetail,
     });
     service.needs = [item];
     renderApp();
     expect(await screen.findByRole('button', { name: '重试派工' })).toBeEnabled();
-    expect(Object.fromEntries(new URLSearchParams(location.search))).toMatchObject({
-      project: 'p',
-      itemId: item.itemId,
-      running: 't-p0',
-      decisionId: 'd+1',
-      requestId: 'r/1',
-    });
+    expect(service.calls.find((c) => c.method === 'resolve_action_get')?.params).toEqual(target);
+    expect(new URLSearchParams(location.search).get('running')).toBe('t-p0');
   });
   it('leaves a running task read-only for cancellation without execution metadata', async () => {
     renderRunning(makeDetail({ task: makeTask({ status: 'RUNNING' }) }));
@@ -352,9 +397,14 @@ describe('41.4.3 Web decision origin', () => {
       tasks_get: () =>
         resolved ? makeDetail({ task: makeTask({ status: 'QUEUED' }) }) : blocked(),
       checkpoint_list: () => [],
-      tasks_resume: () => {
+      resolve_action_get: ({ returnId }) => ({
+        ...retryDetail,
+        version: returnId ? 'fresh' : 'current',
+      }),
+      resolve_receipt_get: () => retryReceipt,
+      resolve_action_set: () => {
         resolved = true;
-        return { resumed: true, duplicate: true };
+        return retryReceipt;
       },
     });
     const user = userEvent.setup();
@@ -378,16 +428,34 @@ describe('41.4.3 Web decision origin', () => {
     await user.click(await screen.findByRole('button', { name: '前往 Agent 舰队' }));
     expect(new URLSearchParams(location.search).get('itemId')).toBe(item.itemId);
     await user.click(await screen.findByRole('button', { name: /返回任务/ }));
-    expect(new URLSearchParams(location.search)).toEqual(params);
+    await waitFor(() => expect(new URLSearchParams(location.search).get('running')).toBe('t-p0'));
+    params.set('returnId', 'original');
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual(
+      Object.fromEntries(params),
+    );
+    expect(
+      service.calls.some(
+        (c) => c.method === 'resolve_action_get' && c.params.returnId === 'original',
+      ),
+    ).toBe(true);
     expect(screen.queryByText(/仅本任务允许同源/)).toBeNull();
     await user.click(await screen.findByRole('button', { name: '重试派工' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: '重试派工' })).toBeNull());
-    expect(service.calls.filter((c) => c.method === 'tasks_resume')).toEqual([
-      { method: 'tasks_resume', params: { taskId: 't-p0', requestId: 'r/1' } },
+    expect(service.calls.filter((c) => c.method === 'resolve_action_set')).toEqual([
+      {
+        method: 'resolve_action_set',
+        params: {
+          ...target,
+          version: 'fresh',
+          action: 'retry_routing',
+          idempotencyKey: expect.any(String),
+        },
+      },
     ]);
-    expect(new URLSearchParams(location.search).has('itemId')).toBe(false);
+    expect(service.calls.some((c) => c.method === 'tasks_resume')).toBe(false);
     expect(screen.queryByText(/已启动任务/)).toBeNull();
-    expect(await screen.findByText(/此请求已处理/)).toBeVisible();
+    expect(await screen.findByText(/已读回原操作/)).toBeVisible();
+    await user.click(await screen.findByRole('button', { name: '查看任务进度' }));
     expect(await screen.findByText(/排队中|等待调度/)).toBeVisible();
   });
 
@@ -397,7 +465,8 @@ describe('41.4.3 Web decision origin', () => {
       identity: () => consoleOwner,
       tasks_get: blocked,
       checkpoint_list: () => [],
-      tasks_resume: () => {
+      resolve_action_get: () => retryDetail,
+      resolve_action_set: () => {
         service.needs = [{ ...item, retry: { ...item.retry!, requestId: 'r2', decisionId: 'd2' } }];
         throw httpError(409, 'stale');
       },
@@ -407,7 +476,7 @@ describe('41.4.3 Web decision origin', () => {
     await userEvent.setup().click(await screen.findByRole('button', { name: '重试派工' }));
     expect(await screen.findByText(/原事项已处理、已变化/)).toBeVisible();
     expect(screen.queryByRole('button', { name: '重试派工' })).toBeNull();
-    expect(service.calls.filter((c) => c.method === 'tasks_resume')).toHaveLength(1);
+    expect(service.calls.filter((c) => c.method === 'resolve_action_set')).toHaveLength(1);
     await userEvent.setup().click(screen.getByRole('button', { name: '查看最新待办' }));
     expect((await screen.findByRole('link', { name: '去处理' })).getAttribute('href')).toContain(
       'requestId=r2',
@@ -453,7 +522,8 @@ describe('41.4.3 Web decision origin', () => {
       identity: () => consoleOwner,
       tasks_get: blocked,
       checkpoint_list: () => [],
-      tasks_resume: () => {
+      resolve_action_get: () => retryDetail,
+      resolve_action_set: () => {
         throw httpError(409, 'stale');
       },
     });
@@ -461,11 +531,157 @@ describe('41.4.3 Web decision origin', () => {
     renderApp();
     await userEvent.setup().click(await screen.findByRole('button', { name: '重试派工' }));
     expect(await screen.findByText(/请刷新并核对最新待办/)).toBeVisible();
-    expect(service.calls.filter((c) => c.method === 'tasks_resume')).toEqual([
-      { method: 'tasks_resume', params: { taskId: 't-p0', requestId: 'r/1' } },
+    expect(service.calls.some((c) => c.method === 'tasks_resume')).toBe(false);
+    expect(service.calls.filter((c) => c.method === 'resolve_action_set')).toEqual([
+      {
+        method: 'resolve_action_set',
+        params: {
+          ...target,
+          version: 'current',
+          action: 'retry_routing',
+          idempotencyKey: expect.any(String),
+        },
+      },
     ]);
     expect(service.calls.filter((c) => c.method === 'needs_you_list').length).toBeGreaterThan(1);
   });
+
+  it('returns from settings only after checking the original locator and clears prior choices', async () => {
+    const user = userEvent.setup();
+    history.replaceState(null, '', needHref(item));
+    const service = installService({
+      identity: () => consoleOwner,
+      tasks_get: blocked,
+      checkpoint_list: () => [],
+      resolve_action_get: ({ returnId }) => ({
+        ...retryDetail,
+        version: returnId ? 'fresh' : 'initial',
+        canRetryRouting: false,
+        canContinueAfterPass: true,
+        roles: [
+          {
+            roleKey: returnId ? 'fresh-key' : 'old-key',
+            integrationId: 'claude',
+            version: '2',
+            role: 'reviewer',
+            reason: 'identity_changed',
+            status: 'expired',
+            canRetry: true,
+            expectedCertificationRuns: 1,
+            mayConsumeModelQuota: true,
+          },
+        ],
+      }),
+    });
+    service.needs = [item];
+    renderApp();
+    const control = () => screen.findByRole('checkbox', { name: '复验通过后继续本次派工' });
+    await user.click(await control());
+    await user.click(screen.getByRole('button', { name: '前往设置' }));
+    expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+      project: 'p',
+      view: 'settings',
+      itemId: item.itemId,
+      needTask: item.taskId,
+      requestId: 'r/1',
+      returnId: 'original',
+    });
+    await user.click(await screen.findByRole('button', { name: /返回任务 · 原事项/ }));
+    expect(await control()).not.toBeChecked();
+    expect(service.calls.filter((c) => c.method === 'resolve_action_get').at(-1)?.params).toEqual({
+      ...target,
+      returnId: 'original',
+    });
+    expect(service.calls.some((c) => c.method === 'resolve_action_set')).toBe(false);
+  });
+
+  it.each(['approve_dependency', 'reject_dependency'] as const)(
+    'opens one dependency request from its task and sends only %s',
+    async (action) => {
+      const user = userEvent.setup();
+      history.replaceState(null, '', '/?project=p&running=t-p0');
+      const depItem = { ...item, retry: undefined, requestId: 'r/1' };
+      const reply: ResolveReceipt = {
+        ...retryReceipt,
+        action,
+        duplicate: false,
+        continuation: 'none',
+        dependency: action === 'approve_dependency' ? 'approved' : 'rejected',
+      };
+      const response: ResolveAction = {
+        ...retryDetail,
+        kind: 'dependency',
+        path: needHref(depItem),
+        canRetryRouting: false,
+        dependency: {
+          digest: 'exact-preview',
+          scope: 'one_cache_build',
+          ecosystem: 'npm',
+          previousLockfileHash: 'prior',
+          lockfileHash: 'next',
+          changes: [{ name: 'extra', from: null, to: '2.4.0' }],
+          files: ['package-lock.json'],
+          scripts: false,
+          network: true,
+        },
+      };
+      const service = installService({
+        identity: () => consoleOwner,
+        tasks_get: () =>
+          makeDetail({
+            requests: [
+              {
+                id: 'r/1',
+                taskId: 't-p0',
+                specVersion: 1,
+                kind: 'dependency_cache_missing',
+                answer: null,
+                status: 'open',
+                question: '构建依赖？',
+              },
+            ],
+          }),
+        checkpoint_list: () => [],
+        resolve_action_get: () => response,
+        resolve_action_set: () => reply,
+        resolve_receipt_get: () =>
+          action === 'approve_dependency' ? { ...reply, buildJobId: 'build-1' } : reply,
+      });
+      service.needs = [depItem];
+      renderApp();
+      await user.click(await screen.findByRole('button', { name: '查看原事项' }));
+      const approve = action === 'approve_dependency';
+      await user.click(
+        await screen.findByRole('button', { name: approve ? '批准本次构建' : '拒绝本次构建' }),
+      );
+      expect(
+        await screen.findByText(approve ? /尚未确认创建构建任务/ : /已拒绝，本次不会联网或构建/),
+      ).toBeVisible();
+      expect(service.calls.filter((c) => c.method === 'resolve_action_set')).toEqual([
+        {
+          method: 'resolve_action_set',
+          params: {
+            ...target,
+            version: 'current',
+            idempotencyKey: expect.any(String),
+            action,
+            previewDigest: 'exact-preview',
+          },
+        },
+      ]);
+      if (approve) {
+        await user.click(screen.getByRole('button', { name: '查询回执' }));
+        expect(await screen.findByText('build-1')).toBeVisible();
+      }
+      expect(
+        service.calls.some((c) =>
+          ['tasks_answer', 'deps_cache_build', 'deps_scripts_set', 'tasks_resume'].includes(
+            c.method,
+          ),
+        ),
+      ).toBe(false);
+    },
+  );
 
   const check = {
     operationId: 'op1',
@@ -484,18 +700,45 @@ describe('41.4.3 Web decision origin', () => {
       execution: { ...check, state: 'unknown', stopRequested: true, allowedActions: [] },
     });
     let accepted = false;
+    const stop = {
+      projectId: project.id,
+      taskId: detail.task.id,
+      operationId: check.operationId,
+      attemptId: check.attemptId,
+      version: 'stop-v1',
+      status: 'RUNNING',
+      accepted: false,
+      stopConfirmed: false,
+      executionHeld: true,
+      state: 'active',
+      canCancel: true,
+      duplicate: false,
+    };
+    const unknown = { ...stop, canCancel: false, accepted: true, state: 'unknown' };
     const { service } = renderRunning(detail, {
       tasks_get: () => (accepted ? pending : detail),
-      tasks_cancel: () => {
+      task_stop_get: ({ idempotencyKey }) => (idempotencyKey ? unknown : stop),
+      task_stop_request: () => {
         accepted = true;
-        return pending.task;
+        return unknown;
       },
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole('button', { name: '取消任务' }));
     await user.click(screen.getByRole('button', { name: '确定取消' }));
     expect(await screen.findByText(/仍保留占用/)).toBeVisible();
-    expect(screen.getByText(/取消请求已受理，尚未确认停写/)).toBeVisible();
+    expect(await screen.findByText('已收到取消请求')).toBeVisible();
+    expect(screen.getByText(/执行状态未知，等待核对停写/)).toBeVisible();
+    expect(await screen.findByText(/工作区仍被占用，不派发替补/)).toBeVisible();
+    const write = service.calls.find((c) => c.method === 'task_stop_request')!;
+    expect(service.calls).toContainEqual({
+      method: 'task_stop_get',
+      params: {
+        taskId: 't-p0',
+        projectId: project.id,
+        idempotencyKey: write.params.idempotencyKey,
+      },
+    });
     expect(screen.queryByText('已取消')).toBeNull();
     expect(screen.queryByRole('button', { name: '取消任务' })).toBeNull();
     expect(service.calls.filter((c) => c.method === 'tasks_get').length).toBeGreaterThan(1);

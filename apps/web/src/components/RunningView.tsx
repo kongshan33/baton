@@ -1,5 +1,9 @@
+import { needHref } from '../model';
+import { readConsolePage, type ConsolePage } from '../navigate';
+import { ResolveSession } from './ResolveSession';
 import { rejectionLabel, waitLabel } from './routingLabels';
 import { ExecutionStatus, isExecuting } from './ExecutionStatus';
+import { TaskStopProgress, useTaskStop } from './TaskStop';
 import { DeliveryQuality } from './DeliveryQuality';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
@@ -185,6 +189,7 @@ export interface RunningTaskDetail {
 }
 
 export interface RunningViewProps {
+  actorId?: string;
   taskId: string;
   processing?: TodayProcessing | null;
   project: ProjectView;
@@ -194,7 +199,9 @@ export interface RunningViewProps {
   owner?: boolean;
   userConsole?: boolean;
   manage?: boolean;
-  onRoutingResolved?: () => void;
+  requestItems?: NeedsYouItem[];
+  returnId?: string;
+  navigate?: (page: ConsolePage) => void;
   onOpenAgents?: () => void;
 }
 
@@ -567,12 +574,10 @@ function GenericNeedCard({
 
 function CancelTaskDialog({
   task,
-  pending,
   onClose,
   onConfirm,
 }: {
   task: Task;
-  pending: boolean;
   onClose: () => void;
   onConfirm: () => void;
 }) {
@@ -588,9 +593,6 @@ function CancelTaskDialog({
       className={cx(f.surface, d.dialog, s.cancelDialog)}
       aria-labelledby={heading}
       onClose={onClose}
-      onCancel={(event) => {
-        if (pending) event.preventDefault();
-      }}
     >
       <div className={s.cancelTitle}>
         <h2 className={d.heading} id={heading}>
@@ -600,7 +602,6 @@ function CancelTaskDialog({
           className={b.icon}
           type="button"
           aria-label={tr('关闭', 'Close')}
-          disabled={pending}
           onClick={() => ref.current?.close()}
         >
           ×
@@ -614,16 +615,11 @@ function CancelTaskDialog({
         )}
       </p>
       <div className={s.cancelActions}>
-        <button
-          type="button"
-          className={b.ghost}
-          disabled={pending}
-          onClick={() => ref.current?.close()}
-        >
+        <button type="button" className={b.ghost} onClick={() => ref.current?.close()}>
           {tr('不取消', 'Keep running')}
         </button>
-        <button type="button" className={b.primary} disabled={pending} onClick={onConfirm}>
-          {pending ? tr('正在取消…', 'Cancelling…') : tr('确定取消', 'Confirm cancel')}
+        <button type="button" className={b.danger} onClick={onConfirm}>
+          {tr('确定取消', 'Confirm cancel')}
         </button>
       </div>
     </dialog>
@@ -678,7 +674,20 @@ function CandidateDiff({
   );
 }
 
-export function RunningView({
+export function RunningView(props: RunningViewProps) {
+  // An open confirmation or write callback belongs to just one console and task.
+  const key = JSON.stringify([
+    props.actorId,
+    props.project.id,
+    props.taskId,
+    props.owner,
+    props.userConsole,
+  ]);
+  return <RunningTask key={key} {...props} />;
+}
+
+function RunningTask({
+  actorId,
   taskId,
   processing,
   project,
@@ -689,11 +698,12 @@ export function RunningView({
   owner = false,
   userConsole = false,
   manage = false,
-  onRoutingResolved,
+  requestItems,
+  returnId,
+  navigate,
 }: RunningViewProps) {
   const { locale, tr } = useI18n();
   const client = useQueryClient();
-  const [cancelAccepted, setCancelAccepted] = useState(false);
 
   const detailQuery = useQuery({
     queryKey: ['task-detail', taskId, project.id],
@@ -704,7 +714,6 @@ export function RunningView({
       const t = query.state.data?.task;
       return t?.status === 'QUEUED' ||
         t?.stopRequested === 'cancel' ||
-        (cancelAccepted && t && !['DONE', 'CANCELLED', 'FAILED'].includes(t.status)) ||
         routingItem ||
         isExecuting(query.state.data?.execution)
         ? 2000
@@ -776,20 +785,6 @@ export function RunningView({
   });
 
   const [cancelTarget, setCancelTarget] = useState<string | null>(null);
-  // A prompt may not survive loss of the visible task, operation or grant.
-  useEffect(() => {
-    setCancelTarget(null);
-  }, [
-    task?.id,
-    task?.version,
-    detail?.execution?.operationId,
-    detail?.execution?.attemptId,
-    detail?.execution?.state,
-    processing?.canCancel,
-    processing?.stopPending,
-    manage,
-    userConsole,
-  ]);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
   // invalid_model model-change state
@@ -822,104 +817,25 @@ export function RunningView({
       client.invalidateQueries({ queryKey: ['needs-you'] }),
     ]);
 
-  const cancelTaskAction = useAction(
-    async (expectedStatus: Status) => {
-      try {
-        const current = await api<Task>('tasks_cancel', { taskId, expectedStatus });
-        if (
-          current.id !== taskId ||
-          current.projectId !== project.id ||
-          (current.status !== 'CANCELLED' && current.stopRequested !== 'cancel')
-        ) {
-          throw new Error(
-            tr(
-              '尚未核实取消结果，正在重新读取任务。',
-              'Cancellation unconfirmed. Checking the task.',
-            ),
-          );
-        }
-      } catch (error) {
-        if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
-          if ([401, 403].includes(error.status))
-            void client.invalidateQueries({ queryKey: ['identity'] });
-          throw new Error(
-            tr(
-              '取消未获确认，请刷新并核对执行记录与权限。',
-              'Cancellation unconfirmed. Refresh and check execution details and access.',
-            ),
-          );
-        }
-        throw error;
-      }
-    },
-    {
-      onSuccess() {
-        setCancelTarget(null);
-        setCancelAccepted(true);
-        void refreshAll();
-      },
-      onError() {
-        setCancelTarget(null);
-        void refreshAll();
-      },
-    },
-  );
+  const stop = useTaskStop({
+    actorId,
+    userConsole,
+    projectId: project.id,
+    taskId,
+    task,
+    execution: detail?.execution,
+    authorized: userConsole && owner && manage,
+    refresh: refreshAll,
+  });
+  // A prompt may not survive loss of the visible task, operation or grant.
+  useEffect(() => {
+    setCancelTarget(null);
+  }, [stop.version, detail?.execution?.state, processing?.canCancel, processing?.stopPending]);
 
   const pauseTask = useAction(async () => {
     await api('tasks_pause', { taskId });
     await refreshAll();
   });
-
-  const [receipt, setReceipt] = useState<{ requestId: string; duplicate: boolean } | null>(null);
-  const retryRouting = useAction(
-    async (requestId: string) => {
-      try {
-        const result = await api<{ resumed: boolean; duplicate?: boolean }>('tasks_resume', {
-          taskId,
-          requestId,
-        });
-        if (!result.resumed)
-          throw new Error(
-            tr('未确认重新排队，请刷新。', 'Requeue not confirmed. Refresh the task.'),
-          );
-        setReceipt({ requestId, duplicate: !!result.duplicate });
-      } catch (error) {
-        await refreshAll();
-        if (error instanceof ApiError && (error.status === 409 || error.status === 403)) {
-          if (error.status === 403) void client.invalidateQueries({ queryKey: ['identity'] });
-          throw new Error(
-            error.status === 403
-              ? tr(
-                  '没有重试权限，请刷新后联系所有者。',
-                  'Cannot retry. Refresh and contact the owner.',
-                )
-              : error.details.code === 'no_eligible' || error.details.code === 'quota_limited'
-                ? tr(
-                    '派工仍受阻，请核对认证和额度后重试。',
-                    'Still blocked. Check certification and quota before retrying.',
-                  )
-                : tr(
-                    '派工请求已变化或执行尚未停止。请刷新并核对最新待办。',
-                    'The request changed or execution has not stopped. Refresh and check current items.',
-                  ),
-          );
-        }
-        throw error;
-      }
-    },
-    {
-      onSuccess: () => {
-        onRoutingResolved?.();
-        void refreshAll();
-      },
-    },
-  );
-
-  const { reset: resetRetry } = retryRouting;
-  const retryId = routingItem?.retry?.requestId;
-  useEffect(() => {
-    resetRetry();
-  }, [resetRetry, retryId]);
 
   const resumeTaskAction = useAction(async () => {
     await api('tasks_resume', { taskId });
@@ -1127,6 +1043,13 @@ export function RunningView({
     );
   }
 
+  const selectedTarget =
+    routingItem?.itemId &&
+    originRequestId &&
+    routingItem.projectId === project.id &&
+    routingItem.taskId === taskId
+      ? { projectId: project.id, taskId, itemId: routingItem.itemId, requestId: originRequestId }
+      : undefined;
   const isTerminal =
     task.status === 'DONE' || task.status === 'FAILED' || task.status === 'CANCELLED';
   if (originRequestId && (!originRequest || isTerminal)) {
@@ -1141,7 +1064,21 @@ export function RunningView({
               : tr('待办已变化', 'Item changed')
         }
       >
-        {originRequest && <h2>{originRequest.question || routingItem?.summary}</h2>}
+        <TaskStopProgress stop={stop} />
+        {selectedTarget && owner && userConsole && actorId && navigate && (
+          <ResolveSession
+            actor={actorId}
+            target={selectedTarget}
+            returnId={returnId}
+            navigate={navigate}
+            refresh={refreshAll}
+          />
+        )}
+        {originRequest &&
+          originRequest.meta?.action !== 'retry_routing' &&
+          originRequest.kind !== 'dependency_cache_missing' && (
+            <h2>{originRequest.question || routingItem?.summary}</h2>
+          )}
         <p role="status">
           {originRequest
             ? tr(
@@ -1168,9 +1105,9 @@ export function RunningView({
     !processing.mergeEntryId
       ? processing
       : undefined;
-  const cancelPending = !isTerminal && (task.stopRequested === 'cancel' || cancelAccepted);
+  const cancelPending = stop.accepted && !stop.stopped;
   const waitingForStop =
-    cancelPending ||
+    stop.waiting ||
     !!currentProcessing?.stopPending ||
     (isTerminal && isExecuting(execution)) ||
     (!isTerminal &&
@@ -1179,6 +1116,7 @@ export function RunningView({
         execution?.state === 'stopping' ||
         execution?.state === 'unknown'));
   const cancelKey = JSON.stringify([
+    stop.version,
     project.id,
     task.id,
     task.specVersion,
@@ -1190,18 +1128,18 @@ export function RunningView({
   ]);
   const canCancel =
     userConsole &&
+    owner &&
     manage &&
     !isTerminal &&
     !waitingForStop &&
     !task.stopRequested &&
-    (processing === undefined || currentProcessing?.canCancel === true) &&
-    cancelTaskAction.state !== 'pending' &&
-    (execution
-      ? isExecuting(execution) && execution.allowedActions.includes('tasks_cancel')
-      : !task.activeRun &&
-        !task.stopRequested &&
-        task.status !== 'RUNNING' &&
-        task.status !== 'RECOVERING');
+    // Today puts a task with a decision in that section only. If a processing
+    // row is present, it must also authorize cancellation of this exact task.
+    (processing == null || currentProcessing?.canCancel === true) &&
+    !!stop.version &&
+    (isExecuting(execution)
+      ? execution?.allowedActions.includes('tasks_cancel')
+      : !task.activeRun && task.status !== 'RUNNING' && task.status !== 'RECOVERING');
   const statusInfo = STATUS_LABEL[task.status] ?? {
     text: task.status,
     en: task.status,
@@ -1212,6 +1150,8 @@ export function RunningView({
     task.stopRequested === 'revision' ||
     detail.activeRevision?.revision.state === 'applying';
 
+  const allowRevision =
+    !waitingForStop || (isRevisionStopWindow && !cancelPending && !stop.pending && !stop.blocked);
   const activeRevision = detail.activeRevision;
   const stopNeedsDecision =
     ['timed_out', 'confirmed'].includes(activeRevision?.revision.stopStatus ?? '') &&
@@ -1242,12 +1182,8 @@ export function RunningView({
       : (detail.candidates.at(-1)?.scopeViolations ?? []);
   const hasScopeViolation = Boolean(scopeReq || (!originRequest && scopeViolationFiles.length > 0));
 
-  // Circuit break / Dependency SBOM / ESCALATE detection for CircuitBreakWaiverView (37.3)
-  const {
-    circuitBreak: circuitBreakCtx,
-    dependencyApproval: dependencyCtx,
-    escalations,
-  } = waiverContext(
+  // Circuit breaking and waivers retain their independent decisions.
+  const { circuitBreak: circuitBreakCtx, escalations } = waiverContext(
     originRequest
       ? {
           ...detail,
@@ -1270,21 +1206,24 @@ export function RunningView({
   const gateChecks = detail.gateChecks ?? [];
   // Unified "Needs You" decision cards (P0-2)
   const routingRequest = openRequests.find((r) => r.meta?.action === 'retry_routing');
+  const dependencyRequest = openRequests.find((r) => r.kind === 'dependency_cache_missing');
+  const recovery = routingRequest ?? dependencyRequest;
   const retry = routingItem?.retry;
-  const currentRetry =
-    routingRequest &&
-    retry?.action === 'retry_routing' &&
+  const currentRecovery =
+    recovery &&
+    recovery.id === selectedTarget?.requestId &&
     task.status === 'WAITING_INPUT' &&
     !task.stopRequested &&
     !task.activeRun &&
     !isExecuting(execution) &&
-    routingRequest.specVersion === task.specVersion &&
-    routingRequest.taskId === taskId &&
-    retry.reason === routingRequest.meta?.reason &&
-    routingItem?.projectId === project.id &&
-    routingItem.taskId === taskId &&
-    retry.requestId === routingRequest.id &&
-    retry.decisionId === routingRequest.meta?.decisionId;
+    recovery.specVersion === task.specVersion &&
+    recovery.taskId === taskId &&
+    (routingRequest
+      ? retry?.action === 'retry_routing' &&
+        retry.reason === routingRequest.meta?.reason &&
+        retry.requestId === routingRequest.id &&
+        retry.decisionId === routingRequest.meta?.decisionId
+      : !retry);
   const unhandledOpenRequests = openRequests.filter(
     (r) =>
       r.taskId === task.id &&
@@ -1319,7 +1258,7 @@ export function RunningView({
       isInvalidModel ||
       hasScopeViolation ||
       circuitBreakCtx ||
-      dependencyCtx ||
+      dependencyRequest ||
       escalations.length > 0 ||
       showHumanAcceptanceCard ||
       genericOpenRequests.length > 0,
@@ -1475,13 +1414,15 @@ export function RunningView({
         meta={
           <>
             <span className={cx(s.tag, statusToneClass(statusInfo.tone))}>
-              {execution?.state === 'unknown'
+              {stop.unknown
                 ? tr('执行状态未知', 'Execution unknown')
-                : cancelPending && execution?.stopConfirmed
-                  ? tr('等待任务状态更新', 'Awaiting task update')
-                  : waitingForStop
-                    ? tr('等待停写确认', 'Waiting for stop confirmation')
-                    : tr(statusInfo.text, statusInfo.en)}
+                : stop.pending
+                  ? tr('正在请求取消', 'Requesting cancellation')
+                  : stop.blocked
+                    ? tr('请重新核对', 'Review required')
+                    : waitingForStop
+                      ? tr('等待停写确认', 'Waiting for stop confirmation')
+                      : tr(statusInfo.text, statusInfo.en)}
             </span>
             <span className={cx(s.tag, s.tagGray)}>
               {tr(`契约 v${task.specVersion}`, `Contract v${task.specVersion}`)}
@@ -1529,18 +1470,25 @@ export function RunningView({
                 {task.stopRequested === 'pause' ? tr('正在暂停…', 'Pausing…') : tr('暂停', 'Pause')}
               </ActionButton>
             )}
-            {manage && task.status === 'PAUSED' && !task.handedOffBranch && !waitingForStop && (
-              <ActionButton
-                type="button"
-                variant="secondary"
-                state={resumeTaskAction.state}
-                error={resumeTaskAction.error}
-                pendingLabel={tr('继续中…', 'Resuming…')}
-                onClick={() => void resumeTaskAction.run()}
-              >
-                {tr('继续', 'Resume')}
-              </ActionButton>
-            )}
+            {manage &&
+              task.status === 'PAUSED' &&
+              !task.handedOffBranch &&
+              !waitingForStop &&
+              !task.stopRequested &&
+              !task.activeRun &&
+              !isExecuting(execution) &&
+              !recovery && (
+                <ActionButton
+                  type="button"
+                  variant="secondary"
+                  state={resumeTaskAction.state}
+                  error={resumeTaskAction.error}
+                  pendingLabel={tr('继续中…', 'Resuming…')}
+                  onClick={() => void resumeTaskAction.run()}
+                >
+                  {tr('继续', 'Resume')}
+                </ActionButton>
+              )}
             {userConsole && (
               <button
                 type="button"
@@ -1596,6 +1544,7 @@ export function RunningView({
 
       <div className={s.layout}>
         <div className={s.primary}>
+          <TaskStopProgress stop={stop} />
           {checkoutCommand && (
             <section className={s.banner}>
               <label className={s.field}>
@@ -1611,14 +1560,13 @@ export function RunningView({
                 />
               </label>
               {canCancel && (
-                <ActionButton
+                <button
                   type="button"
-                  variant="ghost"
-                  state={cancelTaskAction.state}
+                  className={b.dangerText}
                   onClick={() => setCancelTarget(cancelKey)}
                 >
                   {tr('我已手动处理完，取消此任务', 'Finished manually, cancel this task')}
-                </ActionButton>
+                </button>
               )}
             </section>
           )}
@@ -1649,14 +1597,13 @@ export function RunningView({
             </div>
           )}
 
-          <ErrorLine text={cancelTaskAction.error} />
-          {(canCancel || cancelTaskAction.state === 'pending') && cancelTarget === cancelKey && (
+          {canCancel && cancelTarget === cancelKey && (
             <CancelTaskDialog
               task={task}
-              pending={cancelTaskAction.state === 'pending'}
               onClose={() => setCancelTarget(null)}
               onConfirm={() => {
-                if (canCancel) void cancelTaskAction.run(task.status);
+                setCancelTarget(null);
+                if (canCancel) stop.submit();
               }}
             />
           )}
@@ -1666,35 +1613,6 @@ export function RunningView({
               <ExecutionStatus execution={execution} />
             </div>
           )}
-          {cancelPending && (
-            <div className={s.statusMsg} role="status">
-              {execution?.stopConfirmed
-                ? tr(
-                    '取消请求已受理，等待任务状态更新。',
-                    'Cancellation accepted. Awaiting task update.',
-                  )
-                : tr(
-                    '取消请求已受理，尚未确认停写。',
-                    'Cancellation accepted. Stop has not been confirmed.',
-                  )}
-            </div>
-          )}
-          {!waitingForStop &&
-            receipt &&
-            ((retryRouting.state === 'ok' && receipt.requestId === routingRequest?.id) ||
-              task.status === 'QUEUED') && (
-              <div className={s.statusMsg} role="status">
-                {receipt.duplicate
-                  ? tr(
-                      '此请求已处理，正在读取任务现状。',
-                      'Already handled. Refreshing task status.',
-                    )
-                  : tr(
-                      '已受理重新排队，实际派工以任务记录为准。',
-                      'Requeue accepted. Check task records for actual dispatch.',
-                    )}
-              </div>
-            )}
           {!waitingForStop && statusMessage && (
             <div className={s.statusMsg} role="status">
               {statusMessage}
@@ -1713,55 +1631,71 @@ export function RunningView({
               </div>
             </section>
           )}
-          {routingRequest && !waitingForStop && !isTerminal && (
+          {recovery && !waitingForStop && !isTerminal && (
             <section
-              className={s.needCard}
-              aria-label={tr('派工受阻', 'Dispatch blocked')}
-              data-request-id={routingRequest.id}
+              aria-label={
+                routingRequest
+                  ? tr('派工受阻', 'Dispatch blocked')
+                  : tr('依赖审批', 'Dependency approval')
+              }
+              data-request-id={recovery.id}
             >
-              <div className={s.needHead}>
-                <span className={cx(s.tag, s.tagWarn)}>{tr('派工受阻', 'Dispatch blocked')}</span>
-                <strong>
-                  {routingRequest.meta?.reason === 'quota_limited'
-                    ? tr('额度受限', 'Quota limited')
-                    : task.phase === 'REVIEW'
-                      ? tr('缺少独立审查者', 'No independent reviewer')
-                      : tr('缺少合格的 Agent', 'No qualified agent')}
-                </strong>
-              </div>
-              <p className={s.needQuestion}>{routingRequest.question}</p>
-              <div className={s.needBtns}>
-                {onOpenAgents && (
-                  <button type="button" className={b.secondary} onClick={onOpenAgents}>
-                    {tr('前往 Agent 舰队', 'Open Agent Fleet')}
-                  </button>
-                )}
-                {owner && currentRetry ? (
-                  <ActionButton
-                    type="button"
-                    variant="primary"
-                    disabled={
-                      retryRouting.state === 'ok' && receipt?.requestId === routingRequest.id
-                    }
-                    state={retryRouting.state}
-                    error={retryRouting.error}
-                    timedOut={retryRouting.timedOut}
-                    pendingLabel={tr('正在核对资格…', 'Checking eligibility…')}
-                    onClick={() => void retryRouting.run(routingRequest.id)}
-                  >
-                    {tr('重试派工', 'Retry dispatch')}
-                  </ActionButton>
-                ) : (
-                  <span className={s.subNote}>
-                    {!owner
-                      ? tr('请由所有者重试派工。', 'Ask the owner to retry dispatch.')
+              {owner && userConsole && actorId && navigate && selectedTarget && currentRecovery ? (
+                <ResolveSession
+                  actor={actorId}
+                  target={selectedTarget}
+                  returnId={returnId}
+                  kind={routingRequest ? 'routing' : 'dependency'}
+                  question={routingRequest?.question}
+                  navigate={navigate}
+                  refresh={refreshAll}
+                />
+              ) : (
+                <div className={s.needCard}>
+                  <strong>
+                    {routingRequest
+                      ? tr('派工受阻', 'Dispatch blocked')
+                      : tr('依赖构建需要单独批准', 'Dependency build requires separate approval')}
+                  </strong>
+                  <p>
+                    {!owner || !userConsole
+                      ? tr(
+                          '请由项目所有者在指挥台处理。',
+                          'Ask the project owner to review this in the console.',
+                        )
                       : tr(
-                          '未匹配到原派工请求，请刷新待办。',
-                          'No matching dispatch request. Refresh your items.',
+                          '请从当前待办核对原请求。未确认停写前不会重新派工。',
+                          'Review the original item. Dispatch requires a confirmed stop.',
                         )}
-                  </span>
-                )}
-              </div>
+                  </p>
+                  {!routingItem &&
+                    navigate &&
+                    requestItems
+                      ?.filter(
+                        (item) =>
+                          item.projectId === project.id &&
+                          item.taskId === taskId &&
+                          (item.requestId ?? item.retry?.requestId) === recovery.id,
+                      )
+                      .map((item) => (
+                        <button
+                          key={item.itemId}
+                          className={b.secondary}
+                          onClick={() => navigate(readConsolePage(needHref(item).split('?')[1]))}
+                        >
+                          {tr('查看原事项', 'View original item')}
+                        </button>
+                      ))}
+                  {navigate && (
+                    <button
+                      className={b.ghost}
+                      onClick={() => navigate({ kind: 'home', focusNeeds: true })}
+                    >
+                      {tr('查看最新待办', 'View current items')}
+                    </button>
+                  )}
+                </div>
+              )}
             </section>
           )}
           {/* invalid_model recovery card (R6.18, Task 29.3) */}
@@ -1950,16 +1884,12 @@ export function RunningView({
             </section>
           )}
 
-          {/* Embedded Circuit Break / Dependency SBOM / ESCALATE Waiver adjudication (Task 37.3) */}
+          {/* Circuit break and ESCALATE waiver adjudication (Task 37.3) */}
           {userConsole &&
             !waitingForStop &&
             !routingRequest &&
-            (circuitBreakCtx || dependencyCtx || escalations.length > 0) && (
-              <div
-                data-request-id={
-                  circuitBreakCtx?.requestId ?? dependencyCtx?.requestId ?? originRequest?.id
-                }
-              >
+            (circuitBreakCtx || escalations.length > 0) && (
+              <div data-request-id={circuitBreakCtx?.requestId ?? originRequest?.id}>
                 <CircuitBreakWaiverView
                   taskId={task.id}
                   projectId={project.id}
@@ -1975,7 +1905,6 @@ export function RunningView({
                     branch: branchName,
                   }}
                   circuitBreak={circuitBreakCtx}
-                  dependencyApproval={dependencyCtx}
                   escalations={escalations}
                   onOpenRevise={(paths) => openRevisionPanel(paths, 'manual')}
                   onResolved={() => void refreshAll()}
@@ -2019,7 +1948,7 @@ export function RunningView({
           )}
 
           {/* Contract Revision Dialog / Panel (Task 29.3, R19) */}
-          {(revOpen || activeRevision) && (
+          {(revOpen || activeRevision) && allowRevision && (
             <section
               className={s.revPanel}
               role="dialog"
@@ -2409,7 +2338,7 @@ export function RunningView({
             </div>
 
             {gateChecks.some((g) => g.status === 'FAIL' || g.status === 'ESCALATE') && (
-              <DeliveryQuality taskId={taskId} canWrite={userConsole} />
+              <DeliveryQuality taskId={taskId} canWrite={userConsole && !waitingForStop} />
             )}
             {task.status === 'DONE' && !waitingForStop && (
               <div className={s.doneCard}>

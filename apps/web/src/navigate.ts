@@ -3,6 +3,7 @@ import type {
   DraftPrefillTakeRequest,
   DraftResolveRequest,
   ReportLocator,
+  ResolveTarget,
   TaskStatusFilter,
 } from './types';
 /** Only the local user's choice is remembered as the last project (`project_select`). */
@@ -39,6 +40,7 @@ interface NeedOrigin {
   kind?: string;
   generation?: string;
   needTask?: string;
+  returnId?: string;
 }
 export type ConsolePage = Page & { need?: NeedOrigin };
 type Page =
@@ -126,6 +128,23 @@ function readResult(params: URLSearchParams): ConsolePage {
 
 export function readConsolePage(search: string = location.search): ConsolePage {
   const params = new URLSearchParams(search);
+  // A round trip must carry only the original locator. Never downgrade a
+  // partial settings link into another task or a global settings command.
+  if (params.has('returnId') && !params.has('running')) {
+    const view = params.get('view');
+    if (
+      (view !== 'agents' && view !== 'settings') ||
+      params.size !== 6 ||
+      [
+        'project',
+        view === 'agents' ? 'routingTask' : 'needTask',
+        'itemId',
+        'requestId',
+        'returnId',
+      ].some((key) => !validId(params.get(key) ?? ''))
+    )
+      return { kind: 'home', need: { projectId: '', itemId: '' } };
+  }
   if (
     params.has('inspection') ||
     versionKeys.some((k) => params.has(k)) ||
@@ -155,12 +174,32 @@ export function readConsolePage(search: string = location.search): ConsolePage {
     params.has('generation') ||
     params.get('needKind') === 'merge_blocked' ||
     itemId.startsWith('merge:');
-  if (!itemId && !blocked) return page;
+  if (
+    !itemId &&
+    !blocked &&
+    !['itemId', 'requestId', 'decisionId', 'returnId', 'needKind', 'needAt', 'needTask'].some((k) =>
+      params.has(k),
+    )
+  )
+    return page;
   // An incomplete or ambiguous notification must never turn into a plain queue link.
   const invalid =
-    ['project', 'itemId', 'requestId', 'decisionId', 'needAt', 'needKind', 'needTask'].some(
-      (k) => params.getAll(k).length > 1,
-    ) ||
+    [
+      'project',
+      'itemId',
+      'requestId',
+      'decisionId',
+      'needAt',
+      'needKind',
+      'needTask',
+      'returnId',
+    ].some((k) => params.has(k) && (params.getAll(k).length !== 1 || !validId(params.get(k)!))) ||
+    (params.has('returnId') &&
+      (!params.get('requestId') || !['running', 'settings', 'agents'].includes(page.kind))) ||
+    ['task', 'running', 'waiver', 'report', 'draft', 'view'].reduce(
+      (total, k) => total + params.getAll(k).length,
+      0,
+    ) > 1 ||
     (blocked &&
       (page.kind !== 'merge' ||
         ['project', 'view', 'entry', 'itemId', 'generation'].some(
@@ -173,6 +212,7 @@ export function readConsolePage(search: string = location.search): ConsolePage {
       itemId: invalid ? '' : itemId,
       generation: params.get('generation') ?? undefined,
       needTask: params.get('needTask') ?? undefined,
+      returnId: params.get('returnId') ?? undefined,
       requestId: params.get('requestId') ?? undefined,
       decisionId: params.get('decisionId') ?? undefined,
       createdAt: params.get('needAt') ?? undefined,
@@ -288,7 +328,7 @@ export function buildConsolePageUrl(
     const { projectId, marker } = page.prefill;
     return pathname + '?' + new URLSearchParams({ project: projectId, prefill: marker });
   }
-  const params = new URLSearchParams(currentSearch);
+  const params = new URLSearchParams(page.need?.returnId ? '' : currentSearch);
   for (const key of [
     'handoff',
     'revision',
@@ -302,6 +342,7 @@ export function buildConsolePageUrl(
     'itemId',
     'generation',
     'needTask',
+    'returnId',
     'requestId',
     'decisionId',
     'needKind',
@@ -352,6 +393,7 @@ export function buildConsolePageUrl(
     params.set('itemId', origin.itemId);
     if (origin.generation !== undefined) params.set('generation', origin.generation);
     if (origin.needTask) params.set('needTask', origin.needTask);
+    if (origin.returnId) params.set('returnId', origin.returnId);
     if (origin.kind) params.set('needKind', origin.kind);
     if (origin.createdAt) params.set('needAt', origin.createdAt);
     if (origin.requestId) params.set('requestId', origin.requestId);
@@ -359,4 +401,15 @@ export function buildConsolePageUrl(
   }
   const query = params.toString();
   return pathname + (query ? '?' + query : '');
+}
+
+export function resolveSettings(
+  { projectId, taskId, itemId, requestId }: ResolveTarget,
+  returnId: string,
+  kind: 'agents' | 'settings',
+): ConsolePage {
+  const need = { projectId, itemId, requestId, returnId };
+  return kind === 'agents'
+    ? { kind, routingTask: taskId, need }
+    : { kind, need: { ...need, needTask: taskId } };
 }

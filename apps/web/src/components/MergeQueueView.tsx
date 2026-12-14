@@ -7,6 +7,7 @@ import {
   matchesBlock,
   matchesMergeNotice,
   permitsRecovery,
+  sameRecovery,
   unknownPush,
   validRecovery,
 } from './mergeRecovery';
@@ -409,29 +410,44 @@ export function MergeQueueView({
       client.invalidateQueries({ queryKey: ['task-report'] }),
     ]);
 
-  const recovery = useAction(async (request: MergeRecoveryRequest) => {
-    try {
-      const reply = await api<MergeRecoveryReply>('merge_recover', request);
-      if (reply?.entryId === request.entryId && reply.accepted === true) return;
-    } catch (error) {
-      if (error instanceof ApiError && [401, 403, 404, 409].includes(error.status)) {
-        if (error.status === 401 || error.status === 403)
-          void client.invalidateQueries({ queryKey: ['identity'] });
-        throw new Error(
-          tr(
-            '条目或权限已变化，请核对最新记录。',
-            'Entry or access changed. Review the latest record.',
-          ),
-        );
+  const [deniedProject, setDeniedProject] = useState<string>();
+  // Only a live attempt may trigger readback. Never replay a timed-out write.
+  const readBack = () => void refresh().finally(() => setBusyId(null));
+  const recovery = useAction(
+    async (request: MergeRecoveryRequest) => {
+      try {
+        const reply = await api<MergeRecoveryReply>('merge_recover', request);
+        if (reply?.entryId === request.entryId && reply.accepted === true) return;
+      } catch (error) {
+        if (error instanceof ApiError && [401, 403, 404, 409, 410].includes(error.status)) {
+          throw new ApiError(
+            tr(
+              '条目或权限已变化，请核对最新记录。',
+              'Entry or access changed. Review the latest record.',
+            ),
+            error.status,
+          );
+        }
       }
-    }
-    throw new Error(
-      tr('未确认受理，正在核对原条目。', 'Request unconfirmed. Checking the original entry.'),
-    );
-  });
+      throw new Error(
+        tr('未确认受理，正在核对原条目。', 'Request unconfirmed. Checking the original entry.'),
+      );
+    },
+    {
+      onSuccess: readBack,
+      // A late refusal after timeout or navigation cannot invalidate the new session.
+      onError(error, request) {
+        if (error instanceof ApiError && [401, 403].includes(error.status)) {
+          setDeniedProject(request.projectId);
+          void client.invalidateQueries({ queryKey: ['identity'] });
+        }
+        readBack();
+      },
+    },
+  );
   const [attempted, setAttempted] = useState<MergeRecoveryRequest | null>(null);
 
-  async function recover(entry: MergeQueueEntry, action: MergeRecoveryAction) {
+  function recover(entry: MergeQueueEntry, action: MergeRecoveryAction) {
     if (
       busyId ||
       !canWrite ||
@@ -445,13 +461,7 @@ export function MergeQueueView({
     const request = { projectId, entryId, entryVersion, generation, operationId, action };
     setAttempted(request);
     setBusyId(entry.id);
-    try {
-      await recovery.run(request);
-      // Includes a timeout, a stale binding and a bare acknowledgement. Never replay the write.
-      await refresh();
-    } finally {
-      setBusyId(null);
-    }
+    void recovery.run(request);
   }
 
   async function runEntryAction(entryId: string, fn: () => Promise<unknown>, successMsg?: string) {
@@ -636,34 +646,79 @@ export function MergeQueueView({
     );
   }
 
-  const feedback =
-    attempted?.projectId === project.id &&
-    (recovery.error ? (
-      <>
-        <ErrorLine text={recovery.error} />
-        <button
-          type="button"
-          className={b.secondary}
-          disabled={!!busyId}
-          onClick={async () => {
-            await refresh();
-            recovery.reset();
-            setAttempted(null);
-          }}
-        >
-          {tr('刷新队列', 'Refresh queue')}
-        </button>
-      </>
-    ) : (
-      <p role="status" className={s.sub}>
-        {recovery.state === 'pending'
-          ? tr('正在提交…', 'Sending…')
-          : tr(
-              '请求已受理，结果以原条目的最新记录为准。',
-              'Request accepted. Check the latest record for the outcome.',
+  if (deniedProject === project.id)
+    return (
+      <div className={s.page} data-testid="merge-queue-view">
+        {header}
+        <ErrorLine
+          text={tr(
+            '条目或权限已变化，已隐藏原记录。请确认登录和项目权限后，从今天重新打开原事项。',
+            'Entry or access changed. The record is hidden. Check sign-in and project access, then reopen the item from Today.',
+          )}
+        />
+      </div>
+    );
+
+  const currentEntry =
+    attempted && [...queue, ...merged].find((row) => row.id === attempted.entryId);
+  const feedback = attempted?.projectId === project.id &&
+    (!entryId || attempted.entryId === entryId) && (
+      <div className={s.response}>
+        <strong>
+          {tr('原条目', 'Original entry')} <code>{attempted.entryId}</code>
+          {attempted.generation !== null &&
+            tr(
+              ` · 第 ${attempted.generation} 次阻塞`,
+              ` · Block generation ${attempted.generation}`,
             )}
-      </p>
-    ));
+        </strong>
+        {recovery.error ? (
+          <>
+            <ErrorLine text={recovery.error} />
+            {recovery.timedOut && (
+              <p>
+                {tr(
+                  '正在回读原条目，未重发操作。请先核对最新的队列和交付记录。',
+                  'Reading the original entry without resending the action. Check the latest queue and delivery record first.',
+                )}
+              </p>
+            )}
+            <button
+              type="button"
+              className={b.secondary}
+              disabled={!!busyId}
+              onClick={async () => {
+                if (busyId) return;
+                setBusyId(attempted.entryId);
+                try {
+                  await refresh();
+                  recovery.reset();
+                  setAttempted(null);
+                } finally {
+                  setBusyId(null);
+                }
+              }}
+            >
+              {tr('刷新队列', 'Refresh queue')}
+            </button>
+          </>
+        ) : (
+          <p role="status" className={s.sub}>
+            {recovery.state === 'pending'
+              ? tr('正在提交…', 'Sending…')
+              : !sameRecovery(attempted, currentEntry?.recovery?.binding)
+                ? tr(
+                    '原记录已变化。请以最新的队列和交付记录为准。',
+                    'The original record changed. Check the latest queue and delivery record.',
+                  )
+                : tr(
+                    '请求已受理，结果以原条目的最新记录为准。',
+                    'Request accepted. Check the latest record for the outcome.',
+                  )}
+          </p>
+        )}
+      </div>
+    );
   if (targeted && data && (!hasTarget || lostReport))
     return (
       <div className={s.page} data-testid="merge-queue-view">
@@ -671,8 +726,8 @@ export function MergeQueueView({
         {feedback}
         <p role="status" className={s.warnLine}>
           {tr(
-            '原条目已变化或不在当前列表，请核对最新记录。',
-            'This entry changed or is outside the current list. Check current records.',
+            '原条目已变化或不在当前列表，请回到今天核对最新待办。',
+            'This entry changed or left the list. Return to Today to check current requests.',
           )}
         </p>
       </div>
@@ -701,8 +756,7 @@ export function MergeQueueView({
         </p>
       );
     const { binding } = view;
-    const sameAttempt =
-      attempted?.entryId === entry.id && attempted.entryVersion === binding.entryVersion;
+    const sameAttempt = attempted && sameRecovery(attempted, binding);
     return (
       <MergeRecoveryPanel
         key={JSON.stringify([
