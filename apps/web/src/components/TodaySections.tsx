@@ -12,6 +12,7 @@ import type {
   TodaySection,
   TodayViewControl,
 } from '../types';
+import { Skeleton } from './Skeleton';
 import { DecisionRow } from './NeedsYou';
 import { ProcessingRow } from './RunningTasks';
 import s from './TodaySections.module.css';
@@ -145,6 +146,15 @@ export function SavedResults(list: ListProps) {
           <ResultRow key={item.key} item={item} list={list} />
         ))}
       </Group>
+    </div>
+  );
+}
+
+export function TodayLoading() {
+  const { tr } = useI18n();
+  return (
+    <div className={s.sections}>
+      <Skeleton rows={2} label={tr('正在加载今天的事项…', 'Loading today’s items…')} />
     </div>
   );
 }

@@ -23,7 +23,7 @@ import { ReportView } from './components/ReportView';
 import { RunningTasks } from './components/RunningTasks';
 import { OriginalRequest, ReturnToRequest } from './components/OriginalRequest';
 import { RunningView } from './components/RunningView';
-import { TodaySections, SavedResults } from './components/TodaySections';
+import { TodayLoading, TodaySections, SavedResults } from './components/TodaySections';
 import { TodayViewActions } from './components/TodayViewActions';
 import { SettingsView } from './components/SettingsView';
 import { useRescueFocus } from './hooks/useRescueFocus';
@@ -182,6 +182,9 @@ export function Console({
   const data = unavailable || !today.isFetchedAfterMount ? null : (today.data ?? null);
   const rows = useMemo(() => (data ? deriveRows(data, locale) : null), [data, locale]);
   const projection = data?.projection;
+  // Only a received snapshot can identify a legacy server. Keep the composer
+  // mounted in the current layout while the first read is pending.
+  const legacyToday = !!today.data && !today.data.projection;
   const allProjects = canReadAllProjects(identity);
   const account =
     projection &&
@@ -904,7 +907,7 @@ export function Console({
             {page.kind === 'home' && (
               <div>
                 <Hero
-                  projected={!!today.data?.projection}
+                  projected={!legacyToday}
                   disabled={unavailable}
                   celebrating={event?.reaction === 'celebrate'}
                   startedGoal={
@@ -960,7 +963,9 @@ export function Console({
                     onImport={canDraft ? () => setImportOpen(true) : undefined}
                     onInspect={createDraft.state !== 'pending' ? inspect : undefined}
                   />
-                ) : today.data?.projection ? (
+                ) : !unavailable && !data ? (
+                  <TodayLoading />
+                ) : !legacyToday ? (
                   <p role="status">
                     {tr(
                       '当前待办和验收数量未知。',
@@ -971,13 +976,11 @@ export function Console({
                   <>
                     <NeedsYou
                       needs={needs}
-                      key={project.id}
                       headingRef={heading}
                       error={needsQuery.error}
                       onOpen={openNeedItem}
                     />
                     <RunningTasks
-                      key={project.id}
                       rows={rows}
                       projectId={project.id}
                       onOpenAllTasks={() => openPage({ kind: 'all-tasks' })}
@@ -1027,7 +1030,7 @@ export function Console({
       {canDraft && (
         <ImportDiscussionDialog
           key={project.id}
-          projected={!!today.data?.projection}
+          projected={!legacyToday}
           disabled={unavailable}
           onUncertain={() => void refresh()}
           open={importOpen}

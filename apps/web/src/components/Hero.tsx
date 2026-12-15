@@ -159,8 +159,10 @@ export function Hero({
   const headline =
     projected && canAsk ? tr('今天想完成什么？', 'What would you like to do today?') : greeting;
   const blocked = busy || disabled;
+  // A legacy response moves this button before the input. Preserve its DOM node.
   const manual = (
     <button
+      key="manual"
       className={s.manual}
       type="button"
       disabled={blocked}

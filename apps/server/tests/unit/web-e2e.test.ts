@@ -222,6 +222,49 @@ test('events from the service update the page without a reload', options, async 
     await context.close();
   });
 });
+test(
+  'a reload keeps the current Today layout while the first snapshot is in flight',
+  options,
+  async () => {
+    await withFixture('busy', async (f) => {
+      const context = await browser.newContext({ locale: 'zh-CN', reducedMotion: 'reduce' });
+      let release!: () => void;
+      const pending = new Promise<void>((done) => {
+        release = done;
+      });
+      try {
+        const { page, problems } = await open(context);
+        await page.goto(f.link());
+        await decisions(page).waitFor();
+        await page.route('**/api', async (route) => {
+          if (route.request().postDataJSON().method === 'today_get') await pending;
+          await route.continue();
+        });
+        await page.reload();
+        const input = page.getByRole('textbox', { name: '用一句话描述目标' });
+        await input.waitFor();
+        assert.equal(await page.getByRole('heading', { name: /今天交给 Baton 什么/ }).count(), 0);
+        assert.equal(await page.getByRole('heading', { name: '进行中', exact: true }).count(), 0);
+        assert.ok(await page.getByRole('heading', { name: '今天想完成什么？' }).isVisible());
+        assert.equal(await page.getByText('正在加载今天的事项…').count(), 1);
+        await page.evaluate(() => document.fonts.ready);
+        await input.fill('输入内容保留');
+        const before = await input.boundingBox();
+        release();
+        await decisions(page).waitFor();
+        assert.equal(await page.getByText('正在加载今天的事项…').count(), 0);
+        assert.equal(await input.inputValue(), '输入内容保留');
+        assert.ok(await input.evaluate((el) => el === document.activeElement));
+        const after = await input.boundingBox();
+        assert.ok(before && after && Math.abs(before.y - after.y) < 1);
+        assert.deepEqual(problems, []);
+      } finally {
+        release();
+        await context.close();
+      }
+    });
+  },
+);
 test('a reload resumes the event stream from the stored cursor', options, async () => {
   await withFixture('busy', async (f) => {
     const context = await browser.newContext();

@@ -416,6 +416,65 @@ describe('R39 explicit personal actions', () => {
   });
 });
 
+it('keeps the current Today layout and focused composer while the first snapshot loads', async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((done) => {
+    release = done;
+  });
+  openProject(todayFixture(), {
+    today_get: async () => {
+      await pending;
+      return { ...empty, projection: todayFixture() };
+    },
+  });
+  const input = await screen.findByRole('textbox', { name: '用一句话描述目标' });
+  expect(screen.queryByRole('heading', { name: /今天交给 Baton 什么/ })).toBeNull();
+  expect(screen.queryByRole('heading', { name: '进行中' })).toBeNull();
+  expect(screen.getByRole('heading', { name: '今天想完成什么？' })).toBeVisible();
+  expect(screen.getByText('正在加载今天的事项…')).toBeInTheDocument();
+  expect(screen.queryByText('没有需要你决定的事')).toBeNull();
+  expect(screen.queryByText('当前待办和验收数量未知。')).toBeNull();
+  await userEvent.setup().type(input, '继续写');
+  await act(async () => release());
+  expect(await screen.findByText(row.title)).toBeVisible();
+  expect(screen.queryByText('正在加载今天的事项…')).toBeNull();
+  expect(input).toHaveFocus();
+  expect(input).toHaveValue('继续写');
+});
+
+it('keeps a failed initial read distinct from a legacy response and an empty project', async () => {
+  openProject(todayFixture(), {
+    today_get: () => {
+      throw httpError(500, '无法获取首页快照');
+    },
+  });
+  expect(await screen.findByText('无法获取首页快照')).toBeVisible();
+  expect(screen.getByRole('heading', { name: '今天想完成什么？' })).toBeVisible();
+  expect(screen.getByText('当前待办和验收数量未知。')).toBeVisible();
+  expect(screen.queryByText('正在加载今天的事项…')).toBeNull();
+  expect(screen.queryByRole('heading', { name: '进行中' })).toBeNull();
+  expect(screen.queryByText('没有需要你决定的事')).toBeNull();
+});
+
+it('uses the legacy Today layout only after receiving a snapshot without sections', async () => {
+  let release!: () => void;
+  const pending = new Promise<void>((done) => {
+    release = done;
+  });
+  openProject(todayFixture(), {
+    today_get: async () => {
+      await pending;
+      return empty;
+    },
+  });
+  await screen.findByRole('textbox', { name: '用一句话描述目标' });
+  expect(screen.queryByRole('heading', { name: '进行中' })).toBeNull();
+  await act(async () => release());
+  expect(await screen.findByRole('heading', { name: '进行中' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: /今天交给 Baton 什么/ })).toBeVisible();
+  expect(screen.queryByText('正在加载今天的事项…')).toBeNull();
+});
+
 it('retires a still-pending first read when a newer event arrives', async () => {
   let finish!: (value: unknown) => void;
   const fresh = todayFixture();
