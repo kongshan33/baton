@@ -573,6 +573,12 @@ export interface DraftHandoff {
   shortId: string;
   path: string;
 }
+export interface DraftCard {
+  handoff: DraftHandoff;
+  projectName: string;
+  title: string;
+  acceptance: string[];
+}
 export interface DraftProgress {
   handoff: DraftHandoff;
   needsYou: boolean;

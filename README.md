@@ -119,6 +119,8 @@ Workspace selections stay read-only. For a fixed commit with verified authors an
 
 From an MCP conversation, use the **View draft** link returned by `baton_propose_task`. If the session has expired, open Baton from the menu and enter the four-character code in the same project. When several drafts match, check the full task ID. After an uncertain submission, use `baton_task_status` with the original project and input ID before deciding what to do.
 
+To review a saved draft in chat, ask “Show the checklist for this Baton draft without starting it.” With a project user connection, the client can call `baton_draft_card` using the exact `projectId`, `taskId` and `revision` from the current DRAFT receipt. In a client that renders the card, **查看草稿** expands it in place. Ticking an item marks it as read for this version only. You can undo a tick or collapse the card without losing your place. Use **在 Web 核对** for the current contract and any decision to start. If your client only shows text, use the original link or short code.
+
 On macOS, use **Quick Input** in the menu or press **Option+B**. Choose the project, add a goal and optionally select plain text files. Review what will be sent in the browser. You can change or disable the shortcut in the menu. [Desktop instructions](apps/macos/README.md)
 
 Saving and starting are separate decisions. If the draft has changed, compare it with your edits before saving again. A missing independent reviewer prevents a start. When all qualifications are met but slots are busy, the task can queue.

@@ -20,6 +20,10 @@ it('reports copy success only after a completed write and offers manual copying 
     .mockReturnValueOnce(pending)
     .mockRejectedValueOnce(new Error('denied'));
   const prompt = screen.getByText(/请调用 baton_propose_task/);
+  expect(prompt).toHaveTextContent(
+    '用 DRAFT 回执中的 projectId、taskId 和 revision 调用 baton_draft_card',
+  );
+  expect(prompt).toHaveTextContent('保留 Web 链接和短号，不要启动任务');
   const button = screen.getByRole('button', { name: '复制提示语' });
   await user.click(button);
   expect(write).toHaveBeenCalledWith(prompt.textContent);

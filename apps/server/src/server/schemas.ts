@@ -90,6 +90,19 @@ const definitions: Record<string, [string[], string[]]> = {
   ],
 };
 export function inputSchema(name: string) {
+  if (name === 'baton_draft_card') {
+    const id = { type: 'string', pattern: '^[A-Za-z0-9_-]{1,200}$' };
+    return {
+      type: 'object',
+      properties: {
+        projectId: id,
+        taskId: id,
+        revision: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+      },
+      required: ['projectId', 'taskId', 'revision'],
+      additionalProperties: false,
+    };
+  }
   if (name === 'baton_task_status') {
     const id = { type: 'string', minLength: 1, maxLength: 200 };
     return {

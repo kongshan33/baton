@@ -113,6 +113,7 @@ import type { DriverFactory } from '../agents/types.js';
 import {
   ApiError,
   type Principal,
+  type DraftCard,
   type DraftProgress,
   type DraftStatusReply,
   type Project,
@@ -300,6 +301,7 @@ export const mcpMethods = [
   'tasks_answer',
   'baton_propose_task',
   'baton_task_status',
+  'baton_draft_card',
   'messages_send',
   'messages_list',
   'messages_route',
@@ -1243,6 +1245,7 @@ export class App {
     ]);
     const id = identityOf(p);
     return mcpMethods.filter((m) => {
+      if (m === 'baton_draft_card') return id === 'user' && channelOf(p) === 'mcp';
       if (m === 'baton_propose_task' || m === 'baton_task_status') return id === 'user';
       return ['owner', 'coordinator'].includes(p.role) || !restricted.has(m);
     });
@@ -3300,6 +3303,30 @@ export class App {
           )
           .map((id) => this.draftProgress(p, projectId, id));
         return { matches };
+      },
+      baton_draft_card: ({ principal: p, via }, a): DraftCard => {
+        if (via !== 'mcp' || p.projects.length !== 1 || p.projects[0] === '*')
+          throw new ApiError(403, 'project MCP session required');
+        if (
+          Object.keys(a).length !== 3 ||
+          typeof a.revision !== 'string' ||
+          !/^[a-f0-9]{64}$/.test(a.revision)
+        )
+          throw new ApiError(400, 'expected a versioned draft receipt');
+        const projectId = text(a.projectId, 'projectId', 200);
+        const project = this.requireDraftProject(p, projectId);
+        const task = this.task(p, text(a.taskId, 'taskId', 200));
+        if (task.projectId !== projectId || task.linkedRepair)
+          throw new ApiError(403, 'task access denied');
+        if (task.status !== 'DRAFT') staleDraft();
+        const handoff = draftHandoff(this.store, task);
+        if (handoff.revision !== a.revision) staleDraft();
+        return {
+          handoff,
+          projectName: project.name,
+          title: task.title?.trim() || task.goal,
+          acceptance: [...task.acceptance],
+        };
       },
       baton_task_status: ({ principal: p, via }, a): DraftStatusReply => {
         const projectId = text(a.projectId, 'projectId', 200);

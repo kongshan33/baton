@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Baton v3 · 01 对话草稿卡 · 交互演示</title>
+<style>body { max-width: 736px; margin: 0 auto; }</style>
+</head>
+<body>
+<div id="baton-demo-2b2e" lang="zh-CN" class="viz-dotted-background">
+  <style>
+    #baton-demo-2b2e {
+      --bt-sheet: light-dark(#fff, #222324);
+      --bt-ink: light-dark(#1b1c1d, #f5f5f5);
+      --bt-sub: light-dark(#575a60, #babdc2);
+      --bt-quiet: light-dark(#f3f4f5, #343637);
+      --bt-hair: light-dark(#dedfe1, #414345);
+      --bt-shadow: light-dark(#191d230b, #0002);
+      --bt-ok: light-dark(#117551, #71d9ae);
+      box-sizing: border-box;
+      padding: clamp(8px, 2.7vw, 20px);
+      color: var(--bt-ink);
+      font: 400 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+    }
+    #baton-demo-2b2e * { box-sizing: border-box }
+    #baton-demo-2b2e [hidden] { display: none }
+    #baton-demo-2b2e article {
+      padding: clamp(15px, 3.2vw, 23px);
+      border: 1px solid var(--bt-hair);
+      border-radius: 18px;
+      background: var(--bt-sheet);
+      box-shadow: 0 2px 5px var(--bt-shadow);
+    }
+    #baton-demo-2b2e .bt-line { display: flex; align-items: center; gap: 9px; flex-wrap: wrap }
+    #baton-demo-2b2e .bt-split { justify-content: space-between }
+    #baton-demo-2b2e .bt-icon {
+      border-radius: 7px;
+      background: var(--bt-ink);
+      color: var(--bt-sheet);
+      width: 23px; height: 23px;
+      display: inline-grid; place-items: center;
+    }
+    #baton-demo-2b2e svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round }
+    #baton-demo-2b2e strong { font-weight: 600; font-size: 15px; letter-spacing: -.25px }
+    #baton-demo-2b2e small { font-size: 12px; color: var(--bt-sub) }
+    #baton-demo-2b2e .bt-state { font-size: 12px; color: var(--bt-ink); background: var(--bt-quiet); border-radius: 6px; padding: 3px 8px }
+    #baton-demo-2b2e h2 { font-weight: 600; letter-spacing: -.25px; font-size: 18px; line-height: 1.4; margin: 21px 0 5px; color: var(--bt-ink) }
+    #baton-demo-2b2e p { font-size: 14px; color: var(--bt-sub); margin: 0 }
+    #baton-demo-2b2e .bt-actions { border-top: 1px solid var(--bt-hair); padding-top: 14px; margin-top: 19px }
+    #baton-demo-2b2e .bt-id { font: 500 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--bt-sub); letter-spacing: .6px }
+    #baton-demo-2b2e button {
+      font-family: inherit; font-size: 14px; font-weight: 500; line-height: 1.3;
+      min-height: 37px; padding: 7px 14px; display: inline-flex;
+      gap: 9px; align-items: center; justify-content: center;
+      background: var(--bt-ink); color: var(--bt-sheet);
+      border-radius: 10px; border: 0; cursor: pointer;
+    }
+    #baton-demo-2b2e button:hover { opacity: .87 }
+    #baton-demo-2b2e button[aria-expanded=true] { background: var(--bt-quiet); color: var(--bt-ink) }
+    #baton-demo-2b2e button[aria-expanded=true] svg { transform: rotate(-90deg) }
+    #baton-demo-2b2e section { margin-top: 16px }
+    #baton-demo-2b2e h3 { font-size: 14px; color: var(--bt-ink); font-weight: 600; margin: 0 }
+    #baton-demo-2b2e output { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--bt-sub) }
+    #baton-demo-2b2e output[data-done="true"] { color: var(--bt-ok) }
+    #baton-demo-2b2e .bt-track { display: flex; gap: 4px; margin: 10px 0 8px }
+    #baton-demo-2b2e .bt-track span { height: 4px; flex: 1; border-radius: 10px; background: var(--bt-hair) }
+    #baton-demo-2b2e .bt-track [data-checked=true] { background: var(--bt-ok) }
+    #baton-demo-2b2e label { display: flex; align-items: center; gap: 11px; padding-block: 8px; min-height: 40px; cursor: pointer }
+    #baton-demo-2b2e input { flex: none; margin: 0; width: 17px; height: 17px; accent-color: var(--bt-ok); cursor: pointer }
+    @media (pointer: coarse) { #baton-demo-2b2e button, #baton-demo-2b2e label { min-height: 44px } }
+  </style>
+  <article aria-labelledby="bt-goal">
+    <div class="bt-line bt-split">
+      <div class="bt-line">
+        <span class="bt-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 18 18"><path d="M3.4 9.2 7.1 13 14.7 5.1"/></svg></span>
+        <strong>Baton</strong>
+        <small>交互演示</small>
+      </div>
+      <span class="bt-state">草稿</span>
+    </div>
+    <h2 id="bt-goal">修复录音无法再次播放的问题</h2>
+    <p>Libitu　·　3 项验收　·　未启动</p>
+    <div class="bt-line bt-split bt-actions">
+      <div class="bt-line"><span class="bt-id">#2B2E</span><small data-count hidden></small></div>
+      <button type="button" aria-expanded="false" aria-controls="bt-details">
+        <span>查看草稿</span>
+        <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true"><path d="M2.5 9h13M10 3.5 15.5 9 10 14.5"/></svg>
+      </button>
+    </div>
+    <section id="bt-details" aria-labelledby="bt-ac" hidden>
+      <div class="bt-line bt-split">
+        <h3 id="bt-ac">核对验收条件</h3>
+        <output aria-live="polite">已核对 0/3</output>
+      </div>
+      <div class="bt-track" aria-hidden="true"><span></span><span></span><span></span></div>
+      <label><input type="checkbox" value="replay">录音播完后，再点播放能从头听。</label>
+      <label><input type="checkbox" value="switch">切换录音时，上一段立即停止。</label>
+      <label><input type="checkbox" value="repeat">连续点击播放，声音不会重叠。</label>
+    </section>
+  </article>
+  <script>
+    (() => {
+      const root = document.getElementById('baton-demo-2b2e');
+      const button = root.querySelector('button');
+      const details = root.querySelector('section');
+      const checks = Array.from(details.querySelectorAll('input'));
+      const parts = details.querySelectorAll('.bt-track span');
+      const output = details.querySelector('output');
+      const count = root.querySelector('[data-count]');
+      function render(save) {
+        const selected = checks.filter(el => el.checked).map(el => el.value);
+        const expanded = !details.hidden;
+        button.setAttribute('aria-expanded', String(expanded));
+        button.querySelector('span').textContent = expanded ? '收起草稿' : '查看草稿';
+        const status = '已核对 ' + selected.length + '/' + checks.length;
+        count.hidden = expanded || !selected.length;
+        count.textContent = status;
+        output.textContent = status;
+        output.dataset.done = String(selected.length === checks.length);
+        parts.forEach((part, index) => part.dataset.checked = String(checks[index].checked));
+        if (save && window.openai?.setWidgetState) {
+          window.openai.setWidgetState({
+            modelContent: { demo: 'baton-draft-2B2E', checked: selected },
+            privateContent: { expanded }
+          }).catch(() => {});
+        }
+      }
+      function restore(state) {
+        const data = state?.modelContent;
+        const valid = data?.demo === 'baton-draft-2B2E' && Array.isArray(data.checked);
+        details.hidden = !(valid && state.privateContent?.expanded === true);
+        checks.forEach(el => el.checked = !!valid && data.checked.includes(el.value));
+        render(false);
+      }
+      button.addEventListener('click', () => { details.hidden = !details.hidden; render(true) });
+      details.addEventListener('change', () => render(true));
+      window.addEventListener('openai:set_globals', event => {
+        const globals = event.detail?.globals;
+        if (globals && 'widgetState' in globals) restore(globals.widgetState);
+      });
+      restore(window.openai?.widgetState);
+    })();
+  </script>
+</div>
+</body>
+</html>

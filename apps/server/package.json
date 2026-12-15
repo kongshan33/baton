@@ -4,6 +4,9 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "imports": {
+    "#draft-card": "./resources/draft-card.html"
+  },
   "description": "Baton service, CLI and coordinator kernel",
   "bin": {
     "baton": "dist/cli/baton.js"

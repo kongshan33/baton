@@ -3,8 +3,11 @@ import { call, markChannel } from '../server/client.js';
 import { mcpMethods } from '../server/app.js';
 import { inputSchema } from '../server/schemas.js';
 import type { DraftHandoff } from '../server/types.js';
+import { cardDocument, cardFields, cardResource, cardTool } from './draft-card.js';
 
 function description(name: string) {
+  if (name === cardTool)
+    return 'Show an inline read-only draft checklist. Pass exactly projectId, taskId and revision from the latest DRAFT handoff. Checked means read only. Never use it as approval, execution or acceptance. Keep the Web link and short code available.';
   if (name === 'baton_propose_task')
     return 'Create or merge a DRAFT in the credential project. Never starts execution. Use a stable inputId (up to 200 characters). Show handoff.url as a link with handoff.label or give handoff.fallback. After a timeout query baton_task_status with the original inputId. Never resubmit automatically.';
   if (name === 'baton_task_status')
@@ -78,6 +81,26 @@ export async function callMcpTool(
   const proposal = name === 'baton_propose_task';
   try {
     const value = await send(name, args);
+    if (name === cardTool) {
+      if (
+        args.projectId !== project ||
+        typeof args.taskId !== 'string' ||
+        typeof args.revision !== 'string'
+      )
+        throw new Error('invalid draft locator');
+      const raw = (value as { handoff?: DraftHandoff } | null)?.handoff;
+      if (!raw || raw.state !== 'DRAFT' || args.revision !== raw.revision)
+        throw new Error('draft changed, reload before continuing');
+      // Never spread a server result into either channel. Keep text-only clients on the handoff.
+      const locator = draftReceipt(base, project, args.taskId, { handoff: raw }) as {
+        handoff: DraftHandoff & { url?: string };
+      };
+      return {
+        content: [{ type: 'text', text: JSON.stringify(locator) }],
+        ...(locator.handoff.url ? { structuredContent: { ...cardFields(value), ...locator } } : {}),
+        isError: false,
+      };
+    }
     const receipt =
       proposal || name === 'baton_task_status'
         ? draftReceipt(base, project, args.taskId, value)
@@ -118,6 +141,7 @@ if (import.meta.main) {
     process.exit(2);
   }
   let initialized = false;
+  const capabilities = async () => (await call(url, tokenFile, 'capabilities')) as string[];
   const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of input) {
     let m: any;
@@ -131,17 +155,53 @@ if (import.meta.main) {
         initialized = true;
         result = {
           protocolVersion: '2025-11-25',
-          capabilities: { tools: {} },
+          capabilities: { tools: {}, resources: {} },
           serverInfo: { name: 'baton', version: '0.4.0' },
         };
       } else if (!initialized) throw new Error('initialize required');
       else if (m.method === 'ping') result = {};
-      else if (m.method === 'tools/list') {
-        const names = (await call(url, tokenFile, 'capabilities')) as unknown as string[];
+      else if (m.method === 'resources/list') {
+        result = { resources: (await capabilities()).includes(cardTool) ? [cardResource] : [] };
+      } else if (m.method === 'resources/templates/list') {
+        result = { resourceTemplates: [] };
+      } else if (m.method === 'resources/read') {
+        if (m.params?.uri !== cardResource.uri || !(await capabilities()).includes(cardTool)) {
+          process.stdout.write(
+            JSON.stringify({
+              jsonrpc: '2.0',
+              id: m.id ?? null,
+              error: { code: -32002, message: 'resource not found' },
+            }) + '\n',
+          );
+          continue;
+        }
+        result = {
+          contents: [
+            {
+              uri: cardResource.uri,
+              mimeType: cardResource.mimeType,
+              text: cardDocument(),
+              _meta: { ui: { csp: { connectDomains: [], resourceDomains: [] } } },
+            },
+          ],
+        };
+      } else if (m.method === 'tools/list') {
+        const names = await capabilities();
+        const hint = names.includes(cardTool)
+          ? ' For an interactive checklist, call baton_draft_card on a current DRAFT handoff, using its exact projectId, taskId and revision.'
+          : '';
         result = {
           tools: names.map((name) => ({
             name,
-            description: description(name),
+            description:
+              description(name) +
+              (name === 'baton_propose_task' || name === 'baton_task_status' ? hint : ''),
+            ...(name === cardTool
+              ? {
+                  annotations: { readOnlyHint: true, openWorldHint: false, destructiveHint: false },
+                  _meta: { ui: { resourceUri: cardResource.uri, visibility: ['model'] } },
+                }
+              : {}),
             inputSchema: inputSchema(name),
           })),
         };

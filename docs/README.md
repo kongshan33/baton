@@ -26,6 +26,7 @@
 | `docs/reports/pN/` | 阶段 README、REPORT、evidence.json、检查与测试输出 | 阶段验收时 |
 | `docs/prototypes/v2/README.md` | 原型页面、状态参数与对应需求 | 原型改变 |
 | [v3 委托与验收原型](prototypes/v3/README.md) | 任务 42 的交互入口、逐屏桌面与窄屏图、关键路径和需求映射 | 新增或修订原型时保留旧版本 |
+| [v3 屏 01 对话草稿卡增量](prototypes/v3-01-chat.html) | 单独保留对话中试用的收起、展开、勾选和撤销样例，使用演示数据 | 对话交互改变时另存版本 |
 | `apps/web/`、决策 0016 | Web 指挥台的技术栈、目录规则与验证结果 | 前端依赖、构建方式或边界规则改变 |
 | `packages/harness/README.md` | Python 监管代码的目录、指纹约束与测试命令 | harness 目录、指纹范围或命令改变 |
 | `packages/harness/SETUP.md` | P0 实验与运行时 Python 的依赖安装、真实实验命令与权限边界 | 依赖、实验命令或边界改变 |

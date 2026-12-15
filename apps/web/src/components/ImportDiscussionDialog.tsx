@@ -87,8 +87,8 @@ export function ImportDiscussionDialog({
   }, [open, projected, pending, importPaste.reset, copy.reset]);
 
   const pushPrompt = tr(
-    '请调用 baton_propose_task 把我们刚讨论的方案提交成 Baton 草稿，包含目标、修改范围、验收条件、已否决方案与未决问题。',
-    'Please call baton_propose_task to submit our discussed plan as a Baton draft, including the goal, scope, acceptance criteria, rejected alternatives, and open questions.',
+    '请调用 baton_propose_task 把我们刚讨论的方案提交成 Baton 草稿，包含目标、修改范围、验收条件、已否决方案与未决问题。若支持卡片，用 DRAFT 回执中的 projectId、taskId 和 revision 调用 baton_draft_card，在对话里展示核对清单。保留 Web 链接和短号，不要启动任务。',
+    'Please call baton_propose_task to save our plan as a Baton draft with the goal, scope, acceptance criteria, rejected alternatives and open questions. If cards are supported, call baton_draft_card with the projectId, taskId and revision from the DRAFT receipt to show the checklist here. Keep the Web link and short code. Do not start the task.',
   );
 
   return (
