@@ -180,10 +180,19 @@
     #bt-draft label span {
       white-space: pre-wrap;
     }
-    #bt-draft a {
+    #bt-draft a,
+    #bt-draft footer button {
+      background: none;
       color: inherit;
       font-weight: 500;
+      padding: 0;
+      text-decoration: underline;
       text-underline-offset: 3px;
+    }
+    #bt-draft textarea {
+      width: 100%;
+      margin-top: 6px;
+      font: inherit;
     }
     #bt-draft footer {
       margin-top: 14px;
@@ -244,18 +253,28 @@
     </section>
     <footer class="bt-line bt-split">
       <small>勾选仅表示已读，不代表验收通过或授权启动。</small>
-      <a target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">在 Web 核对</a>
+      <div class="bt-line">
+        <a target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer">在 Web 核对</a>
+        <button type="button" data-open hidden>在 Web 核对</button>
+        <button type="button" data-copy hidden>复制链接</button>
+      </div>
     </footer>
+    <small data-feedback role="status"></small>
+    <textarea readonly rows="2" aria-label="本版草稿链接" hidden></textarea>
   </article>
   <script>
     (() => {
       const root = document.getElementById('bt-draft');
       const find = (selector) => root.querySelector(selector);
-      const button = find('button');
+      const button = find('button[aria-expanded]');
       const details = find('section');
       const track = find('.bt-track');
       const items = find('[data-items]');
       const link = find('a');
+      const open = find('[data-open]');
+      const copy = find('[data-copy]');
+      const message = find('[data-feedback]');
+      const address = find('textarea');
       const loading = find('[data-loading]');
       const article = find('article');
       const inline = root.dataset.snapshot;
@@ -271,6 +290,73 @@
         a.projectId === b.projectId &&
         a.taskId === b.taskId &&
         a.revision === b.revision;
+
+      // Only a validated handoff can reach a host API or the clipboard. Invalidate pending
+      // replies when the card changes. Never retry an unconfirmed open via another channel.
+      let url, timer, pending;
+      let sequence = 1;
+      function setLink(value) {
+        clearTimeout(timer);
+        pending = null;
+        url = value;
+        address.hidden = true;
+        address.value = '';
+        message.textContent = '';
+        const viaHost = host?.openLinks || typeof window.openai?.openExternal === 'function';
+        open.hidden = !url || !viaHost;
+        link.hidden = !url || !!viaHost;
+        // Without a bridge, sandboxed hosts can block the anchor itself.
+        copy.hidden = link.hidden || window === window.top;
+        if (!link.hidden) link.href = url;
+        else link.removeAttribute('href');
+      }
+      function showFallback() {
+        if (!url || message.textContent) return;
+        message.textContent =
+          '若未打开，请复制链接到本机浏览器，或从菜单栏打开 Baton 查找上方短号。';
+      }
+      link.addEventListener('click', () => {
+        // Sandboxed hosts may silently suppress target=_blank.
+        copy.hidden = false;
+        if (window !== window.top) showFallback();
+      });
+      open.addEventListener('click', async () => {
+        if (!url || pending) return;
+        // An acknowledgement is not proof that the host opened the local URL.
+        copy.hidden = false;
+        message.textContent = '';
+        address.hidden = true;
+        if (host?.openLinks) {
+          pending = ++sequence;
+          timer = setTimeout(() => {
+            pending = null;
+            showFallback();
+          }, 2500);
+          send('ui/open-link', { url }, pending);
+          return;
+        }
+        const draft = current;
+        try {
+          await window.openai.openExternal({ href: url, redirectUrl: false });
+        } catch {
+          if (current === draft) showFallback();
+        }
+      });
+      copy.addEventListener('click', async () => {
+        if (!url || copy.hidden) return;
+        const draft = current;
+        try {
+          await navigator.clipboard.writeText(url);
+          if (current === draft) message.textContent = '已复制，请在本机浏览器中打开。';
+        } catch {
+          if (current !== draft) return;
+          message.textContent = '请手动复制下方链接，在本机浏览器中打开。';
+          address.value = url;
+          address.hidden = false;
+          address.focus();
+          address.select();
+        }
+      });
 
       function paint(save) {
         if (!current) return;
@@ -315,7 +401,7 @@
         article.hidden = true;
         loading.hidden = false;
         loading.textContent = message;
-        link.removeAttribute('href');
+        setLink(null);
         find('h2').textContent =
           find('[data-project]').textContent =
           find('.bt-id').textContent =
@@ -356,9 +442,7 @@
           validUrl =
             /^http:\/\/127\.0\.0\.1(:[1-9][0-9]*)?$/.test(origin) && h.url === origin + path;
         } catch {}
-        link.hidden = !validUrl;
-        if (validUrl) link.href = h.url;
-        else link.removeAttribute('href');
+        setLink(validUrl ? h.url : null);
         items.replaceChildren();
         track.replaceChildren();
         checks = card.acceptance.map((text, i) => {
@@ -417,6 +501,12 @@
           ).observe(root);
           return;
         }
+        if (pending && msg.id === pending && !msg.method) {
+          clearTimeout(timer);
+          pending = null;
+          if (msg.error || !msg.result || msg.result.isError) showFallback();
+          return;
+        }
         if (msg.method === 'ui/notifications/host-context-changed') theme(msg.params);
         if (msg.method === 'ui/notifications/tool-input') {
           expected = msg.params?.arguments;
@@ -425,11 +515,6 @@
         if (msg.method === 'ui/notifications/tool-result')
           display(msg.params?.isError ? null : msg.params?.structuredContent);
         if (msg.method === 'ui/notifications/tool-cancelled') clear('读取已取消。');
-      });
-      link.addEventListener('click', (event) => {
-        if (!host?.openLinks || !link.hasAttribute('href')) return;
-        event.preventDefault();
-        send('ui/open-link', { url: link.href }, 2);
       });
       send(
         'ui/initialize',

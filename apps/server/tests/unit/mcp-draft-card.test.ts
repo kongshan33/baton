@@ -203,7 +203,7 @@ test(
       );
       assert.equal(await page.locator('input:checked').count(), card === snapshot ? 2 : 0);
       assert.equal(
-        await page.locator('button').getAttribute('aria-expanded'),
+        await page.locator('button[aria-expanded]').getAttribute('aria-expanded'),
         card === snapshot ? 'true' : 'false',
       );
     }
@@ -240,6 +240,12 @@ test(
       await frame.locator('article').evaluate((el) => getComputedStyle(el).colorScheme),
       'dark',
     );
+    // No openLinks and no allow-popups. Native anchors can fail silently here.
+    await frame.getByRole('link', { name: '在 Web 核对' }).click();
+    await frame.getByRole('button', { name: '复制链接' }).click();
+    const address = frame.getByRole('textbox', { name: '本版草稿链接' });
+    assert.equal(await address.inputValue(), snapshot.handoff.url);
+    assert.equal(await frame.locator('output').innerText(), '已核对 1/3');
     await page.evaluate(
       (card) =>
         document.querySelector('iframe')!.contentWindow!.postMessage(
@@ -254,6 +260,101 @@ test(
     );
     await frame.locator('article').waitFor({ state: 'hidden' });
     assert.equal(await frame.locator('input').count(), 0);
+    assert.equal(await frame.locator('textarea').inputValue(), '');
+    assert.equal(await frame.locator('a').getAttribute('href'), null);
+    assert.deepEqual(errors, []);
+  },
+);
+
+test(
+  'draft links use host APIs and recover from refusal or silence without opening a second tab',
+  { skip: existsSync(chrome) ? false : 'Chrome unavailable' },
+  async (t) => {
+    const browser = await chromium.launch({ executablePath: chrome, headless: true });
+    t.after(() => browser.close());
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.route(base + '/host', (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<main></main>' }),
+    );
+    await page.goto(base + '/host');
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
+    page.on('request', (request) => errors.push(request.method()));
+    page.on('popup', () => errors.push('popup'));
+    const revision = 'f'.repeat(64);
+    const url = base + '/?project=p&handoff=task-1&revision=' + revision;
+    const card = {
+      projectName: 'Sample project',
+      title: 'Sample draft',
+      acceptance: ['Inspect'],
+      handoff: { projectId, taskId: 'task-1', shortId: '1234', state: 'DRAFT', revision, url },
+    };
+    await page.setContent(
+      '<script>window.openai={openExternal:args=>{window.openArgs=args;return new Promise(()=>{})}};' +
+        'Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>window.copied=text}})</script>' +
+        cardFragment(card),
+    );
+    await page.getByRole('button', { name: '在 Web 核对' }).click();
+    await page.getByRole('button', { name: '复制链接' }).click();
+    assert.deepEqual(await page.evaluate('[window.openArgs,window.copied]'), [
+      { href: url, redirectUrl: false },
+      url,
+    ]);
+
+    await page.setContent('<iframe sandbox="allow-scripts"></iframe>');
+    await page.evaluate(
+      ({ html, card }) => {
+        const frame = document.querySelector('iframe')!;
+        const send = (message: object) =>
+          frame.contentWindow!.postMessage({ jsonrpc: '2.0', ...message }, '*');
+        window.addEventListener('message', (event) => {
+          if (event.source !== frame.contentWindow) return;
+          const { method, id, params } = event.data;
+          if (method === 'ui/initialize')
+            send({ id, result: { hostCapabilities: { openLinks: {} } } });
+          if (method === 'ui/notifications/initialized')
+            send({ method: 'ui/notifications/tool-result', params: { structuredContent: card } });
+          if (method === 'ui/open-link') {
+            document.body.dataset.url = params.url;
+            document.body.dataset.id = String(id);
+            if (id === 2) send({ id, error: { code: -32000, message: 'denied' } });
+            if (id === 3) send({ id, result: {} });
+          }
+        });
+        frame.srcdoc = html;
+      },
+      { html: cardDocument(), card },
+    );
+    const frame = page.frameLocator('iframe');
+    const open = frame.getByRole('button', { name: '在 Web 核对' });
+    const copy = frame.getByRole('button', { name: '复制链接' });
+    const fallback = frame.getByText(/若未打开/);
+    await open.click();
+    await fallback.waitFor();
+    assert.equal(await page.locator('body').getAttribute('data-url'), url);
+    await open.click();
+    await page.locator('body[data-id="3"]').waitFor({ state: 'attached' });
+    assert.ok(await copy.isVisible());
+    await open.click();
+    assert.ok(await copy.isVisible());
+    await fallback.waitFor();
+    assert.equal(await page.locator('body').getAttribute('data-id'), '4');
+    await page.evaluate(
+      (card) =>
+        document.querySelector('iframe')!.contentWindow!.postMessage(
+          {
+            jsonrpc: '2.0',
+            method: 'ui/notifications/tool-result',
+            params: { structuredContent: card },
+          },
+          '*',
+        ),
+      { ...card, handoff: { ...card.handoff, url: url + '&start=1' } },
+    );
+    await open.waitFor({ state: 'hidden' });
+    assert.equal(await copy.isVisible(), false);
+    assert.equal(await frame.locator('a').getAttribute('href'), null);
     assert.deepEqual(errors, []);
   },
 );
