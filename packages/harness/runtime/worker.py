@@ -6,7 +6,8 @@ import psutil
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import adapters as adapter
 from sandbox import codex_qa_filesystem,writer_role_home,writer_role_profile,developer_sandbox_profile,run_sandbox_canary
-from supervisor import Rpc,Claude
+from supervisor import Rpc,Claude,sandbox_run,PeerStopUnconfirmed
+from sandbox import write_deny_profile
 from errors import classify
 
 created=[]
@@ -42,9 +43,6 @@ class BoundedRpc(LimitedOutput,Rpc):
         super().handle(msg)
 class BoundedClaude(LimitedOutput,Claude):pass
 adapter.Rpc=BoundedRpc;adapter.Claude=BoundedClaude
-
-def write_deny_profile(writable):
-    return '(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in writable)+')'
 
 def sandbox_canary_targets(workspace,role,sandbox,run_id):
     ws=Path(workspace)
@@ -171,6 +169,7 @@ def main(directory,run_id):
             else:c.notify('session/cancel',{'sessionId':sid})
         except Exception:pass
     stopping=[False]
+    peer_uncertain=False
     def stop_signal(*_):stopping[0]=True
     signal.signal(signal.SIGTERM,stop_signal);signal.signal(signal.SIGINT,stop_signal)
     try:
@@ -203,9 +202,9 @@ def main(directory,run_id):
                 if not obs['passed']:raise RuntimeError('sandbox_boundary_failed')
             else:
                 writable=(temp,) if role=='reviewer' else (Path(job['workspace']),temp)
-                profile='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in writable)+')'
+                profile=write_deny_profile(writable)
                 if role=='reviewer':
-                    tested=subprocess.run(['/usr/bin/sandbox-exec','-p',profile,sys.executable,'-c',CANARY_PROBE],cwd=job['workspace'],env=env,capture_output=True,text=True,timeout=15)
+                    tested=sandbox_run(['/usr/bin/sandbox-exec','-p',profile,sys.executable,'-c',CANARY_PROBE],cwd=job['workspace'],env=env,capture_output=True,text=True,timeout=15)
                     job['readonlyEvidence']={'profile':'acp-macos-write-deny','denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
                     if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
             cmd=['/usr/bin/sandbox-exec','-p',profile]+cmd
@@ -236,7 +235,7 @@ def main(directory,run_id):
             if role=='reviewer' and kind in ('claude','codex'):
                 # Exercise the exact write boundary independently of model cooperation.
                 argv,probe_env,profile=readonly_probe(kind,cfg,job['workspace'],role)
-                tested=subprocess.run(argv,cwd=job['workspace'],env=probe_env,capture_output=True,text=True,timeout=15)
+                tested=sandbox_run(argv,cwd=job['workspace'],env=probe_env,capture_output=True,text=True,timeout=15)
                 job['readonlyEvidence']={'profile':profile,'denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
                 if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
             if role=='qa_author' or sandbox is not None:
@@ -318,7 +317,9 @@ def main(directory,run_id):
                 if closing or stopping[0] or cancelled() or time.time()>=hold_until:
                     job['awaiting']=False;job['state']='closing';save();db.execute('COMMIT');break
                 db.execute('COMMIT');time.sleep(.2)
-    except Exception as error:job['success']=False;job['error']=type(error).__name__+':'+str(error)[:160];job.setdefault('failureKind',failure_kind(None,error))
+    except Exception as error:
+        peer_uncertain=isinstance(error,PeerStopUnconfirmed)
+        job['success']=False;job['error']=type(error).__name__+':'+str(error)[:160];job.setdefault('failureKind',failure_kind(None,error))
     finally:
         c=c or (created[-1] if created else None)
         if c and agy_writer and job.get('cancelled'):
@@ -326,6 +327,13 @@ def main(directory,run_id):
             except (OSError,psutil.Error):pass
             job['cleanupStartedAt']=int(time.time()*1000)
         cleanup=c.close() if c else {'quiescent':True,'tracked':[],'remaining':[],'errors':[]}
+        if cleanup.get('executionError'):
+            job['success']=False
+            job['failureKind']='timeout' if cleanup['executionError']=='timeout' else 'infra'
+            job['error']=cleanup['executionError']
+        if peer_uncertain:
+            cleanup['quiescent']=False
+            cleanup['errors'].append('sibling_cleanup_unconfirmed')
         job['cleanup']=cleanup;job['state']='stopped' if cleanup['quiescent'] else 'unknown'
         if c:
             job['permissionDenials']=list(getattr(c,'denied',[]))[:50]

@@ -8,7 +8,9 @@ import sys
 import time
 import psutil
 
-from worker import BoundedRpc, write_deny_profile
+from worker import BoundedRpc
+from sandbox import write_deny_profile
+from supervisor import PeerStopUnconfirmed, TreeGuard
 
 
 stopping = False
@@ -49,6 +51,8 @@ def connect(request):
         if reply.get("jsonrpc") == "2.0" and type(info.get("protocolVersion")) is int and info["protocolVersion"] == 1:
             agent = info.get("agentInfo", {})
             result = {"binary": binary, "name": agent.get("name"), "version": agent.get("version")}
+    except PeerStopUnconfirmed:
+        result = {"error": "cleanup_unconfirmed"}
     except (EOFError, TimeoutError, BrokenPipeError):
         result = {"error": "handshake_timeout"}
     except (ValueError, TypeError, AttributeError, KeyError, OSError):
@@ -61,16 +65,21 @@ def connect(request):
                 client.p.stdin.close()
             except BrokenPipeError:
                 pass
-            for proc in client.guard.live():
-                try:
-                    proc.terminate()
-                except psutil.NoSuchProcess:
-                    pass
-            deadline = time.monotonic() + 5
-            while client.guard.live() and time.monotonic() < deadline:
-                time.sleep(.05)
-            if not client.close()["quiescent"]:
+            # Peer agents are stopped by their owning supervisor on close.
+            if isinstance(client.guard, TreeGuard):
+                for proc in client.guard.live():
+                    try:
+                        proc.terminate()
+                    except psutil.NoSuchProcess:
+                        pass
+                deadline = time.monotonic() + 5
+                while client.guard.live() and time.monotonic() < deadline:
+                    time.sleep(.05)
+            cleanup = client.close()
+            if not cleanup["quiescent"]:
                 result = {"error": "cleanup_unconfirmed"}
+            elif cleanup.get("executionError"):
+                result = {"error": "contract_mismatch"}
     return result
 
 

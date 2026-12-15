@@ -527,6 +527,7 @@ if (process.argv[2] === '--slow-check-service') {
           HOME: root,
           TMPDIR: root,
           BATON_PYTHON: python,
+          BATON_CHECK_PEER: process.env.BATON_CHECK_PEER,
           GIT_ALLOW_PROTOCOL: 'file',
         },
         stdio: ['ignore', 'ignore', 'inherit'],

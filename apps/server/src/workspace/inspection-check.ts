@@ -30,6 +30,7 @@ import {
 } from './check-deps.js';
 import { verifyInspectionTree } from './inspection.js';
 import { checkerRuntime, R20_OUTPUT_LIMIT } from './offline-check.js';
+import { sandboxProbe } from './checker-runtime.js';
 import { ensureSandboxSelftest } from './selftest.js';
 
 interface Job {
@@ -134,7 +135,12 @@ const basePath = [
   '/usr/local/bin',
 ].join(':');
 
-function profile(directory: string, readable: string[], denied: string[], temp: string) {
+export function inspectionSandbox(
+  directory: string,
+  readable: string[],
+  denied: string[],
+  temp: string,
+) {
   const tools = [
     '/System',
     '/bin',
@@ -163,9 +169,17 @@ function profile(directory: string, readable: string[], denied: string[], temp: 
     paths.map((p) => '(subpath ' + sbplString(p) + ')').join(' ');
   // The normal offline profile permits loopback and host reads. Inspections admit neither.
   // Neither the service state nor the checked-out repository is granted here.
-  return [
-    checkProfile({ writable: [temp] }),
-    '(deny network*)',
+  const scope = {
+    kind: 'inspection' as const,
+    writable: [temp],
+    tools,
+    files,
+    directory,
+    readable: [temp, ...readable],
+    denied,
+  };
+  const policy = [
+    checkProfile({ ...scope, denyLoopback: true }),
     '(deny mach-lookup)',
     '(deny process-info*)',
     '(allow process-info* (target self))',
@@ -181,9 +195,10 @@ function profile(directory: string, readable: string[], denied: string[], temp: 
       files.map((p) => '(literal ' + sbplString(p) + ')').join(' ') +
       ')',
     '(deny file-read* ' + subpaths([directory]) + ')',
-    '(allow file-read* ' + subpaths([temp, ...readable]) + ')',
+    '(allow file-read* ' + subpaths(scope.readable) + ')',
     '(deny file-read* ' + subpaths(denied) + ')',
   ].join('\n');
+  return { scope, policy };
 }
 
 interface Run {
@@ -332,13 +347,13 @@ export async function runInspectionCheck(job: Job): Promise<Result> {
       realpathSync(String(repo.repo_path)),
       realpathSync(String(repo.git_common_dir)),
     ];
-    const argv = [
-      '/usr/bin/sandbox-exec',
-      '-p',
-      profile(directory, [tree, ...mounted.readOnly], denied, temp),
-      '/bin/sh',
-      '-c',
-    ];
+    const { scope, policy } = inspectionSandbox(
+      directory,
+      [tree, ...mounted.readOnly],
+      denied,
+      temp,
+    );
+    const argv = ['/usr/bin/sandbox-exec', '-p', policy, '/bin/sh', '-c'];
     const runtime = checkerRuntime();
     const clean = { PATH: '/usr/bin:/bin', HOME: temp, TMPDIR: temp };
     if (
@@ -353,15 +368,19 @@ export async function runInspectionCheck(job: Job): Promise<Result> {
     )
       return skip('checker_runtime_unavailable');
     if (
-      spawnSync(
+      sandboxProbe(
         argv[0],
+        policy,
+        scope,
         [
-          ...argv.slice(1),
+          ...argv.slice(3),
           'test -r . && ! test -r ../control && ! test -r "$1" && ! test -r "$2"',
           'inspection-probe',
           ...denied,
         ],
-        { cwd: tree, env: clean, timeout: 5000, stdio: 'ignore' },
+        clean,
+        5000,
+        tree,
       ).status !== 0
     )
       return skip('sandbox_unavailable');
@@ -369,7 +388,11 @@ export async function runInspectionCheck(job: Job): Promise<Result> {
     if (!job.admitted()) return skip('inspection_check_unavailable');
     const jobId = owner(ticket, index);
     writeFileSync(join(controlDir, 'intent'), jobId, { mode: 0o600, flag: 'wx', flush: true });
-    const result = await supervise(runtime, stage, clean, timeout, {
+    const supervisorEnv = process.env.BATON_CHECK_PEER
+      ? { ...clean, BATON_CHECK_PEER: process.env.BATON_CHECK_PEER }
+      : clean;
+    const result = await supervise(runtime, stage, supervisorEnv, timeout, {
+      scope,
       jobId,
       controlDir,
       logDir,

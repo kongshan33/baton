@@ -1,7 +1,6 @@
 import json
 import os
 import sqlite3
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +14,7 @@ sys.path.insert(0, str(HARNESS_DIR / 'runtime'))
 import adapters
 import sandbox
 import worker
+from supervisor import JsonProcess, sandbox_run
 
 HAS_SEATBELT = sys.platform == 'darwin' and Path('/usr/bin/sandbox-exec').is_file()
 
@@ -69,7 +69,7 @@ class SandboxValidationTests(unittest.TestCase):
             writes = [ws / 'src/locked/test', ws / '.git', ws / 'other', qa / 'private']
             observed = sandbox.run_sandbox_canary(profile, ws, os.environ.copy(), reads, writes)
             self.assertTrue(observed['passed'], observed)
-            positive = subprocess.run(['/usr/bin/sandbox-exec', '-p', profile, sys.executable,
+            positive = sandbox_run(['/usr/bin/sandbox-exec', '-p', profile, sys.executable,
                 '-I', '-c', "from pathlib import Path; import sys; "
                 "[Path(x).write_text('ok') for x in sys.argv[1:]]",
                 str(ws / 'src/result'), str(temp / 'result'), str(home / 'result')],
@@ -203,7 +203,7 @@ class SandboxValidationTests(unittest.TestCase):
 @unittest.skipUnless(HAS_SEATBELT, 'macOS sandbox-exec required')
 class SeatbeltEnforcementTests(unittest.TestCase):
     def _run_in_sandbox(self, profile: str, cwd: Path, code: str) -> dict:
-        proc = subprocess.run(
+        proc = sandbox_run(
             ['/usr/bin/sandbox-exec', '-p', profile, sys.executable, '-I', '-c', code],
             cwd=str(cwd),
             capture_output=True,
@@ -212,6 +212,34 @@ class SeatbeltEnforcementTests(unittest.TestCase):
         )
         self.assertEqual(proc.returncode, 0, f'stderr={proc.stderr!r} stdout={proc.stdout!r}')
         return json.loads(proc.stdout)
+
+    def test_readonly_role_uses_the_same_scope_for_canary_and_process(self):
+        with tempfile.TemporaryDirectory() as td, patch.object(adapters, 'WORK', Path(td)), \
+             patch.dict(os.environ, {'HOME': td}):
+            ws = Path(td).resolve() / 'repo'
+            ws.mkdir()
+            command, env = adapters.guarded_command(
+                'claude', [sys.executable, '-I', '-u', '-c', '''
+import json, os
+from pathlib import Path
+Path(os.environ['TMPDIR'], 'ok').write_text('ok')
+try:
+    Path('tamper').write_text('bad')
+except PermissionError:
+    print(json.dumps(dict(denied=True, channel='BATON_CHECK_PEER' in os.environ)))
+else:
+    raise RuntimeError('unexpected write')
+'''], ws, 'reviewer')
+            evidence = sandbox.run_sandbox_canary(command[2], ws, env, [], [ws / 'canary'])
+            self.assertTrue(evidence['passed'])
+            client = JsonProcess(command, ws, env)
+            try:
+                self.assertEqual(client.wait(lambda m: 'denied' in m, timeout=5),
+                                 {'denied': True, 'channel': False})
+            finally:
+                self.assertTrue(client.close()['quiescent'])
+            self.assertEqual((Path(env['TMPDIR']) / 'ok').read_text(), 'ok')
+            self.assertFalse((ws / 'tamper').exists())
 
     def test_claude_qa_resolves_assigned_paths_without_reading_private_directories(self):
         with tempfile.TemporaryDirectory() as td:

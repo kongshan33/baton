@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -140,24 +139,27 @@ def _missing_ancestors(ws_resolved: Path, target_dir: Path) -> list[Path]:
     return missing
 
 
-def workspace_write_rules(workspace: Path, patterns: Sequence[str]) -> tuple[list[str], list[str]]:
+Filter = tuple[str, str]
+
+
+def _workspace_filters(workspace: Path, patterns: Sequence[str]) -> tuple[list[Filter], list[Filter]]:
     """Build SBPL write filters and missing-parent create filters for repo-relative patterns."""
     if not patterns:
         raise ValueError('empty_write_scope')
     ws_resolved = workspace.resolve()
-    write_filters: list[str] = []
-    create_parents: list[str] = []
-    seen_write: set[str] = set()
-    seen_create: set[str] = set()
+    write_filters: list[Filter] = []
+    create_parents: list[Filter] = []
+    seen_write: set[Filter] = set()
+    seen_create: set[Filter] = set()
 
-    def add_write(rule: str) -> None:
+    def add_write(rule: Filter) -> None:
         if rule not in seen_write:
             seen_write.add(rule)
             write_filters.append(rule)
 
     def add_parents(target_dir: Path) -> None:
         for anc in _missing_ancestors(ws_resolved, target_dir):
-            rule = f'(literal {sbpl_string(str(anc))})'
+            rule = ('literal', str(anc))
             if rule not in seen_create:
                 seen_create.add(rule)
                 create_parents.append(rule)
@@ -171,15 +173,15 @@ def workspace_write_rules(workspace: Path, patterns: Sequence[str]) -> tuple[lis
         if norm.endswith('/**') and not any(ch in _GLOB_CHARS for ch in norm[:-3]):
             base_dir = ws_resolved / norm[:-3]
             add_parents(base_dir.parent)
-            add_write(f'(subpath {sbpl_string(str(base_dir))})')
+            add_write(('subpath', str(base_dir)))
         elif not has_glob:
             target = ws_resolved / norm
             if is_dir_glob or target.is_dir():
                 add_parents(target.parent)
-                add_write(f'(subpath {sbpl_string(str(target))})')
+                add_write(('subpath', str(target)))
             else:
                 add_parents(target.parent)
-                add_write(f'(literal {sbpl_string(str(target))})')
+                add_write(('literal', str(target)))
         else:
             # Static directory prefix before first wildcard component.
             parts = norm.split('/')
@@ -191,9 +193,85 @@ def workspace_write_rules(workspace: Path, patterns: Sequence[str]) -> tuple[lis
             if static_prefix:
                 add_parents(ws_resolved.joinpath(*static_prefix))
             regex = glob_to_sbpl_regex(ws_resolved, norm)
-            add_write(f'(regex #"{regex}")')
+            add_write(('regex', regex))
 
     return write_filters, create_parents
+
+
+def _literal(kind, value):
+    arg = f'#"{value}"' if kind == 'regex' else sbpl_string(value)
+    return f'({kind} {arg})'
+
+
+def workspace_write_rules(workspace: Path, patterns: Sequence[str]) -> tuple[list[str], list[str]]:
+    """Keep the original rendered rule API for callers outside the profile builders."""
+    writes, parents = _workspace_filters(workspace, patterns)
+    return ([_literal(*rule) for rule in writes], [_literal(*rule) for rule in parents])
+
+
+class RoleProfile(str):
+    """The native argv stays a string. Siblings receive only declarative file filters."""
+
+    def __new__(cls, write, create=(), denied=(), private=(), locked=(), tty=False):
+        scope = dict(kind='role', write=write, create=create, denied=denied,
+                     private=private, locked=locked, tty=tty)
+
+        text = '(version 1)\n(allow default)\n' + role_rules(scope, _literal)
+        obj = super().__new__(cls, text)
+        obj.scope = scope
+        return obj
+
+
+def role_rules(scope, term, ceiling=None):
+    """Only known filesystem operations. The peer host supplies parameterized terms."""
+    if (set(scope) != {'kind', 'write', 'create', 'denied', 'private', 'locked', 'tty'}
+            or scope['kind'] != 'role' or type(scope['tty']) is not bool or not scope['write']
+            or not all(isinstance(scope[name], (tuple, list))
+                       for name in ('write', 'create', 'denied', 'private', 'locked'))):
+        raise ValueError('invalid_role_scope')
+
+    def filters(spec):
+        out = []
+        for kind, value in spec:
+            if kind not in ('literal', 'subpath', 'regex'):
+                raise ValueError('invalid_filter')
+            out.append(term(kind, value))
+        return ' '.join(out)
+
+    def bounded(rule):
+        return f'(require-all {ceiling} (require-any {rule}))' if ceiling else rule
+
+    lines = ['(deny file-write*)']
+    if scope['create']:
+        lines.append('(allow file-write-create ' + bounded(filters(scope['create'])) + ')')
+    lines.append('(allow file-write* (literal "/dev/null") ' + bounded(filters(scope['write'])) + ')')
+    if scope['denied']:
+        denied = ' '.join(term('subpath', p) for p in scope['denied'])
+        lines.extend([f'(deny file-read* {denied})', f'(deny file-write* {denied})'])
+    for private, exempt, parents in scope['private']:
+        rules = [term('subpath', private)]
+        rules.extend('(require-not ' + term('subpath', p) + ')' for p in exempt)
+        rule = rules[0] if len(rules) == 1 else f"(require-all {' '.join(rules)})"
+        lines.append(f'(deny file-read* file-write* {rule})')
+        if parents:
+            literals = ' '.join(term('literal', p) for p in parents)
+            lines.append(f'(allow file-read-metadata {literals})')
+    if scope['locked']:
+        lines.append('(deny file-write* ' + filters(scope['locked']) + ')')
+    if scope['tty']:
+        lines.append('(deny file-read* file-write* (regex #"^/dev/ttys[0-9]+$"))')
+        # The offline ceiling does not grant a terminal device.
+        if not ceiling:
+            lines.extend([
+                '(allow pseudo-tty)',
+                '(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))',
+                '(allow file-read* file-write* (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))',
+            ])
+    return '\n'.join(lines) + '\n'
+
+
+def write_deny_profile(writable) -> RoleProfile:
+    return RoleProfile([('subpath', str(p.resolve())) for p in writable])
 
 
 def _dedupe_paths(paths: Iterable[str | Path]) -> list[Path]:
@@ -215,7 +293,7 @@ def developer_sandbox_profile(
     scope_paths: Sequence[str] | None,
     writable_runtime: Sequence[str | Path],
     deny_read: Sequence[str | Path] = (),
-) -> str:
+) -> RoleProfile:
     """Build Darwin Seatbelt SBPL profile for Developer filesystem sandbox (R35.6).
 
     - Denies reading (and writing) every path in `deny_read` (e.g. Baton state dir, host blind-check dir).
@@ -232,31 +310,14 @@ def developer_sandbox_profile(
             if _is_within(rdir, ddir) or _is_within(ddir, rdir):
                 raise ValueError('writable_overlaps_deny_read')
 
-    write_filters: list[str] = ['(literal "/dev/null")']
-    for rdir in runtime_dirs:
-        write_filters.append(f'(subpath {sbpl_string(str(rdir))})')
-
-    create_parents: list[str] = []
+    write_filters = [('subpath', str(p)) for p in runtime_dirs]
+    create_parents: list[Filter] = []
     if scope_paths is not None:
-        ws_filters, create_parents = workspace_write_rules(ws_resolved, scope_paths)
+        ws_filters, create_parents = _workspace_filters(ws_resolved, scope_paths)
         write_filters.extend(ws_filters)
     else:
-        write_filters.append(f'(subpath {sbpl_string(str(ws_resolved))})')
-
-    lines = [
-        '(version 1)',
-        '(allow default)',
-        '(deny file-write*)',
-    ]
-    if create_parents:
-        lines.append(f"(allow file-write-create {' '.join(create_parents)})")
-    lines.append(f"(allow file-write* {' '.join(write_filters)})")
-    if deny_dirs:
-        deny_expr = ' '.join(f'(subpath {sbpl_string(str(d))})' for d in deny_dirs)
-        # Placed last so Seatbelt's last-match-wins semantics always enforce deny_read.
-        lines.append(f'(deny file-read* {deny_expr})')
-        lines.append(f'(deny file-write* {deny_expr})')
-    return '\n'.join(lines) + '\n'
+        write_filters.append(('subpath', str(ws_resolved)))
+    return RoleProfile(write_filters, create_parents, list(map(str, deny_dirs)))
 
 
 def qa_write_scope_profile(
@@ -264,7 +325,7 @@ def qa_write_scope_profile(
     acceptance_test_paths: Sequence[str] | None,
     writable_runtime: Sequence[str | Path],
     deny_read: Sequence[str | Path] = (),
-) -> str:
+) -> RoleProfile:
     """Build Darwin Seatbelt SBPL profile for QA_Author write boundary (R35.2)."""
     paths = list(DEFAULT_ACCEPTANCE_TEST_PATHS) if acceptance_test_paths is None else list(acceptance_test_paths)
     if not paths:
@@ -320,7 +381,7 @@ def writer_role_home(native_dir: Path, workspace: Path, role: str, temp: Path,
 
 def writer_role_profile(native_dir: Path, workspace: Path, role: str, options: dict, temp: Path,
                      role_state_dir: str | None = None, *, integration_id: str | None = None,
-                        allow_parent_metadata: bool = False) -> tuple[str, Path]:
+                        allow_parent_metadata: bool = False) -> tuple[RoleProfile, Path]:
     """Seatbelt for writers with managed role HOMEs, including worktrees inside Baton state."""
     home, denied = writer_role_home(native_dir, workspace, role, temp, role_state_dir, integration_id)
     ws = workspace.resolve(strict=True)
@@ -335,33 +396,21 @@ def writer_role_profile(native_dir: Path, workspace: Path, role: str, options: d
 
     # Deny even newly created state entries. The only readable subtrees inside state
     # are the assigned worktree, role HOME and run temp; their write rules stay scoped.
+    private_rules = []
     for private in _dedupe_paths([state, service_state, host / '.baton']):
         exempt = [p for p in (ws, home, temp) if private in p.parents]
-        filters = [f'(subpath {sbpl_string(str(private))})']
-        filters.extend(f'(require-not (subpath {sbpl_string(str(p))}))' for p in exempt)
-        rule = filters[0] if len(filters) == 1 else f"(require-all {' '.join(filters)})"
-        profile += f'(deny file-read* file-write* {rule})\n'
-        if allow_parent_metadata and exempt:
-            # Claude resolves absolute paths component by component before authorizing a tool.
-            # Permit stat on the assigned path's ancestors, never listing them or reading siblings.
-            parents = sorted({p for leaf in exempt for p in leaf.parents if p == private or private in p.parents})
-            literals = ' '.join(f'(literal {sbpl_string(str(p))})' for p in parents)
-            profile += f'(allow file-read-metadata {literals})\n'
+        # Claude needs stat on assigned ancestors, never a directory listing.
+        parents = sorted({p for leaf in exempt for p in leaf.parents
+                          if p == private or private in p.parents}) if allow_parent_metadata else []
+        private_rules.append((str(private), list(map(str, exempt)), list(map(str, parents))))
 
     locked = options.get('lockedPaths') or []
-    write_denials = [f'(subpath {sbpl_string(str(ws / ".git"))})']
+    write_denials = [('subpath', str(ws / '.git'))]
     if locked:
-        locked_rules, _ = workspace_write_rules(ws, locked)
+        locked_rules, _ = _workspace_filters(ws, locked)
         write_denials.extend(locked_rules)
-    profile += f"(deny file-write* {' '.join(write_denials)})\n"
-    if integration_id is not None:
-        return profile, home
-    profile += """(deny file-read* file-write* (regex #"^/dev/ttys[0-9]+$"))
-(allow pseudo-tty)
-(allow file-read* file-write* file-ioctl (literal "/dev/ptmx"))
-(allow file-read* file-write* (require-all (regex #"^/dev/ttys[0-9]+$") (extension "com.apple.sandbox.pty")))
-"""
-    return profile, home
+    return RoleProfile(profile.scope['write'], profile.scope['create'], profile.scope['denied'],
+                       private_rules, write_denials, integration_id is None), home
 
 
 _CANARY_SCRIPT = r"""
@@ -417,7 +466,8 @@ def run_sandbox_canary(
         'denyRead': [str(canonical_path(p)) for p in deny_read if p],
         'forbiddenWrite': [str(Path(p)) for p in forbidden_write_paths if p],
     }
-    proc = subprocess.run(
+    from supervisor import sandbox_run
+    proc = sandbox_run(
         ['/usr/bin/sandbox-exec', '-p', profile, sys.executable, '-I', '-c', _CANARY_SCRIPT, json.dumps(payload)],
         cwd=str(workspace),
         env=env,

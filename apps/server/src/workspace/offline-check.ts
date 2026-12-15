@@ -14,19 +14,10 @@
  * writable locations. `cwd` is read-only unless it is a separately granted trial worktree. `logDir` must exist, must not be inside any writable path, and receives
  * stdout/stderr, so the command cannot rewrite its own evidence.
  */
-import { harnessPython } from '../domain/harness-python.js';
+import { checkerRuntime, isBatonSource } from './checker-runtime.js';
 import { spawn, spawnSync } from 'node:child_process';
-import {
-  existsSync,
-  lstatSync,
-  openSync,
-  readFileSync,
-  readSync,
-  closeSync,
-  realpathSync,
-} from 'node:fs';
+import { existsSync, lstatSync, openSync, readSync, closeSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { checkProfile } from '../domain/sandbox.js';
 import type { InfraReason, ReportFormat } from '../domain/types.js';
 import { ensureSandboxSelftest } from './selftest.js';
@@ -41,6 +32,8 @@ export const LEGACY_OUTPUT_LIMIT = 1024 * 1024;
 const REPORT_READ_LIMIT = 8 * 1024 * 1024;
 
 export interface OfflineCheckOptions {
+  /** Trusted repository from the project record, not the candidate or its manifest. */
+  sourceRepo?: string;
   /** Directory holding `sandbox-selftest.json` (the service state directory). */
   stateDir: string;
   cwd: string;
@@ -77,34 +70,7 @@ export interface OfflineCheckResult {
   detail?: string;
 }
 
-function batonRoot() {
-  let dir = dirname(fileURLToPath(import.meta.url));
-  for (;;) {
-    const pkg = resolve(dir, 'package.json');
-    if (existsSync(pkg)) {
-      try {
-        if (
-          (JSON.parse(readFileSync(pkg, 'utf8')) as { name?: unknown }).name === '@baton/monorepo'
-        )
-          return dir;
-      } catch {
-        // keep walking up
-      }
-    }
-    const parent = dirname(dir);
-    if (parent === dir) return resolve('.');
-    dir = parent;
-  }
-}
-
-/** Resolves the Python interpreter and check.py from Baton's install root regardless of cwd. */
-export function checkerRuntime() {
-  const root = batonRoot();
-  return {
-    python: harnessPython(root),
-    script: resolve(root, 'packages/harness/runtime/check.py'),
-  };
-}
+export { checkerRuntime } from './checker-runtime.js';
 
 function infra(reason: InfraReason, detail?: string): OfflineCheckResult {
   return {
@@ -175,6 +141,12 @@ function prepare(o: OfflineCheckOptions): Prepared | OfflineCheckResult {
     throw new Error('check control directory must not be writable by the check');
   const payload = {
     ...o.control,
+    scope: { kind: 'offline', writable },
+    peerBases: {
+      offline: checkProfile({ writable: [] }),
+      private: checkProfile({ writable: [], denyLoopback: true }),
+    },
+    hostPeers: isBatonSource(o.sourceRepo),
     argv: ['/usr/bin/sandbox-exec', '-p', checkProfile({ writable }), ...o.argv],
     cwd,
     temp,
@@ -185,7 +157,7 @@ function prepare(o: OfflineCheckOptions): Prepared | OfflineCheckResult {
   };
   return {
     python,
-    pythonArgs: [script, JSON.stringify(payload)],
+    pythonArgs: ['-I', '-B', script, JSON.stringify(payload)],
     tapPath,
     // The supervisor enforces the deadline; this outer bound only covers a wedged supervisor.
     wallTimeout: o.timeoutMs + 15_000,

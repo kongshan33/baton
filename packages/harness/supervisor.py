@@ -4,6 +4,10 @@ A tracked process tree is not an OS sandbox. Rapid unobserved daemonization is
 outside this polling guard's guarantee; callers must fail closed on uncertainty.
 """
 import ctypes
+import selectors
+import socket
+import stat
+import struct
 import sys
 import json
 import os
@@ -116,11 +120,216 @@ class TreeGuard:
                 'tracked':[{'pid':pid,'created_at':created} for pid,created in sorted(self.recorded)],
                 'errors':sorted(set(self.errors))}
 
+ENDPOINT = 'BATON_CHECK_PEER'
+MAX_REQUEST = 256 * 1024
+MAX_OUTPUT = 8 * 1024 * 1024
+
+
+class PeerStopUnconfirmed(RuntimeError):
+    """A sibling may have started. Only an explicit cleanup receipt proves it stopped."""
+
+
+def confined():
+    if sys.platform != 'darwin':
+        return False
+    value = ctypes.CDLL('/usr/lib/libsandbox.dylib').sandbox_check(os.getpid(), None, 0)
+    if value not in (0, 1):
+        raise RuntimeError('unknown Seatbelt state')
+    return value == 1
+
+
+def _read(sock, size):
+    data = bytearray()
+    while len(data) < size:
+        part = sock.recv(size - len(data))
+        if not part:
+            raise EOFError('incomplete sibling receipt')
+        data.extend(part)
+    return bytes(data)
+
+
+def _send(sock, tag, data):
+    sock.sendall(struct.pack('!cI', tag, len(data)) + data)
+
+
+def _receive(sock):
+    tag, size = struct.unpack('!cI', _read(sock, 5))
+    if size > MAX_REQUEST:
+        raise ValueError('oversized message')
+    return tag, _read(sock, size)
+
+
+def connect_peer(endpoint, request):
+    """The client is itself confined. A variable alone never selects remote execution."""
+    if not confined():
+        raise RuntimeError('sibling checks require an existing sandbox')
+    port, fifo = endpoint.split(':', 1)
+    data = json.dumps(request, ensure_ascii=False).encode()
+    if len(data) > MAX_REQUEST:
+        raise ValueError('oversized sibling request')
+    sock = socket.create_connection(('127.0.0.1', int(port)), timeout=3)
+    try:
+        challenge = _read(sock, 32)
+        fd = os.open(fifo, os.O_WRONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISFIFO(os.fstat(fd).st_mode) or os.write(fd, challenge) != len(challenge):
+                raise RuntimeError('invalid sibling channel')
+        finally:
+            os.close(fd)
+        _send(sock, b'Q', data)
+        return sock
+    except BaseException:
+        sock.close()
+        raise
+
+
+def request_run(endpoint, request, output, cancelled):
+    """Return only the supervisor's final receipt, never infer stop from a closed socket."""
+    deadline = time.monotonic() + request['timeout'] / 1000 + 8
+    sent_cancel = False
+    with connect_peer(endpoint, request) as sock, selectors.DefaultSelector() as sel:
+        sel.register(sock, selectors.EVENT_READ)
+        while time.monotonic() < deadline:
+            if not sent_cancel and cancelled():
+                sock.sendall(b'C')
+                sent_cancel = True
+            if not sel.select(.05):
+                continue
+            tag, data = _receive(sock)
+            if tag == b'R':
+                return json.loads(data)
+            if tag not in (b'O', b'E'):
+                raise ValueError('invalid sibling reply')
+            output(tag, data)
+    raise TimeoutError('missing sibling receipt')
+
+
+def peer_scope(command):
+    if (command[:2] != ['/usr/bin/sandbox-exec', '-p'] or not os.environ.get(ENDPOINT)
+            or not confined()):
+        return None
+    scope = getattr(command[2], 'scope', None)
+    if not scope:
+        raise ValueError('unsupported sibling policy')
+    return scope
+
+
+def role_request(scope, command, cwd, env, timeout):
+    return dict(scope=scope, argv=command[3:], cwd=os.path.abspath(cwd),
+                env=env, timeout=int(timeout * 1000), maxOutputBytes=MAX_OUTPUT)
+
+
+def sandbox_run(command, *, cwd=None, env=None, timeout, capture_output, text=False):
+    """One-shot role probes use the same file filters in both launch modes."""
+    scope = peer_scope(command)
+    if not scope:
+        return subprocess.run(command, cwd=cwd, env=env, timeout=timeout,
+                              capture_output=capture_output, text=text)
+    if not capture_output:
+        raise ValueError('sibling probes require bounded capture')
+    # Canaries and path probes do not need the caller's npm, auth or control environment.
+    source = os.environ if env is None else env
+    env = {k: source[k] for k in ('PATH', 'HOME', 'TMPDIR', 'LANG', 'LC_ALL') if k in source}
+    chunks = {b'O': bytearray(), b'E': bytearray()}
+    request = role_request(scope, command, cwd or os.getcwd(), env, timeout)
+    try:
+        result = request_run(os.environ[ENDPOINT], request,
+                             lambda tag, data: chunks[tag].extend(data), lambda: False)
+        if result['cleanup']['quiescent'] is not True:
+            raise PeerStopUnconfirmed('sibling probe stop unconfirmed')
+    except (OSError, EOFError, ValueError, KeyError, TypeError) as exc:
+        raise PeerStopUnconfirmed('missing sibling probe receipt') from exc
+    if result['error']:
+        raise RuntimeError('sibling probe incomplete')
+    streams = [data.decode() if text else bytes(data) for data in chunks.values()]
+    return subprocess.CompletedProcess(command, result['exitCode'], *streams)
+
+
+class PeerAgent:
+    """JSON transport for a role whose real TreeGuard is owned by the offline parent."""
+
+    def __init__(self, command, cwd, env, scope):
+        request = role_request(scope, command, cwd, env, timeout=1800)
+        request['interactive'] = True
+        self.conn = None
+        try:
+            self.conn = connect_peer(os.environ[ENDPOINT], request)
+            tag, data = _receive(self.conn)
+            if tag != b'P':
+                raise ValueError('missing sibling identity')
+            identity = json.loads(data)
+            self.pid = identity['pid']
+            self.created = identity['created']
+            self.conn.settimeout(None)
+            self.stdin = self.conn.makefile('w', encoding='utf-8')
+            out, self._out = os.pipe()
+            err, self._err = os.pipe()
+            self.stdout = os.fdopen(out, encoding='utf-8')
+            self.stderr = os.fdopen(err, encoding='utf-8')
+            self.receipt = None
+            self.reader = threading.Thread(target=self._pump, daemon=True)
+            self.reader.start()
+        except Exception as exc:
+            if self.conn:
+                self.conn.close()
+            raise PeerStopUnconfirmed('missing sibling launch receipt') from exc
+
+    def _pump(self):
+        try:
+            with os.fdopen(self._out, 'wb', buffering=0) as out, os.fdopen(self._err, 'wb', buffering=0) as err:
+                while True:
+                    tag, data = _receive(self.conn)
+                    if tag == b'R':
+                        self.receipt = json.loads(data)
+                        return
+                    if tag not in (b'O', b'E'):
+                        raise ValueError('bad role output')
+                    stream = out if tag == b'O' else err
+                    while data:
+                        data = data[stream.write(data):]
+        except (OSError, EOFError, ValueError):
+            pass  # No receipt is never proof of a stop.
+        finally:
+            self.conn.close()
+
+    def live(self):
+        # Diagnostic only. Only the host's TreeGuard may signal a sibling.
+        try:
+            root = psutil.Process(self.pid)
+            if root.create_time() == self.created:
+                return [root, *root.children(recursive=True)]
+        except psutil.NoSuchProcess:
+            pass
+        return []
+
+    def stop(self):
+        # Half close cancels input. Continue draining until the *real* guard
+        # acknowledges the stop, including descendants in other sessions.
+        try:
+            self.conn.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+        self.reader.join(timeout=7)
+        if self.receipt is None:
+            self.conn.close()
+            return dict(quiescent=False, errors=['missing_sibling_receipt'], tracked=[], remaining=[])
+        cleanup = self.receipt['cleanup']
+        if self.receipt['error'] not in (None, 'interrupted'):
+            # Closing the role normally interrupts its session. A hard budget
+            # failure remains a failed execution even if the tree stopped.
+            cleanup['executionError'] = self.receipt['error']
+        return cleanup
+
+
 class JsonProcess:
     def __init__(self,command,cwd,env):
-        self.p=subprocess.Popen(command,cwd=cwd,env=env,stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1,start_new_session=True)
-        self.guard=TreeGuard(self.p)
+        scope = peer_scope(command)
+        if scope:
+            self.p = self.guard = PeerAgent(command, cwd, env, scope)
+        else:
+            self.p=subprocess.Popen(command,cwd=cwd,env=env,stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,bufsize=1,start_new_session=True)
+            self.guard=TreeGuard(self.p)
         self.q=queue.Queue();self.pending=[];self.messages=[];self.errors=[]
         self.closed=False;self.stderr_tags=set()
         self.readers=[threading.Thread(target=self._read,args=(self.p.stdout,),daemon=True),

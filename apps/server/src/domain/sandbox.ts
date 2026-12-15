@@ -22,6 +22,8 @@ export function canonicalSandboxPath(path: string): string {
 }
 
 export interface CheckProfileOptions {
+  /** Inspections also forbid loopback. */
+  denyLoopback?: boolean;
   /** Exact writable directories for this check execution (e.g. stage, git worktree metadata dir, tmp). */
   writable: string[];
   /** Optional secret/token directories to deny reading as defense in depth. */
@@ -48,9 +50,13 @@ export function checkProfile(options: CheckProfileOptions): string {
     '(version 1)',
     '(allow default)',
     '(deny network*)',
-    '(allow network-bind (local ip "localhost:*"))',
-    '(allow network-inbound (local ip "localhost:*"))',
-    '(allow network-outbound (remote ip "localhost:*"))',
+    ...(options.denyLoopback
+      ? []
+      : [
+          '(allow network-bind (local ip "localhost:*"))',
+          '(allow network-inbound (local ip "localhost:*"))',
+          '(allow network-outbound (remote ip "localhost:*"))',
+        ]),
     '(deny file-write*)',
     `(allow file-write* ${allowWrite})`,
   ];

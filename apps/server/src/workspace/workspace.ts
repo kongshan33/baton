@@ -250,6 +250,9 @@ export class CandidateChecks {
       a.verify.kind === 'acceptance_test' ? [a.verify.testTag] : [],
     );
     const input: CheckInput = {
+      sourceRepo: blind
+        ? undefined
+        : this.store.get<{ repo: string }>('projects', c.projectId)?.repo,
       c,
       argv,
       timeout,
@@ -294,6 +297,7 @@ export class CandidateChecks {
 }
 
 export interface CheckInput {
+  sourceRepo?: string;
   c: Candidate;
   argv: string[];
   timeout: number;
@@ -399,6 +403,7 @@ function executeCheck(
     } else {
       canRemove = false;
       observed = runOfflineCheck({
+        sourceRepo: blind ? undefined : input.sourceRepo,
         control,
         stateDir,
         cwd,

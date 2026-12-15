@@ -4,13 +4,58 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))  # shared modules i
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import sys
 import tempfile
 import time
 import unittest
 
-from supervisor import JsonProcess, TreeGuard, Rpc
+from unittest.mock import patch
+
+from supervisor import ENDPOINT, JsonProcess, PeerAgent, PeerStopUnconfirmed, TreeGuard, Rpc, _send
+
+class PeerReceiptTests(unittest.TestCase):
+    def test_no_identity_is_not_a_confirmed_stop(self):
+        client, host = socket.socketpair()
+        host.close()
+        with client, patch.dict(os.environ, {ENDPOINT: 'test'}), \
+             patch('supervisor.connect_peer', return_value=client):
+            with self.assertRaises(PeerStopUnconfirmed):
+                PeerAgent([], '.', {}, {})
+
+    def test_execution_limit_survives_confirmed_cleanup(self):
+        client, host = socket.socketpair()
+        with host, client, patch.dict(os.environ, {ENDPOINT: 'test'}), \
+             patch('supervisor.connect_peer', return_value=client):
+            _send(host, b'P', json.dumps({'pid': 1, 'created': 0}).encode())
+            agent = PeerAgent([], '.', {}, {})
+            try:
+                _send(host, b'R', json.dumps({'cleanup': {'quiescent': True}, 'error': 'output_limit'}).encode())
+                cleanup = agent.stop()
+                self.assertTrue(cleanup['quiescent'])
+                self.assertEqual(cleanup['executionError'], 'output_limit')
+            finally:
+                agent.stdin.close()
+                agent.stdout.close()
+                agent.stderr.close()
+
+    def test_missing_final_receipt_never_confirms_cleanup(self):
+        client, host = socket.socketpair()
+        with host, client, patch.dict(os.environ, {ENDPOINT: 'test'}), \
+             patch('supervisor.connect_peer', return_value=client):
+            _send(host, b'P', json.dumps({'pid': 1, 'created': 0}).encode())
+            agent = PeerAgent([], '.', {}, {})
+            try:
+                host.close()
+                cleanup = agent.stop()
+                self.assertFalse(cleanup['quiescent'])
+                self.assertIn('missing_sibling_receipt', cleanup['errors'])
+            finally:
+                agent.stdin.close()
+                agent.stdout.close()
+                agent.stderr.close()
+
 
 class ProcessTests(unittest.TestCase):
     def tree(self,crash=False):

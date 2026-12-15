@@ -9,6 +9,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { sandboxProbe } from './checker-runtime.js';
 import { checkProfile } from '../domain/sandbox.js';
 
 export interface SandboxSelftestRecord {
@@ -213,23 +214,20 @@ export function ensureSandboxSelftest(
     const readonlyCache = join(probeRoot, 'deps-cache');
     mkdirSync(writableTmp, { recursive: true });
     mkdirSync(readonlyCache, { recursive: true });
-    const profile = checkProfile({ writable: [realpathSync(writableTmp)] });
-    const r = spawnSync(
+    const scope = { kind: 'offline' as const, writable: [realpathSync(writableTmp)] };
+    const r = sandboxProbe(
       sandboxBin,
+      checkProfile(scope),
+      scope,
       [
-        '-p',
-        profile,
         process.execPath,
         '-e',
         SELFTEST_NODE_SCRIPT,
         join(realpathSync(readonlyCache), 'probe.txt'),
         join(realpathSync(writableTmp), 'probe.txt'),
       ],
-      {
-        encoding: 'utf8',
-        timeout: 10_000,
-        env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: writableTmp, TMPDIR: writableTmp },
-      },
+      { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: writableTmp, TMPDIR: writableTmp },
+      10_000,
     );
     let parsed:
       | {

@@ -370,6 +370,7 @@ export class CheckTrials {
         this.save(job);
         launched = true;
         const run = await (this.options.run ?? runOfflineCheckAsync)({
+          sourceRepo: job.target.repo,
           stateDir: this.stateDir,
           cwd,
           temp,

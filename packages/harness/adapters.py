@@ -13,8 +13,8 @@ import tomllib
 import uuid
 
 from probe import fixture, environment, WORK, ROOT
-from sandbox import developer_sandbox_profile, qa_write_scope_profile
-from supervisor import Rpc, Claude
+from sandbox import developer_sandbox_profile, qa_write_scope_profile, write_deny_profile
+from supervisor import Rpc, Claude, ENDPOINT, confined
 from errors import classify
 
 PROVIDER_KEYS={'ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY','ANTHROPIC_MODEL',
@@ -73,6 +73,12 @@ def guarded_command(name,cmd,cwd,role,sandbox=None):
     temp=WORK/'runtime'/cwd.name;temp.mkdir(parents=True,exist_ok=True)
     env=env_for(name,role);env['TMPDIR']=str(temp)
     if name=='claude':env['CLAUDE_CODE_TMPDIR']=str(temp)
+    if os.environ.get(ENDPOINT) and confined():
+        # claude_env normally inherits the whole process environment. Never
+        # relay the outer check channel or unrelated variables to another role.
+        keys = PROVIDER_KEYS | {'PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR', 'CLAUDE_CONFIG_DIR',
+                                'CLAUDE_CODE_TMPDIR', 'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC'}
+        env = {k: v for k, v in env.items() if k in keys}
     runtime_dirs=[temp,Path(env['CLAUDE_CONFIG_DIR'])]
     if enforced:
         deny_read=(sandbox or {}).get('denyReadPaths',())
@@ -84,7 +90,7 @@ def guarded_command(name,cmd,cwd,role,sandbox=None):
     dirs=[temp]
     if role!='reviewer':dirs.append(cwd)
     dirs.append(Path(env['CLAUDE_CONFIG_DIR']))
-    profile='(version 1)(allow default)(deny file-write*)(allow file-write* (literal "/dev/null") '+''.join('(subpath '+json.dumps(str(p.resolve()))+')' for p in dirs)+')'
+    profile=write_deny_profile(dirs)
     return ['/usr/bin/sandbox-exec','-p',profile]+cmd,env
 
 def start(name,cwd,role='developer',session=None,sandbox=None,prepared=None,qa_filesystem=None,review_schema=None):
