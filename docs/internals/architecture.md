@@ -65,7 +65,7 @@ flowchart TD
 
 [r1.1 接口交接](../reports/p6/42/round-1.md)在本地集成分支增加 v11 条目阻塞存储，复用 v10 的 operations、既有推送回执和同步状态。A1 只提供存储与类型，故障发现、授权命令与页面接线待 B1、C1、D1 和 I1。
 
-[r5.1 接口交接](../reports/p6/42/round-5.md)将 v13 的只读检查接到同一个 `operations` 队列。操作归属任务或独立检查，确认和回执各自绑定原版本。项目容量、审查槽位与停写等待沿用现有控制器。见[固定提交接口](specs/coordinator-command-center/design.md#design-42)和[存储](../../apps/server/src/store/inspections.ts)。执行器及页面待 I5 接通，未完成只读证明。
+[I5 接入](../reports/p6/42/round-5.md#i5-接入--i51)将 v13 只读检查接入已有 `operations` 队列。操作归属任务或独立检查，按原版本、尝试与快照对账。[App.tick](../../apps/server/src/server/app.ts)按项目容量和停写状态推进[隔离执行](../../apps/server/src/workflow/inspection.ts)，清理副本后才写最终[回执](../../apps/server/src/store/inspections.ts)。[正式服务](../../apps/server/src/cli/service-runner.ts)只计划离线检查，原生审查不占槽位。脚本审查与真实离线检查的证据分列。见[固定提交接口](specs/coordinator-command-center/design.md#design-42)。
 
 ### 交付流程
 

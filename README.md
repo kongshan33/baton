@@ -113,6 +113,8 @@ On first launch, follow the 4-step **Onboarding Wizard** in the browser to:
 
 On **Today**, select **+** to enter a contract manually, or enter a goal and select **Hand to Baton** for a repository investigation. The microphone fills in the goal using on-device speech recognition when supported. Review the text before submitting. Save the contract fields, review the start conditions, then select **Confirm & Start**.
 
+To inspect committed changes, open **Today → Check changes** in the local browser as the project owner. Choose a base branch and a different local source branch. Select **Preview changes**, review the two commit IDs, exclusions and confirmed checks, then select **Confirm and start inspection**. The service runs offline checks in a private copy. It excludes uncommitted changes and leaves native model review disabled. Open the read-only report from **Today**. If either branch moves, select **Reselect changes** for a new snapshot. Reports grant no repair, merge or push permissions.
+
 From an MCP conversation, use the **View draft** link returned by `baton_propose_task`. If the session has expired, open Baton from the menu and enter the four-character code in the same project. When several drafts match, check the full task ID. After an uncertain submission, use `baton_task_status` with the original project and input ID before deciding what to do.
 
 On macOS, use **Quick Input** in the menu or press **Option+B**. Choose the project, add a goal and optionally select plain text files. Review what will be sent in the browser. You can change or disable the shortcut in the menu. [Desktop instructions](apps/macos/README.md)
