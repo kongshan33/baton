@@ -394,6 +394,11 @@ test('retrying one timed out check keeps the other receipts and confirms the ful
     assert.equal(timedOut.result, 'timeout');
     assert.notEqual(timedOut.suggestion, 'vitest run');
     assert.throws(() => checks.preview('p', 0, items), /trial_not_eligible/);
+    // An owner may already have saved the failed trial as optional. Retrying
+    // must not change that choice or the four valid receipts.
+    const optional = items.map((item) => ({ ...item, required: item.key !== 'npm:test' }));
+    const saved = checks.preview('p', 0, optional);
+    checks.confirm('p', 0, optional, saved.previewDigest, { by: 'owner', via: 'command_center' });
     const prefs = join(f.state, 'trial-timeouts.json');
     writeFileSync(prefs, JSON.stringify({ p: { 'npm:test': 1801 } }));
     await assert.rejects(checks.trialPlan('p', items), /invalid_trial_timeouts/);
@@ -412,19 +417,22 @@ test('retrying one timed out check keeps the other receipts and confirms the ful
     await trials.wait(trials.start('p', retry, retry.items).id);
     assert.deepEqual(commands.slice(5), ['node --test && vitest run']);
     const after = checks.get('p').trials;
+    const stored = checks.get('p').items.find((item) => item.key === 'npm:test')!;
+    assert.equal(stored.required, false);
+    assert.equal(stored.timeoutMs, 600000);
     for (const row of before.filter((t) => t.result === 'pass'))
       assert.equal(after.find((t) => t.item_key === row.item_key)?.id, row.id);
     assert.throws(
       () =>
         checks.preview(
           'p',
-          0,
+          1,
           items.map((item) => ({ ...item, timeoutMs: 600000 })),
         ),
       /trial_stale/,
     );
-    const { previewDigest } = checks.preview('p', 0, items);
-    checks.confirm('p', 0, items, previewDigest, { by: 'owner', via: 'command_center' });
+    const { previewDigest } = checks.preview('p', 1, items);
+    checks.confirm('p', 1, items, previewDigest, { by: 'owner', via: 'command_center' });
     const confirmed = checks.get('p').items;
     assert.equal(confirmed.filter((item) => item.required).length, 5);
     writeFileSync(prefs, JSON.stringify({ p: { 'npm:test': 60 } }));

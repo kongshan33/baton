@@ -256,7 +256,7 @@ export class CheckSets {
       const section = data[projectId];
       if (!section || typeof section !== 'object' || Array.isArray(section)) throw new Error();
       for (const [key, seconds] of Object.entries(section)) {
-        if (confirmed.some((item) => item.key === key)) continue;
+        if (confirmed.some((item) => item.key === key && item.required)) continue;
         if (
           typeof seconds !== 'number' ||
           !Number.isInteger(seconds) ||
