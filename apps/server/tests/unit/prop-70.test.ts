@@ -276,7 +276,7 @@ test('Property 70b: needs_you_list equals union over active projects and project
 
           const expectedByProject = new Map<string, { inProg: number; need: number }>();
           for (const pid of ['p1', 'p2', 'p3']) expectedByProject.set(pid, { inProg: 0, need: 0 });
-          const expectedActiveNeedTaskIds: string[] = [];
+          const expectedActiveItems: string[] = [];
 
           specs.forEach((s, idx) => {
             const taskId = `t-${idx}`;
@@ -302,8 +302,11 @@ test('Property 70b: needs_you_list equals union over active projects and project
             const bucket = expectedByProject.get(s.projectId)!;
             if (isNeed) bucket.need++;
             if (isInProg) bucket.inProg++;
-            if (isNeed && (s.projectId === 'p1' || s.projectId === 'p2')) {
-              expectedActiveNeedTaskIds.push(taskId);
+            if (s.projectId === 'p1' || s.projectId === 'p2') {
+              if (isNeed) expectedActiveItems.push('task:' + taskId);
+              // After DONE an audit question is a distinct item, even beside a merge issue.
+              if (s.status === 'DONE' && s.openRequest)
+                expectedActiveItems.push('request:req-' + idx);
             }
           });
 
@@ -314,8 +317,8 @@ test('Property 70b: needs_you_list equals union over active projects and project
           }
 
           assert.deepEqual(
-            needsList.items.map((i) => i.taskId).sort(),
-            expectedActiveNeedTaskIds.sort(),
+            needsList.items.map((i) => i.itemId).sort(),
+            expectedActiveItems.sort(),
           );
           const nameOf: Record<string, string> = { p1: 'AlphaProj', p2: 'BetaProj' };
           for (const item of needsList.items) {

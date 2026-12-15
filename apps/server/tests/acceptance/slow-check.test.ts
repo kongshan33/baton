@@ -121,6 +121,7 @@ async function runService(root: string) {
       workflow: { developer: 'author', reviewers: ['reviewer'], checks: [], humanRequired: false },
     });
     rpc('target_branch_set', { projectId, branch: git(repo, ['branch', '--show-current']) });
+    rpc('git_settings_set', { projectId, pushAfterMerge: false });
     rpc('checks_detect', { projectId });
     await confirmFixtureCheck(app, owner, projectId, command);
     const { id } = rpc('tasks_submit', {

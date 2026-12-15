@@ -307,6 +307,7 @@ async function shippingTask(t: TestContext, sample: ShippingSample | 'regression
     commandCenterRpc(app, owner, name, args);
   rpc('tasks_cancel', { taskId: fixture.id });
   rpc('target_branch_set', { projectId: 'p', branch: g(['branch', '--show-current']) });
+  rpc('git_settings_set', { projectId: 'p', pushAfterMerge: false });
   rpc('checks_detect', { projectId: 'p' });
   await confirmFixtureCheck(
     app,

@@ -308,7 +308,11 @@ for (const reason of ['permission', 'scripts', 'source', 'archive', 'cache', 'an
       f.h.store.sql(
         "UPDATE dependency_caches SET state='ready',job_id='other',confirmed_via='cli',path='cache',built_at=2,log_ref='log'",
       );
-    if (reason === 'answer') f.h.core.answer(f.request.id, 'yes');
+    if (reason === 'answer') {
+      assert.throws(() => f.h.core.answer(f.request.id, 'yes'), /use the dependency decision/);
+      // Simulate a concurrent legacy writer after approval, before reconciliation.
+      f.h.store.put('requests', f.request.id, { ...f.request, status: 'answered', answer: 'yes' });
+    }
     f.workflow().advance();
     f.calls.allowed = true;
     f.workflow().advance();

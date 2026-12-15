@@ -185,10 +185,13 @@ test('p6-web (29.11): draft_get startAvailability disables start with structured
     'expected reason with code, text, and settings link',
   );
 
-  // Verify DraftView binds disabled state directly to startAvailability
+  // Both buttons must consult the mode-specific server decision and fail closed.
   const draftView = readFileSync('apps/web/src/components/DraftView.tsx', 'utf8');
-  assert.match(draftView, /availability\.confirm\.available/);
-  assert.match(draftView, /availability\.defaults\.available/);
+  const summary = readFileSync('apps/web/src/components/DraftSummary.tsx', 'utf8');
+  assert.match(summary, /draft\.startAvailability\?\.\[mode\]\?\.available !== true/);
+  assert.match(draftView, /!disableStart && draftModeAvailable\(draft, mode\)/);
+  assert.match(draftView, /disabled=\{!canStart\('confirm'\)\}/);
+  assert.match(draftView, /disabled=\{!canStart\('defaults'\)\}/);
 });
 
 test('p6-web (29.11): task report surfaces deviations and ReportView auto-expands L1 on deviation', (t) => {

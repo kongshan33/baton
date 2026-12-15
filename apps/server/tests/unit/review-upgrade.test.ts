@@ -121,6 +121,12 @@ test('upgrade evaluates the sealed candidate, deduplicates observations and pres
     assert.equal(upgradeHistory(h.store, h.id).length, 3);
     assert.equal(snapshot(), before);
     assert.deepEqual(affectedCompletions(h.store, 'other-project'), []);
+    h.store.put('projects', t.projectId, {
+      id: t.projectId,
+      name: 'Review fixture',
+      repo: h.workspace,
+      workflow: { developer: 'author', reviewers: ['reviewer'], checks: [], humanRequired: false },
+    });
     const app = new App(h.store, h.dir, h.factory);
     const owner: Principal = { id: 'owner', role: 'owner', projects: [t.projectId], tokenHash: '' };
     const rpc = (method: string, args: object) =>

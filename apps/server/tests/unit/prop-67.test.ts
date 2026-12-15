@@ -128,6 +128,7 @@ test('Property 67b: unconfirmed check set and open proposals block authorization
     assert.equal(store.all('tasks').length, 0);
     assert.equal(existsSync(join(state, 'workspaces', 'p')), false);
 
+    app.dispatch(owner, 'git_settings_set', { projectId: 'p', pushAfterMerge: false }, 'command_center');
     // 2. Submitting as DRAFT (start: false) is allowed, but tasks_start is blocked.
     const draft = app.dispatch(
       owner,

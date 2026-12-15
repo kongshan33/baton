@@ -5,7 +5,7 @@ import test from 'node:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { scenario, ScriptedDriver } from '../support/scenario.js';
-import { confirmFixtureCheck } from '../support/confirmed-check.js';
+import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { Registry } from '../../src/agents/registry.js';
 import { App } from '../../src/server/app.js';
 import { git } from '../../src/workspace/workspace.js';
@@ -162,6 +162,7 @@ for (const mode of [
       const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
       const rpc = (name: string, args: Record<string, unknown>) =>
         commandCenterRpc(app, owner, name, args);
+      configureLocalDelivery(app, owner, 'p');
       await confirmFixtureCheck(
         app,
         owner,

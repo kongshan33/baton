@@ -19,6 +19,7 @@ import { reviewMetrics, recordOutcome } from '../../src/workflow/metrics.js';
 import { selectReviewer } from '../../src/workflow/router.js';
 import type { Review } from '../../src/domain/types.js';
 import type { RunDriver } from '../../src/agents/types.js';
+import { originalItem, recoveryCard } from '../fixtures/recovery-entry.js';
 
 const localUser: Principal = {
   id: 'owner',
@@ -158,14 +159,24 @@ test('Claude author with only Claude reviewer blocks by default, then completes 
     assert.equal(auditEvents[0].to, true);
     assert.equal(auditEvents[0].via, 'command_center');
 
-    // 5. Answer the waiting blocker, resume, and advance one tick so the review run launches with a placeholder.
-    app.dispatch(
-      localUser,
-      'tasks_answer',
-      { taskId: h.id, requestId: openReqId, text: 'same-source review enabled locally' },
-      'command_center',
+    // Only a fresh decision on the original routing request may resume the review.
+    const web = (method: string, params: Record<string, unknown>) =>
+      app.dispatch(localUser, method, params, 'command_center', 'fixture-session');
+    assert.throws(
+      () => web('tasks_answer', { taskId: h.id, requestId: openReqId, text: 'retry_routing' }),
+      { status: 409, code: 'dedicated_action_required' },
     );
-    app.dispatch(localUser, 'tasks_resume', { taskId: h.id }, 'command_center');
+    const original = originalItem(web, h.id);
+    assert.equal(original.requestId, openReqId);
+    const card = recoveryCard(web, original);
+    assert.equal(card.canRetryRouting, true);
+    const receipt = web('resolve_action_set', {
+      ...original,
+      action: 'retry_routing',
+      version: card.version,
+      idempotencyKey: 'same-source',
+    });
+    assert.equal(receipt.continuation, 'requeued');
     h.workflow.tick(h.id);
     const pipelineMid = h.workflow.get(h.id);
     assert.ok(pipelineMid.runId);

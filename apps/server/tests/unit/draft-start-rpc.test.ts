@@ -26,6 +26,7 @@ async function draft(t: TestContext) {
   const rpc = (method: string, args: Record<string, unknown>) =>
     app.dispatch(owner, method, args, 'command_center', 'session');
   rpc('tasks_cancel', { taskId: h.id });
+  rpc('git_settings_set', { projectId, pushAfterMerge: false });
   await confirmFixtureCheck(app, owner, projectId, 'test -f calc.py');
   const taskId: string = rpc('tasks_submit', {
     projectId,

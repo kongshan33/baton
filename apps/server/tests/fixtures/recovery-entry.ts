@@ -1,7 +1,7 @@
 // R40 / A0 path A. Isolated repositories, scripted agents and synthetic probe evidence.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { CertificationError } from '../../src/agents/certification-error.js';
@@ -239,7 +239,12 @@ export async function blockedReview(t: TestContext) {
 // the recovery decision, without claiming evidence for the separate Gate 1 path.
 export function missingDependency(t: TestContext, allowBuild = false) {
   const h = scenario('normal', { soloDeveloper: true });
-  t.after(() => h.close());
+  let fixtureCache: string | undefined;
+  t.after(() => {
+    // A successful build seals the cache. Only unseal the disposable fixture for removal.
+    if (fixtureCache) chmodSync(fixtureCache, 0o700);
+    h.close();
+  });
   const { id: taskId, workspace, dir } = h;
   provision(dir, [{ id: 'owner', role: 'owner', projects: ['p'] }]);
   const owner = new Auth(dir).localOwner()!;
@@ -263,7 +268,11 @@ export function missingDependency(t: TestContext, allowBuild = false) {
     lockfileVersion: 3,
     packages: {
       '': manifest,
-      'node_modules/fixture-lib': { version: '2.0.0' },
+      'node_modules/fixture-lib': {
+        version: '2.0.0',
+        resolved: 'https://registry.npmjs.org/fixture-lib/-/fixture-lib-2.0.0.tgz',
+        integrity: 'sha512-' + Buffer.alloc(64).toString('base64'),
+      },
     },
   };
   let lockfileHash: string;
@@ -309,6 +318,7 @@ export function missingDependency(t: TestContext, allowBuild = false) {
         runner: async ({ buildDir }) => {
           builds++;
           if (!allowBuild) throw Error('unexpected cache build');
+          fixtureCache = buildDir;
           mkdirSync(join(buildDir, 'node_modules'));
           return { exitCode: 0, error: null, quiescent: true };
         },

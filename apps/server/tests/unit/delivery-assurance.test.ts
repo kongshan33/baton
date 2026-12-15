@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync, appendFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { scenario, ScriptedDriver } from '../support/scenario.js';
-import { confirmFixtureCheck } from '../support/confirmed-check.js';
+import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { confirmedEscapePaths } from '../../src/store/delivery-audits.js';
 import { App } from '../../src/server/app.js';
 import { Registry } from '../../src/agents/registry.js';
@@ -111,6 +111,7 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
         commandCenterRpc(app, owner, method, args);
       rpc('target_branch_set', { projectId: 'p', branch: git(repo, ['branch', '--show-current']) });
       rpc('checks_detect', { projectId: 'p' });
+      configureLocalDelivery(app, owner, 'p');
       await confirmFixtureCheck(
         app,
         owner,

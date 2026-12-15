@@ -897,6 +897,7 @@ export async function routingPeer(
       core.policy(projectId, 'isolated acceptance fixture', [repo], ['launch', 'deliver']),
     );
     f.rpc('target_branch_set', { projectId, branch: f.branch });
+    f.rpc('git_settings_set', { projectId, pushAfterMerge: false });
     f.rpc('checks_detect', { projectId });
     await confirmFixtureCheck(f.app, f.owner, projectId, python + " -B -c '" + rule + "'");
   }

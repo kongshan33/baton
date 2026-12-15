@@ -371,12 +371,12 @@ test('P7b: GET /menubar/status supports ETag/304 and local-only auth', async () 
 });
 
 test('42.4.2 menu and Web share one original result and revalidate again at redemption', async () => {
-  await withServer(async ({ store, app, url, token }) => {
+  await withServer(async ({ store, app, url, token, dir }) => {
     const projectId = 'proj-1',
       taskId = 'done',
       candidateId = 'candidate-1';
     const task = makeTask(taskId, projectId, 'DONE');
-    store.put('projects', projectId, makeProject(projectId, 'Alpha', '/tmp/alpha'));
+    store.put('projects', projectId, makeProject(projectId, 'Alpha', dir));
     store.put('tasks', taskId, task);
     store.put('candidates', candidateId, {
       id: candidateId,
@@ -388,7 +388,7 @@ test('42.4.2 menu and Web share one original result and revalidate again at rede
       specVersion: 1,
       inputSeq: 0,
       policyVersion: 1,
-      createdAt: 1,
+      createdAt: Date.now(),
     });
     setNotificationRule(store, 'completed', { desktop: true });
     store.sql(
@@ -403,6 +403,8 @@ test('42.4.2 menu and Web share one original result and revalidate again at rede
       app.dispatch(p, method, params, 'command_center', 'session');
     const today = () => read('today_get', { projectId }).projection;
     const item = today().sections.acceptance.items[0];
+    // Include the periodic project/retention refresh regardless of machine speed.
+    app.tick();
     assert.equal(item.locator.candidateId, candidateId);
     assert.deepEqual(read('task_report_get', item.locator).decision.locator, item.locator);
     assert.equal(read('needs_you_list', {}).today.acceptance, 1);

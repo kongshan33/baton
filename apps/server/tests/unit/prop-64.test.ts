@@ -329,7 +329,9 @@ test('Property 64e: only a confirmed build runs; ready cache mounts read-only an
     const stage = mkdtempSync(join(dir, 'stage-'));
     writeFileSync(join(stage, 'package.json'), '{"dependencies":{"a":"1"}}');
     writeFileSync(join(stage, 'package-lock.json'), lock);
-    assert.equal(prepareCheckDeps(store, 'p', stage, 'candidate:c', 'r1', { stateDir }).ok, false);
+    // CLI confirmation is for the committed baseline. A changed candidate needs its own ticket.
+    const revision = git(repo, 'rev-parse', 'HEAD');
+    assert.equal(prepareCheckDeps(store, 'p', stage, revision, 'r1', { stateDir }).ok, false);
     assert.equal(calls.length, 0);
     assert.equal(caches.get('p').lockfiles[0].state, 'proposed');
 

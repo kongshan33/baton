@@ -7,7 +7,7 @@ import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { scenario } from '../support/scenario.js';
-import { confirmFixtureCheck } from '../support/confirmed-check.js';
+import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { DatabaseSync } from 'node:sqlite';
 import type { Pipeline } from '../../src/domain/types.js';
 import { Contexts } from '../../src/knowledge/context.js';
@@ -315,6 +315,7 @@ test('P4 submit idempotency and new workspace policy do not interrupt existing t
     );
     assert.equal(h.store.all('submissions').length, 0);
     assert.equal(existsSync(resolve(h.dir, 'workspaces', 'p')), false);
+    configureLocalDelivery(h.app, h.owner, 'p');
     await confirmFixtureCheck(h.app, h.owner, 'p', 'test -f calc.py');
     assert.throws(() => h.app.submit(h.owner, args, undefined, 'command_center'), {
       status: 409,

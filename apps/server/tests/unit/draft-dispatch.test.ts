@@ -2,11 +2,11 @@ import { commandCenterRpc } from '../support/draft-rpc.js';
 import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { scenario } from '../support/scenario.js';
-import { confirmFixtureCheck } from '../support/confirmed-check.js';
+import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { Store } from '../../src/store/store.js';
 import { App } from '../../src/server/app.js';
 import { Registry } from '../../src/agents/registry.js';
@@ -42,6 +42,7 @@ test('tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and a
     const app = new App(h.store, h.dir, h.factory);
     const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
 
+    configureLocalDelivery(app, owner, 'p');
     await confirmFixtureCheck(app, owner, 'p', 'test -f calc.py');
 
     const blank = app.submit(owner, {
@@ -254,6 +255,7 @@ test('App.tick() catches lazy worktree/pipeline failure and records a blocker in
     const app = new App(h.store, h.dir, h.factory);
     const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
 
+    configureLocalDelivery(app, owner, 'p');
     await confirmFixtureCheck(app, owner, 'p', 'test -f calc.py');
     const draft = app.submit(
       owner,
@@ -269,13 +271,8 @@ test('App.tick() catches lazy worktree/pipeline failure and records a blocker in
       'command_center',
     );
     commandCenterRpc(app, owner, 'tasks_draft_start', { taskId: draft.id, mode: 'confirm' });
-    // Remove certified reviewer status and point project workflow to a nonexistent reviewer so
-    // flow.configure() fails inside tick()'s lazy dispatch try/catch.
-    h.store.sql("DELETE FROM capability_observations WHERE integration_id = 'reviewer'");
-    h.store.put('projects', 'p', {
-      ...project,
-      workflow: { ...project.workflow, reviewers: ['missing-reviewer'] },
-    });
+    // Keep routing eligible. Fail at the actual worktree creation after dispatch.
+    writeFileSync(join(h.dir, 'workspaces'), 'not a directory', { flag: 'wx' });
 
     assert.doesNotThrow(() => app.tick());
     const reqs = h.store
@@ -338,6 +335,7 @@ test('Scheduler.evaluate() and App.tick() respect project.workflow.developer whe
     const app = new App(h.store, h.dir, h.factory);
     const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
 
+    configureLocalDelivery(app, owner, 'p');
     await confirmFixtureCheck(app, owner, 'p', 'test -f calc.py');
 
     const draft = app.submit(

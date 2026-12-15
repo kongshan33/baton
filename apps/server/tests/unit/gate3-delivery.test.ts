@@ -6,7 +6,7 @@ import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from '../../src/workspace/workspace.js';
 import { scenario } from '../support/scenario.js';
-import { confirmFixtureCheck } from '../support/confirmed-check.js';
+import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { App } from '../../src/server/app.js';
 import { Registry } from '../../src/agents/registry.js';
 import { collectGateFacts, evaluateGate } from '../../src/core/gate.js';
@@ -58,6 +58,7 @@ for (const required of ['acceptance test', 'blind check'] as const) {
         'print(json.dumps(dict(passed=len(passed), failed=len(failed), skipped=0, executedTests=passed, assertionFailures=failed)))',
         'sys.exit(bool(failed))',
       ].join('; ');
+      configureLocalDelivery(app, owner, 'p');
       await confirmFixtureCheck(app, owner, 'p', `/usr/local/bin/python3 -B -c '${checkProgram}'`);
       const draft = app.submit(
         owner,

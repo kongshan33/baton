@@ -2,6 +2,15 @@ import assert from 'node:assert/strict';
 import type { App } from '../../src/server/app.js';
 import type { Principal } from '../../src/server/types.js';
 import { defaultTargetBranch } from '../../src/checks/sets.js';
+import { git } from '../../src/workspace/workspace.js';
+
+/** Only for disposable repositories whose delivery ends at a local merge. */
+export function configureLocalDelivery(app: App, owner: Principal, projectId: string) {
+  const repo = app.project(owner, projectId).repo;
+  git(repo, ['config', '--local', 'user.name', 'Baton fixture']);
+  git(repo, ['config', '--local', 'user.email', 'test@example.invalid']);
+  app.dispatch(owner, 'git_settings_set', { projectId, pushAfterMerge: false }, 'command_center');
+}
 
 /** Exercise the local RPCs, including the supervised trial, before testing authorized starts. */
 export async function confirmFixtureCheck(

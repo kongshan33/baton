@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { scenario, ScriptedDriver } from '../support/scenario.js';
-import { confirmFixtureCheck } from '../support/confirmed-check.js';
+import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { App } from '../../src/server/app.js';
 import { git } from '../../src/workspace/workspace.js';
 import type { Principal } from '../../src/server/types.js';
@@ -120,6 +120,7 @@ for (const mode of [
           'test: register oracle command',
         ]);
       }
+      configureLocalDelivery(app, owner, 'p');
       await confirmFixtureCheck(app, owner, 'p', command);
       if (mode === 'new-test-file') {
         rmSync(join(h.workspace, 'calc_test.py'));
