@@ -47,7 +47,7 @@ const transitions: Record<Status, Status[]> = {
   DRAFT: ['QUEUED', 'WAITING_INPUT', 'CANCELLED'],
   QUEUED: ['PAUSED', 'RUNNING', 'WAITING_INPUT', 'CANCELLED', 'FAILED'],
   RUNNING: ['WAITING_INPUT', 'PAUSED', 'RECOVERING', 'DONE', 'FAILED', 'CANCELLED', 'QUEUED'],
-  WAITING_INPUT: ['QUEUED', 'RECOVERING', 'CANCELLED', 'FAILED'],
+  WAITING_INPUT: ['QUEUED', 'PAUSED', 'RECOVERING', 'CANCELLED', 'FAILED'],
   PAUSED: ['QUEUED', 'WAITING_INPUT', 'CANCELLED', 'FAILED'],
   RECOVERING: ['RUNNING', 'QUEUED', 'WAITING_INPUT', 'FAILED', 'CANCELLED', 'PAUSED'],
   DONE: [],
@@ -739,6 +739,24 @@ export class Core {
       }
       return [...touched];
     });
+  }
+  /** Called in the same transaction as the linked drafts, after verifying the gate receipt. */
+  pauseAfterSplit(id: string, requestId: string, children: string[]) {
+    const task = this.task(id);
+    const request = this.store.get<InputRequest>('requests', requestId);
+    if (
+      task.status !== 'WAITING_INPUT' ||
+      task.activeRun ||
+      task.stopRequested ||
+      !request ||
+      request.taskId !== id ||
+      request.specVersion !== task.specVersion ||
+      request.status !== 'answered' ||
+      this.unresolvedRequests(task).length ||
+      children.length < 2
+    )
+      throw new Conflict('review split no longer current');
+    this.change(task, 'PAUSED', 'task.review_split', { requestId, children });
   }
   answer(requestId: string, text: string) {
     this.store.tx(() => {

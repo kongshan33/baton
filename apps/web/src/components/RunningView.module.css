@@ -795,3 +795,25 @@
     display: none;
   }
 }
+
+.splitRow {
+  display: flex;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  font-size: var(--text-sm);
+  line-height: 1.55;
+  color: var(--ink);
+}
+.splitRow > :first-child {
+  flex: 1 1 14rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.splitRow select {
+  font-size: inherit;
+  min-width: 7rem;
+}

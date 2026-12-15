@@ -85,6 +85,14 @@ export interface Message {
   reference?: string;
   createdAt: number;
 }
+export interface ReviewSplitView {
+  requestId: string;
+  limits: { lines: number; bytes: number };
+  revision?: string;
+  reason?: 'conditions' | 'protected' | 'busy' | 'owner';
+  children?: { id: string; title: string; status: string }[];
+}
+
 export interface Relation {
   id: string;
   parentId: string;

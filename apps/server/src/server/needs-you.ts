@@ -1,3 +1,4 @@
+import { sizeBlock } from './review-split.js';
 import { tr } from '../domain/i18n.js';
 import type { InputRequest, MergeBlock, RoutingRetry, Task } from '../domain/types.js';
 import type { Store } from '../store/store.js';
@@ -88,6 +89,16 @@ export function inboxItems(
     if (!items.has(key)) items.set(key, { ...item, link: needTarget(item) });
   };
 
+  // An answered size blocker still needs a concrete decision. Suppress the generic
+  // waiting_input fallback and link only the latest request for the measured candidate.
+  const requests = store.all<InputRequest & { createdAt?: number }>('requests');
+  const splits = new Map<string, string>();
+  for (const request of requests) {
+    const task = tasks.get(request.taskId);
+    if (task?.status === 'WAITING_INPUT' && sizeBlock(store, task, request))
+      splits.set(task.id, request.id);
+  }
+
   // Limit repository policy observations to authorized projects, even on the menu path.
   const shared =
     principal && !(principal.role === 'owner' && principal.projects.includes('*'))
@@ -95,6 +106,7 @@ export function inboxItems(
       : allNeedsYou(store, scope);
   for (const item of shared) {
     if (item.requestId || !projects.has(item.projectId)) continue;
+    if (item.kind === 'waiting_input' && item.taskId && splits.has(item.taskId)) continue;
     if (item.taskId !== null && tasks.get(item.taskId)?.projectId !== item.projectId) continue;
     add(item);
   }
@@ -129,7 +141,7 @@ export function inboxItems(
   // Store.all follows insertion order. Include closed requests so that a sibling never
   // inherits the original task-level ID. Only a routing retry can replace a consumed one.
   const taskNotices = new Map<string, 'retry' | 'taken'>();
-  for (const request of store.all<InputRequest & { createdAt?: number }>('requests')) {
+  for (const request of requests) {
     const task = tasks.get(request.taskId);
     if (!task || task.status === 'CANCELLED' || task.status === 'FAILED') continue;
     const retry = routingRetry(request);
@@ -142,13 +154,19 @@ export function inboxItems(
           ? 'retry'
           : 'taken',
       );
-    if (request.status !== 'open') continue;
+    const split = splits.get(task.id) === request.id;
+    if (request.status !== 'open' && !split) continue;
     addRequest(
       task,
       original && task.status !== 'DONE' ? 'task:' + task.id : 'request:' + request.id,
       request.id,
-      request.kind === 'acceptance' ? 'human_acceptance' : 'question',
-      request.question,
+      split ? 'review_split' : request.kind === 'acceptance' ? 'human_acceptance' : 'question',
+      split
+        ? tr(
+            '改动超出审查上限，请核对拆分方案。',
+            'The change exceeds the review limit. Review the split plan.',
+          )
+        : request.question,
       request.createdAt ?? 0,
       retry,
     );

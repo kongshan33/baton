@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../api';
 import { ACTION_TIMEOUT_MS, useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
-import { stateLabel } from '../model';
+import { stateLabel, taskUrl } from '../model';
 import { readConsolePage, type ConsolePage } from '../navigate';
 import type {
   DraftLookupReply,
@@ -143,7 +143,15 @@ export function DraftWorkspace({
           <p>
             {project.name} · {stateLabel(verified.state, locale)}
           </p>
-          <button type="button" className={b.primary} onClick={onBack}>
+          <a
+            className={b.primary}
+            href={taskUrl(project.id, { id: verified.taskId, status: verified.state })}
+          >
+            {verified.state === 'WAITING_INPUT'
+              ? tr('查看待办', 'View pending action')
+              : tr('查看任务详情', 'View task details')}
+          </a>
+          <button type="button" className={b.secondary} onClick={onBack}>
             {tr('返回今天', 'Back to Today')}
           </button>
         </section>

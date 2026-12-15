@@ -781,3 +781,122 @@ describe('41.4.3 Web decision origin', () => {
     },
   );
 });
+
+describe('Review size split', () => {
+  const acceptance = ['说明失败原因', '成功后说明合并决定', '隐藏哈希', '展开和收起都清晰'];
+  const view = { requestId: 'size', limits: { lines: 400, bytes: 65536 } };
+  const waiting = () =>
+    makeDetail({
+      task: makeTask({ acceptance }),
+      requests: [
+        {
+          id: 'size',
+          taskId: 't-p0',
+          question: '请拆分',
+          status: 'answered',
+          answer: '同意拆分',
+          specVersion: 1,
+          kind: 'blocker',
+        },
+      ],
+      reviewSplit: { ...view, revision: 'split-v1' },
+    });
+  it('keeps the answered request actionable via Today, then shows the linked drafts without launching', async () => {
+    const notice = {
+      ...item,
+      kind: 'review_split',
+      retry: undefined,
+      requestId: view.requestId,
+      summary: '请核对拆分方案',
+    };
+    history.replaceState(null, '', '/?project=p');
+    const user = userEvent.setup();
+    const children = [
+      { id: 'c1', title: '说明失败原因', status: 'DRAFT' },
+      { id: 'c2', title: '成功后说明合并决定', status: 'DRAFT' },
+    ];
+    let resolved = false;
+    const service = installService({
+      identity: () => consoleOwner,
+      needs_you_list: () => ({ items: resolved ? [] : [notice], nextCursor: null }),
+      checkpoint_list: () => [],
+      tasks_get: () =>
+        resolved
+          ? {
+              ...waiting(),
+              task: makeTask({ status: 'PAUSED', acceptance }),
+              reviewSplit: { ...view, children },
+            }
+          : waiting(),
+      task_review_split: () => {
+        resolved = true;
+        return { ids: ['c1', 'c2'], duplicate: false };
+      },
+    });
+    renderApp();
+    await user.click(await screen.findByRole('link', { name: '核对拆分方案' }));
+    const plan = within(await screen.findByRole('region', { name: '拆分方案' }));
+    expect(plan.getByText(/已收到你的回复/)).toBeVisible();
+    expect(screen.queryByTestId('decision-need-card')).toBeNull();
+    expect(plan.getAllByRole('combobox').map((s) => (s as HTMLSelectElement).value)).toEqual([
+      '2',
+      '1',
+      '2',
+      '0',
+      '0',
+    ]);
+    expect(service.calls.some((c) => c.method === 'task_review_split')).toBe(false);
+    await user.click(plan.getByRole('button', { name: '确认拆分为 2 份草稿' }));
+    const result = within(await screen.findByRole('region', { name: '关联任务' }));
+    expect(result.getByText(/原任务已暂停/)).toBeVisible();
+    expect(result.getByRole('link', { name: /说明失败原因/ })).toHaveAttribute(
+      'href',
+      '/?project=p&draft=c1',
+    );
+    expect(result.getAllByRole('link')).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: '继续' })).toBeNull();
+    expect(
+      service.calls.filter((c) =>
+        ['task_review_split', 'tasks_answer', 'tasks_resume', 'tasks_draft_start'].includes(
+          c.method,
+        ),
+      ),
+    ).toEqual([
+      {
+        method: 'task_review_split',
+        params: {
+          projectId: 'p',
+          taskId: 't-p0',
+          requestId: 'size',
+          revision: 'split-v1',
+          groups: [1, 2, 0, 0],
+        },
+      },
+    ]);
+  });
+
+  it('supports regrouping an open blocker and disallows an empty draft', async () => {
+    const user = userEvent.setup();
+    const detail = waiting();
+    detail.requests[0].status = 'open';
+    detail.requests[0].answer = null;
+    const { service } = renderRunning(detail, {
+      task_review_split: () => {
+        throw httpError(409, 'stale');
+      },
+    });
+    const plan = within(await screen.findByRole('region', { name: '拆分方案' }));
+    expect(screen.queryByTestId('decision-need-card')).toBeNull();
+    await user.selectOptions(plan.getByLabelText('拆分数量'), '3');
+    const button = plan.getByRole('button', { name: '确认拆分为 3 份草稿' });
+    await user.selectOptions(plan.getByLabelText(acceptance[2]), '0');
+    expect(button).toBeDisabled();
+    await user.selectOptions(plan.getByLabelText(acceptance[3]), '3');
+    await user.click(button);
+    expect(await plan.findByText(/方案已变化/)).toBeVisible();
+    expect(service.calls).toContainEqual({
+      method: 'task_review_split',
+      params: expect.objectContaining({ groups: [1, 2, 0, 3] }),
+    });
+  });
+});

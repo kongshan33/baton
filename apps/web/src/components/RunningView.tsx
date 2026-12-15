@@ -1,5 +1,6 @@
 import { needHref } from '../model';
 import { readConsolePage, type ConsolePage } from '../navigate';
+import { ReviewSplit } from './ReviewSplit';
 import { ResolveSession } from './ResolveSession';
 import { rejectionLabel, waitLabel } from './routingLabels';
 import { ExecutionStatus, isExecuting } from './ExecutionStatus';
@@ -15,6 +16,7 @@ import { useAction } from '../hooks/useAction';
 import { type Locale, tr as trLocale, useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import type {
+  ReviewSplitView,
   ExecutionView,
   NeedsYouItem,
   IntegrationModelsView,
@@ -128,6 +130,7 @@ export interface RevisionPreviewData {
 }
 
 export interface RunningTaskDetail {
+  reviewSplit?: ReviewSplitView;
   execution?: ExecutionView | null;
   queueWait?: QueueWait | null;
   candidateRisk?: { tier: 'docs' | 'standard' | 'high'; sensitivePaths: string[] };
@@ -754,7 +757,8 @@ function RunningTask({
   const originRequest = detail?.requests.find(
     (r) =>
       r.id === originRequestId &&
-      r.status === 'open' &&
+      (r.status === 'open' ||
+        (r.status === 'answered' && detail.reviewSplit?.requestId === r.id)) &&
       r.taskId === taskId &&
       r.specVersion === task?.specVersion &&
       routingItem?.projectId === project.id &&
@@ -1173,6 +1177,10 @@ function RunningTask({
 
   // Scope violation detection
   // A task can have more than one request. A linked decision is scoped to the selected one.
+  const split =
+    !originRequestId || detail.reviewSplit?.requestId === originRequestId
+      ? detail.reviewSplit
+      : undefined;
   const openRequests = originRequest
     ? [originRequest]
     : detail.requests.filter((r) => r.status === 'open');
@@ -1236,7 +1244,9 @@ function RunningTask({
       !(isInvalidModel && r.meta?.failureKind === 'invalid_model'),
   );
   const acceptanceRequest = unhandledOpenRequests.find(isAcceptanceRequest);
-  const genericOpenRequests = unhandledOpenRequests.filter((r) => !isAcceptanceRequest(r));
+  const genericOpenRequests = unhandledOpenRequests.filter(
+    (r) => !isAcceptanceRequest(r) && r.id !== split?.requestId,
+  );
   const acceptanceCandidateId = detail.humanAcceptance?.candidateId ?? null;
   const showHumanAcceptanceCard = Boolean(
     owner &&
@@ -1255,7 +1265,8 @@ function RunningTask({
       acceptanceCandidateId,
   );
   const hasAnyNeedsCard = Boolean(
-    routingRequest ||
+    (split && !split.children) ||
+      routingRequest ||
       stopNeedsDecision ||
       isInvalidModel ||
       hasScopeViolation ||
@@ -1268,7 +1279,7 @@ function RunningTask({
   const noCurrentAction =
     !waitingForStop &&
     task.status === 'WAITING_INPUT' &&
-    (!hasAnyNeedsCard || (!userConsole && !routingRequest));
+    (!hasAnyNeedsCard || (!userConsole && !routingRequest && !split));
 
   async function handleNeedResolved(msg: string) {
     setStatusMessage(msg);
@@ -1474,6 +1485,7 @@ function RunningTask({
             )}
             {manage &&
               task.status === 'PAUSED' &&
+              !detail.reviewSplit &&
               !task.handedOffBranch &&
               !waitingForStop &&
               !task.stopRequested &&
@@ -1547,6 +1559,21 @@ function RunningTask({
       <div className={s.layout}>
         <div className={s.primary}>
           <TaskStopProgress stop={stop} />
+          {!waitingForStop && split && (
+            <ReviewSplit
+              key={JSON.stringify([task.id, split.requestId, split.revision])}
+              task={task}
+              view={split}
+              canConfirm={owner && userConsole}
+              answered={detail.requests.some(
+                (r) => r.id === split.requestId && r.status === 'answered',
+              )}
+              refresh={refreshAll}
+              onResolved={() => {
+                if (originRequestId) navigate?.({ kind: 'running', taskId });
+              }}
+            />
+          )}
           {checkoutCommand && (
             <section className={s.banner}>
               <label className={s.field}>

@@ -201,6 +201,7 @@ import {
   tickProjectMergeQueue,
 } from '../workflow/merge.js';
 import { reportActions, requireReportAction } from '../workflow/report-actions.js';
+import { reviewSplitView, sizeBlock, splitReview } from './review-split.js';
 import { prepareTaskRework } from '../workflow/rework.js';
 import { MessageEdits } from './message-edits.js';
 import { checkpointRollback, diffCheckpoints, listCheckpoints } from '../workspace/checkpoints.js';
@@ -1329,6 +1330,7 @@ export class App {
         'wizard_trial_retry',
         'wizard_advance',
         'merge_recover',
+        'task_review_split',
       ].includes(method)
     )
       throw new ApiError(409, 'service is draining');
@@ -2485,6 +2487,12 @@ export class App {
     manage(p);
     const t = this.task(p, taskId);
     const resume = () => {
+      if (
+        this.store
+          .all<InputRequest>('requests')
+          .some((r) => r.taskId === t.id && sizeBlock(this.store, t, r))
+      )
+        throw new ApiError(409, 'review split required', 'dedicated_action_required');
       if (!this.store.get('pipelines', t.id))
         this.withCore(t.projectId, (core) => core.resumeBeforeDispatch(t.id));
       else this.flow.resume(t.id);
@@ -2892,6 +2900,13 @@ export class App {
             channelOf(p) === 'local';
           return {
             task: linkedRepair && !canReadEvidence ? summary : t,
+            reviewSplit: reviewSplitView(
+              this.store,
+              t,
+              f.requests,
+              Boolean(canReadEvidence),
+              !!openRev,
+            ),
             execution: taskExecution(this.store, t, ['owner', 'coordinator'].includes(p.role)),
             branch: (pipeline as { branch?: string } | undefined)?.branch ?? 'baton/' + t.id,
             baseCommit,
@@ -3047,6 +3062,7 @@ export class App {
           if (!request) throw new ApiError(403, 'request access denied');
           if (
             request.kind === 'dependency_cache_missing' ||
+            sizeBlock(this.store, t, request) ||
             request.meta?.action === 'retry_routing'
           )
             throw new ApiError(
@@ -3130,6 +3146,32 @@ export class App {
         }
         this.flow.approve(a.taskId, a.candidateId, text(a.source, 'source'));
         return { approved: true };
+      },
+      task_review_split: (ctx, a) => {
+        owner(ctx.principal);
+        requireCookieSession(ctx.cookieSession);
+        if (
+          !isCommandCenterUser(ctx) ||
+          ctx.principal.taskIds ||
+          channelOf(ctx.principal) !== 'local'
+        )
+          throw new ApiError(403, 'local project owner required');
+        return this.store.tx(() => {
+          const task = this.task(ctx.principal, text(a.taskId, 'taskId', 200));
+          return this.withCore(task.projectId, (core) =>
+            splitReview(
+              this.store,
+              core,
+              this.contracts,
+              task,
+              ctx.principal.id,
+              a,
+              !!this.revisions.openForTask(task.id),
+              (taskId) =>
+                this.emit(task.projectId, 'task.submitted', { taskId, parentId: task.id }, taskId),
+            ),
+          );
+        });
       },
       task_rework: (ctx, a) => {
         const { principal: p, via } = ctx;

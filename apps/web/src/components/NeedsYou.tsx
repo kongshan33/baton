@@ -77,7 +77,9 @@ export function DecisionRow({
                     onNeed(item, href);
                   }}
                 >
-                  {tr('处理', 'Review')}
+                  {item.kind === 'review_split'
+                    ? tr('核对拆分方案', 'Review split')
+                    : tr('处理', 'Review')}
                 </a>
               </div>
             </div>
@@ -172,7 +174,9 @@ export function NeedsYou({ needs, error, headingRef, onOpen }: Props) {
               onOpen(card, needHref(card));
             }}
           >
-            {tr('去处理', 'Review item')}
+            {card.kind === 'review_split'
+              ? tr('核对拆分方案', 'Review split')
+              : tr('去处理', 'Review item')}
           </a>
           {n > 1 && (
             <button

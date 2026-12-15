@@ -189,7 +189,8 @@ for (const mode of [
         inputId: 'risk',
         goal: 'Update notes',
         scope: 'fixture files',
-        acceptance: ['multiplies'],
+        acceptance:
+          mode === 'oversized diff' ? ['failure', 'success', 'details', 'style'] : ['multiplies'],
         start: false,
       }).id;
       rpc('tasks_draft_start', { taskId, mode: 'confirm' });
@@ -232,8 +233,115 @@ for (const mode of [
           }
           assert.equal(view.task.status, 'WAITING_INPUT');
           assert.match(request?.question ?? '', mode === 'same family' ? /模型族/ : /拆分/);
-          if (mode === 'oversized diff') assert.equal(view.reviews.length, 0);
-          else {
+          if (mode === 'oversized diff') {
+            assert.equal(view.reviews.length, 0);
+            const requestId = request.id;
+            const read = () => rpc('tasks_get', { taskId });
+            const pending = () =>
+              rpc('needs_you_list', { projectId: 'p' }).items.filter(
+                (item: { requestId: string }) => item.requestId === requestId,
+              );
+            const split = (args: Record<string, unknown>) => rpc('task_review_split', args);
+            assert.ok(view.reviewSplit?.revision, JSON.stringify(view.reviewSplit));
+            const initial = {
+              projectId: 'p',
+              taskId,
+              requestId,
+              revision: view.reviewSplit.revision,
+              groups: [1, 2, 0, 0],
+            };
+            assert.throws(() => app.dispatch(owner, 'task_review_split', initial, 'cli'));
+            assert.throws(
+              () => rpc('tasks_answer', { taskId, requestId, text: 'ok' }),
+              /original request/,
+            );
+            assert.equal(pending().length, 1);
+            assert.throws(() =>
+              app.dispatch(
+                { ...owner, taskIds: [taskId] },
+                'task_review_split',
+                initial,
+                'command_center',
+                'local',
+              ),
+            );
+            assert.throws(() => split({ ...initial, projectId: 'another' }));
+            // A current, unanswered request can also be confirmed. Roll the fixture back
+            // to the same frozen diff before testing a reply saved by the previous UI.
+            const before = h.store.all('tasks').length;
+            assert.throws(
+              () =>
+                h.store.tx(() => {
+                  const fresh = split({ ...initial, groups: [1, 2, 3, 0] });
+                  assert.equal(fresh.ids.length, 3);
+                  assert.equal(read().task.status, 'PAUSED');
+                  assert.equal(pending().length, 0);
+                  throw new Error('rollback fresh split');
+                }),
+              /rollback fresh split/,
+            );
+            assert.equal(h.store.all('tasks').length, before);
+            assert.equal(read().reviewSplit.revision, initial.revision);
+            assert.throws(
+              () =>
+                h.store.tx(() => {
+                  h.store.put('tasks', taskId, { ...view.task, stopRequested: 'cancel' });
+                  assert.equal(read().reviewSplit.reason, 'busy');
+                  assert.throws(() => split(initial), /changed/);
+                  throw new Error('rollback stop fixture');
+                }),
+              /rollback stop fixture/,
+            );
+            // Restore the precise legacy case: the previous Web console recorded free text only.
+            app.withCore('p', (core) => core.answer(requestId, '同意拆分'));
+            assert.equal(pending().length, 1);
+            assert.equal(pending()[0].kind, 'review_split');
+            assert.match(pending()[0].link, /running=/);
+            assert.equal(read().task.status, 'WAITING_INPUT');
+            assert.throws(() => split(initial), /changed/);
+            const plan = { ...initial, revision: read().reviewSplit.revision };
+            const count = h.store.all('tasks').length;
+            for (const groups of [
+              [1, 2],
+              [1, 3, 0, 0],
+              [1, 0, 0, 0],
+              [1, 2, -1, 0],
+            ])
+              assert.throws(() => split({ ...plan, groups }));
+            assert.equal(h.store.all('tasks').length, count);
+            const result = split(plan);
+            assert.equal(result.ids.length, 2);
+            assert.equal(result.duplicate, false);
+            assert.deepEqual(split(plan), { ids: result.ids, duplicate: true });
+            assert.throws(() => split({ ...plan, groups: [1, 2, 1, 2] }), /changed/);
+            const after = read();
+            assert.equal(after.task.status, 'PAUSED');
+            assert.equal(
+              after.requests.find((r: InputRequest) => r.id === requestId).answer,
+              '同意拆分',
+            );
+            assert.deepEqual(
+              after.reviewSplit.children.map((child: Task) => child.id),
+              result.ids,
+            );
+            assert.equal(app.flow.get(taskId).candidateId, candidates.at(-1)?.id);
+            assert.throws(() => rpc('tasks_resume', { taskId }), /split required/);
+            assert.equal(pending().length, 0);
+            for (const [index, id] of result.ids.entries()) {
+              const child = rpc('draft_get', { taskId: id }).task;
+              assert.equal(child.status, 'DRAFT');
+              assert.deepEqual(child.acceptance, [
+                index ? 'success' : 'failure',
+                'details',
+                'style',
+              ]);
+              assert.deepEqual(child.scopePaths, view.task.scopePaths);
+              assert.ok(!child.activeRun && !child.workspace);
+              assert.equal(h.store.get<{ parentId: string }>('relations', id)?.parentId, taskId);
+              assert.ok(!h.store.get('pipelines', id));
+            }
+            assert.equal(h.store.all('tasks').length, count + 2);
+          } else {
             const facts = collectGateFacts(h.store, view.task, candidates.at(-1)!.id)!;
             assert.ok(
               facts.firstReview && facts.review && facts.firstReview.id !== facts.review.id,

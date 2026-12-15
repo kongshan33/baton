@@ -6,6 +6,7 @@ export type AgentView = ServerAgentView & {
 };
 
 export type {
+  ReviewSplitView,
   WizardFirstBinding,
   WizardFirstCommand,
   WizardFirstInspection,

@@ -132,6 +132,20 @@ describe('42.2.1 draft receipts', () => {
     await waitFor(() => expect(view).toBeVisible());
     expect(calls(service, 'tasks_draft_start')).toEqual([]);
   });
+  it('links a verified post-start handoff to its pending action, without reopening the draft', async () => {
+    const service = land(link, {
+      draft_resolve: () => ({
+        ...progress(),
+        handoff: { ...progress().handoff, state: 'WAITING_INPUT' },
+      }),
+    });
+    expect(await screen.findByRole('link', { name: '查看待办' })).toHaveAttribute(
+      'href',
+      '/?project=p&running=original',
+    );
+    expect(calls(service, 'draft_get')).toEqual([]);
+    expect(calls(service, 'tasks_draft_start')).toEqual([]);
+  });
   it('keeps the original revision through the first draft read', async () => {
     const service = land(link, {
       draft_get: () => {
