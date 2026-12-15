@@ -1,4 +1,4 @@
-import { testChrome } from '../support/chrome.js';
+import { chromeLaunch, testChrome } from '../support/chrome.js';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -130,7 +130,7 @@ test(
   'chat snapshot and MCP Apps iframe support keyboard, undo, restoration and revision isolation',
   { skip: existsSync(chrome) ? false : 'Chrome unavailable' },
   async (t) => {
-    const browser = await chromium.launch({ executablePath: chrome, headless: true });
+    const browser = await chromium.launch(chromeLaunch(chrome));
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 320, height: 800 } });
     // Give the sandboxed srcdoc a normal embedding origin without contacting a server.
@@ -270,7 +270,7 @@ test(
   'draft links use host APIs and recover from refusal or silence without opening a second tab',
   { skip: existsSync(chrome) ? false : 'Chrome unavailable' },
   async (t) => {
-    const browser = await chromium.launch({ executablePath: chrome, headless: true });
+    const browser = await chromium.launch(chromeLaunch(chrome));
     t.after(() => browser.close());
     const page = await browser.newPage();
     page.setDefaultTimeout(5000);

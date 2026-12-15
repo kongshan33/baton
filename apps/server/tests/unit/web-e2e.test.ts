@@ -1,5 +1,5 @@
 import { harnessPython } from '../../src/domain/harness-python.js';
-import { testChrome } from '../support/chrome.js';
+import { chromeLaunch, testChrome } from '../support/chrome.js';
 import { commandCenterRpc } from '../support/draft-rpc.js';
 // Covers real-Chrome end-to-end for the Web console (was tests/web.test.ts).
 /**
@@ -56,7 +56,7 @@ let browser: Browser;
 test.before(async () => {
   if (skip) return;
   assert.ok(built, 'apps/web/dist is missing; run `npm run build:web` first');
-  browser = await chromium.launch({ executablePath: CHROME, headless: true });
+  browser = await chromium.launch(chromeLaunch(CHROME));
 });
 test.after(async () => {
   await browser?.close();

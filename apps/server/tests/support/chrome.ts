@@ -34,3 +34,16 @@ export function testChrome(
   }
   return desktopChrome;
 }
+
+// Chromium on macOS stages downloads in its own temp directory before moving
+// them to Playwright. Keep both operations within the existing check grant.
+export function chromeLaunch(executablePath: string) {
+  const { HOME, TMPDIR, PATH } = process.env;
+  return {
+    executablePath,
+    headless: true,
+    ...(process.platform === 'darwin' && TMPDIR && HOME === TMPDIR
+      ? { env: { PATH, HOME, TMPDIR, MAC_CHROMIUM_TMPDIR: TMPDIR } }
+      : {}),
+  };
+}
