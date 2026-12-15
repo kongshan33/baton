@@ -51,6 +51,7 @@ import {
   type InspectionProvider,
   terminal,
   type Approval,
+  type Attempt,
   type Task,
   type Candidate,
   type CheckRun,
@@ -598,10 +599,14 @@ export class App {
     const failures: { taskId: string; reason: string }[] = [];
     for (const e of this.activeTaskExecutions())
       try {
-        this.withCore(e.projectId, (c) => {
-          c.cancel(e.id);
-          c.step();
-        });
+        this.withCore(
+          e.projectId,
+          (c) => {
+            c.cancel(e.id);
+            if (e.runId) c.step(e.runId);
+          },
+          e.runId,
+        );
       } catch (error) {
         failures.push({
           taskId: e.id,
@@ -661,14 +666,26 @@ export class App {
       );
     }
   };
-  withCore<T>(projectId: string, fn: (c: Core) => T) {
+  withCore<T>(projectId: string, fn: (c: Core) => T, runId?: string | null) {
     const project = this.store.get<Project>('projects', projectId);
     if (!project) throw new ApiError(404, 'project missing');
-    const d = this.drivers(project.workflow.developer);
+    // Imported projects have no default developer. Preparing the worktree, recording a
+    // routing blocker and reading/pausing a task must all work before dispatch. Workflow
+    // binds new launches to the scheduler allocation. Stop operations use the actual run.
+    let d: ReturnType<DriverFactory> | undefined;
+    const driver = () => {
+      if (d) return d;
+      const id =
+        runId === undefined
+          ? project.workflow.developer
+          : runId && this.store.get<Attempt>('attempts', runId)?.driver.name;
+      if (!id) throw new Conflict('execution driver required');
+      return (d = this.drivers(id));
+    };
     try {
-      return fn(new Core(this.store, d, Date.now, this.revisionStopped));
+      return fn(new Core(this.store, driver, Date.now, this.revisionStopped));
     } finally {
-      d.close();
+      d?.close();
     }
   }
   /**
@@ -3929,10 +3946,15 @@ export class App {
         .all<Task>('tasks')
         .filter((t) => t.projectId === j.projectId && t.activeRun);
       if (live.length) {
-        this.withCore(j.projectId, (c) => {
-          for (const t of live) if (c.task(t.id).status === 'RUNNING') c.pause(t.id);
-          c.step();
-        });
+        for (const t of live)
+          this.withCore(
+            j.projectId,
+            (c) => {
+              if (c.task(t.id).status === 'RUNNING') c.pause(t.id);
+              if (t.activeRun) c.step(t.activeRun);
+            },
+            t.activeRun,
+          );
         if (this.store.all<Task>('tasks').some((t) => t.projectId === j.projectId && t.activeRun))
           continue;
       }

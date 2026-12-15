@@ -15,6 +15,92 @@ import type { IntegrationSnapshot } from '../../src/workflow/router.js';
 import type { InputRequest, Pipeline, Task } from '../../src/domain/types.js';
 import type { Principal, Project } from '../../src/server/types.js';
 
+async function importedDraft(t: test.TestContext) {
+  const h = scenario('normal', { soloDeveloper: true });
+  t.after(() => h.close());
+  const drivers: string[] = [];
+  const app = new App(
+    h.store,
+    h.dir,
+    (id) => {
+      drivers.push(id);
+      return h.factory(id); // Like the service, this requires a registered integration.
+    },
+    { issueCredentials: () => {} },
+  );
+  const owner: Principal = { id: 'owner', role: 'owner', projects: ['*'], tokenHash: '' };
+  const rpc = (method: string, args: Record<string, unknown>) =>
+    commandCenterRpc(app, owner, method, args);
+  const { projectId } = rpc('projects_add', { path: h.workspace });
+  rpc('wizard_advance', { projectId, from: 'setup', action: 'skip', idempotencyKey: 'skip' });
+  assert.equal(app.project(owner, projectId).workflow.developer, '');
+  configureLocalDelivery(app, owner, projectId);
+  await confirmFixtureCheck(app, owner, projectId, 'test -f calc.py');
+  const { id: taskId } = rpc('tasks_submit', {
+    projectId,
+    goal: 'Keep calculator available',
+    manual: true,
+    inputId: 'new-project',
+  });
+  rpc('draft_edit', {
+    taskId,
+    patch: {
+      scopePaths: ['calc.py'],
+      acceptanceItems: [
+        {
+          id: 'AC-1',
+          text: 'calc.py exists',
+          verify: { kind: 'command', checkId: 'user:fixture' },
+        },
+      ],
+    },
+  });
+  rpc('tasks_draft_start', { taskId, mode: 'confirm' });
+  assert.equal(app.task(owner, taskId).status, 'QUEUED');
+  return { h, app, drivers, taskId, rpc, owner };
+}
+
+test('imported project without a default developer dispatches only the scheduler allocation', async (t) => {
+  const { h, app, drivers, taskId, rpc, owner } = await importedDraft(t);
+  const allocation = new Scheduler(h.store).allocation(app.task(owner, taskId));
+  assert.equal(allocation?.integrationId, 'author');
+  assert.equal(rpc('tasks_get', { taskId }).task.status, 'QUEUED');
+  rpc('tasks_pause', { taskId });
+  app.tick();
+  assert.equal(rpc('tasks_get', { taskId }).task.status, 'PAUSED');
+  rpc('tasks_resume', { taskId });
+  assert.deepEqual(drivers, []);
+  for (let i = 0; i < 8 && !app.task(owner, taskId).activeRun; i++) await tickAndWait(app);
+  const result = rpc('tasks_get', { taskId });
+  assert.equal(result.task.status, 'RUNNING');
+  assert.ok(result.task.activeRun);
+  assert.ok(existsSync(result.task.workspace));
+  assert.equal(h.store.get<Pipeline>('pipelines', taskId)?.checkSetVersion, 1);
+  assert.equal(h.store.get<Pipeline>('pipelines', taskId)?.developer, allocation.integrationId);
+  assert.equal(result.attempts[0].driver.name, allocation.integrationId);
+  assert.deepEqual([...new Set(drivers)], [allocation.integrationId]);
+  drivers.length = 0;
+  assert.deepEqual(app.cancelActiveExecutions(), []);
+  assert.equal(rpc('tasks_get', { taskId }).task.status, 'CANCELLED');
+  assert.deepEqual(drivers, [allocation.integrationId]);
+});
+
+test('imported project records a single routing request when the developer loses eligibility', async (t) => {
+  const { h, app, drivers, taskId, owner } = await importedDraft(t);
+  new Registry(h.store).observe('author', 'check', 'fail', 'eligibility revoked before dispatch');
+  app.tick();
+  app.tick();
+  assert.equal(app.task(owner, taskId).status, 'WAITING_INPUT');
+  const requests = h.store
+    .all<InputRequest>('requests')
+    .filter((r) => r.taskId === taskId && r.status === 'open');
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].meta?.action, 'retry_routing');
+  assert.equal(h.store.get('pipelines', taskId), undefined);
+  assert.equal(app.task(owner, taskId).workspace, '');
+  assert.deepEqual(drivers, []);
+});
+
 test('tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and advances QUEUED -> RUNNING', async () => {
   const h = scenario();
   try {
@@ -236,54 +322,19 @@ test('Scheduler.evaluate() ignores orphan RUNNING/RECOVERING tasks whose project
   }
 });
 
-test('App.tick() catches lazy worktree/pipeline failure and records a blocker instead of crashing', async () => {
-  const h = scenario();
-  try {
-    assert.equal(h.run().status, 'DONE');
-    const project: Project = {
-      id: 'p',
-      name: 'Bad repo project',
-      repo: h.workspace,
-      workflow: {
-        developer: 'author',
-        reviewers: ['reviewer'],
-        humanRequired: false,
-        checks: [{ id: 'c1', argv: ['/bin/sh', '-c', 'true'], timeoutMs: 3000 }],
-      },
-    };
-    h.store.put('projects', 'p', project);
-    const app = new App(h.store, h.dir, h.factory);
-    const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
+test('App.tick() catches lazy worktree/pipeline failure and records a blocker instead of crashing', async (t) => {
+  const { h, app, taskId, drivers } = await importedDraft(t);
+  // Keep routing eligible. Fail at the actual worktree creation after dispatch.
+  writeFileSync(join(h.dir, 'workspaces'), 'not a directory', { flag: 'wx' });
 
-    configureLocalDelivery(app, owner, 'p');
-    await confirmFixtureCheck(app, owner, 'p', 'test -f calc.py');
-    const draft = app.submit(
-      owner,
-      {
-        projectId: 'p',
-        inputId: 'draft-bad',
-        goal: 'Broken config',
-        scope: 'calc.py',
-        acceptance: ['ok'],
-        start: false,
-      },
-      undefined,
-      'command_center',
-    );
-    commandCenterRpc(app, owner, 'tasks_draft_start', { taskId: draft.id, mode: 'confirm' });
-    // Keep routing eligible. Fail at the actual worktree creation after dispatch.
-    writeFileSync(join(h.dir, 'workspaces'), 'not a directory', { flag: 'wx' });
-
-    assert.doesNotThrow(() => app.tick());
-    const reqs = h.store
-      .all<InputRequest>('requests')
-      .filter((r) => r.taskId === draft.id && r.status === 'open');
-    assert.equal(reqs.length, 1);
-    assert.equal(reqs[0].kind, 'blocker');
-    assert.match(reqs[0].question, /Failed to prepare workspace or workflow pipeline/);
-  } finally {
-    h.close();
-  }
+  assert.doesNotThrow(() => app.tick());
+  const reqs = h.store
+    .all<InputRequest>('requests')
+    .filter((r) => r.taskId === taskId && r.status === 'open');
+  assert.equal(reqs.length, 1);
+  assert.equal(reqs[0].kind, 'blocker');
+  assert.match(reqs[0].question, /Failed to prepare workspace or workflow pipeline/);
+  assert.deepEqual(drivers, []);
 });
 
 test('Scheduler.evaluate() and App.tick() respect project.workflow.developer when task has no developerPreference', async () => {

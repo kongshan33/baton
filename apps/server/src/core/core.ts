@@ -194,10 +194,14 @@ export function invalidateSpecBoundMcArtifacts(
 export class Core {
   constructor(
     readonly store: Store,
-    readonly driver: Driver,
+    private readonly driverSource: Driver | (() => Driver),
     readonly now: () => number = Date.now,
     readonly onRevisionStopConfirmed?: RevisionStopHandler,
   ) {}
+  /** State-only operations (including placement failures) need no execution driver. */
+  get driver(): Driver {
+    return typeof this.driverSource === 'function' ? this.driverSource() : this.driverSource;
+  }
   task(id: string): Task {
     if (isInspectionId(id)) throw new Conflict('inspection is read-only');
     const t = this.store.get<Task>('tasks', id);
@@ -1036,7 +1040,9 @@ export class Core {
     }
   }
   /** A single bounded dispatch. Time is injected in tests; no polling sleeps. */
-  step(): boolean {
+  step(cancelRunId?: string): boolean {
+    // Resolve before claiming any effect so a missing executor cannot strand it in sending.
+    const driver = this.driver;
     const e = this.store.tx(() => {
       this.account();
       this.deliveries();
@@ -1045,13 +1051,15 @@ export class Core {
         .filter((e) => e.status === 'pending' && e.nextAt <= this.now())
         .sort((a, b) => Number(b.kind === 'cancel') - Number(a.kind === 'cancel'));
       for (const e of due) {
+        // A service stop is bound to one attempt. It cannot consume another run's effects.
+        if (cancelRunId !== undefined && (e.kind !== 'cancel' || e.runId !== cancelRunId)) continue;
         // Channel-specific deliveries require a Notifier receipt, never a driver acknowledgement.
         if (e.kind === 'notify' && e.payload.channel) continue;
         const t = this.task(e.taskId);
         if (
           e.kind === 'launch' &&
           e.payload.integrationId &&
-          e.payload.integrationId !== this.driver.identity.name
+          e.payload.integrationId !== driver.identity.name
         )
           continue;
         if (['launch', 'deliver'].includes(e.kind)) {
@@ -1117,7 +1125,7 @@ export class Core {
     this.store.fault?.('after_claim');
     let receipt: Receipt;
     try {
-      receipt = this.driver.execute(e);
+      receipt = driver.execute(e);
     } catch (error) {
       this.store.tx(() => {
         const current = this.store.get<Effect>('effects', e.key)!;
