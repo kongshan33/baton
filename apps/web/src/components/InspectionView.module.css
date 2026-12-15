@@ -1,0 +1,139 @@
+.page,
+.progress {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  overflow-wrap: anywhere;
+}
+.progress {
+  max-width: 812px;
+  margin: 0 auto;
+}
+.nav,
+.actions,
+.meta,
+.meta span {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.nav {
+  justify-content: space-between;
+}
+.heading h1 {
+  margin: 14px 0 10px;
+  font-size: var(--text-2xl);
+  line-height: 1.3;
+}
+.meta {
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+.meta span {
+  padding: 4px 8px;
+  background: var(--fill);
+  border-radius: var(--radius-sm);
+  color: var(--ink);
+  gap: 4px;
+}
+.heading p,
+.list p {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: 1.6;
+}
+.heading p {
+  font-size: var(--text-lg);
+}
+.warning {
+  composes: callout warn from '../styles/alert.module.css';
+}
+.steps,
+.list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-radius: var(--radius-card);
+}
+.steps {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  background: var(--gray-alpha-50);
+  padding: 20px 8px;
+  font-size: var(--text-sm);
+  text-align: center;
+}
+.steps li {
+  position: relative;
+}
+.steps li + li::before {
+  content: '';
+  position: absolute;
+  height: 1px;
+  top: 13px;
+  left: calc(-50% + 16px);
+  right: calc(50% + 16px);
+  background: currentColor;
+}
+.steps span {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  margin: 0 auto 8px;
+  border: 1px solid currentColor;
+  background: var(--surface);
+}
+.steps li:nth-child(-n + 2) span {
+  color: var(--surface);
+  background: var(--ink);
+}
+.steps li:last-child {
+  color: var(--ink-2);
+}
+.list,
+.details {
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+.list li {
+  padding: 14px 18px;
+}
+.list li + li {
+  border-top: 1px solid var(--line);
+}
+.list p {
+  margin-top: 4px;
+  font-size: var(--text-sm);
+}
+.details {
+  min-width: 0;
+  padding: 0 16px;
+}
+.details summary {
+  cursor: pointer;
+  padding: 14px 0;
+  font-weight: 500;
+}
+.details[open] {
+  padding-bottom: 16px;
+}
+.actions {
+  border-top: 1px solid var(--line-strong);
+  padding-top: 16px;
+  justify-content: flex-end;
+}
+@container workspace (width < 520px) {
+  .heading h1 {
+    font-size: var(--text-xl);
+  }
+  .steps {
+    padding: 14px 4px;
+    font-size: var(--text-xs);
+  }
+  .actions button {
+    min-height: 44px;
+  }
+}

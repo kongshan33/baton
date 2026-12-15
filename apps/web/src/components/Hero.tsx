@@ -23,6 +23,7 @@ interface Props {
   busy: boolean;
   onManual: () => void;
   onImport?: () => void;
+  onInspect?: () => void;
 }
 
 /** Only confirmed starts land in the running list. The actual row is never hidden or delayed. */
@@ -148,6 +149,7 @@ export function Hero({
   onGoal,
   onAsk,
   onImport,
+  onInspect,
   busy,
   onManual,
 }: Props) {
@@ -198,12 +200,11 @@ export function Hero({
           {projected ? (
             <div className={s.mode}>
               <strong>{tr('帮我完成', 'Complete a task')}</strong>
-              <span>
-                {tr(
-                  '检查和修复已有改动暂未开放',
-                  'Checking and repairing existing changes are unavailable',
-                )}
-              </span>
+              {onInspect && (
+                <button type="button" onClick={onInspect} disabled={blocked}>
+                  {tr('帮我检查', 'Check changes')}
+                </button>
+              )}
             </div>
           ) : (
             <GoalOrb />

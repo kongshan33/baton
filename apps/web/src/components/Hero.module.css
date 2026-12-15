@@ -260,7 +260,8 @@
 }
 .mode {
   display: flex;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 2px;
   align-items: center;
   color: var(--ink-2);
   font-size: var(--text-xs);
@@ -268,7 +269,24 @@
   max-width: 100%;
   background: var(--fill);
   border-radius: var(--radius-btn);
-  padding: 4px 10px 4px 4px;
+  padding: 4px;
+}
+.mode button {
+  width: auto;
+  max-width: 100%;
+  padding: 5px 10px;
+  min-height: 28px;
+  border-radius: var(--radius-sm);
+  font-weight: 500;
+}
+.mode button:hover:enabled {
+  background: var(--gray-alpha-100);
+  color: var(--ink);
+}
+@media (pointer: coarse) {
+  .mode button {
+    min-height: var(--touch-target);
+  }
 }
 .mode strong {
   color: var(--ink);

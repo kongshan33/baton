@@ -2,6 +2,7 @@ import { api } from './api';
 import type {
   DraftPrefillTakeRequest,
   DraftResolveRequest,
+  InspectionId,
   ReportLocator,
   ResolveTarget,
   TaskStatusFilter,
@@ -58,7 +59,8 @@ type Page =
   | { kind: 'running'; taskId: string }
   | { kind: 'waiver'; taskId: string }
   | { kind: 'report'; taskId: string; locator?: ReportLocator }
-  | { kind: 'inspection'; projectId: string; inspectionId: string; reportVersion: string }
+  | { kind: 'inspect'; projectId: string; inspectionId?: InspectionId }
+  | { kind: 'inspection'; projectId: string; inspectionId: InspectionId; reportVersion: string }
   | { kind: 'onboarding'; projectId?: string }
   | { kind: 'all-tasks'; filter?: TaskStatusFilter }
   | {
@@ -91,6 +93,11 @@ const VALID_SETTINGS_SECTIONS = new Set<SettingsSection>([
 const versionKeys = ['candidate', 'specVersion', 'resultVersion', 'reportVersion'];
 const digest = /^[0-9a-f]{64}$/;
 const validId = (s: string) => s.length > 0 && s.trim() === s && s.length <= 512;
+export function isInspectionId(value: string): value is InspectionId {
+  return (
+    typeof value === 'string' && validId(value) && /^inspection:[^\s\x00-\x1f\x7f]+$/u.test(value)
+  );
+}
 
 // Accept only complete, unambiguous notification targets. A partial version
 // must never be parsed as an ordinary "latest report" history route.
@@ -101,7 +108,7 @@ function readResult(params: URLSearchParams): ConsolePage {
   if (!validId(projectId) || !digest.test(reportVersion)) return invalid;
   const inspectionId = params.get('inspection');
   if (inspectionId !== null)
-    return params.size === 3 && validId(inspectionId)
+    return params.size === 3 && isInspectionId(inspectionId)
       ? { kind: 'inspection', projectId, inspectionId, reportVersion }
       : invalid;
   const taskId = params.get('report') ?? '';
@@ -128,6 +135,34 @@ function readResult(params: URLSearchParams): ConsolePage {
 
 export function readConsolePage(search: string = location.search): ConsolePage {
   const params = new URLSearchParams(search);
+  // An active check has its own refreshable address. A historical report
+  // always requires its original version, even after the evidence expires.
+  if (params.has('inspectionRun') || params.getAll('view').includes('inspect')) {
+    const projectId = params.get('project') ?? '';
+    const id = params.get('inspectionRun');
+    if (params.get('view') === 'inspect' && validId(projectId)) {
+      if (params.size === 2 && id === null) return { kind: 'inspect', projectId };
+      if (params.size === 3 && id && isInspectionId(id))
+        return { kind: 'inspect', projectId, inspectionId: id };
+    }
+    return { kind: 'home', invalidReport: true };
+  }
+  if (
+    [
+      'task',
+      'running',
+      'draft',
+      'handoff',
+      'waiver',
+      'report',
+      'candidate',
+      'entry',
+      'routingTask',
+      'originTask',
+      'needTask',
+    ].some((key) => params.getAll(key).some((id) => id.startsWith('inspection:')))
+  )
+    return { kind: 'home', invalidReport: true };
   // A round trip must carry only the original locator. Never downgrade a
   // partial settings link into another task or a global settings command.
   if (params.has('returnId') && !params.has('running')) {
@@ -309,6 +344,11 @@ export function buildConsolePageUrl(
       })
     );
   }
+  if (page.kind === 'inspect') {
+    const query = new URLSearchParams({ project: page.projectId, view: 'inspect' });
+    if (page.inspectionId) query.set('inspectionRun', page.inspectionId);
+    return pathname + '?' + query;
+  }
   if (page.kind === 'inspection') {
     return (
       pathname +
@@ -337,6 +377,7 @@ export function buildConsolePageUrl(
     'entry',
     'originTask',
     'inspection',
+    'inspectionRun',
     ...versionKeys,
     'routingTask',
     'itemId',

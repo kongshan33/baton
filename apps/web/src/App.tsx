@@ -24,8 +24,8 @@ export function App() {
     page.kind === 'draft' ? page.handoff : page.kind === 'home' ? page.prefill : undefined;
   const invalidEntry = page.kind === 'home' && page.invalidEntry;
   const invalidReport = page.kind === 'home' && page.invalidReport;
-  const result =
-    page.kind === 'report' ? page.locator : page.kind === 'inspection' ? page : undefined;
+  const inspection = page.kind === 'inspect' || page.kind === 'inspection';
+  const result = page.kind === 'report' ? page.locator : inspection ? page : undefined;
   const needsSession =
     !!entry || invalidEntry || page.kind === 'draft' || !!result || !!invalidReport;
   const [dismissedPendingId, setDismissedPendingId] = useState<string | null>(null);
@@ -142,7 +142,9 @@ export function App() {
           projects.data &&
           (!project ||
             identity.data.identity !== 'user' ||
-            identity.data.via !== 'command_center'))))
+            identity.data.via !== 'command_center' ||
+            (inspection &&
+              (identity.data.role !== 'owner' || identity.data.channelClass !== 'local'))))))
   ) {
     return (
       <main className={s.standalone}>

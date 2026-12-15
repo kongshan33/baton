@@ -1,0 +1,166 @@
+.wrap {
+  container-type: inline-size;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.note,
+.exclusions {
+  margin: 0;
+  color: var(--ink-2);
+  line-height: 1.55;
+}
+
+.fields,
+.columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+}
+
+.fields label {
+  font-weight: 500;
+}
+
+.fields select {
+  width: 100%;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.columns {
+  grid-template-columns: minmax(0, 1.65fr) minmax(280px, 1fr);
+  gap: 26px;
+  align-items: start;
+}
+
+.wrap h2,
+.wrap h3,
+.files h3 {
+  margin: 0 0 12px;
+  font-weight: 600;
+}
+
+.files {
+  overflow-wrap: anywhere;
+}
+
+.columns .files {
+  margin: 24px 0 12px;
+}
+
+.files h3 {
+  font-size: var(--text-lg);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+
+.list li {
+  display: flex;
+  align-items: flex-start;
+  padding: 14px 16px;
+  gap: 12px;
+}
+
+.list li + li,
+.scope dl > div + div {
+  border-top: 1px solid var(--line-strong);
+}
+
+.list svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.list bdi {
+  white-space: pre-wrap;
+}
+
+.list .note {
+  display: block;
+  font-size: var(--text-sm);
+  margin-top: 4px;
+}
+
+.stat {
+  margin-left: auto;
+  align-self: center;
+  flex: none;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.exclusions {
+  padding-left: 18px;
+  font-size: var(--text-sm);
+}
+
+.scope {
+  border-left: 1px solid var(--line-strong);
+  padding-left: 22px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  font-size: var(--text-sm);
+}
+
+.scope h2,
+.scope dl,
+.scope dd {
+  margin: 0;
+}
+
+.scope dl > div {
+  display: grid;
+  grid-template-columns: 30% minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+}
+
+.scope dt {
+  color: var(--ink-2);
+}
+
+.warning {
+  composes: callout warn from '../styles/alert.module.css';
+}
+
+@container (max-width: 700px) {
+  .columns,
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .fields {
+    gap: 0;
+  }
+
+  .fields label + label {
+    margin-top: 0;
+  }
+
+  .scope {
+    border: 0;
+    border-top: 1px solid var(--line-strong);
+    padding: 18px 0 0;
+  }
+
+  .list li {
+    padding: 13px;
+    gap: 8px;
+  }
+}

@@ -8,6 +8,8 @@ import { DraftFinder, DraftWorkspace } from './components/DraftLanding';
 import { QuickDraft } from './components/QuickDraft';
 import { AppShell } from './components/AppShell';
 import { Hero } from './components/Hero';
+import { InspectionView } from './components/InspectionView';
+import { lastInspection } from './components/inspectionSession';
 import { ImportDiscussionDialog } from './components/ImportDiscussionDialog';
 import { MergeQueueView } from './components/MergeQueueView';
 import { ErrorLine } from './components/Message';
@@ -34,6 +36,7 @@ import { NoticePanel } from './components/NoticePanel';
 import { useNeedsYou, canReadAllProjects, accountMatches } from './hooks/useNeedsYou';
 import {
   buildConsolePageUrl,
+  isInspectionId,
   openIn,
   projectHref,
   readConsolePage,
@@ -267,6 +270,12 @@ export function Console({
   const userConsole = identity.identity === 'user' && identity.via === 'command_center';
   const current = !!data && !!items;
   const canWrite = current && userConsole && isOwner;
+  const localOwner = isOwner && userConsole && identity.channelClass === 'local';
+  const inspect = localOwner
+    ? () => openPage({ kind: 'inspect', projectId: project.id })
+    : undefined;
+  const recent =
+    page.kind === 'home' && current && localOwner ? lastInspection(identity.id, project.id) : null;
   const canDraft =
     userConsole &&
     (isOwner || identity.role === 'coordinator') &&
@@ -431,15 +440,18 @@ export function Console({
   };
   const onResult = (item: TodayResult) => {
     if (!current || !active.some((p) => p.id === item.projectId)) return;
-    const target: ConsolePage =
-      item.kind === 'candidate'
-        ? { kind: 'report', taskId: item.taskId, locator: item.locator }
-        : {
-            kind: 'inspection',
-            projectId: item.projectId,
-            inspectionId: item.inspectionId,
-            reportVersion: item.reportVersion,
-          };
+    let target: ConsolePage;
+    if (item.kind === 'candidate') {
+      target = { kind: 'report', taskId: item.taskId, locator: item.locator };
+    } else {
+      if (!localOwner || item.taskId !== null || !isInspectionId(item.inspectionId)) return;
+      target = {
+        kind: 'inspection',
+        projectId: item.projectId,
+        inspectionId: item.inspectionId,
+        reportVersion: item.reportVersion,
+      };
+    }
     setBell(null);
     if (item.projectId === project.id) openPage(target);
     else if (allProjects)
@@ -450,7 +462,12 @@ export function Console({
   const renderView = (control: TodayViewControl) => (
     <TodayViewActions
       control={control}
-      disabled={!canWrite || today.isFetching || control.key.projectId !== project.id}
+      disabled={
+        !canWrite ||
+        today.isFetching ||
+        control.key.projectId !== project.id ||
+        (control.key.kind === 'inspection' && !localOwner)
+      }
     />
   );
   const list = projection
@@ -630,34 +647,36 @@ export function Console({
               navigate={(next) => openPage(next, true)}
             />
           )}
-        {page.kind === 'inspection' ? (
-          <section>
-            {inspection && inspection.kind === 'inspection' ? (
-              <>
-                <h1>{inspection.title}</h1>
-                <p>{tr('检查报告 · 只读摘要', 'Inspection report · Read-only summary')}</p>
-                <p>{inspection.summary}</p>
-                {renderView(inspection.view)}
-              </>
-            ) : today.isPending ||
-              (lookup && (loading || today.isFetching || lastLookup.current !== lookup)) ? (
-              <p role="status">{tr('正在核对检查报告…', 'Checking the inspection report…')}</p>
-            ) : (
-              <p role="status">
+        {page.kind === 'inspection' || page.kind === 'inspect' ? (
+          localOwner && !unavailable && page.projectId === project.id ? (
+            <InspectionView
+              key={JSON.stringify([scope, page])}
+              page={page}
+              actor={identity.id}
+              projectName={project.name}
+              navigate={openPage}
+              readControl={inspection?.kind === 'inspection' && renderView(inspection.view)}
+            />
+          ) : (
+            <section>
+              <p role="alert">
                 {tr(
-                  '无法核对此版检查报告，请返回列表查看。',
-                  'Unable to verify this inspection. Return to the list.',
+                  '无法核对项目和权限，请刷新后重试。',
+                  'Could not verify project access. Refresh to retry.',
                 )}
               </p>
-            )}
-            <button
-              type="button"
-              className={b.secondary}
-              onClick={() => openPage({ kind: 'home' }, true)}
-            >
-              {tr('返回今天', 'Back to Today')}
-            </button>
-          </section>
+              <button type="button" className={b.secondary} onClick={() => void refresh()}>
+                {tr('刷新', 'Refresh')}
+              </button>
+              <button
+                type="button"
+                className={b.ghost}
+                onClick={() => openPage({ kind: 'home' }, true)}
+              >
+                {tr('返回今天', 'Back to Today')}
+              </button>
+            </section>
+          )
         ) : page.kind === 'home' && page.prefill ? (
           <QuickDraft
             key={page.prefill.marker}
@@ -906,7 +925,23 @@ export function Console({
                   busy={createDraft.state === 'pending'}
                   onManual={() => void createDraft.run(goal.trim(), true)}
                   onImport={() => setImportOpen(true)}
+                  onInspect={inspect}
                 />
+                {recent &&
+                  ![
+                    ...(projection?.sections.acceptance?.items ?? []),
+                    ...(projection?.sections.saved?.items ?? []),
+                  ].some((row) => row.kind === 'inspection' && row.inspectionId === recent) && (
+                    <button
+                      className={b.ghostCompact}
+                      type="button"
+                      onClick={() =>
+                        openPage({ kind: 'inspect', projectId: project.id, inspectionId: recent })
+                      }
+                    >
+                      {tr('返回上次检查', 'Return to last inspection')}
+                    </button>
+                  )}
                 <ErrorLine text={createDraft.error} />
                 {userConsole && <DraftFinder project={project} onOpen={openHandoff} />}
                 {list ? (
@@ -924,6 +959,7 @@ export function Console({
                     }
                     onHistory={() => openPage({ kind: 'all-tasks' })}
                     onImport={canDraft ? () => setImportOpen(true) : undefined}
+                    onInspect={createDraft.state !== 'pending' ? inspect : undefined}
                   />
                 ) : today.data?.projection ? (
                   <p role="status">

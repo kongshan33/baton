@@ -81,7 +81,12 @@ export function Sidebar({
         aria-label={
           kind === 'merge' && mergeCount > 0 ? `${labels.merge} (${queueCountText})` : undefined
         }
-        aria-current={page.kind === kind ? 'page' : undefined}
+        aria-current={
+          page.kind === kind ||
+          (kind === 'home' && (page.kind === 'inspection' || page.kind === 'inspect'))
+            ? 'page'
+            : undefined
+        }
         onClick={(event) => navigate(event, target)}
       >
         <svg

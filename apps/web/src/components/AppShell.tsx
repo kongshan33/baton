@@ -74,6 +74,10 @@ export function AppShell({
     task: tr('任务', 'Task'),
     running: tr('进行中', 'In progress'),
     report: tr('任务汇报', 'Task report'),
+    inspect:
+      page.kind === 'inspect' && page.inspectionId
+        ? tr('只读检查', 'Read-only check')
+        : tr('检查已有改动', 'Check existing changes'),
     inspection: tr('检查报告', 'Inspection report'),
     waiver: tr('熔断处理', 'Circuit break'),
   };

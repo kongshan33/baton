@@ -31,6 +31,7 @@ interface Props extends ListProps {
   onProcessing: (row: TodayProcessing) => void;
   onHistory: () => void;
   onImport?: () => void;
+  onInspect?: () => void;
 }
 
 function Group({
@@ -229,23 +230,37 @@ export function TodaySections(props: Props) {
           <h2 tabIndex={-1} ref={headingRef}>
             {tr('没有需要你决定的事', 'No decisions waiting')}
           </h2>
-          {onImport && (
+          {props.onInspect ? (
             <>
               <p>
                 {tr(
-                  '已经有方案了？粘贴讨论摘要，先整理成草稿。',
-                  'Have a plan? Turn discussion notes into a draft.',
+                  '已经写好代码了？选择两个本地分支，检查已提交的改动。',
+                  'Already wrote the code? Compare commits on two local branches.',
                 )}
               </p>
-              <button
-                type="button"
-                className={b.secondary}
-                aria-haspopup="dialog"
-                onClick={onImport}
-              >
-                {tr('从讨论创建草稿', 'Draft from notes')}
+              <button type="button" className={b.secondary} onClick={props.onInspect}>
+                {tr('检查已有改动', 'Check existing changes')}
               </button>
             </>
+          ) : (
+            onImport && (
+              <>
+                <p>
+                  {tr(
+                    '已经有方案了？粘贴讨论摘要，先整理成草稿。',
+                    'Have a plan? Turn discussion notes into a draft.',
+                  )}
+                </p>
+                <button
+                  type="button"
+                  className={b.secondary}
+                  aria-haspopup="dialog"
+                  onClick={onImport}
+                >
+                  {tr('从讨论创建草稿', 'Draft from notes')}
+                </button>
+              </>
+            )
           )}
         </div>
       )}

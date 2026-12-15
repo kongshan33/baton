@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { tr } from '../i18n';
+import { isInspectionId } from '../navigate';
 import type {
   TodayItem,
   TodayPage,
@@ -80,7 +81,10 @@ export function mergeTodayPages(
           throw expired();
         if (
           row.kind === 'inspection' &&
-          (row.view.key.kind !== 'inspection' ||
+          (row.taskId !== null ||
+            !isInspectionId(row.inspectionId) ||
+            !/^[a-f0-9]{64}$/.test(row.reportVersion) ||
+            row.view.key.kind !== 'inspection' ||
             row.view.key.objectId !== row.inspectionId ||
             row.view.key.version !== row.reportVersion)
         )

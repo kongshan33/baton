@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildConsolePageUrl, readConsolePage } from './navigate';
 import { mergeTodayPages } from './hooks/useTodayProjection';
 import { todayFixture } from './today-fixture';
+import { inspectionRow, reported } from './inspection-fixture';
 import { reportFixture } from './report-fixture';
 import {
   empty,
@@ -425,22 +426,15 @@ it('finds an inspection beyond the first saved page, only marks unread on explic
   const p = todayFixture();
   p.counts.saved = 2;
   p.sections.saved!.nextCursor = 'second';
-  const version = 'd'.repeat(64);
-  const key = { projectId: 'p', taskId: null, kind: 'inspection', objectId: 'check-1', version };
+  const { key } = inspectionRow.view;
   const inspection = {
-    key: 'read',
-    kind: 'inspection',
-    inspectionId: key.objectId,
-    taskId: null,
-    projectId: 'p',
-    reportVersion: version,
-    updatedAt: 0,
-    title: '旧检查报告',
-    summary: '只读发现',
+    ...inspectionRow,
     view: { key, allowed: ['mark_unread'], revision: 3, readAt: 5, savedAt: null, laterAt: null },
   };
-  history.replaceState(null, '', '/?project=p&inspection=check-1&reportVersion=' + version);
+  history.replaceState(null, '', inspection.path);
   const service = openProject(p, {
+    identity: () => ({ ...owner, channelClass: 'local' }),
+    inspection_get: () => reported,
     today_get: ({ cursor }) => ({
       ...empty,
       projection: cursor
@@ -454,7 +448,15 @@ it('finds an inspection beyond the first saved page, only marks unread on explic
     }),
     today_view_set: () => ({ applied: true, revision: 4, duplicate: false }),
   });
-  expect(await screen.findByText('只读发现')).toBeVisible();
+  expect(await screen.findByText('只读报告没有合并权限')).toBeVisible();
+  const unread = await screen.findByRole('button', { name: '标为未读' });
+  expect(calls(service, 'inspection_get')).toEqual([
+    {
+      projectId: 'p',
+      inspectionId: inspection.inspectionId,
+      reportVersion: inspection.reportVersion,
+    },
+  ]);
   expect(calls(service, 'today_get')).toContainEqual({
     projectId: 'p',
     section: 'saved',
@@ -463,7 +465,7 @@ it('finds an inspection beyond the first saved page, only marks unread on explic
   expect(calls(service, 'task_report_get')).toEqual([]);
   expect(calls(service, 'today_view_set')).toEqual([]);
   expect(screen.queryByRole('button', { name: '加入合并队列' })).toBeNull();
-  await userEvent.setup().click(screen.getByRole('button', { name: '标为未读' }));
+  await userEvent.setup().click(unread);
   expect(calls(service, 'today_view_set')).toEqual([
     { key, action: 'mark_unread', expectedRevision: 3 },
   ]);
