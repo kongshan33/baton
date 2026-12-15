@@ -1235,6 +1235,13 @@ export function removeProject(
     if (nonTerminalTasks > 0 || activeMergeEntries > 0) {
       throw new ProjectBusyError(nonTerminalTasks, activeMergeEntries);
     }
+    if (
+      store.hasInspections &&
+      store.db
+        .prepare("SELECT 1 FROM inspections WHERE project_id=? AND state IN ('queued','running')")
+        .get(params.projectId)
+    )
+      throw new Conflict('inspection still owns execution');
     if (params.previewDigest !== currentPreview.previewDigest) {
       throw new Conflict('preview digest mismatch');
     }

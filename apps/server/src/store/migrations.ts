@@ -20,7 +20,7 @@ import { V6_CHECKS, V6_CORE, V6_PROJECTS, V6_TASK_SEARCH } from './schema-v6.js'
 import { V7_SCHEMA } from './schema-v7.js';
 
 /** Highest schema this build understands (DD-7). */
-export const LATEST_VERSION = 12;
+export const LATEST_VERSION = 13;
 /** Default stop-confirmation window for tasks (R4.3, R19.10). */
 export const STOP_CONFIRM_TIMEOUT_MS = 120_000;
 /** Default reassignment budget per task (R4). */
@@ -517,6 +517,59 @@ const steps: Step[] = [
       ).run(
         `migration:v12:${ctx.now}`,
         JSON.stringify({ from: 11, to: 12, at: ctx.now, backup: ctx.backup }),
+      );
+    },
+  },
+  {
+    to: 13,
+    run(db, ctx) {
+      // Both owners share the same resource and owner indexes. Preserve all v12 tickets.
+      db.exec(`CREATE TABLE inspections(
+        id TEXT PRIMARY KEY CHECK(id GLOB 'inspection:?*'),
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE RESTRICT,
+        doc TEXT NOT NULL CHECK(json_valid(doc)),
+        state TEXT GENERATED ALWAYS AS (json_extract(doc,'$.state')) STORED NOT NULL
+          CHECK(state IN ('awaiting_confirmation','queued','running','reported','failed','cancelled')),
+        updated_at INTEGER GENERATED ALWAYS AS (json_extract(doc,'$.updatedAt')) STORED NOT NULL,
+        CHECK(json_extract(doc,'$.inspectionId') IS id AND json_extract(doc,'$.projectId') IS project_id)
+      ) STRICT;
+      CREATE INDEX inspections_project ON inspections(project_id,state,updated_at);
+      CREATE TABLE inspection_commands(
+        ticket TEXT PRIMARY KEY,
+        inspection_id TEXT NOT NULL REFERENCES inspections(id) ON DELETE CASCADE,
+        digest TEXT NOT NULL, receipt TEXT NOT NULL CHECK(json_valid(receipt))
+      ) STRICT;
+      CREATE INDEX inspection_commands_owner ON inspection_commands(inspection_id);
+
+      CREATE TABLE operations_v13(
+        id TEXT PRIMARY KEY, task_id TEXT REFERENCES tasks(id) ON DELETE CASCADE,
+        owner TEXT NOT NULL, resource TEXT NOT NULL, step TEXT NOT NULL, doc TEXT NOT NULL,
+        state TEXT NOT NULL CHECK(state IN ('pending','running','unknown','ready','applied','cancelled','stale')),
+        created_at INTEGER NOT NULL, claimed_at INTEGER, finished_at INTEGER, consumed_at INTEGER,
+        cancel_by TEXT, result_hash TEXT,
+        inspection_id TEXT REFERENCES inspections(id) ON DELETE RESTRICT,
+        CHECK ((task_id IS NOT NULL AND inspection_id IS NULL AND owner NOT GLOB 'inspection:*')
+          OR (task_id IS NULL AND inspection_id IS NOT NULL AND owner=inspection_id AND step='inspect'))
+      );
+      INSERT INTO operations_v13(id,task_id,owner,resource,step,doc,state,created_at,claimed_at,finished_at,consumed_at,cancel_by,result_hash)
+        SELECT id,task_id,owner,resource,step,doc,state,created_at,claimed_at,finished_at,consumed_at,cancel_by,result_hash
+        FROM operations ORDER BY rowid;
+      DROP TABLE operations;
+      ALTER TABLE operations_v13 RENAME TO operations;
+      CREATE UNIQUE INDEX operation_writer ON operations(resource) WHERE state IN ('pending','running','unknown');
+      CREATE UNIQUE INDEX operation_owner ON operations(owner) WHERE state IN ('pending','running','unknown');
+      CREATE INDEX operation_step ON operations(owner,step,state);
+      CREATE INDEX operation_task ON operations(task_id,state);
+      CREATE INDEX operation_inspection ON operations(inspection_id,state);`);
+      if (ctx.backup)
+        db.prepare(
+          'INSERT INTO migration_log(id,from_version,to_version,backup_path,backup_sha256,migrated_ids,at) VALUES (?,?,?,?,?,?,?)',
+        ).run(randomUUID(), 12, 13, ctx.backup.path, ctx.backup.sha256, '[]', ctx.now);
+      db.prepare(
+        "INSERT INTO feed(source,project_id,task_id,kind,doc) VALUES (?,'',NULL,'migration.applied',?)",
+      ).run(
+        `migration:v13:${ctx.now}`,
+        JSON.stringify({ from: 12, to: 13, at: ctx.now, backup: ctx.backup }),
       );
     },
   },

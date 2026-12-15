@@ -17,6 +17,7 @@ import { resultMatchesCondition, shortAcceptanceIds } from '../domain/acceptance
 import { GateRejected, validatePipelineGate } from './gate.js';
 import {
   Conflict,
+  isInspectionId,
   NotApplied,
   terminal,
   type Task,
@@ -197,6 +198,7 @@ export class Core {
     readonly onRevisionStopConfirmed?: RevisionStopHandler,
   ) {}
   task(id: string): Task {
+    if (isInspectionId(id)) throw new Conflict('inspection is read-only');
     const t = this.store.get<Task>('tasks', id);
     if (!t) throw new Conflict('task not found');
     return t;

@@ -82,7 +82,7 @@ export class Auth {
   recoveryOwner(
     actor: { id: string; generation: number },
     projectId: string,
-    taskId: string,
+    taskId?: string,
   ): Principal | null {
     try {
       const rows = JSON.parse(
@@ -95,7 +95,7 @@ export class Auth {
         identityOf(p) === 'user' &&
         channelOf(p) === 'local' &&
         hasProjectAccess(p, projectId) &&
-        (!p.taskIds || p.taskIds.includes(taskId))
+        (!p.taskIds || (taskId !== undefined && p.taskIds.includes(taskId)))
         ? p
         : null;
     } catch {

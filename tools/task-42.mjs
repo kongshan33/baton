@@ -113,6 +113,8 @@ const shared = [
   'apps/server/tests/fixtures/draft-handoff.ts',
   'apps/server/tests/fixtures/today.ts',
   'apps/server/tests/fixtures/resolve-action.ts',
+  'apps/server/tests/fixtures/inspection.ts',
+  'apps/server/tests/unit/inspection-contract.test.ts',
   'apps/server/tests/unit/resolve-action.test.ts',
   'apps/server/tests/unit/today-shared.test.ts',
   'apps/server/tests/unit/draft-handoff.test.ts',
@@ -129,6 +131,10 @@ const shared = [
     'server/today-shared',
     'agents/integrations',
     'store/recovery',
+    'core/operations',
+    'store/inspections',
+    'server/inspections',
+    'server/recovery-bridge',
     'server/fleet',
     'server/resolve-action',
     'server/task-stop',
@@ -202,6 +208,25 @@ function verifyLane(code, branch, release) {
       'apps/server/tests/fixtures/recovery-workflow.ts',
       'apps/server/tests/unit/recovery-workflow.test.ts',
     );
+  if (code.endsWith('5')) {
+    // In this round both server lanes add files. Include untracked paths and both ends of renames.
+    const allowed = {
+      B5: /^apps\/server\/(src\/(workflow|workspace)\/inspection(-[a-z0-9-]+)?\.ts|tests\/(fixtures\/inspection-workflow|unit\/inspection-workflow\.test)\.ts)$/,
+      C5: /^apps\/web\//,
+      D5: /^apps\/server\/tests\/(fixtures\/inspection-readonly|unit\/inspection-readonly\.test)\.ts$/,
+    }[code];
+    const paths = new Set(
+      [
+        git('diff', '--name-only', '--no-renames', base),
+        git('diff', '--cached', '--name-only', '--no-renames', base),
+        git('ls-files', '--others', '--exclude-standard'),
+      ]
+        .flatMap((lines) => lines.split('\n'))
+        .filter(Boolean),
+    );
+    const conflicts = [...paths].filter((path) => !allowed.test(path));
+    expect(!conflicts.length, '超出第五轮分工，交 A 处理 X\n' + conflicts.join('\n'));
+  }
   const changed = [
     git('diff', '--name-only', base, '--', ...protectedPaths),
     git('diff', '--cached', '--name-only', base, '--', ...protectedPaths),
@@ -261,7 +286,7 @@ function show() {
     section(read('docs/internals/architecture.md'), '### 主线必须保留的边界', /^### /m),
     section(guide, '### 共同约定'),
     round && section(guide, '### 第 ' + round + ' 轮', /^#{2,3} /m),
-    [1, 2, 3, 4].includes(round) && read('docs/reports/p6/42/round-' + round + '.md'),
+    [1, 2, 3, 4, 5].includes(round) && read('docs/reports/p6/42/round-' + round + '.md'),
     '以下是原始要求。只实现本卡分工，其他内容用于理解前因后果。',
   );
   const screenIds = new Set();

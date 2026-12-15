@@ -1,3 +1,4 @@
+import { clearInspectionEvidence } from './inspections.js';
 import { DatabaseSync } from 'node:sqlite';
 import {
   chmodSync,
@@ -88,6 +89,14 @@ export function countPurgeItems(store: Store, projectId: string): Record<string,
   for (const c of store.all<Candidate & { purgedAt?: number }>('candidates'))
     if (c.projectId === projectId && !c.purgedAt) evidence++;
   for (const r of store.all<Review>('reviews')) if (tasks.has(r.taskId) && !r.purgedAt) evidence++;
+  if (store.hasInspections)
+    evidence += Number(
+      store.db
+        .prepare(
+          "SELECT count(*) AS n FROM inspections WHERE project_id=? AND json_extract(doc,'$.clearedAt') IS NULL",
+        )
+        .get(projectId)?.n ?? 0,
+    );
   const idx = store.db
     .prepare('SELECT count(*) AS n FROM knowledge_index WHERE project_id=?')
     .get(projectId) as { n: number };
@@ -175,6 +184,24 @@ export interface RetentionRun {
 function evidenceItems(store: Store): Item[] {
   const items: Item[] = [];
   const projectOf = (taskId: string) => store.get<Task>('tasks', taskId)?.projectId ?? null;
+  if (store.hasInspections)
+    for (const row of store.db
+      .prepare(
+        "SELECT id,project_id,updated_at FROM inspections WHERE state NOT IN ('queued','running') AND json_extract(doc,'$.clearedAt') IS NULL",
+      )
+      .all()) {
+      items.push({
+        category: 'evidence',
+        id: String(row.id),
+        projectId: String(row.project_id),
+        taskId: null,
+        at: Number(row.updated_at),
+        files: [],
+        apply() {
+          clearInspectionEvidence(store, String(row.id));
+        },
+      });
+    }
   for (const c of store.all<CheckRun>('checks'))
     if (!c.purgedAt)
       items.push({
@@ -514,6 +541,15 @@ export function runPurge(
           for (const r of store.all<Review>('reviews'))
             if (tasks.has(r.taskId) && !r.purgedAt) {
               store.put('reviews', r.id, { ...r, output: null, error: null, purgedAt: now });
+              evidence++;
+            }
+          if (store.hasInspections)
+            for (const row of store.db
+              .prepare(
+                "SELECT id FROM inspections WHERE project_id=? AND json_extract(doc,'$.clearedAt') IS NULL",
+              )
+              .all(j.projectId)) {
+              clearInspectionEvidence(store, String(row.id), now);
               evidence++;
             }
           j.counts = { ...j.counts, knowledge, messages, evidence };

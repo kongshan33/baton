@@ -25,6 +25,10 @@ import type {
   RiskLevel,
   ReportLocator,
   TodayViewControl,
+  InspectionFreshness,
+  InspectionRecord,
+  InspectionId,
+  InspectionSelection,
   Status,
   Task,
   TaskFieldSources,
@@ -318,6 +322,41 @@ export interface TodayCandidate extends TodayRow {
   /** A stale result remains discoverable with an explanation. */
   invalidReason: string | null;
   view: TodayViewControl | null;
+}
+export type InspectionSources = {
+  projectId: string;
+  available: boolean;
+  reason: string | null;
+  branches: string[];
+  defaultBase: string | null;
+  selectionEnabled: false;
+  repairEnabled: false;
+};
+export type PrepareInspection = InspectionSelection & { projectId: string; idempotencyKey: string };
+export type ConfirmInspection = {
+  projectId: string;
+  inspectionId: InspectionId;
+  version: number;
+  snapshotDigest: string;
+  idempotencyKey: string;
+};
+export type InspectionView = Omit<InspectionRecord, 'actor'> & {
+  readOnly: true;
+  freshness: InspectionFreshness;
+  execution: 'pending' | 'running' | 'unknown' | null;
+  stopRequested: boolean;
+  canStart: boolean;
+  canCancel: boolean;
+  canRepair: false;
+  canDeliver: false;
+};
+export interface InspectionReceipt {
+  command: 'prepare' | 'start' | 'cancel';
+  inspectionId: InspectionId;
+  projectId: string;
+  version: number;
+  operationId: string | null;
+  duplicate: boolean;
 }
 export interface TodayInspection extends TodayRow {
   kind: 'inspection';

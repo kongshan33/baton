@@ -13,6 +13,7 @@ export class Store {
   readonly hasOperations: boolean;
   readonly hasMergeBlocks: boolean;
   readonly hasTodayViews: boolean;
+  readonly hasInspections: boolean;
   fault?: (point: CrashPoint) => void;
   private depth = 0;
   private savepoint = 0;
@@ -38,6 +39,7 @@ export class Store {
       this.hasOperations = to >= 10;
       this.hasMergeBlocks = to >= 11;
       this.hasTodayViews = to >= 12;
+      this.hasInspections = to >= 13;
     } catch (e) {
       if (db?.isOpen) db.close();
       this.lock.close();
@@ -95,6 +97,14 @@ export class Store {
        WHERE o.state IN ('pending','running','unknown') AND json_extract(t.doc,'$.projectId')=?`,
       )
       .all(projectId);
+    if (this.hasInspections)
+      rows.push(
+        ...this.db
+          .prepare(
+            "SELECT o.owner FROM operations o JOIN inspections i ON i.id=o.inspection_id WHERE i.project_id=? AND o.state IN ('pending','running','unknown')",
+          )
+          .all(projectId),
+      );
     return new Set(rows.map((r) => String(r.owner)));
   }
   all<T>(table: string): T[] {

@@ -47,6 +47,7 @@ import {
 import { Core } from '../core/core.js';
 import {
   Conflict,
+  type InspectionProvider,
   terminal,
   type Approval,
   type Task,
@@ -69,6 +70,8 @@ import type { Integration } from '../domain/types.js';
 import { fleetAgents } from './fleet.js';
 import { recoveryHandlers } from './resolve-action.js';
 import { bindRecovery } from './recovery-bridge.js';
+import { bindInspections, guardInspectionTarget } from './inspections.js';
+import { cancelInspection } from '../store/inspections.js';
 import { recoveryInFlight } from '../store/recovery.js';
 import { taskStopReceipt } from './task-stop.js';
 import { checkHandlers } from './check-handlers.js';
@@ -334,6 +337,8 @@ export type RpcHandler = (ctx: RpcContext, args: Record<string, any>) => unknown
 export type RpcHandlerMap = Record<string, RpcHandler>;
 
 export interface AppOptions {
+  /** Installed at I5. Without the fixed-commit provider admission stays closed. */
+  inspections?: InspectionProvider;
   observationClock?: () => number;
   auditDraw?: () => number;
   workflowClock?: () => number;
@@ -391,6 +396,7 @@ export class App {
   readonly trials: CheckTrials;
   readonly caches: DependencyCaches;
   private readonly recovery: ReturnType<typeof bindRecovery>;
+  private readonly inspections: ReturnType<typeof bindInspections>;
   readonly wizard: ImportWizard;
   readonly notifier: Notifier;
   private readonly observationClock: () => number;
@@ -477,6 +483,8 @@ export class App {
     this.caches.onReady(({ projectId, lockfileHash, jobId }) =>
       this.recovery.ready(projectId, lockfileHash, jobId),
     );
+    this.inspections = bindInspections(this, options.inspections);
+    this.registerAll(this.inspections.handlers);
     this.registerAll(checkHandlers(this));
     this.registerAll(this.systemHandlers());
     this.registerAll(this.projectHandlers());
@@ -582,6 +590,14 @@ export class App {
         });
       }
     for (const row of outstanding(this.store)) {
+      if (row.inspection_id) {
+        try {
+          cancelInspection(this.store, row.inspection_id, 'service_stop');
+        } catch {
+          failures.push({ taskId: row.owner, reason: 'inspection stop not confirmed' });
+        }
+        continue;
+      }
       const i = intentOf(row);
       if (!i.entryId) this.withCore(i.projectId, (c) => c.cancel(i.taskId));
     }
@@ -1283,6 +1299,7 @@ export class App {
       !this.allowedMethods(p).includes(method as any)
     )
       throw new ApiError(403, 'method not permitted for this role');
+    guardInspectionTarget(method, a);
     const handler = this.handlers.get(method);
     if (!handler) throw new ApiError(404, 'unknown operation');
     try {
@@ -3865,6 +3882,7 @@ export class App {
   }
   async finishBackgroundWork() {
     await Promise.allSettled([
+      this.inspections.drain(),
       this.watching,
       this.investigations.drain(),
       this.trials.drain(),
@@ -3953,6 +3971,7 @@ export class App {
         }>
       ).map((r) => r.id),
     );
+    this.inspections.advance(blocked);
     if (!this.draining) this.recovery.workflow.advance();
     const scheduler = new Scheduler(this.store);
     const schedulePlan = this.draining ? null : scheduler.evaluate();

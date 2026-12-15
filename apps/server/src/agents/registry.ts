@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { certificationSlotBlocker } from './integrations.js';
 import type { Job } from './native-driver.js';
+import { inspectionHolders } from '../store/inspections.js';
 import { Store } from '../store/store.js';
 import {
   Conflict,
@@ -192,6 +193,11 @@ export class Registry {
       )
       .all();
     const occupied = new Map(runs.map((row) => [String(row.id), row]));
+    for (const { reviewerId } of inspectionHolders(this.store)) {
+      if (!reviewerId) continue;
+      const current = occupied.get(reviewerId);
+      occupied.set(reviewerId, { ...current, n: Number(current?.n ?? 0) + 1 });
+    }
     return this.store
       .all<Integration>('integrations')
       .filter((i) => !i.removed && ['codex', 'claude', 'acp'].includes(i.kind))

@@ -109,7 +109,7 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
       assert.equal(version(copy), 4);
       assert.equal(copy.prepare('SELECT count(*) n FROM tasks').get()!.n, 1);
       copy.close();
-      // One backup taken before the first step; v4 -> v12 records each level against it.
+      // One backup taken before the first step; v4 -> v13 records each level against it.
       const log = db.prepare('SELECT * FROM migration_log ORDER BY from_version').all();
       assert.deepEqual(
         log.map((l) => [l.from_version, l.to_version, l.backup_path]),
@@ -122,6 +122,7 @@ test('v4 database migrates to v5 after a 0600 backup and backfills v5 fields', (
           [9, 10, backupPath],
           [10, 11, backupPath],
           [11, 12, backupPath],
+          [12, 13, backupPath],
         ],
       );
       assert.equal(log[0].from_version, 4);
@@ -465,6 +466,72 @@ test('42.4.1 v12 backs up v11 and retains scoped view revisions across restart a
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM merge_entries').get()!.n, 0);
     assert.equal(
       store.db.prepare('SELECT count(*) AS n FROM migration_log WHERE to_version=12').get()!.n,
+      1,
+    );
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('42.6.1 v13 preserves v12 operation ownership and separates inspections', () => {
+  const dir = tempDir(),
+    path = resolve(dir, 'control.sqlite');
+  let store = new Store(path, { schemaVersion: 12 });
+  try {
+    store.put('projects', 'p', { id: 'p', name: 'p' });
+    store.put('tasks', 't', { id: 't', projectId: 'p', status: 'RUNNING' });
+    store.sql(
+      "INSERT INTO operations(id,task_id,owner,resource,step,doc,state,created_at,claimed_at,cancel_by) VALUES('old','t','task:t','workspace:w','check','{}','unknown',1,2,'a')",
+    );
+    const old = store.db.prepare('SELECT * FROM operations').get();
+    assert.equal(store.hasInspections, false);
+    store.close();
+    store = new Store(path);
+    assert.equal(store.hasInspections, true);
+    assert.deepEqual(
+      { ...store.db.prepare("SELECT * FROM operations WHERE id='old'").get() },
+      { ...old, inspection_id: null },
+    );
+    assert.equal(store.db.prepare('SELECT count(*) n FROM inspections').get()?.n, 0);
+    assert.deepEqual(store.db.prepare('PRAGMA foreign_key_check').all(), []);
+    const backup = store.db
+      .prepare('SELECT backup_path FROM migration_log WHERE from_version=12 AND to_version=13')
+      .get()!;
+    const copy = new DatabaseSync(String(backup.backup_path), { readOnly: true });
+    try {
+      assert.equal(version(copy), 12);
+      assert.ok(!tables(copy).includes('inspections'));
+      assert.deepEqual(copy.prepare('SELECT * FROM operations').get(), old);
+    } finally {
+      copy.close();
+    }
+    const insert = (task: string | null, id: string | null, resource = 'other') =>
+      store.sql(
+        "INSERT INTO operations(id,task_id,inspection_id,owner,resource,step,doc,state,created_at) VALUES('new',?,?,'inspection:x',?,'inspect','{}','pending',3)",
+        task,
+        id,
+        resource,
+      );
+    assert.throws(() => insert(null, null));
+    assert.throws(() => insert(null, 'inspection:x'));
+    store.sql(
+      "INSERT INTO inspections(id,project_id,doc) VALUES('inspection:x','p',?)",
+      JSON.stringify({
+        projectId: 'p',
+        inspectionId: 'inspection:x',
+        state: 'queued',
+        updatedAt: 3,
+      }),
+    );
+    assert.throws(() => insert('t', 'inspection:x'));
+    assert.throws(() => insert(null, 'inspection:x', 'workspace:w'));
+    insert(null, 'inspection:x');
+    store.close();
+    store = new Store(path);
+    assert.deepEqual(store.operationOwners('p'), new Set(['task:t', 'inspection:x']));
+    assert.equal(
+      store.db.prepare('SELECT count(*) n FROM migration_log WHERE to_version=13').get()?.n,
       1,
     );
   } finally {

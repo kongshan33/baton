@@ -5,7 +5,7 @@ import type { Store } from '../store/store.js';
 import { todayControl } from '../store/today-views.js';
 import { reportProject, reportSnapshot } from '../workflow/report-actions.js';
 import { inboxItems, projectNeeds } from './needs-you.js';
-import { identityOf } from './permissions.js';
+import { channelOf, identityOf } from './permissions.js';
 import {
   reportTarget,
   todayObjectKey,
@@ -175,6 +175,55 @@ export const projectToday: TodayProvider = (store, principal, projectId, { now, 
         invalidReason,
         path: reportTarget(locator),
         updatedAt: view?.savedAt ?? base.updatedAt,
+      });
+    }
+  }
+  if (
+    store.hasInspections &&
+    !permitted &&
+    principal.role === 'owner' &&
+    identityOf(principal) === 'user' &&
+    channelOf(principal) === 'local'
+  ) {
+    const reports = store.db
+      .prepare(
+        `SELECT id,updated_at,json_extract(doc,'$.reportVersion') AS version,
+      json_extract(doc,'$.clearedAt') AS cleared FROM inspections WHERE project_id=? AND state='reported'`,
+      )
+      .all(projectId);
+    for (const row of reports) {
+      const inspectionId = String(row.id),
+        reportVersion = String(row.version);
+      const view = todayControl(
+        store,
+        principal.id,
+        {
+          projectId,
+          taskId: null,
+          kind: 'inspection',
+          objectId: inspectionId,
+          version: reportVersion,
+        },
+        writable && row.cleared === null,
+      );
+      const section = view.readAt === null && row.cleared === null ? rows.acceptance : rows.saved;
+      section.push({
+        key: todayObjectKey(projectId, null, inspectionId),
+        kind: 'inspection',
+        taskId: null,
+        inspectionId,
+        reportVersion,
+        projectId,
+        view,
+        title: tr('固定提交检查', 'Commit inspection'),
+        summary:
+          row.cleared === null
+            ? tr('只读报告，打开后核对来源。', 'Read-only report. Open to check the source.')
+            : tr('证据已清理', 'Evidence cleared'),
+        path:
+          '/?' +
+          new URLSearchParams({ project: projectId, inspection: inspectionId, reportVersion }),
+        updatedAt: Number(row.updated_at),
       });
     }
   }

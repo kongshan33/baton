@@ -100,6 +100,7 @@ export interface Result extends Ticket {
   elapsedMs: number;
 }
 export interface Operation {
+  inspection_id?: string | null;
   id: string;
   owner: string;
   step: string;
@@ -413,7 +414,8 @@ export function reconcileOperations(
   onlyTask?: string,
 ) {
   for (const row of outstanding(store)) {
-    if (onlyTask && row.owner !== 'task:' + onlyTask) continue;
+    // Inspection receipts have no Task or Candidate and use their own snapshot binding.
+    if (row.inspection_id || (onlyTask && row.owner !== 'task:' + onlyTask)) continue;
     const i = intentOf(row);
     const dir = operationDir(store, row.id);
     const current = isCurrent(store, i);

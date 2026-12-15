@@ -759,6 +759,129 @@ export interface Driver {
 }
 export class NotApplied extends Error {}
 export class Conflict extends Error {}
+
+/** R41. Inspection identifiers never name tasks, candidates or merge entries. */
+export type InspectionId = `inspection:${string}`;
+export function isInspectionId(value: unknown): value is InspectionId {
+  return typeof value === 'string' && value.startsWith('inspection:');
+}
+export type InspectionSelection = {
+  baseBranch: string;
+  sourceBranch: string;
+};
+export interface InspectionCommit {
+  branch: string;
+  commit: string;
+  tree: string;
+}
+export interface InspectionPlan {
+  kind: 'commit';
+  projectId: string;
+  repositoryDigest: string;
+  base: InspectionCommit;
+  source: InspectionCommit;
+  files: {
+    path: string;
+    previousPath?: string;
+    change: 'added' | 'deleted' | 'modified' | 'renamed';
+    binary: boolean;
+    added: number | null;
+    removed: number | null;
+  }[];
+  excluded: {
+    kind: 'staged' | 'unstaged' | 'untracked' | 'ignored' | 'binary' | 'other';
+    reason: string;
+  }[];
+  authors: {
+    status: 'verified' | 'unknown';
+    evidenceRef: string | null;
+    excludedIntegrations: string[];
+    excludedFamilies: string[];
+  };
+  checkSetVersion: number;
+  checks: { id: string; label: string }[];
+  /** Null pins absence before a first delivery task. Never grants workspace access. */
+  policyVersion: number | null;
+  offline: true;
+  review: {
+    integrationId: string;
+    fingerprint: string;
+    family: string;
+    mayConsumeModelQuota: boolean;
+  } | null;
+  limitations: string[];
+}
+export interface InspectionTicket {
+  inspectionId: InspectionId;
+  projectId: string;
+  action: 'inspect';
+  id: string;
+  attempt: string;
+  snapshotDigest: string;
+}
+export interface InspectionEvidence {
+  checks: {
+    id: string;
+    outcome: 'passed' | 'failed' | 'not_run';
+    reason: string | null;
+    evidenceRef: string | null;
+  }[];
+  review: {
+    outcome: 'passed' | 'findings' | 'not_run';
+    independence: 'independent' | 'same_family' | 'unknown';
+    evidenceRef: string | null;
+    reason: string | null;
+  };
+  findings: { path: string; line: number | null; summary: string; reproduction: string }[];
+  limitations: string[];
+  artifactRefs: string[];
+}
+export type InspectionReport = InspectionEvidence & {
+  readOnly: true;
+  inspectionId: InspectionId;
+  snapshotDigest: string;
+  reportVersion: string;
+  conclusion: 'findings' | 'limited' | 'no_findings';
+};
+export type InspectionState =
+  | 'awaiting_confirmation'
+  | 'queued'
+  | 'running'
+  | 'reported'
+  | 'failed'
+  | 'cancelled';
+export type InspectionFreshness = 'current' | 'changed' | 'unknown';
+export interface InspectionRecord {
+  inspectionId: InspectionId;
+  projectId: string;
+  actor: { id: string; generation: number };
+  state: InspectionState;
+  version: number;
+  snapshotDigest: string;
+  plan: InspectionPlan | null;
+  operationId: string | null;
+  reportVersion: string | null;
+  report: InspectionReport | null;
+  failure: string | null;
+  createdAt: number;
+  updatedAt: number;
+  clearedAt: number | null;
+}
+export type InspectionResult = InspectionTicket &
+  (
+    | { quiescent: false }
+    | { quiescent: true; outcome: 'reported'; evidence: InspectionEvidence }
+    | { quiescent: true; outcome: 'failed' | 'cancelled'; reason: string }
+  );
+export type InspectionAdmission = (record: InspectionRecord) => 'ready' | 'wait' | 'denied';
+/** The existing controller calls advance. Never start a parallel polling loop. */
+export interface InspectionProvider {
+  sources(projectId: string): { branches: string[]; defaultBase: string | null };
+  plan(projectId: string, selection: InspectionSelection): InspectionPlan;
+  freshness(record: InspectionRecord): InspectionFreshness;
+  advance(draining: boolean, admit: InspectionAdmission): void;
+  drain(): Promise<void>;
+}
 export interface Input {
   id: string;
   projectId: string;

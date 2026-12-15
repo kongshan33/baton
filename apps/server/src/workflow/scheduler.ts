@@ -12,6 +12,7 @@ import {
   type FullRoutingDecision,
   type IntegrationSnapshot,
 } from './router.js';
+import { inspectionHolders } from '../store/inspections.js';
 import { overlap } from './scope.js';
 
 export const DEFAULT_PROJECT_MAX_PARALLEL = 2;
@@ -21,6 +22,7 @@ export interface SchedulerProjectState {
   lifecycle: 'importing' | 'active' | 'removing' | 'removed';
   repoStatus: 'ok' | 'unavailable';
   maxParallel: number | null;
+  inspections?: number;
   defaultDeveloper?: string | null;
 }
 
@@ -184,7 +186,7 @@ export function planSchedule(snapshot: SchedulerSnapshot): SchedulePlan {
       continue;
     }
 
-    if (projectHolders.length >= projectCap) {
+    if (projectHolders.length + (proj.inspections ?? 0) >= projectCap) {
       skipped.push({ taskId: task.id, reason: 'project_max_parallel' });
       continue;
     }
@@ -431,6 +433,10 @@ export class Scheduler {
     const queueKeys = new Map(qKeyRows.map((r) => [r.id, r.queue_key]));
 
     const { owners, reservations } = executionHolds(this.store);
+    for (const { projectId } of inspectionHolders(this.store)) {
+      const project = projects[projectId];
+      if (project) project.inspections = (project.inspections ?? 0) + 1;
+    }
     const runningTasks: SchedulerHolderTask[] = [];
     const queuedTasks: SchedulerQueuedTask[] = [];
 

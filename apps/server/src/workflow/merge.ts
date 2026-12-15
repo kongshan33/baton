@@ -20,6 +20,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   Conflict,
+  isInspectionId,
   terminal,
   type Candidate,
   type ExecutionView,
@@ -393,6 +394,8 @@ export function enqueueMerge(
     now?: number;
   },
 ): MergeEntryRow {
+  if (isInspectionId(input.taskId) || isInspectionId(input.candidateId))
+    throw new Conflict('inspection is read-only');
   if (input.commitMessage && scan(input.commitMessage).length)
     throw new Conflict('commit_message_secret: 提交说明包含凭据，请删除后重试');
   const existing = store.db
@@ -582,6 +585,7 @@ interface MergeInput {
 }
 
 function getEntry(store: Store, id: string) {
+  if (isInspectionId(id)) throw new Conflict('inspection is read-only');
   const row = store.db.prepare('SELECT * FROM merge_entries WHERE id=?').get(id);
   if (!row) throw new Conflict('merge entry not found');
   return rowToEntry(row);

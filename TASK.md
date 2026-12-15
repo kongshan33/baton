@@ -8,7 +8,7 @@
 
 ## 任务 42 并行交接
 
-**42 调度**　i4.1
+**42 调度**　r5.1
 
 [任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。42.8.1 尚未演练。
 
@@ -18,7 +18,9 @@
 
 **第三轮**　[I3 接入](docs/reports/p6/42/round-3.md#i3-接入--i31)已完成，产品提交 `d0df8201936e9a0cb8dabe945da200a76bfbe040`。首页、个人视图、通知与报告按原事项接入。[菜单端记录](docs/reports/p7/42/round-3.md)保留实机欠项。42.4.1～3 未签收。I3 回执提交 `31bbe3020ea3f817502f6f936418ef7832314ee9`。
 
-**第四轮**　[I4 接入](docs/reports/p6/42/round-4.md#i4-接入--i41)已完成，产品提交 `41b8cbc746d98d1b70e1a8de0f625eb8a1eefb40`。原事项、复验接续、单次依赖决定与等待停写已接线。仅静态核对，0 组产品测试，42.5.1～2 未签收。下一步在集成分支 `执行 42 A5`，只发布固定提交的只读检查接口。
+**第四轮**　[I4 接入](docs/reports/p6/42/round-4.md#i4-接入--i41)已完成，产品提交 `41b8cbc746d98d1b70e1a8de0f625eb8a1eefb40`。原事项、复验接续、单次依赖决定与等待停写已接线。仅静态核对，0 组产品测试，42.5.1～2 未签收。I4 回执提交 `cb1e17323a0a55653c57fc289312f5abc1966e05`。
+
+**第五轮**　[A5 接口、样例与分工](docs/reports/p6/42/round-5.md)发布于 `codex/42-r5.1-base`。42.6.1 仅固定提交，独立记录与 v13 迁移已编写。未安装执行器、未迁移用户库、未验证只读边界。三个原目录并行领取 `执行 42 B5`、`执行 42 C5`、`执行 42 D5`，开工和交付前分别运行 `node tools/task-42.mjs B5 --ready`（按线替换操作码）。三线提交与回执齐备后在集成分支 `执行 42 I5`。I5 仅跑一组固定提交只读证明，缺证或失败保持选区与修复关闭。
 
 **验证**　I1 队列首次 4/5，修正随机抽检干扰后失败项复测 1/1。I2 只做静态核对，服务端 29 份和 Web 27 份 TypeScript 诊断为 0。A3 另核对 11 份服务端 TypeScript，诊断为 0。I3 服务端 24 份和 Web 40 份 TypeScript 诊断为 0。A4 核对 11 份服务端 TypeScript，诊断为 0。I2、A3、I3 和 A4 未运行产品测试。迁移、通知、浏览器、Swift 和默认回归留待 V，真实 MCP 和原生端演练留待 L。41.4.6 与日常样本继续暂停。
 

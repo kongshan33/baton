@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
+import { inspectionHolders } from '../store/inspections.js';
 import { randomUUID } from 'node:crypto';
 import { hash } from '../domain/hash.js';
 import { fileHash } from '../domain/file-hash.js';
@@ -815,11 +816,12 @@ export class Integrations {
       throw new IntegrationError(409, 'stop unconfirmed');
     const busy = () =>
       row.id &&
-      this.registry.store.db
-        .prepare(
-          "SELECT 1 FROM attempts a LEFT JOIN ownership o ON o.run_id=json_extract(a.doc,'$.runId') WHERE json_extract(a.doc,'$.driver.name')=? AND (json_extract(a.doc,'$.status')!='stopped' OR o.run_id IS NOT NULL)",
-        )
-        .get(row.id);
+      (inspectionHolders(this.registry.store).some((h) => h.reviewerId === row.id) ||
+        this.registry.store.db
+          .prepare(
+            "SELECT 1 FROM attempts a LEFT JOIN ownership o ON o.run_id=json_extract(a.doc,'$.runId') WHERE json_extract(a.doc,'$.driver.name')=? AND (json_extract(a.doc,'$.status')!='stopped' OR o.run_id IS NOT NULL)",
+          )
+          .get(row.id));
     if (busy()) throw new IntegrationError(409, 'integration has active execution');
     const job = this.jobs.get(row.handle) ?? this.jobs.get('certify:' + row.id);
     if (job) {
