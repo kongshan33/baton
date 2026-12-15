@@ -67,7 +67,7 @@ import { CheckSets, checkSetState, checkSetGate } from '../checks/sets.js';
 import { CheckTrials, type TrialOptions } from '../checks/trial.js';
 import { DependencyCaches, type DependencyCachesOptions } from '../checks/deps.js';
 import type { Integration } from '../domain/types.js';
-import { fleetAgents } from './fleet.js';
+import { fleetAgents, discoverLocalAgents, registerBuiltin } from './fleet.js';
 import { recoveryHandlers } from './resolve-action.js';
 import { bindRecovery } from './recovery-bridge.js';
 import { bindInspections, guardInspectionTarget } from './inspections.js';
@@ -1294,6 +1294,7 @@ export class App {
       this.draining &&
       [
         'integrations_add',
+        'integrations_register_builtin',
         'integrations_retry',
         'integrations_certify',
         'repo_pick_folder',
@@ -2273,6 +2274,16 @@ export class App {
           },
           { by: p.id, via, identity: identityOf(p) },
         );
+      },
+      integrations_discover: ({ principal, cookieSession }) => {
+        owner(principal);
+        requireCookieSession(cookieSession);
+        return discoverLocalAgents(this.integrations);
+      },
+      integrations_register_builtin: ({ principal, cookieSession }, a) => {
+        owner(principal);
+        requireCookieSession(cookieSession);
+        return registerBuiltin(this.integrations, a);
       },
       integrations_add: ({ via }, a) => this.integrations.add(a, via),
       integrations_retry: (_ctx, a) => this.integrations.retry(a.integrationId),

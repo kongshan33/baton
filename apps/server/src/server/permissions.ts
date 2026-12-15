@@ -42,6 +42,8 @@ export const HIGH_RISK = {
   deps_cache_build: 'deps_cache_build',
   deps_scripts_set: 'dependency_scripts_enable',
   integrations_add: 'integration_change',
+  integrations_discover: 'command_center_only',
+  integrations_register_builtin: 'integration_change',
   integrations_retry: 'integration_change',
   integrations_certify: 'integration_change',
   integrations_remove: 'integration_change',

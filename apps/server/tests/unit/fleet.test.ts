@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { REQUIRED_CAPABILITIES } from '../../src/domain/integration.js';
 import { Registry } from '../../src/agents/registry.js';
@@ -8,6 +8,102 @@ import { appendObservation } from '../../src/store/observations.js';
 import { App } from '../../src/server/app.js';
 import type { AgentView } from '../../src/server/types.js';
 import { scenario } from '../support/scenario.js';
+import { localLaunchers, searchDirs } from '../../src/projects/discover.js';
+import type { LocalAgentView } from '../../src/server/types.js';
+
+test('fleet detects CLI launchers, including macOS fallback paths, without executing or certifying', async () => {
+  const h = scenario();
+  const original = process.env.PATH;
+  try {
+    const bin = join(h.dir, '.local/bin');
+    mkdirSync(bin, { recursive: true });
+    const ran = join(h.dir, 'unexpected-execution');
+    for (const name of ['codex-tool', 'claude', 'agy'])
+      writeFileSync(join(bin, name), '#!/bin/sh\ntouch "' + ran + '"\n', { mode: 0o755 });
+    symlinkSync('codex-tool', join(bin, 'codex'));
+    const dirs = searchDirs('.:/usr/bin', h.dir);
+    assert.ok(!dirs.includes('.'));
+    assert.deepEqual(
+      localLaunchers(dirs).map((t) => t.path),
+      ['claude', 'codex', 'agy'].map((name) => join(bin, name)),
+    );
+    process.env.PATH = bin + ':' + original;
+    const app = new App(h.store, h.dir, h.factory);
+    const owner = { id: 'owner', role: 'owner' as const, projects: ['*'], tokenHash: '' };
+    const call = (method: string, args = {}) =>
+      app.dispatch(owner, method, args, 'command_center', 'session');
+    const discover = () => call('integrations_discover') as LocalAgentView[];
+    const list = () => call('agents_list') as AgentView[];
+    const register = 'integrations_register_builtin';
+    for (const name of ['integrations_discover', register]) {
+      for (const via of ['cli', 'mcp'] as const)
+        assert.throws(() => app.dispatch(owner, name, {}, via), { status: 403 });
+      assert.throws(() => app.dispatch(owner, name, {}, 'command_center'), { status: 403 });
+      assert.throws(
+        () =>
+          app.dispatch(
+            { ...owner, role: 'coordinator', identity: 'user' },
+            name,
+            {},
+            'command_center',
+            'session',
+          ),
+        { status: 403 },
+      );
+    }
+    const before = list();
+    const found = discover();
+    assert.deepEqual(
+      found.map((t) => t.kind),
+      ['claude', 'codex', 'agy'],
+    );
+    assert.deepEqual(list(), before);
+    const { kind, binding } = found[1];
+    assert.throws(() => call(register, { kind: 'agy', binding: found[2].binding }), {
+      status: 400,
+    });
+    assert.throws(() => call(register, { kind, binding, path: '/bin/echo' }), { status: 400 });
+    assert.throws(() => call(register, { kind, binding: found[0].binding }), { status: 409 });
+    writeFileSync(join(bin, 'codex-tool'), '#!/bin/sh\ntouch "' + ran + '"\n# updated\n');
+    assert.throws(() => call(register, { kind, binding }), { status: 409 });
+    const fresh = { kind, binding: discover()[1].binding };
+    assert.deepEqual(call(register, fresh), { integrationId: 'codex' });
+    assert.throws(() => call(register, fresh), { status: 409 });
+    assert.deepEqual(
+      discover().map((t) => t.kind),
+      ['claude', 'agy'],
+    );
+    const registry = new Registry(h.store);
+    assert.equal(registry.get(kind).command[0], realpathSync(join(bin, 'codex-tool')));
+    assert.deepEqual(
+      list().filter((i) => i.id !== kind),
+      before,
+    );
+    const added = list().find((i) => i.id === kind)!;
+    assert.equal(added.developer, false);
+    assert.equal(added.reviewer, false);
+    assert.equal(added.certifications?.developer.canRetry, true);
+    assert.equal(registry.eligible(kind, 'developer'), false);
+    assert.equal(existsSync(ran), false);
+    const probes: string[] = [];
+    Object.assign(app.integrations, {
+      readVersion: async () => '2.0.1',
+      certify: async (reg: Registry, config: { id: string }, role: 'developer') => {
+        probes.push(role);
+        for (const c of REQUIRED_CAPABILITIES[role]) reg.observe(config.id, c, 'pass', 'mock');
+      },
+    });
+    call('integrations_certify', { integrationId: kind, roles: ['developer'] });
+    await app.integrations.drain();
+    assert.deepEqual(probes, ['developer']);
+    assert.equal(registry.eligible(kind, 'developer'), true);
+    assert.equal(registry.eligible(kind, 'reviewer'), false);
+    assert.equal(existsSync(ran), false);
+  } finally {
+    process.env.PATH = original;
+    h.close();
+  }
+});
 
 test('fleet projects ownership, quota and current-fingerprint evidence without exposing setup secrets', () => {
   const h = scenario();

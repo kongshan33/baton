@@ -32,6 +32,53 @@ const failed: AgentView = {
   qaWriteScopeCertified: false,
   qaAuthor: { status: 'pending', missing: ['qa_write_scope'] },
 };
+it('discovers local CLIs and separates native registration from confirmation of an ACP connection', async () => {
+  history.replaceState(null, '', '/?view=agents');
+  let registered = false;
+  const service = installService({
+    identity: consoleOwner,
+    agents_list: () =>
+      registered
+        ? [{ id: 'codex', kind: 'codex', runtimeStatus: 'idle', developer: false, reviewer: false }]
+        : [],
+    integrations_discover: () =>
+      [
+        { kind: 'codex', path: '/bin/codex', binding: 'v1' },
+        { kind: 'claude', path: '/bin/claude', binding: 'v2' },
+        { kind: 'agy', path: '/My Tools/agy', binding: 'v3' },
+      ].filter((tool) => !registered || tool.kind !== 'codex'),
+    integrations_register_builtin: () => {
+      registered = true;
+      return { integrationId: 'codex' };
+    },
+  });
+  const user = userEvent.setup();
+  renderApp();
+  const section = within(await screen.findByRole('region', { name: '本机工具' }));
+  const add = await section.findByRole('button', { name: '添加 Codex' });
+  expect(section.getByText('Claude Code')).toBeVisible();
+  expect(section.getByText('Antigravity')).toBeVisible();
+  expect(screen.queryByText('当前没有可见的 Agent。')).toBeNull();
+  expect(screen.queryByRole('article')).toBeNull();
+  expect(
+    service.calls.filter((c) => c.method.startsWith('integrations_')).map((c) => c.method),
+  ).toEqual(['integrations_discover']);
+  await user.click(add);
+  const card = await screen.findByRole('article', { name: 'codex' });
+  expect(within(card).getByText('暂无已认证角色')).toBeVisible();
+  expect(service.calls.filter((c) => c.method === 'integrations_register_builtin')).toEqual([
+    { method: 'integrations_register_builtin', params: { kind: 'codex', binding: 'v1' } },
+  ]);
+  expect(section.queryByRole('button', { name: '添加 Codex' })).toBeNull();
+  await user.click(section.getByRole('button', { name: '配置 ACP' }));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByLabelText('启动命令')).toHaveValue('"/My Tools/agy" acp');
+  expect(dialog.getByRole('button', { name: '保存并检查连接' })).toBeDisabled();
+  expect(dialog.getByText(/可能消耗模型额度/)).toBeVisible();
+  expect(
+    service.calls.some((c) => ['integrations_add', 'integrations_certify'].includes(c.method)),
+  ).toBe(false);
+});
 it('validates inputs and preserves the request key across a lost response', async () => {
   history.replaceState(null, '', '/?view=agents');
   let rows: AgentView[] = [];
@@ -81,6 +128,7 @@ it('shows connection evidence, retries the setup and confirms removal in the dra
   const service = installService({
     identity: consoleOwner,
     agents_list: () => rows,
+    integrations_discover: () => [],
     integrations_retry: () => {
       rows = [{ ...failed, status: 'certifying', runtimeStatus: 'busy', failedStep: undefined }];
       return {};
@@ -103,7 +151,8 @@ it('shows connection evidence, retries the setup and confirms removal in the dra
   await user.click(card.getByRole('button', { name: '移除 Agent' }));
   expect(service.calls.some((c) => c.method === 'integrations_remove')).toBe(false);
   await user.click(card.getByRole('button', { name: '确认移除' }));
-  expect(await screen.findByText('当前没有可见的 Agent。')).toBeInTheDocument();
+  expect(await screen.findByText(/未找到可添加的命令行工具/)).toBeInTheDocument();
+  expect(screen.queryByRole('article', { name: 'Example' })).toBeNull();
   for (const method of ['integrations_retry', 'integrations_remove'])
     expect(service.calls).toContainEqual({ method, params: { integrationId: 'setup-1' } });
 });
@@ -139,7 +188,7 @@ it('adds an ACP agent with just QA and keeps the badge hidden until verification
 it('refreshes changed runtime and verification within three seconds, with read-only access', async () => {
   history.replaceState(null, '', '/?view=agents');
   let row = { ...failed };
-  installService({
+  const service = installService({
     agents_list: () => [row],
     identity: () => ({ id: 'reader', role: 'coordinator', projects: ['p'] }),
   });
@@ -147,6 +196,7 @@ it('refreshes changed runtime and verification within three seconds, with read-o
   const card = within(await screen.findByRole('article', { name: 'Example' }));
   expect(card.getByText('离线')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: '添加 ACP Agent' })).toBeNull();
+  expect(service.calls.some((c) => c.method === 'integrations_discover')).toBe(false);
   expect(card.queryByRole('button', { name: '重试' })).toBeNull();
   row = {
     ...row,

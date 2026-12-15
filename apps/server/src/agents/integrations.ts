@@ -303,6 +303,11 @@ export class Integrations {
       .filter((r) => r.status !== 'removed')
       .map((r) => this.view(r));
   }
+  hasAcpSetup(binary: string) {
+    return this.rows().some(
+      (r) => r.status !== 'removed' && resolveLauncher(r.command[0]) === binary,
+    );
+  }
   private get(id: unknown) {
     const row = this.rows().find((r) => r.id === id || r.handle === id);
     if (typeof id !== 'string' || !row || row.status === 'removed')

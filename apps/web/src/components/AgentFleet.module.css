@@ -8,6 +8,29 @@
 .fleet {
   min-width: 0;
 }
+.local {
+  margin-top: 24px;
+}
+.local h2 {
+  flex: 1;
+  margin: 0;
+  font: 500 var(--text-md) / 1.5rem var(--font-ui);
+}
+.localRow {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.localRow .name {
+  flex-basis: 150px;
+}
+.localRow strong {
+  font-weight: 500;
+}
 .count {
   display: inline-block;
   min-width: 20px;

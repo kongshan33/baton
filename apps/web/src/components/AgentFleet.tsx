@@ -3,7 +3,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
 import { api, ApiError } from '../api';
-import type { AgentView, ProjectView } from '../types';
+import type { AgentView, LocalAgentView, ProjectView } from '../types';
 import { cx } from '../cx';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
@@ -138,12 +138,118 @@ const failuresEn: Record<string, string> = {
 const AGENT_PRIVILEGE_NOTICE = '该启动命令会在本机以你的用户权限运行';
 const AGENT_PRIVILEGE_NOTICE_EN = 'This launch command runs locally with your user permissions';
 
-function AddAgent({ onClose, onAdded }: { onClose: () => void; onAdded: () => void }) {
+const toolNames = { claude: 'Claude Code', codex: 'Codex', agy: 'Antigravity' };
+
+function LocalAgents({
+  empty,
+  onAcp,
+  changed,
+}: {
+  empty: boolean;
+  onAcp: (path: string) => void;
+  changed: (message: string) => void;
+}) {
+  const { tr } = useI18n();
+  const tools = useQuery({
+    queryKey: ['local-agent-tools'],
+    queryFn: ({ signal }) => api<LocalAgentView[]>('integrations_discover', {}, signal),
+    retry: false,
+    gcTime: 0,
+  });
+  const add = useAction(
+    ({ kind, binding }: LocalAgentView) => api('integrations_register_builtin', { kind, binding }),
+    {
+      onSuccess: () =>
+        changed(
+          tr(
+            '已添加。打开 Agent 卡片，选择要认证的角色。',
+            'Added. Open the agent card to choose a role to certify.',
+          ),
+        ),
+    },
+  );
+  const busy = tools.isFetching || add.state === 'pending';
+  if (!empty && !tools.error && !tools.data?.length) return null;
+  return (
+    <section className={s.local} aria-label={tr('本机工具', 'Local tools')}>
+      <div className={s.cardTop}>
+        <h2>{tr('本机工具', 'Local tools')}</h2>
+        <button
+          type="button"
+          className={b.ghostCompact}
+          disabled={busy}
+          onClick={() => {
+            add.reset();
+            void tools.refetch();
+          }}
+        >
+          {tools.isFetching ? tr('正在检测…', 'Scanning…') : tr('重新检测', 'Scan again')}
+        </button>
+      </div>
+      {tools.error ? (
+        <p role="alert">
+          {tr('本机工具检测失败，请重新检测。', 'Could not detect local tools. Scan again.')}
+        </p>
+      ) : tools.data?.length ? (
+        <>
+          <p className={s.hint}>
+            {tr(
+              '以下工具已安装，尚未加入全局舰队。派单前需认证角色，认证会消耗模型额度。',
+              'These installed tools have not joined the global fleet. Role certification is required for dispatch and uses model quota.',
+            )}
+          </p>
+          {tools.data.map((tool) => {
+            const name = toolNames[tool.kind];
+            return (
+              <div key={tool.binding} className={s.localRow}>
+                <AgentIcon agent={{ kind: tool.kind, id: tool.kind }} title={name} />
+                <div className={s.name}>
+                  <strong>{name}</strong>
+                  <div className={s.hint}>{tool.path}</div>
+                </div>
+                <button
+                  type="button"
+                  className={cx(b.secondary, b.compact)}
+                  disabled={busy}
+                  onClick={() => (tool.kind === 'agy' ? onAcp(tool.path) : void add.run(tool))}
+                >
+                  {tool.kind === 'agy'
+                    ? tr('配置 ACP', 'Configure ACP')
+                    : tr('添加 ', 'Add ') + name}
+                </button>
+              </div>
+            );
+          })}
+        </>
+      ) : (
+        !tools.isFetching && (
+          <p className={s.hint}>
+            {tr(
+              '未找到可添加的命令行工具。安装 codex、claude 或 agy 后重新检测。',
+              'No new CLI tools detected. Install codex, claude or agy and scan again.',
+            )}
+          </p>
+        )
+      )}
+      <ErrorLine text={add.error} />
+    </section>
+  );
+}
+
+function AddAgent({
+  onClose,
+  onAdded,
+  agyPath,
+}: {
+  onClose: () => void;
+  onAdded: () => void;
+  agyPath?: string;
+}) {
   const { isEn, tr } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
-  const [command, setCommand] = useState('');
-  const [name, setName] = useState('');
+  const [command, setCommand] = useState(agyPath ? JSON.stringify(agyPath) + ' acp' : '');
+  const [name, setName] = useState(agyPath ? toolNames.agy : '');
   const [env, setEnv] = useState('');
   const [selected, setSelected] = useState<Role[]>([]);
   const request = useRef<{ payload: string; key: string } | null>(null);
@@ -421,7 +527,8 @@ function AgentDrawer({
           <h2>{title}</h2>
           <span className={s.hint}>
             {a.kind.toUpperCase()}
-            {a.version && ' · ' + a.version}
+            {a.version &&
+              ' · ' + (a.version === 'pending' ? tr('版本待核对', 'Version pending') : a.version)}
           </span>
         </div>
         <Runtime status={a.runtimeStatus} />
@@ -870,7 +977,7 @@ export function AgentFleet({
     queryFn: () => api<AgentView[]>('agents_list', routingTask ? { taskId: routingTask } : {}),
     refetchInterval: 2000,
   });
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<{ agyPath?: string }>();
   const [selected, setSelected] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const fleet = useRef<HTMLElement>(null);
@@ -892,6 +999,7 @@ export function AgentFleet({
   const changed = (message: string) => {
     notify(message, 'info');
     void client.invalidateQueries({ queryKey: ['agents'] });
+    void client.invalidateQueries({ queryKey: ['local-agent-tools'] });
   };
   return (
     <section
@@ -905,7 +1013,7 @@ export function AgentFleet({
         title={tr('Agent 舰队', 'Agent Fleet')}
         actions={
           manage && (
-            <button className={b.primary} onClick={() => setAdding(true)}>
+            <button className={b.primary} onClick={() => setAdding({})}>
               {tr('添加 ACP Agent', 'Add ACP Agent')}
             </button>
           )
@@ -933,7 +1041,16 @@ export function AgentFleet({
       {!agents.data && !agents.error && (
         <Skeleton rows={2} label={tr('正在读取 Agent…', 'Loading agents…')} />
       )}
-      {agents.data?.length === 0 && <p>{tr('当前没有可见的 Agent。', 'No visible agents.')}</p>}
+      {!manage && agents.data?.length === 0 && (
+        <p>{tr('当前没有可见的 Agent。', 'No visible agents.')}</p>
+      )}
+      {manage && agents.data && !agents.error && (
+        <LocalAgents
+          empty={!agents.data.length}
+          onAcp={(agyPath) => setAdding({ agyPath })}
+          changed={changed}
+        />
+      )}
       {current && (
         <AgentDrawer
           key={agentKey(current)}
@@ -946,9 +1063,10 @@ export function AgentFleet({
           onClose={() => setSelected(null)}
         />
       )}
-      {adding && (
+      {adding && manage && (
         <AddAgent
-          onClose={() => setAdding(false)}
+          agyPath={adding.agyPath}
+          onClose={() => setAdding(undefined)}
           onAdded={() => changed(tr('已提交接入请求。', 'Connection request submitted.'))}
         />
       )}

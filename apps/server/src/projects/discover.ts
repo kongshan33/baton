@@ -24,7 +24,14 @@ export function discoverHarnesses(
   dirs: readonly string[],
   executable: (path: string) => boolean,
 ): { kind: HarnessKind; path: string }[] {
-  return kinds.flatMap((kind) => {
+  return findExecutables(kinds, dirs, executable);
+}
+function findExecutables<K extends string>(
+  names: readonly K[],
+  dirs: readonly string[],
+  executable: (path: string) => boolean,
+) {
+  return names.flatMap((kind) => {
     for (const dir of dirs) {
       if (!isAbsolute(dir)) continue;
       const path = join(dir, kind);
@@ -33,11 +40,32 @@ export function discoverHarnesses(
     return [];
   });
 }
-export const searchDirs = () => [
-  ...(process.env.PATH ?? '').split(delimiter),
-  join(homedir(), '.local/bin'),
+export const searchDirs = (path = process.env.PATH ?? '', home = homedir()) => [
+  ...path.split(delimiter).filter(isAbsolute),
+  join(home, '.local/bin'),
   '/opt/homebrew/bin',
   '/usr/local/bin',
+];
+function executable(path: string) {
+  try {
+    accessSync(path, constants.X_OK);
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Fleet discovery never executes a tool. agy uses ACP, not the native wizard driver. */
+export const localLaunchers = (dirs = searchDirs()) =>
+  findExecutables([...kinds, 'agy'] as const, dirs, executable);
+
+export const builtinCapabilities = [
+  'execute',
+  'stop',
+  'workspace_write',
+  'check',
+  'readonly',
+  'review_contract',
 ];
 type Kill = (pid: number, options: { graceMs: number }) => Promise<{ killed: boolean }>;
 export async function readHarnessVersion(path: string, kill: Kill) {
@@ -77,14 +105,7 @@ export async function discover(
   kill: Kill,
   dirs = searchDirs(),
 ): Promise<DiscoveredHarness[]> {
-  const paths = discoverHarnesses(dirs, (p) => {
-    try {
-      accessSync(p, constants.X_OK);
-      return statSync(p).isFile();
-    } catch {
-      return false;
-    }
-  });
+  const paths = discoverHarnesses(dirs, executable);
   return Promise.all(
     paths.map(async (h) => {
       const binary = realpathSync(h.path),
@@ -104,14 +125,7 @@ export async function discover(
         command: [binary],
         version: reported ?? 'bin-' + before.slice(0, 12),
         environment: old?.environment ?? 'builtin',
-        declared: old?.declared ?? [
-          'execute',
-          'stop',
-          'workspace_write',
-          'check',
-          'readonly',
-          'review_contract',
-        ],
+        declared: old?.declared ?? [...builtinCapabilities],
       };
       const fingerprint = Registry.signature(config);
       const matches = !!old && old.fingerprint === fingerprint;

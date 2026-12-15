@@ -18,7 +18,8 @@ export function agentName(a: AgentView, locale: Locale) {
   );
 }
 
-function agentLogo(agent: AgentView, title: string) {
+type AgentBrand = Pick<AgentView, 'kind' | 'id'>;
+function agentLogo(agent: AgentBrand, title: string) {
   if (agent.kind === 'claude') return claude;
   if (agent.kind === 'codex') return codex;
   const isAntigravity = /^(?:google[ ._-]+)?(?:antigravity|agy)(?:$|[\s._-])/i;
@@ -27,7 +28,7 @@ function agentLogo(agent: AgentView, title: string) {
   if (/^(dsh|deepseek)$/i.test(title)) return deepseek;
 }
 
-export function AgentIcon({ agent, title }: { agent: AgentView; title: string }) {
+export function AgentIcon({ agent, title }: { agent: AgentBrand; title: string }) {
   const logo = agentLogo(agent, title);
   return logo ? (
     <img className={s.logo} src={logo} width="32" height="32" alt="" />

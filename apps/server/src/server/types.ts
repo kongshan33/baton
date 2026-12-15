@@ -220,6 +220,11 @@ export interface NeedsYouListView {
   items: NeedsYouItem[];
   nextCursor: string | null;
 }
+export interface LocalAgentView {
+  kind: 'claude' | 'codex' | 'agy';
+  path: string;
+  binding: string;
+}
 export interface AgentView {
   activeRuns?: number;
   maxConcurrency?: number;

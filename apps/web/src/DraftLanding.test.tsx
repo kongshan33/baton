@@ -71,7 +71,10 @@ afterEach(() => {
 
 describe('42.2.1 draft receipts', () => {
   it('retains edits while checking agent eligibility and refreshes on return', async () => {
-    installService();
+    const service = installService({
+      agents_list: () => [],
+      integrations_discover: () => [{ kind: 'codex', path: '/bin/codex', binding: 'v1' }],
+    });
     const onRefresh = vi.fn();
     const user = userEvent.setup();
     renderWithQuery(
@@ -95,6 +98,9 @@ describe('42.2.1 draft receipts', () => {
     await user.type(input, '修改导出样式');
     await user.click(screen.getByRole('button', { name: '检查资格' }));
     expect(input).not.toBeVisible();
+    expect(await screen.findByRole('button', { name: '添加 Codex' })).toBeVisible();
+    expect(calls(service, 'integrations_register_builtin')).toEqual([]);
+    expect(calls(service, 'integrations_certify')).toEqual([]);
     await user.click(screen.getByRole('button', { name: '返回草稿并重新检查' }));
     expect(screen.getByLabelText('编辑中的目标')).toHaveValue('修改导出样式');
     expect(onRefresh).toHaveBeenCalledTimes(1);

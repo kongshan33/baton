@@ -39,6 +39,7 @@ export type {
   IntegrationModelOption,
   IntegrationModelsView,
   LocalSessionSummary,
+  LocalAgentView,
   NeedsYouItem,
   NeedsYouListView,
   PolicyStatusView,

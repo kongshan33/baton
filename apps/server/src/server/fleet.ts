@@ -1,4 +1,7 @@
+import { statSync } from 'node:fs';
 import { Registry, type IntegrationSnapshot } from '../agents/registry.js';
+import { builtinCapabilities, localLaunchers } from '../projects/discover.js';
+import { tr } from '../domain/i18n.js';
 import type { CertifyState, Integrations } from '../agents/integrations.js';
 import { COORDINATOR_REQUIRED_CAPABILITIES } from '../coordinator/select.js';
 import {
@@ -20,7 +23,80 @@ import type { Store } from '../store/store.js';
 import { qaAuthorOption } from '../workflow/author-tests.js';
 import { selectQaAuthor } from '../workflow/router.js';
 import type { FullRoutingDecision } from '../workflow/router.js';
-import type { AgentView, ResolveRole } from './types.js';
+import { ApiError, type AgentView, type LocalAgentView, type ResolveRole } from './types.js';
+
+// A path match does not establish version, role eligibility or even a working CLI.
+// Bind the offer to this executable without launching it or hashing large binaries on page load.
+function localBinding(kind: string, path: string, binary: string) {
+  const st = statSync(binary, { bigint: true, throwIfNoEntry: false });
+  if (!st?.isFile()) return;
+  return hash(
+    JSON.stringify([
+      kind,
+      path,
+      binary,
+      [st.dev, st.ino, st.size, st.mtimeNs, st.ctimeNs].join(':'),
+    ]),
+  );
+}
+
+export function discoverLocalAgents(integrations: Integrations): LocalAgentView[] {
+  const store = integrations.registry.store;
+  const registered = store.all<Integration>('integrations');
+  return localLaunchers().flatMap(({ kind, path }) => {
+    const binary = resolveLauncher(path);
+    if (!binary || registered.some((i) => !i.removed && i.command[0] === binary)) return [];
+    if (kind === 'agy') {
+      if (integrations.hasAcpSetup(binary)) return [];
+    } else if (
+      registered.some(
+        (i) => i.id === kind || (!i.removed && i.kind === kind && i.launcher === path),
+      ) ||
+      store.get('service_meta', 'retired-integration:' + kind) ||
+      store.db
+        .prepare('SELECT 1 FROM capability_observations WHERE integration_id=? LIMIT 1')
+        .get(kind)
+    )
+      return [];
+    const binding = localBinding(kind, path, binary);
+    return binding ? [{ kind, path, binding }] : [];
+  });
+}
+
+export function registerBuiltin(integrations: Integrations, args: Record<string, unknown>) {
+  const { kind, binding } = args;
+  if (
+    (kind !== 'codex' && kind !== 'claude') ||
+    typeof binding !== 'string' ||
+    Object.keys(args).some((key) => key !== 'kind' && key !== 'binding')
+  )
+    throw new ApiError(400, 'invalid builtin registration');
+  const registry = integrations.registry;
+  const changed = () =>
+    new ApiError(409, tr('本机工具已变化，请重新检测。', 'Local tools changed. Scan again.'));
+  return registry.store.tx(() => {
+    const candidate = discoverLocalAgents(integrations).find(
+      (a) => a.kind === kind && a.binding === binding,
+    );
+    if (!candidate) throw changed();
+    const config = registry.register({
+      id: kind,
+      kind,
+      launcher: candidate.path,
+      command: [candidate.path],
+      environment: 'builtin',
+      version: 'pending',
+      identityBlocked: true,
+      declared: [...builtinCapabilities],
+    });
+    if (
+      localBinding(kind, candidate.path, config.command[0]) !== binding ||
+      !fingerprintMatches(config)
+    )
+      throw changed();
+    return { integrationId: config.id };
+  });
+}
 
 type Setup = ReturnType<Integrations['list']>[number];
 type Run = { integrationId: string; taskStatus: Task['status']; failure: string | null };
