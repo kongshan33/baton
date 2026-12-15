@@ -262,8 +262,8 @@ export function DraftView({
             text={
               initialRevision
                 ? tr(
-                    '链接已失效或无权访问。请从菜单栏进入指挥台，按项目和短号找回草稿。',
-                    'This link expired or access was denied. Open the console from the menu bar and look up the project and short ID.',
+                    '链接已失效或无权访问。请从菜单栏进入指挥台，选择原项目，在「全部任务」按短号找回草稿。',
+                    'This link expired or access was denied. Open the console from the menu bar, choose the original project and find the draft by short ID in All tasks.',
                   )
                 : draftQuery.error.message
             }

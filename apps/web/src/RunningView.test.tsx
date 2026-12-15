@@ -296,6 +296,16 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
     expect(service.calls.some((c) => c.method === 'tasks_cancel')).toBe(false);
   });
 
+  it('names the placeholder branch after the task and discloses its identifier on demand', async () => {
+    renderRunning(makeDetail({ branch: 'baton/t-42' }));
+    const workspace = within(await screen.findByTestId('workspace-section'));
+    expect(workspace.getByText(/修复登录超时后不跳转/)).toBeVisible();
+    const branch = workspace.getByText('baton/t-42');
+    expect(branch).not.toBeVisible();
+    await userEvent.setup().click(workspace.getByText('查看分支标识'));
+    expect(branch).toBeVisible();
+  });
+
   it('renders branch, worktree, candidate identity, and "无路由记录" when no routing decisions exist', async () => {
     renderRunning(makeDetail({ routingDecisions: [] }));
 

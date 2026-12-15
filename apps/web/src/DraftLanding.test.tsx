@@ -202,6 +202,9 @@ describe('42.2.1 draft receipts', () => {
       draft_lookup: () => ({ matches: [progress('first'), progress('second')] }),
     });
     const user = userEvent.setup();
+    const historyLink = await screen.findByRole('link', { name: '全部任务' });
+    expect(screen.queryByText('按短号找回草稿')).toBeNull();
+    await user.click(historyLink);
     await user.click(await screen.findByText('按短号找回草稿'));
     await user.type(screen.getByLabelText('草稿短号'), 'b7d2');
     await user.click(screen.getByRole('button', { name: '查找草稿' }));

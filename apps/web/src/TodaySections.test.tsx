@@ -59,6 +59,36 @@ function props() {
   };
 }
 
+it('animates only running tasks until a stop is pending', () => {
+  const p = props();
+  const active = {
+    ...row,
+    key: 'active',
+    taskId: 'active',
+    kind: 'processing',
+    title: '实现导出',
+    phase: 'IMPLEMENT',
+    status: 'RUNNING',
+    stopPending: false,
+    canCancel: true,
+    mergeEntryId: null,
+  } as const;
+  p.projection.counts.processing = 3;
+  p.projection.sections.processing = {
+    items: [
+      active,
+      { ...active, key: 'waiting', taskId: 'waiting', title: '等待导出', status: 'QUEUED' },
+      { ...active, key: 'stopping', taskId: 'stopping', title: '停止导出', stopPending: true },
+    ],
+    nextCursor: null,
+  };
+  renderWithQuery(<TodaySections {...p} />);
+  const icon = (title: string) => screen.getByText(title).closest('li')?.querySelector('svg');
+  expect(icon('实现导出')).toHaveClass('processing');
+  expect(icon('等待导出')).not.toHaveClass('processing');
+  expect(icon('停止导出')).not.toHaveClass('processing');
+});
+
 it('counts requests, groups them once, and keeps each original link and defer action', async () => {
   const user = userEvent.setup();
   const service = installService({

@@ -72,8 +72,8 @@ export function DraftEntryNotice({
               'This page did not submit a task. Check the original input in the menu bar before trying again.',
             )
           : tr(
-              '请从菜单栏打开指挥台，选择原项目，按短号找回草稿。',
-              'Open the console from the menu bar, choose the original project and find the draft by short ID.',
+              '请从菜单栏打开指挥台，选择原项目，在「全部任务」按短号找回草稿。',
+              'Open the console from the menu bar, choose the original project and find the draft by short ID in All tasks.',
             )}
       </p>
       {onBack && (

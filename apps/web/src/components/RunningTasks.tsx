@@ -30,7 +30,11 @@ export function ProcessingRow({
   }
   return (
     <li className={s.row}>
-      <svg aria-hidden="true" viewBox="0 0 20 20">
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 20 20"
+        className={!waiting && row.status === 'RUNNING' ? s.processing : undefined}
+      >
         {waiting ? (
           <>
             <circle cx="10" cy="10" r="8" />

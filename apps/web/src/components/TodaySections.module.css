@@ -48,6 +48,17 @@
   width: 20px;
   height: 20px;
 }
+@keyframes rotateTask {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .processing {
+    animation: rotateTask var(--dur-step-spin) linear infinite;
+    transform-origin: center;
+  }
+}
 .check {
   color: var(--signal-success);
 }

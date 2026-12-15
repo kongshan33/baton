@@ -17,9 +17,19 @@ export function isExecuting(execution?: ExecutionView | null) {
   return !!execution && !(execution.state === 'stopped' && execution.stopConfirmed);
 }
 
-export function ExecutionStatus({ execution }: { execution?: ExecutionView | null }) {
+export function ExecutionStatus({
+  execution,
+  compact = false,
+  className,
+}: {
+  execution?: ExecutionView | null;
+  compact?: boolean;
+  className?: string;
+}) {
   const { tr } = useI18n();
   if (!execution) return null;
+  const running = execution.state === 'running' && !execution.stopRequested;
+  if (compact && running && execution.action === 'launch') return null;
   const label = actions[execution.action];
   const status = !isExecuting(execution)
     ? tr('本次操作已确认停写', 'Stop confirmed for this operation')
@@ -36,20 +46,26 @@ export function ExecutionStatus({ execution }: { execution?: ExecutionView | nul
             ? tr('执行中', 'Running')
             : tr('停写未确认', 'Stop unconfirmed');
   return (
-    <div>
-      <span role="status">
-        {execution.executor === 'git' ? 'Git · ' : ''}
-        {tr(label[0], label[1])} ·{' '}
-        {execution.state === 'unknown' &&
-          execution.stopRequested &&
-          tr('已请求停止 · ', 'Stop requested · ')}
-        {status}
-      </span>
-      <details>
-        <summary>{tr('执行记录', 'Execution details')}</summary>
-        {tr('操作', 'Operation')} <code>{execution.operationId}</code> · {tr('尝试', 'Attempt')}{' '}
-        <code>{execution.attemptId}</code>
-      </details>
+    <div className={className}>
+      {compact && running && execution.action === 'check' ? (
+        <span role="status">{tr('检查中', 'Checking')}</span>
+      ) : (
+        <span role="status">
+          {execution.executor === 'git' ? 'Git · ' : ''}
+          {tr(label[0], label[1])} ·{' '}
+          {execution.state === 'unknown' &&
+            execution.stopRequested &&
+            tr('已请求停止 · ', 'Stop requested · ')}
+          {status}
+        </span>
+      )}
+      {!compact && (
+        <details>
+          <summary>{tr('执行记录', 'Execution details')}</summary>
+          {tr('操作', 'Operation')} <code>{execution.operationId}</code> · {tr('尝试', 'Attempt')}{' '}
+          <code>{execution.attemptId}</code>
+        </details>
+      )}
     </div>
   );
 }

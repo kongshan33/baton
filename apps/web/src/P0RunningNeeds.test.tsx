@@ -743,6 +743,18 @@ describe('41.4.3 Web decision origin', () => {
     expect(screen.queryByRole('button', { name: '取消任务' })).toBeNull();
     expect(service.calls.filter((c) => c.method === 'tasks_get').length).toBeGreaterThan(1);
   });
+  it('omits the ordinary agent launch line and execution identifiers from task detail', async () => {
+    renderRunning(
+      makeDetail({
+        task: makeTask({ status: 'RUNNING', phase: 'IMPLEMENT' }),
+        execution: { ...check, action: 'launch', executor: 'agent' },
+      }),
+    );
+    await screen.findByTestId('workspace-section');
+    expect(screen.queryByText(/启动 Agent|执行中|执行记录/)).toBeNull();
+    expect(screen.queryByText(check.operationId)).toBeNull();
+    expect(screen.queryByText(check.attemptId)).toBeNull();
+  });
   it.each(['running', 'stopping', 'stopped'] as const)(
     'does not infer cancel or task success from execution %s',
     async (state) => {
@@ -758,7 +770,10 @@ describe('41.4.3 Web decision origin', () => {
           },
         }),
       );
-      await screen.findByText('执行记录');
+      await screen.findByTestId('workspace-section');
+      expect(screen.queryByText('执行记录')).toBeNull();
+      if (state === 'running') expect(screen.getByText('检查中')).toBeVisible();
+      if (state === 'stopping') expect(screen.getByText(/已请求停止，等待停写确认/)).toBeVisible();
       expect(screen.queryByRole('button', { name: '取消任务' })).toBeNull();
       expect(screen.queryByText('已完成')).toBeNull();
       expect(screen.queryByText('已取消')).toBeNull();

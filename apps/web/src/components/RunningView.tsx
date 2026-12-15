@@ -1168,6 +1168,8 @@ function RunningTask({
       (candidate) => candidate.specVersion === task.specVersion && candidate.purpose !== 'baseline',
     ) ?? null;
   const branchName = detail.branch || tr('分支待确认', 'Branch unconfirmed');
+  // The service uses this placeholder before it has a named branch. Keep the raw value for Git.
+  const branchTitle = detail.branch === `baton/${task.id}` ? task.title?.trim() || task.goal : null;
 
   // Scope violation detection
   // A task can have more than one request. A linked decision is scoped to the selected one.
@@ -1608,11 +1610,7 @@ function RunningTask({
             />
           )}
 
-          {execution && (
-            <div className={s.subNote}>
-              <ExecutionStatus execution={execution} />
-            </div>
-          )}
+          <ExecutionStatus execution={execution} compact className={s.subNote} />
           {!waitingForStop && statusMessage && (
             <div className={s.statusMsg} role="status">
               {statusMessage}
@@ -2388,7 +2386,7 @@ function RunningTask({
             <summary className={s.moreSummary}>
               {tr('工作区与候选', 'Workspace & Candidate')}{' '}
               <span>
-                {branchName}
+                {branchTitle || branchName}
                 {latestCandidate
                   ? tr(` · 候选 ${latestCandidate.id}`, ` · Candidate ${latestCandidate.id}`)
                   : ''}
@@ -2398,7 +2396,14 @@ function RunningTask({
               <div className={s.dlRow}>
                 <dt>{tr('分支', 'Branch')}</dt>
                 <dd>
-                  <code>{branchName}</code>
+                  {branchTitle ? (
+                    <details>
+                      <summary>{tr('查看分支标识', 'Show branch identifier')}</summary>
+                      <code>{branchName}</code>
+                    </details>
+                  ) : (
+                    <code>{branchName}</code>
+                  )}
                 </dd>
               </div>
               <div className={s.dlRow}>

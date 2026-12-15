@@ -903,7 +903,12 @@ export function Console({
           <AllTasksView
             key={access}
             onAccessDenied={() => void refresh()}
-            savedResults={list && <SavedResults {...list} />}
+            savedResults={
+              <>
+                {list && <SavedResults {...list} />}
+                {userConsole && <DraftFinder project={project} onOpen={openHandoff} />}
+              </>
+            }
             projectId={project.id}
             projectName={project.name}
             initialFilter={page.filter ?? 'all'}
@@ -975,7 +980,6 @@ export function Console({
                     </button>
                   )}
                 <ErrorLine text={createDraft.error} />
-                {userConsole && <DraftFinder project={project} onOpen={openHandoff} />}
                 {list ? (
                   <TodaySections
                     {...list}
