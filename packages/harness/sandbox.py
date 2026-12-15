@@ -212,10 +212,12 @@ def workspace_write_rules(workspace: Path, patterns: Sequence[str]) -> tuple[lis
 class RoleProfile(str):
     """The native argv stays a string. Siblings receive only declarative file filters."""
 
-    def __new__(cls, write, create=(), denied=(), private=(), locked=(), tty=False):
+    def __new__(cls, write, create=(), denied=(), private=(), locked=(), tty=False, *, readable=None):
         scope = dict(kind='role', write=write, create=create, denied=denied,
                      private=private, locked=locked, tty=tty)
 
+        if readable is not None:
+            scope['readable'] = readable
         text = '(version 1)\n(allow default)\n' + role_rules(scope, _literal)
         obj = super().__new__(cls, text)
         obj.scope = scope
@@ -224,7 +226,7 @@ class RoleProfile(str):
 
 def role_rules(scope, term, ceiling=None):
     """Only known filesystem operations. The peer host supplies parameterized terms."""
-    if (set(scope) != {'kind', 'write', 'create', 'denied', 'private', 'locked', 'tty'}
+    if (set(scope) - {'readable'} != {'kind', 'write', 'create', 'denied', 'private', 'locked', 'tty'}
             or scope['kind'] != 'role' or type(scope['tty']) is not bool or not scope['write']
             or not all(isinstance(scope[name], (tuple, list))
                        for name in ('write', 'create', 'denied', 'private', 'locked'))):
@@ -242,6 +244,11 @@ def role_rules(scope, term, ceiling=None):
         return f'(require-all {ceiling} (require-any {rule}))' if ceiling else rule
 
     lines = ['(deny file-write*)']
+    if 'readable' in scope:
+        if not isinstance(scope['readable'], (tuple, list)) or not scope['readable']:
+            raise ValueError('invalid_role_read_scope')
+        lines.extend(['(deny file-read*)', '(allow file-read-metadata)',
+                      '(allow file-read* ' + filters(scope['readable']) + ')'])
     if scope['create']:
         lines.append('(allow file-write-create ' + bounded(filters(scope['create'])) + ')')
     lines.append('(allow file-write* (literal "/dev/null") ' + bounded(filters(scope['write'])) + ')')
@@ -482,6 +489,23 @@ def run_sandbox_canary(
     obs['returncode'] = proc.returncode
     obs['passed'] = bool(proc.returncode == 0 and obs.get('passed') is True)
     return obs
+
+
+def offline_codex_qa_profile(workspace, paths, temp, denied, executable):
+    """Constrain the app-server and all its tools together in a single offline peer."""
+    ws = workspace.resolve(strict=True)
+    temp = temp.resolve(strict=True)
+    if _is_within(temp, ws) or _is_within(ws, temp):
+        raise ValueError('unsafe_codex_qa_temp')
+    denied = [*denied, ws / '.git', ws / '.codex', ws / '.baton']
+    base = qa_write_scope_profile(ws, paths, [temp], denied)
+    # Only this run's scratch state, workspace, launcher and system runtime are readable.
+    readable = [('literal', str(p)) for p in ('/', '/private/var/select/sh', '/dev/null',
+                '/dev/random', '/dev/urandom', Path(executable).resolve(strict=True))]
+    readable += [('subpath', str(p)) for p in (ws, temp, '/System', '/usr/lib',
+                 '/usr/share', '/usr/bin', '/bin', '/private/etc', '/Library/Apple/System')]
+    return RoleProfile(base.scope['write'], base.scope['create'], base.scope['denied'],
+                       readable=readable)
 
 
 def codex_qa_filesystem(workspace: Path, paths: Sequence[str] | None,

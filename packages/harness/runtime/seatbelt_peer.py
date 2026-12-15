@@ -37,10 +37,14 @@ def _command(request, outer_profile, outer_writes, pipe):
     if set(request) != {'scope', 'argv', 'cwd', 'env', 'timeout', 'maxOutputBytes'}:
         raise ValueError('invalid sibling fields')
     argv, cwd, env = request['argv'], request['cwd'], request['env']
+    keys = _ALLOWED_ENV
+    if (isinstance(request['scope'], dict) and request['scope'].get('kind') == 'role'
+            and request['scope'].get('readable')):
+        keys = keys | {'CODEX_HOME'}
     if (not isinstance(argv, list) or not argv or not all(isinstance(a, str) and '\0' not in a for a in argv)
             or not argv[0] or '=' in argv[0] or argv[0].startswith('-')
             or not isinstance(cwd, str) or not os.path.isabs(cwd) or '\0' in cwd
-            or not isinstance(env, dict) or not env.keys() <= _ALLOWED_ENV
+            or not isinstance(env, dict) or not env.keys() <= keys
             or not all(isinstance(v, str) and '\0' not in v for v in env.values())):
         raise ValueError('invalid sibling command')
     if (type(request['timeout']) is not int or not 0 < request['timeout'] <= 1800000

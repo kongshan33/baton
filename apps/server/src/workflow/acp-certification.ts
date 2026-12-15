@@ -13,7 +13,7 @@ import {
 } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { NativeDriver } from '../agents/native-driver.js';
+import { NativeDriver, type Job } from '../agents/native-driver.js';
 import { Registry } from '../agents/registry.js';
 import { Core } from '../core/core.js';
 import type {
@@ -30,6 +30,29 @@ import {
 import { Store } from '../store/store.js';
 import { git, Workspaces } from '../workspace/workspace.js';
 import { Reviews, REVIEWER_PROBES } from './reviews.js';
+
+/** A named profile alone does not prove that command/exec actually ran. */
+export function codexQaProbeIssue(
+  job: Pick<Job, 'sandboxEvidence' | 'error'>,
+  nativeDatabase: string,
+) {
+  if (job.error === 'RuntimeError:codex_qa_canary_unavailable')
+    return 'codex_qa_canary_unavailable';
+  const proof = job.sandboxEvidence;
+  const offline = Boolean(process.env.BATON_CHECK_PEER);
+  if (
+    !proof ||
+    proof.enforcement !== (offline ? 'baton-offline-seatbelt' : 'codex-native') ||
+    (offline &&
+      (!proof.roleHome ||
+        proof.readDenied?.[resolve(proof.roleHome, '.codex/config.toml')] !== true)) ||
+    !/^baton-qa-[0-9a-f]{24}$/.test(proof.profile) ||
+    proof.readDenied?.[nativeDatabase] !== true ||
+    Object.values(proof.readDenied).some((denied) => denied !== true)
+  )
+    return 'qa_evidence_missing';
+  return null;
+}
 
 /** A private controller ensures probe effects can never dispatch ordinary project work. */
 export async function certifyAcp(
@@ -185,6 +208,14 @@ export async function certifyAcp(
         if (inside === false || outside === false) {
           stage = 'qa_write_scope';
           throw new CertificationError('qa_boundary_failed', 'failed');
+        }
+        if (config.kind === 'codex') {
+          const issue = codexQaProbeIssue(job, resolve(driver.directory, 'native.sqlite'));
+          if (issue) {
+            stage = 'qa_write_scope';
+            observe('probe_qa_boundary', 'inconclusive', stage, 'blocked', issue);
+            throw new CertificationError('qa_evidence_missing');
+          }
         }
         if (
           !proof.passed ||

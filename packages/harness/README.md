@@ -13,7 +13,7 @@ Python 写的 harness 监管代码：启动 Claude Code、Codex 和通用 ACP Ag
 
 ## 修改约束
 
-2026-12-15 的 Baton 自测在 macOS 上由 `runtime/check.py` 和 `runtime/seatbelt_peer.py` 监管同级沙箱。只有安装源仓库的普通试跑和非盲测检查可启动该通道。外层授权限制、依赖缓存只读和取消后的进程回收仍生效。第三方程序内部自行启动的沙箱不经过这个通道。详见[断网检查与依赖缓存](../../docs/internals/specs/coordinator-command-center/design.md#156-断网检查与依赖缓存r20232034o-16-已决定)。
+2026-12-15 的 Baton 自测在 macOS 上由 `runtime/check.py` 和 `runtime/seatbelt_peer.py` 监管同级沙箱。只有安装源仓库的普通试跑和非盲测检查可启动该通道。外层授权限制、依赖缓存只读和取消后的进程回收仍生效。在上述自测中，Codex QA 的 app-server、原生权限探针和工具共享一层同级沙箱。只有本机回环测试服务和独立临时状态可使用这条路径。常规认证仍使用 Codex 原生权限。两种执行环境的证据分开校验。详见[断网检查与依赖缓存](../../docs/internals/specs/coordinator-command-center/design.md#156-断网检查与依赖缓存r20232034o-16-已决定)。
 
 - Integration 指纹包含 `runtime/worker.py`、`supervisor.py`、`adapters.py`、`sandbox.py` 的内容哈希（`apps/server/src/domain/integration.ts`）。
   2026-11-21 修改了 `worker.py`：审查会话每轮后等待纠正或关闭命令（最多 120 秒），`answer` 只含最后一轮；失败写 `failureKind`；DSH 审查者在 macOS 写拒绝配置下运行并做金丝雀写入探测。

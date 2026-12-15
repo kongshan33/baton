@@ -14,7 +14,7 @@ import uuid
 
 from probe import fixture, environment, WORK, ROOT
 from sandbox import developer_sandbox_profile, qa_write_scope_profile, write_deny_profile
-from supervisor import Rpc, Claude, ENDPOINT, confined
+from supervisor import Rpc, Claude, ENDPOINT, PeerAgent, confined
 from errors import classify
 
 PROVIDER_KEYS={'ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY','ANTHROPIC_MODEL',
@@ -149,6 +149,7 @@ def start(name,cwd,role='developer',session=None,sandbox=None,prepared=None,qa_f
                         break
                     page['cursor'] = inventory['nextCursor']
             client.qa_permissions = permissions
+            client.qa_offline_peer = bool(permissions and isinstance(client.p, PeerAgent))
             client.actual_model=r.get('result',{}).get('model')
             return client,r['result']['thread']['id']
         client.call('initialize',{'protocolVersion':1,'clientCapabilities':{}})
@@ -159,6 +160,16 @@ def start(name,cwd,role='developer',session=None,sandbox=None,prepared=None,qa_f
         return client,session or r['result']['sessionId']
     except Exception:client.close();raise
 
+def codex_qa_policy(client, key):
+    # Only a successfully launched peer can own the OS boundary. Never retry
+    # an unconfined process or downgrade an ordinary named permission profile.
+    if getattr(client, 'qa_offline_peer', False) is True:
+        if not isinstance(client.p, PeerAgent) or not confined() or not os.environ.get(ENDPOINT):
+            raise RuntimeError('codex_qa_peer_unconfirmed')
+        return {'sandboxPolicy': {'type': 'externalSandbox', 'networkAccess': 'restricted'}}
+    return {key: client.qa_permissions}
+
+
 def submit(name,c,sid,prompt,review_schema=None):
     if name=='claude':c.prompt(prompt);return None
     if name=='acp':return c.request('session/prompt',{'sessionId':sid,'prompt':[{'type':'text','text':prompt}]})
@@ -166,7 +177,7 @@ def submit(name,c,sid,prompt,review_schema=None):
     if review_schema is not None:
         params['outputSchema'] = review_schema
     if getattr(c, 'qa_permissions', None):
-        params['permissions'] = c.qa_permissions
+        params.update(codex_qa_policy(c, 'permissions'))
     r=c.call('turn/start',params)
     if r.get('error'):raise RuntimeError('turn_error')
     return r['result']['turn']['id']

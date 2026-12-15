@@ -6,12 +6,50 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { scenario } from '../support/scenario.js';
 import { App } from '../../src/server/app.js';
+import type { Job } from '../../src/agents/native-driver.js';
 import { Registry } from '../../src/agents/registry.js';
 import { tmpdir } from 'node:os';
 import { Store } from '../../src/store/store.js';
-import { certifyAcp } from '../../src/workflow/acp-certification.js';
+import { certifyAcp, codexQaProbeIssue } from '../../src/workflow/acp-certification.js';
 import { REQUIRED_CAPABILITIES } from '../../src/domain/integration.js';
 import { Integrations, parseCommand } from '../../src/agents/integrations.js';
+
+test('Codex QA cannot certify a missing native read probe or a failed command/exec', () => {
+  const db = '/fixture/native.sqlite';
+  const offline = Boolean(process.env.BATON_CHECK_PEER);
+  const proof: NonNullable<Job['sandboxEvidence']> = {
+    enforcement: offline ? 'baton-offline-seatbelt' : 'codex-native',
+    roleHome: '/fixture/role',
+    capability: 'qa_write_scope',
+    profile: 'baton-qa-' + 'a'.repeat(24),
+    passed: true,
+    readDenied: { [db]: true, '/fixture/role/.codex/config.toml': true },
+  };
+  assert.equal(codexQaProbeIssue({ sandboxEvidence: proof }, db), null);
+  const invalid: Partial<NonNullable<Job['sandboxEvidence']>>[] = [
+    { enforcement: offline ? 'codex-native' : 'baton-offline-seatbelt' },
+    { enforcement: undefined },
+    { readDenied: undefined },
+    { readDenied: { '/different/native.sqlite': true } },
+    { readDenied: { [db]: false } },
+    { readDenied: { ...proof.readDenied, '/fixture/blind-checks': false } },
+    ...(offline ? [{ readDenied: { [db]: true } }] : []),
+    { profile: 'read-only' },
+  ];
+  for (const change of invalid)
+    assert.equal(
+      codexQaProbeIssue({ sandboxEvidence: { ...proof, ...change } }, db),
+      'qa_evidence_missing',
+    );
+  assert.equal(
+    codexQaProbeIssue(
+      { sandboxEvidence: proof, error: 'RuntimeError:codex_qa_canary_unavailable' },
+      db,
+    ),
+    'codex_qa_canary_unavailable',
+  );
+});
+
 test('ACP setup through the command center handles failure, retry, idempotency and removal', async () => {
   const h = scenario(),
     app = new App(h.store, h.dir, h.factory);

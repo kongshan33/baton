@@ -40,6 +40,8 @@ export interface Job {
     capability: string;
     profile: string;
     passed: boolean;
+    enforcement?: 'codex-native' | 'baton-offline-seatbelt';
+    readDenied?: Record<string, boolean>;
     writeDenied?: Record<string, boolean>;
     roleHome?: string;
     privatePty?: boolean;

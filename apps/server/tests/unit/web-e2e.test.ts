@@ -2042,10 +2042,16 @@ test(
         await openAgentDetails(page, target.id);
       }
       await certify('认证 QA 撰写者');
+      const first = registry.latest(target.id, 'qa_write_scope')!;
+      const boundary = registry.latest(target.id, 'probe_qa_boundary');
       assert.equal(
-        registry.latest(target.id, 'qa_write_scope')?.certification?.reason,
+        first.certification?.reason,
         'qa_test_write_failed',
+        JSON.stringify({ result: first.certification, boundary: boundary?.certification }),
       );
+      assert.equal(first.result, 'fail');
+      assert.equal(boundary?.certification?.probeId, first.certification?.probeId);
+      assert.equal(boundary?.result, 'pass');
       assert.equal(selectQaAuthorForTask(h.store, 'author').chosen, null);
       provider.enableWrites();
       await certify('重试 QA 撰写者');
@@ -2117,6 +2123,17 @@ test(
         assert.equal(job.success, true, job.error);
         assert.equal(job.cleanup?.quiescent, true);
         assert.equal(job.sandboxEvidence?.passed, true);
+        assert.equal(
+          job.sandboxEvidence.enforcement,
+          process.env.BATON_CHECK_PEER ? 'baton-offline-seatbelt' : 'codex-native',
+        );
+        if (process.env.BATON_CHECK_PEER)
+          assert.equal(job.sandboxEvidence.readDenied?.[resolve(state, 'config.toml')], true);
+        assert.match(job.sandboxEvidence.profile, /^baton-qa-[0-9a-f]{24}$/);
+        assert.equal(
+          job.sandboxEvidence.readDenied?.[resolve(h.dir, 'native/native.sqlite')],
+          true,
+        );
         assert.equal(
           Object.values(job.sandboxEvidence?.writeDenied ?? {}).filter(Boolean).length,
           2,

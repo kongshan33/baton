@@ -4,7 +4,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
@@ -124,6 +124,72 @@ class SandboxValidationTests(unittest.TestCase):
             for path in ['**', '../bad', 'tests/*.py', '.Git/HEAD', 'alias', 'hardlink']:
                 with self.subTest(path=path), self.assertRaises(ValueError):
                     sandbox.codex_qa_filesystem(ws, [path], [])
+
+    def test_codex_qa_canary_requires_successful_native_reads_and_writes(self):
+        ws = Path('/fixture')
+        reads = [ws.parent / 'native.sqlite']
+        writes = [ws / '.scope', ws.parent / '.outside']
+        for mode, code, flags, reason in [
+            ('read', 71, '1', 'codex_qa_canary_unavailable'),
+            ('write', 71, '11', 'codex_qa_canary_unavailable'),
+            ('write', 0, '1', 'codex_qa_canary_unavailable'),
+            ('read', 0, '0', 'sandbox_boundary_failed'),
+            ('write', 0, '10', 'sandbox_boundary_failed'),
+        ]:
+            with self.subTest(mode=mode, code=code, flags=flags):
+                client = Mock(qa_permissions='baton-qa-' + 'a' * 24)
+                replies = [{'result': {'exitCode': 0, 'stdout': value}} for value in ('1', '11')]
+                replies[int(mode == 'write')] = {'result': {'exitCode': code, 'stdout': flags}}
+                client.call.side_effect = replies
+                job = {}
+                with self.assertRaisesRegex(RuntimeError, reason):
+                    worker.verify_codex_qa_boundary(client, ws, ws.parent / 'home', reads, writes, job)
+                self.assertIs(job['sandboxEvidence']['passed'], False)
+                for call in client.call.call_args_list:
+                    method, params = call.args
+                    self.assertEqual(method, 'command/exec')
+                    self.assertEqual(params['permissionProfile'], client.qa_permissions)
+                    self.assertEqual(params['cwd'], str(ws))
+                    self.assertEqual(params['timeoutMs'], 10000)
+
+    def test_codex_qa_external_policy_requires_an_actual_peer(self):
+        client = Mock(qa_permissions='baton-qa-' + '0' * 24, qa_offline_peer=False)
+        with patch.dict(os.environ, {adapters.ENDPOINT: 'not-a-channel'}):
+            self.assertEqual(adapters.codex_qa_policy(client, 'permissions'),
+                             {'permissions': client.qa_permissions})
+            client.qa_offline_peer = True
+            with self.assertRaisesRegex(RuntimeError, 'codex_qa_peer_unconfirmed'):
+                adapters.codex_qa_policy(client, 'permissionProfile')
+            client.p = Mock(spec=adapters.PeerAgent)
+            with patch.object(adapters, 'confined', return_value=False):
+                with self.assertRaisesRegex(RuntimeError, 'codex_qa_peer_unconfirmed'):
+                    adapters.submit('codex', client, 'thread', 'write the assigned file')
+            client.call.assert_not_called()
+
+    def test_codex_qa_offline_home_allows_only_isolated_loopback_settings(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            home, temp = root / 'role', root / 'temp'
+            home.mkdir()
+            temp.mkdir()
+            source = home / 'config.toml'
+            def config(url, auth='false'):
+                source.write_text('model="test"\nmodel_provider="local"\n[model_providers.local]\n'
+                                  f'base_url="{url}"\nrequires_openai_auth={auth}\n'
+                                  'wire_api="responses"\nenv_key="DO_NOT_FORWARD"\n')
+            for url, auth in [('https://example.invalid/v1', 'false'),
+                              ('http://127.0.0.1:80@local.invalid/v1', 'false'),
+                              ('http://127.0.0.1:12345/v1', 'true')]:
+                config(url, auth)
+                with self.assertRaisesRegex(RuntimeError, 'codex_qa_offline_provider_required'):
+                    worker.offline_codex_home(home, temp)
+            config('http://127.0.0.1:12345/v1')
+            scratch = worker.offline_codex_home(home, temp)
+            self.assertEqual(scratch, temp / '.codex')
+            self.assertNotIn('DO_NOT_FORWARD', (scratch / 'config.toml').read_text())
+            config('http://127.0.0.1:12346/v1')
+            with self.assertRaisesRegex(RuntimeError, 'codex_qa_resume_mismatch'):
+                worker.offline_codex_home(home, temp)
 
     def test_codex_qa_rejects_legacy_thread_without_permission_confirmation(self):
         ws = Path('/fixture')

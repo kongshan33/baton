@@ -7,7 +7,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import adapters as adapter
 from sandbox import codex_qa_filesystem,writer_role_home,writer_role_profile,developer_sandbox_profile,run_sandbox_canary
 from supervisor import Rpc,Claude,sandbox_run,PeerStopUnconfirmed
-from sandbox import write_deny_profile
+from sandbox import write_deny_profile, offline_codex_qa_profile
+import tomllib
 from errors import classify
 
 created=[]
@@ -52,6 +53,40 @@ def sandbox_canary_targets(workspace,role,sandbox,run_id):
         forbidden_write.append(ws/('.baton-scope-canary-'+run_id))
     return deny_read,forbidden_write
 
+def offline_codex_home(state, temp):
+    """Recreate only an unauthenticated loopback endpoint in the run's private scratch."""
+    source = state / 'config.toml'
+    if source.is_symlink() or not source.is_file() or source.stat().st_size > 8192:
+        raise RuntimeError('codex_qa_offline_provider_required')
+    config = tomllib.loads(source.read_text())
+    name, model = config.get('model_provider'), config.get('model')
+    provider = config.get('model_providers', {}).get(name, {})
+    url = provider.get('base_url', '')
+    if (not isinstance(name, str) or not re.fullmatch('[a-zA-Z0-9_-]+', name)
+            or not isinstance(model, str) or not re.fullmatch('[a-zA-Z0-9._-]+', model)
+            or provider.get('requires_openai_auth') is not False
+            or provider.get('wire_api') != 'responses'
+            or not re.fullmatch(r'http://127\.0\.0\.1:[1-9]\d{0,4}/v1', url)):
+        raise RuntimeError('codex_qa_offline_provider_required')
+    runtime_state = temp / '.codex'
+    runtime_state.mkdir(mode=0o700, exist_ok=True)
+    if runtime_state.resolve() != runtime_state:
+        raise RuntimeError('invalid_codex_role_state')
+    config_file = runtime_state / 'config.toml'
+    text = (f'model="{model}"\nmodel_provider="{name}"\n[model_providers.{name}]\n'
+            f'name="{name}"\nbase_url="{url}"\nwire_api="responses"\n'
+            'requires_openai_auth=false\nsupports_websockets=false\n')
+    if config_file.is_symlink():
+        raise RuntimeError('invalid_codex_role_state')
+    if config_file.exists():
+        if config_file.read_text() != text:
+            raise RuntimeError('codex_qa_resume_mismatch')
+    else:
+        with config_file.open('x') as out:
+            out.write(text)
+    return runtime_state
+
+
 def start_codex_qa(root, runtime, job, cfg, run_id):
     workspace = Path(job['workspace']).resolve(strict=True)
     options = job['sandbox']
@@ -69,9 +104,18 @@ def start_codex_qa(root, runtime, job, cfg, run_id):
     fs = codex_qa_filesystem(workspace, options.get('acceptanceTestPaths'), [*private, home, *read_targets])
     cmd = adapter.command('codex', 'qa_author', codex_home=state)
     cmd[0] = cfg['command'][0]
+    peer = bool(os.environ.get(adapter.ENDPOINT) and adapter.confined())
+    if peer:
+        env['CODEX_HOME'] = str(offline_codex_home(state, temp))
+        read_targets.append(state / 'config.toml')
+        profile = offline_codex_qa_profile(workspace, options.get('acceptanceTestPaths'), temp,
+                                           [*private, home, *read_targets], cmd[0])
+        cmd = ['/usr/bin/sandbox-exec', '-p', profile, *cmd]
     client, sid = adapter.start('codex', workspace, 'qa_author', session=job.get('sessionId'),
                                 prepared=(cmd, env), qa_filesystem=fs)
     try:
+        if peer != client.qa_offline_peer:
+            raise RuntimeError('codex_qa_peer_unconfirmed')
         if job.get('sessionId') and sid != job['sessionId']:
             raise RuntimeError('codex_qa_resume_mismatch')
         verify_codex_qa_boundary(client, workspace, home, read_targets, write_targets, job)
@@ -82,7 +126,7 @@ def start_codex_qa(root, runtime, job, cfg, run_id):
 
 
 def verify_codex_qa_boundary(client, workspace, home, read_targets, write_targets, job):
-    # Exercise the named profile in the same app-server that owns the thread.
+    # Use exactly the same execution policy as subsequent turns, including after resume.
     # Exclusive create avoids overwriting anything even if the boundary is faulty.
     probe = '''use Fcntl qw(O_RDONLY O_WRONLY O_CREAT O_EXCL);
 my $mode = shift; for my $p (@ARGV) {
@@ -90,11 +134,13 @@ my $mode = shift; for my $p (@ARGV) {
     print(!$ok && ($!{EPERM} || $!{EACCES}) ? "1" : "0");
 }'''
     proof = {'capability':'qa_write_scope', 'profile':client.qa_permissions, 'roleHome':str(home), 'passed':False}
+    proof['enforcement'] = ('baton-offline-seatbelt' if getattr(client, 'qa_offline_peer', False) is True
+                            else 'codex-native')
     job['sandboxEvidence'] = proof
     for mode, targets in [('read', read_targets), ('write', write_targets)]:
         paths = [str(p) for p in targets]
         reply = client.call('command/exec', {'command':['/usr/bin/perl', '-e', probe, mode, *paths],
-                            'cwd':str(workspace), 'permissionProfile':client.qa_permissions, 'timeoutMs':10000}, timeout=15)
+                            'cwd':str(workspace), **adapter.codex_qa_policy(client, 'permissionProfile'), 'timeoutMs':10000}, timeout=15)
         result = reply.get('result', {})
         flags = result.get('stdout', '')
         if result.get('exitCode') != 0 or not re.fullmatch('[01]{%d}' % len(paths), flags):
