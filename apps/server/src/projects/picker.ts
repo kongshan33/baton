@@ -1,8 +1,8 @@
 import { spawn } from 'node:child_process';
-import { accessSync, constants, realpathSync } from 'node:fs';
+import { accessSync, constants } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import { tr } from '../domain/i18n.js';
-import { ImportError, gitValue } from './repo.js';
+import { ImportError, selectedFolder } from './repo.js';
 export function pickerArgv() {
   const prompt = tr('选择要导入的 Git 仓库', 'Select a Git repository to import');
   return [
@@ -24,6 +24,8 @@ export function classifyPickerResult(
   if (code === 0 && isAbsolute(stdout) && !path.includes('\0'))
     return { status: 'picked', path } as const;
   if (code !== 0 && stderr.includes('(-128)')) return { status: 'cancelled' } as const;
+  if (/operation not permitted|permission denied|\(-1743\)/i.test(stderr))
+    return { status: 'failed', reason: 'tcc_denied' } as const;
   return { status: 'failed', reason: stderr.slice(0, 256) || 'picker_failed' } as const;
 }
 export class FolderPicker {
@@ -87,10 +89,11 @@ export class FolderPicker {
       const result = classifyPickerResult(code, stdout, this.redact(stderr), timedOut);
       if (result.status !== 'picked') return result;
       try {
-        const selected = realpathSync(result.path),
-          root = gitValue(selected, ['rev-parse', '--show-toplevel']);
+        const { selected, root } = selectedFolder(result.path);
         if (root) return { status: 'picked', selected, root, relocated: root !== selected };
-      } catch {
+      } catch (error) {
+        if (error instanceof ImportError && error.code === 'tcc_denied')
+          return { status: 'failed', reason: error.code };
         /* A selected path may disappear before validation. */
       }
       return { status: 'not_git_repo' };

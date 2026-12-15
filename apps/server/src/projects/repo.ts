@@ -19,6 +19,23 @@ export function gitValue(path: string, args: string[]) {
   const r = defaultGitProbeRunner(path, args);
   return r.status === 0 ? r.stdout.replace(/\r?\n$/, '') : null;
 }
+
+export function selectedFolder(path: string) {
+  try {
+    const selected = realpathSync(path);
+    if (!statSync(selected).isDirectory()) throw new ImportError(400, 'not_git_repo');
+    accessSync(selected, constants.R_OK | constants.X_OK);
+    const probe = defaultGitProbeRunner(selected, ['rev-parse', '--show-toplevel']);
+    if (probe.status !== 0 && /operation not permitted|permission denied/i.test(probe.stderr))
+      throw new ImportError(403, 'tcc_denied');
+    return { selected, root: probe.status === 0 ? probe.stdout.replace(/\r?\n$/, '') : null };
+  } catch (error) {
+    if (error instanceof ImportError) throw error;
+    if (['EPERM', 'EACCES'].includes((error as NodeJS.ErrnoException).code ?? ''))
+      throw new ImportError(403, 'tcc_denied');
+    throw new ImportError(400, 'path_not_found');
+  }
+}
 export function classifyRepo(facts: {
   exists: boolean;
   bare: boolean;
@@ -41,13 +58,7 @@ function remoteDisplay(raw: string | null) {
 export function addProject(store: Store, path: unknown) {
   if (typeof path !== 'string' || !path || path.includes('\0'))
     throw new ImportError(400, 'path_not_found');
-  let selected: string;
-  try {
-    selected = realpathSync(path);
-  } catch {
-    throw new ImportError(400, 'path_not_found');
-  }
-  const root = gitValue(selected, ['rev-parse', '--show-toplevel']);
+  const { selected, root } = selectedFolder(path);
   const issue = classifyRepo({
     exists: true,
     bare: !root && gitValue(selected, ['rev-parse', '--is-bare-repository']) === 'true',
@@ -59,17 +70,20 @@ export function addProject(store: Store, path: unknown) {
     gitValue(p, ['rev-parse', '--path-format=absolute', '--git-common-dir']);
   const common = commonFor(root);
   if (!common) throw new ImportError(400, 'not_git_repo');
-  const canonical = realpathSync(common);
-  for (const p of readAllProjectRows(store)) {
-    if (p.lifecycle === 'removed') continue;
-    const old = p.gitCommonDir ?? (p.repo ? commonFor(p.repo) : null);
-    if (old && (old === canonical || realpathIfPresent(old) === canonical))
-      throw new ImportError(409, 'already_added', { projectId: p.id });
-  }
-  const setup = readRepoSetup(root);
+  const canonical = realpathIfPresent(common);
+  if (!canonical) throw new ImportError(400, 'path_not_found');
   const projectId = randomUUID(),
     now = Date.now();
-  store.tx(() => {
+  return store.tx(() => {
+    // The same checkout can arrive via the picker, a subdirectory, a symlink
+    // or another worktree. Check and insert under the same writer transaction.
+    for (const p of readAllProjectRows(store)) {
+      if (p.lifecycle === 'removed') continue;
+      const old = p.gitCommonDir ?? (p.repo ? commonFor(p.repo) : null);
+      if (old && (old === canonical || realpathIfPresent(old) === canonical))
+        throw new ImportError(409, 'already_added', { projectId: p.id });
+    }
+    const setup = readRepoSetup(root);
     store.put('projects', projectId, {
       id: projectId,
       name: basename(root),
@@ -96,8 +110,8 @@ export function addProject(store: Store, path: unknown) {
       'project.added',
       JSON.stringify({ projectId, repoPath: root, addedAt: now }),
     );
+    return { projectId, root, step: 'setup', setup };
   });
-  return { projectId, root, step: 'setup', setup };
 }
 function realpathIfPresent(path: string) {
   try {

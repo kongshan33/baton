@@ -223,6 +223,9 @@ export function scanRecent(
       }
       const code = (error as NodeJS.ErrnoException).code;
       if (depth === 0 && (code === 'EPERM' || code === 'EACCES')) {
+        // Documents/GitHub is also an explicit root. A refusal on its parent
+        // ends that entire subtree, including roots already in the queue.
+        pruned.add(path);
         skippedRoots.push({ root: path, reason: 'tcc_denied' });
         onProgress?.({ listed, unreadable, skippedRoots });
       } else if (code !== 'ENOENT') unreadable++;

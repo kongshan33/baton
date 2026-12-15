@@ -6,7 +6,7 @@ import { CheckSets } from '../checks/sets.js';
 import { CheckTrials, type ConfirmOnPassOptions, type TrialJob } from '../checks/trial.js';
 import { DependencyCaches, type DependencyActor, type DependencyStatus } from '../checks/deps.js';
 import { REQUIRED_CAPABILITIES } from '../domain/integration.js';
-import type { Integration } from '../domain/types.js';
+import type { DraftIntent, Integration, WizardPreparation } from '../domain/types.js';
 import type { Detection } from '../checks/detect.js';
 import { publishJobProgress } from '../store/project-jobs.js';
 import type { Store } from '../store/store.js';
@@ -14,6 +14,7 @@ import { readProjectRow, type GitProbeRunner, defaultGitProbeRunner } from './pr
 import { knowledgeOptions, proposeDocuments } from './wizard-knowledge.js';
 import { refreshRules } from './rules.js';
 import { CERTIFY_QUOTA_NOTICE, type DiscoveredHarness, type HarnessKind } from './discover.js';
+import { canReadOffline, prepareFirst, registeredRepo } from './wizard-preparation.js';
 
 export type WizardStep = 'setup' | 'agents' | 'knowledge' | 'done';
 export type WizardAction = 'confirm' | 'skip' | 'advance';
@@ -139,6 +140,57 @@ export class ImportWizard {
     return this.store.db
       .prepare('SELECT * FROM import_wizards WHERE project_id=?')
       .get(projectId) as unknown as WizardRow | undefined;
+  }
+
+  /** A read never advances the legacy wizard or starts discovery, trials or certification. */
+  firstPreparation(projectId: string, intent: DraftIntent): WizardPreparation {
+    if (!['complete', 'inspect', 'repair'].includes(intent))
+      throw new WizardError(400, 'invalid_intent');
+    const project = readProjectRow(this.store, projectId);
+    if (!project || project.lifecycle === 'removed')
+      throw new WizardError(404, 'project_not_found');
+    const row = this.wizardRow(projectId);
+    if (!row && project.lifecycle === 'importing') throw new WizardError(404, 'wizard_missing');
+    return prepareFirst({
+      store: this.store,
+      options: this.options,
+      project,
+      intent,
+      completed: row ? JSON.parse(row.completed) : [],
+      jobs: this.jobs(projectId),
+      branch: (repo) => this.defaultBranch(repo, project.targetBranch ?? undefined),
+    });
+  }
+
+  /** The owner RPC holds the checkpoint revision and decision receipt transaction. */
+  activateFirst(projectId: string, actor: WizardActor): void {
+    if (
+      actor.via !== 'command_center' ||
+      (actor.identity !== undefined && actor.identity !== 'user') ||
+      !actor.by?.trim()
+    )
+      throw new WizardError(403, 'forbidden_channel');
+    if (this.stopping || this.options.draining?.()) throw new WizardError(409, 'service_draining');
+    this.store.tx(() => {
+      const project = readProjectRow(this.store, projectId);
+      if (!project || project.lifecycle === 'removed')
+        throw new WizardError(404, 'project_not_found');
+      if (project.lifecycle === 'active') return;
+      if (project.lifecycle !== 'importing') throw new WizardError(409, 'project_not_importing');
+      if (!this.wizardRow(projectId)) throw new WizardError(404, 'wizard_missing');
+      if (!registeredRepo(project, this.options.gitRunner))
+        throw new WizardError(409, 'repo_unavailable');
+      this.store.sql(
+        "UPDATE projects SET lifecycle='active' WHERE id=? AND lifecycle='importing'",
+        projectId,
+      );
+      this.emit(projectId, 'project.activated', {
+        projectId,
+        at: this.now(),
+        by: actor.by,
+        via: actor.via,
+      });
+    });
   }
 
   private job(jobId: string) {
@@ -299,8 +351,12 @@ export class ImportWizard {
       const completed = JSON.parse(row.completed) as string[];
       completed.push(`${row.step}:${action}`);
       const at = this.now();
-      if (row.step === 'setup')
-        this.store.sql("UPDATE projects SET lifecycle='active' WHERE id=?", projectId);
+      const activated =
+        row.step === 'setup' &&
+        this.store.sql(
+          "UPDATE projects SET lifecycle='active' WHERE id=? AND lifecycle='importing'",
+          projectId,
+        ).changes;
       this.store.sql(
         'UPDATE import_wizards SET step=?,completed=?,last_idempotency_key=?,updated_at=? WHERE project_id=?',
         next,
@@ -335,7 +391,7 @@ export class ImportWizard {
         via: actor.via,
         at,
       });
-      if (row.step === 'setup')
+      if (activated)
         this.emit(projectId, 'project.activated', { projectId, at, by: actor.by, via: actor.via });
       return result;
     });
@@ -387,6 +443,8 @@ export class ImportWizard {
     const project = readProjectRow(this.store, projectId);
     if (!project?.repoPath || !this.wizardRow(projectId))
       throw new WizardError(404, 'wizard_missing');
+    if (project.gitCommonDir && !registeredRepo(project, this.options.gitRunner))
+      throw new WizardError(409, 'repo_unavailable');
     const branch = this.defaultBranch(
       project.repoPath,
       requested ?? project.targetBranch ?? undefined,
@@ -425,6 +483,16 @@ export class ImportWizard {
       .get(projectId) as unknown as JobRow | undefined;
     if (!row) return null;
     try {
+      if (project.gitCommonDir && !registeredRepo(project, this.options.gitRunner))
+        throw new Error('repo_unavailable');
+      if (!canReadOffline(project.repoPath, this.options.gitRunner))
+        throw new Error('offline_read_unavailable');
+      if (
+        project.targetBranch &&
+        branch !== project.targetBranch &&
+        project.lifecycle !== 'importing'
+      )
+        throw new Error('target_branch_changed');
       const revision = this.git(project.repoPath, [
         'rev-parse',
         '--verify',
@@ -435,12 +503,6 @@ export class ImportWizard {
       if (row.state === 'passed' && open?.revision === revision)
         return { ...open, targetRevision: revision };
       this.progress(row.id, 'running', { branch });
-      if (
-        project.targetBranch &&
-        branch !== project.targetBranch &&
-        project.lifecycle !== 'importing'
-      )
-        throw new Error('target_branch_changed');
       const proposal =
         open?.revision === revision
           ? { ...open, targetRevision: revision }
@@ -730,6 +792,7 @@ export class ImportWizard {
         jobs: { detect: detect.id, deps: deps.map((f) => f.id), trial: trialId },
         at,
       };
+      const activating = readProjectRow(this.store, projectId)?.lifecycle === 'importing';
       this.store.sql(
         'UPDATE projects SET lifecycle=?,push_remote=?,push_after_merge=?,require_signing=?,sign_retry_seconds=? WHERE id=?',
         'active',
@@ -771,7 +834,8 @@ export class ImportWizard {
         via: actor.via,
         at,
       });
-      this.emit(projectId, 'project.activated', { projectId, at, by: actor.by, via: actor.via });
+      if (activating)
+        this.emit(projectId, 'project.activated', { projectId, at, by: actor.by, via: actor.via });
       this.emit(projectId, 'git_settings.changed', {
         from: {
           pushRemote: project.pushRemote,
@@ -1198,6 +1262,14 @@ export class ImportWizard {
       throw new WizardError(409, 'project_not_importing', { lifecycle: project.lifecycle });
     if (!this.wizardRow(projectId)) throw new WizardError(404, 'wizard_missing');
     this.store.tx(() => {
+      // Both A7 keys end in one SHA-256. Match the complete namespace, even
+      // for project ids containing SQL metacharacters or another id as prefix.
+      this.store.sql(
+        `DELETE FROM service_meta WHERE substr(id,1,length(id)-64) IN (?,?)
+         AND substr(id,-64) NOT GLOB '*[^0-9a-f]*'`,
+        'wizard-first:' + projectId + ':',
+        'wizard-first-write:' + projectId + ':',
+      );
       this.store.sql('DELETE FROM dependency_caches WHERE project_id=?', projectId);
       this.store.sql('DELETE FROM manifest_hashes WHERE project_id=?', projectId);
       this.store.sql('DELETE FROM check_set_proposals WHERE project_id=?', projectId);
