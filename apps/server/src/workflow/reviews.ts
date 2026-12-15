@@ -1,3 +1,4 @@
+import { repairReviewerProblem } from '../domain/review-family.js';
 import { reviewPatchArgs } from '../gate/review-size.js';
 import { listGateCheckResults } from '../store/v08.js';
 import { mkdirSync, readdirSync, readFileSync, lstatSync, rmSync } from 'node:fs';
@@ -376,6 +377,10 @@ export class Reviews {
             ? 'same-source non-author current candidate evidence required'
             : 'independent unchanged current candidate evidence required',
         );
+      const excluded = repairReviewerProblem(t, r.integrationId, r.model);
+      if (excluded) throw new Conflict(excluded);
+      if (t.linkedRepair && (!r.independent || reviewKind !== 'independent'))
+        throw new Conflict('linked repairs require independent review');
       r.output = parseReview(
         job.answer ?? '',
         c,

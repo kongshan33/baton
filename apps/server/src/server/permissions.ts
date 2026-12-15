@@ -69,6 +69,7 @@ export const HIGH_RISK = {
   today_view_set: 'command_center_only',
   resolve_action_set: 'command_center_only',
   task_stop_request: 'command_center_only',
+  inspection_repair_draft: 'command_center_only',
   inspection_prepare: 'command_center_only',
   inspection_start: 'command_center_only',
   inspection_cancel: 'command_center_only',

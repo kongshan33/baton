@@ -81,6 +81,7 @@ import { sameReport } from '../domain/report-version.js';
 import { projectToday, todayNotice } from './today.js';
 import { applyTodayChange, paginateToday, todayMenuCounts } from './today-shared.js';
 import { tr } from '../domain/i18n.js';
+import { prepareRepairWorkspace } from '../workspace/repair-workspace.js';
 import { Workspaces, changedTreePaths, git } from '../workspace/workspace.js';
 import {
   draftHandoff,
@@ -659,12 +660,15 @@ export class App {
    * verified developer integration or missing Git identity disables both start buttons, and the
    * authorization transaction applies the same predicate.
    */
-  private startGates(projectId: string, task: Task) {
-    const facts = draftStartFacts(this.store, projectId);
+  private startGates(projectId: string, task: Task, principal: Principal) {
+    const facts = draftStartFacts(this.store, projectId, task);
     const agent = agentGate(new Registry(this.store), task);
     const missing = facts.missingIdentity;
     return {
       facts,
+      ...(task.linkedRepair && {
+        repairReason: this.inspections.draftRepairReason(task, principal),
+      }),
       agent: agent.ok
         ? undefined
         : { ...agent, link: '/?' + new URLSearchParams({ project: projectId, view: 'agents' }) },
@@ -1309,7 +1313,8 @@ export class App {
       if (
         (method === 'tasks_submit' || boundDraftWrites.has(method)) &&
         a.intent !== undefined &&
-        a.intent !== 'complete'
+        a.intent !== 'complete' &&
+        !(method === 'tasks_draft_start' && a.intent === 'repair')
       )
         throw new ApiError(409, 'unsupported draft intent', 'intent_unavailable');
       if (boundDraftWrites.has(method) || (method === 'draft_import' && a.taskId !== undefined)) {
@@ -1335,6 +1340,24 @@ export class App {
           () => {
             const task = this.task(p, text(a.taskId, 'taskId', 200));
             this.requireDraftProject(p, task.projectId);
+            if (task.linkedRepair) {
+              if (
+                method !== 'tasks_draft_start' ||
+                a.intent !== 'repair' ||
+                a.mode !== 'confirm' ||
+                a.repairDigest !== task.linkedRepair.repairDigest ||
+                p.role !== 'owner' ||
+                p.taskIds ||
+                channelOf(p) !== 'local'
+              )
+                throw new ApiError(
+                  409,
+                  'review the linked repair before starting',
+                  'repair_confirmation_required',
+                );
+            } else if (a.intent === 'repair' || a.repairDigest !== undefined) {
+              throw new ApiError(409, 'not a linked repair draft', 'intent_unavailable');
+            }
             return task;
           },
           invoke,
@@ -2643,7 +2666,8 @@ export class App {
           throw e;
         }
       },
-      tasks_get: ({ principal: p }, a) => {
+      tasks_get: (ctx, a) => {
+        const p = ctx.principal;
         const t = this.task(p, a.taskId);
         return this.withCore(t.projectId, (c) => {
           const f = c.facts(t.id);
@@ -2813,8 +2837,15 @@ export class App {
                     (pipeline ? ap.policyVersion === pipeline.policyVersion : true),
                 ),
           );
+          const { linkedRepair, ...summary } = t;
+          const canReadEvidence =
+            ctx.cookieSession &&
+            isCommandCenterUser(ctx) &&
+            p.role === 'owner' &&
+            !p.taskIds &&
+            channelOf(p) === 'local';
           return {
-            task: t,
+            task: linkedRepair && !canReadEvidence ? summary : t,
             execution: taskExecution(this.store, t, ['owner', 'coordinator'].includes(p.role)),
             branch: (pipeline as { branch?: string } | undefined)?.branch ?? 'baton/' + t.id,
             baseCommit,
@@ -3135,7 +3166,7 @@ export class App {
                 at: this.flow.now(),
               },
             } satisfies Relation);
-            const gates = this.startGates(t.projectId, draft);
+            const gates = this.startGates(t.projectId, draft, p);
             const avail = this.contracts.availability(draft.id, gates);
             let finalTask = this.store.get<Task>('tasks', draft.id)!;
             if (avail.confirm.available) {
@@ -3290,6 +3321,15 @@ export class App {
           if (!a.projectId) throw new ApiError(400, 'projectId required');
         }
         const t = this.task(p, text(a.taskId, 'taskId', 200));
+        if (
+          t.linkedRepair &&
+          (!ctx.cookieSession ||
+            !isCommandCenterUser(ctx) ||
+            p.role !== 'owner' ||
+            p.taskIds ||
+            channelOf(p) !== 'local')
+        )
+          throw new ApiError(403, 'repair requires a project owner Web session');
         const openQuestions = this.contracts.listOpenQuestions(t.id);
         const openQuestion = nextBlockingQuestion(openQuestions);
         const assumptions = this.contracts.listAssumptions(t.id);
@@ -3307,7 +3347,7 @@ export class App {
         const latestRound = this.store.db
           .prepare('SELECT round FROM coordinator_runs WHERE task_id=? ORDER BY round DESC LIMIT 1')
           .get(t.id);
-        const gates = this.startGates(t.projectId, t);
+        const gates = this.startGates(t.projectId, t, p);
         const handoff = draftHandoff(this.store, t, gates.facts);
         if (a.projectId !== undefined && a.projectId !== t.projectId)
           throw new ApiError(403, 'task access denied');
@@ -3321,6 +3361,7 @@ export class App {
                 handoff,
                 revision: handoff.revision,
                 startFacts: gates.facts,
+                ...(t.linkedRepair && { repairReason: gates.repairReason }),
                 ...(assessment
                   ? { summary: assessment.summary, readiness: assessment.readiness }
                   : {}),
@@ -3525,7 +3566,7 @@ export class App {
             });
           }
         }
-        const extraGates = this.startGates(t.projectId, t);
+        const extraGates = this.startGates(t.projectId, t, p);
         if (draftRevision(this.store, t, extraGates.facts) !== a.expectedRevision) staleDraft();
         if (this.store.get<Relation>('relations', t.id)?.needsDefinition)
           throw new ApiError(409, 'define follow-up acceptance first');
@@ -3533,6 +3574,7 @@ export class App {
         const res = this.contracts.startDraft({
           taskId: t.id,
           mode: a.mode,
+          ...(t.linkedRepair && { repairDigest: a.repairDigest }),
           decidedBy: p.id,
           via: via as 'command_center' | 'cli',
           idempotencyKey: typeof a.idempotencyKey === 'string' ? a.idempotencyKey : undefined,
@@ -4024,7 +4066,17 @@ export class App {
               }
             })();
             let ws = t.workspace;
-            if (!hasValidWorktree) {
+            if (t.linkedRepair) {
+              const plan = this.inspections.repairSource(t);
+              ws = resolve(realpathSync(this.directory), 'workspaces', project.id, t.id);
+              if (t.workspace && (!hasValidWorktree || t.workspace !== ws))
+                throw new Conflict('repair workspace changed');
+              prepareRepairWorkspace(this.store, t, plan, repo, ws);
+              this.inspections.repairSource(t);
+              const fresh = c.task(t.id);
+              fresh.workspace = ws;
+              this.store.put('tasks', t.id, fresh);
+            } else if (!hasValidWorktree) {
               ws = resolve(wsRoot, t.id);
               mkdirSync(resolve(ws, '..'), { recursive: true });
               if (!existsSync(ws)) {
@@ -4071,6 +4123,14 @@ export class App {
       }
       if (!terminal.has(t.status) || t.activeRun) {
         try {
+          if (
+            t.linkedRepair &&
+            t.status === 'QUEUED' &&
+            p.stage === 'develop' &&
+            !p.runId &&
+            p.baselineIds.length >= p.checks.length
+          )
+            this.inspections.repairSource(t);
           this.flow.tick(t.id);
         } catch (error) {
           if (error instanceof DispatchCommitError) throw error;

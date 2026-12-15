@@ -463,6 +463,15 @@ export function materializeInspection(
 
 /** Recompute the Git tree directly from the copy, without a repository or index. */
 export function verifyInspectionTree(plan: InspectionPlan, destination: string): boolean {
+  return verifyTree(plan, destination, false);
+}
+
+/** Only for a detached delivery worktree after explicit repair authorization. */
+export function verifyRepairTree(plan: InspectionPlan, destination: string): boolean {
+  return verifyTree(plan, destination, true);
+}
+
+function verifyTree(plan: InspectionPlan, destination: string, writable: boolean): boolean {
   try {
     const width = plan.source.tree.length;
     let total = 0,
@@ -475,7 +484,9 @@ export function verifyInspectionTree(plan: InspectionPlan, destination: string):
           info.uid === process.getuid?.() &&
           depth <= limits.depth,
       );
-      const names = readdirSync(dir, { encoding: 'buffer' });
+      const names = readdirSync(dir, { encoding: 'buffer' }).filter(
+        (name) => !(writable && depth === 0 && name.equals(Buffer.from('.git'))),
+      );
       count += names.length;
       requireSafe(count <= limits.entries);
       const entries = names.map((bytes) => {
@@ -493,7 +504,7 @@ export function verifyInspectionTree(plan: InspectionPlan, destination: string):
             stat.isFile() &&
               stat.nlink === 1 &&
               stat.uid === process.getuid?.() &&
-              [0o400, 0o500].includes(stat.mode & 0o7777) &&
+              (writable ? [0o600, 0o700] : [0o400, 0o500]).includes(stat.mode & 0o7777) &&
               stat.size <= limits.blob &&
               total <= limits.bytes,
           );

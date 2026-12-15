@@ -316,6 +316,7 @@ export interface StartAvailabilityGates {
 
 type ExtraGates = Pick<StartAvailabilityGates, 'agent' | 'gitIdentity'> & {
   facts?: DraftStartFacts;
+  repairReason?: string | null;
 };
 
 /**
@@ -1947,7 +1948,11 @@ export class ContractBuilder {
     // A queued investigation has no writer and can no longer reserve a round
     // after DRAFT. Only the durable run tells us whether a writer has stopped.
     const draftOk =
-      facts.intent === 'complete' &&
+      facts.intent === (task.linkedRepair ? 'repair' : 'complete') &&
+      (!task.linkedRepair ||
+        (gates.repairReason === null &&
+          facts.targetRef === task.linkedRepair.base.branch &&
+          facts.targetHead === task.linkedRepair.base.commit)) &&
       facts.projectId === projectId &&
       facts.active &&
       task.status === 'DRAFT' &&
@@ -2139,6 +2144,13 @@ export class ContractBuilder {
       );
     }
 
+    if (task.linkedRepair) {
+      result.defaults.available = false;
+      result.defaults.reasons.push({
+        code: 'repair_confirmation_required',
+        message: tr('修复需要确认完整改动', 'Confirm the full repair explicitly'),
+      });
+    }
     for (const item of readiness) {
       for (const mode of item.blocks) {
         const target = result[mode];
@@ -2178,6 +2190,7 @@ export class ContractBuilder {
     via: 'command_center' | 'cli';
     idempotencyKey?: string;
     extraGates?: ExtraGates;
+    repairDigest?: string;
   }): {
     task: DraftTask;
     decision: DecisionDoc;
@@ -2193,6 +2206,16 @@ export class ContractBuilder {
       if (task.status !== 'DRAFT')
         throw new ContractError(409, 'task_not_draft', { status: task.status });
 
+      if (
+        task.linkedRepair &&
+        (input.mode !== 'confirm' ||
+          input.via !== 'command_center' ||
+          !input.idempotencyKey ||
+          input.repairDigest !== task.linkedRepair.repairDigest ||
+          !input.extraGates?.facts ||
+          input.extraGates.repairReason !== null)
+      )
+        throw new ContractError(409, 'repair_confirmation_required');
       const csState = checkSetState(this.store, task.projectId);
       const csGate = checkSetGate(csState);
       if (!csGate.ok) {
@@ -2267,6 +2290,7 @@ export class ContractBuilder {
         specVersion: task.specVersion,
         createdAt: now,
         doc: {
+          ...(task.linkedRepair && { repairDigest: task.linkedRepair.repairDigest }),
           mode: input.mode,
           checkSetVersion,
           developerPreference: task.developerPreference ?? null,
@@ -2299,6 +2323,7 @@ export class ContractBuilder {
         JSON.stringify({
           policy,
           independentReviewFloor,
+          ...(task.linkedRepair && { repairDigest: task.linkedRepair.repairDigest }),
           checkSetVersion,
           developerPreference: task.developerPreference ?? null,
           mode: input.mode,

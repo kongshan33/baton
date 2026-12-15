@@ -571,8 +571,14 @@ export class Workspaces extends CandidateChecks {
     const archive = resolve(dir, 'candidate.tar');
     git(t.workspace, ['archive', '--format=tar', '-o', archive, tree]);
     const changedFiles = baseline ? [] : changedTreePaths(t.workspace, base, tree);
-    const scopeViolations =
-      !baseline && t.scopePaths?.length ? detectScopeViolations(changedFiles, t.scopePaths) : [];
+    // Repair consent lists literal files. Replacing a file with a directory cannot widen scope.
+    const scopeViolations = baseline
+      ? []
+      : t.linkedRepair
+        ? changedFiles.filter((file) => !t.scopePaths?.includes(file))
+        : t.scopePaths?.length
+          ? detectScopeViolations(changedFiles, t.scopePaths)
+          : [];
     const candidate: Candidate = {
       id: randomUUID(),
       taskId,

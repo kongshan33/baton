@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { inspectionInput } from '../workflow/inspection.js';
+import { assertLinkedRepair, createLinkedRepair, repairReason } from '../workflow/linked-repair.js';
 import { Registry } from '../agents/registry.js';
 import { DEFAULT_PROJECT_MAX_PARALLEL, Scheduler } from '../workflow/scheduler.js';
 import { checkSetGate, checkSetState } from '../checks/sets.js';
@@ -9,6 +12,10 @@ import {
   type InspectionPlan,
   type InspectionProvider,
   type InspectionRecord,
+  type InspectionSelection,
+  type InspectionWorkspace,
+  type LinkedRepairInput,
+  type Task,
   type Policy,
 } from '../domain/types.js';
 import { isProjectSchedulable } from '../projects/projects.js';
@@ -27,6 +34,7 @@ import {
   type InspectionReceipt,
   type InspectionSources,
   type InspectionView,
+  type Principal,
 } from './types.js';
 
 type Args = Record<string, unknown>;
@@ -45,17 +53,45 @@ function branch(value: unknown) {
     throw new ApiError(400, 'expected local short branch name');
   return s;
 }
+function choices(value: unknown): InspectionWorkspace {
+  const bad = (): never => {
+    throw new ApiError(400, 'invalid workspace choices');
+  };
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 2) return bad();
+  const { head, entries } = value as InspectionWorkspace;
+  if (!Array.isArray(entries) || !entries.length || entries.length > 2048) return bad();
+  const paths = new Set<string>();
+  return {
+    head: field(head),
+    entries: entries
+      .map((entry) => {
+        if (!entry || typeof entry !== 'object' || Object.keys(entry).length !== 3) return bad();
+        const { path, version, digest } = entry;
+        if (
+          typeof path !== 'string' ||
+          !path ||
+          Buffer.byteLength(path) > 2048 ||
+          !['index', 'worktree', 'untracked'].includes(version) ||
+          paths.has(path)
+        )
+          return bad();
+        paths.add(path);
+        return { path, version, digest: field(digest) };
+      })
+      .sort((a, b) => Buffer.compare(Buffer.from(a.path), Buffer.from(b.path))),
+  };
+}
 function stale(): never {
   throw new ApiError(409, 'inspection changed, select the source again', 'inspection_stale');
 }
 function unavailable(): never {
-  throw new ApiError(409, 'fixed commit inspection unavailable', 'inspection_unavailable');
+  throw new ApiError(409, 'inspection unavailable', 'inspection_unavailable');
 }
 
 // Even methods that derive the current candidate or queue head must reject mixed targets.
 export function guardInspectionTarget(method: string, args: Args) {
   if (method.startsWith('inspection_') || method === 'today_view_set') return;
-  if (args.intent === 'inspect' || args.intent === 'repair')
+  if (args.intent === 'inspect' || (args.intent === 'repair' && method !== 'tasks_draft_start'))
     throw new ApiError(409, 'unsupported draft intent', 'intent_unavailable');
   const seen = new Set<object>();
   const pending: unknown[] = [args];
@@ -109,7 +145,8 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
     );
     return plan.checks.length > 0 && plan.checks.every((c) => ids.delete(c.id)) && !ids.size;
   }
-  function planFor(projectId: string, baseBranch: string, sourceBranch: string) {
+  function planFor(projectId: string, selection: InspectionSelection) {
+    const { baseBranch, sourceBranch, workspace } = selection;
     if (
       !provider ||
       app.draining ||
@@ -117,10 +154,18 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
       !isProjectSchedulable(store, projectId)
     )
       unavailable();
-    const plan = provider.plan(projectId, { baseBranch, sourceBranch });
+    if (workspace && (!provider.selectionOptions || baseBranch !== sourceBranch)) unavailable();
+    const plan = provider.plan(projectId, selection);
     const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
     if (
-      plan.kind !== 'commit' ||
+      plan.kind !== (workspace ? 'selection' : 'commit') ||
+      !!plan.selection !== !!workspace ||
+      (workspace &&
+        (plan.base.commit !== workspace.head ||
+          plan.source.commit !== workspace.head ||
+          plan.review !== null ||
+          plan.authors.status !== 'unknown' ||
+          digest(inspectionInput(plan).workspace) !== digest(workspace))) ||
       !plan.offline ||
       plan.projectId !== projectId ||
       plan.base.branch !== baseBranch ||
@@ -154,15 +199,18 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
     const prepare = command === 'prepare';
     const target = scope(ctx, a, [
       'idempotencyKey',
-      ...(prepare ? ['baseBranch', 'sourceBranch'] : ['inspectionId', 'version', 'snapshotDigest']),
+      ...(prepare
+        ? ['baseBranch', 'sourceBranch', 'workspace']
+        : ['inspectionId', 'version', 'snapshotDigest']),
     ]);
     const { actor, projectId } = target;
     if (!store.hasInspections) unavailable();
     const ticket = ticketFor(target, a);
+    const workspace = prepare && Object.hasOwn(a, 'workspace') ? choices(a.workspace) : undefined;
     const input = digest([
       command,
       ...(prepare
-        ? [branch(a.baseBranch), branch(a.sourceBranch)]
+        ? [branch(a.baseBranch), branch(a.sourceBranch), ...(workspace ? [workspace] : [])]
         : [field(a.inspectionId), a.version, field(a.snapshotDigest)]),
     ]);
     try {
@@ -175,7 +223,11 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
         }
         let record: InspectionRecord;
         if (prepare) {
-          const plan = planFor(projectId, branch(a.baseBranch), branch(a.sourceBranch));
+          const plan = planFor(projectId, {
+            baseBranch: branch(a.baseBranch),
+            sourceBranch: branch(a.sourceBranch),
+            ...(workspace ? { workspace } : {}),
+          });
           record = prepareInspection(store, actor, plan);
         } else {
           const r = read(projectId, a.inspectionId);
@@ -186,7 +238,7 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
               throw new ApiError(403, 'original owner required');
             if (r.state !== 'awaiting_confirmation' || provider?.freshness(r) !== 'current')
               stale();
-            const current = planFor(projectId, r.plan.base.branch, r.plan.source.branch);
+            const current = planFor(projectId, inspectionInput(r.plan));
             if (snapshotDigest(current) !== r.snapshotDigest) stale();
             record = queueInspection(store, r);
           }
@@ -215,6 +267,36 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
     }
   }
 
+  function repairSource(task: Task, principal?: Principal) {
+    if (!task.linkedRepair || !provider || app.draining) unavailable();
+    const r = read(task.projectId, task.linkedRepair.sourceInspectionId);
+    const user = principal ?? auth.recoveryOwner(r.actor, task.projectId);
+    if (
+      !user ||
+      user.role !== 'owner' ||
+      user.taskIds ||
+      channelOf(user) !== 'local' ||
+      user.id !== r.actor.id ||
+      (user.generation ?? 0) !== r.actor.generation
+    )
+      throw new ApiError(403, 'original owner required');
+    if (!r.plan || !isProjectSchedulable(store, task.projectId)) stale();
+    try {
+      assertLinkedRepair(store, task, r);
+    } catch {
+      stale();
+    }
+    return r.plan;
+  }
+  function draftRepairReason(task: Task, user: Principal) {
+    try {
+      repairSource(task, user);
+      return null;
+    } catch {
+      return '修复来源、目标、归属或授权已变化，请重新选择并确认';
+    }
+  }
+
   const handlers: RpcHandlerMap = {
     inspection_sources: (ctx, a): InspectionSources => {
       const { projectId } = scope(ctx, a, []);
@@ -229,9 +311,69 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
         projectId,
         available,
         reason: available ? null : 'inspection_unavailable',
-        selectionEnabled: false,
-        repairEnabled: false,
+        selectionEnabled: available && !!provider.selectionOptions,
+        repairEnabled: available,
       };
+    },
+    inspection_selection_options: (ctx, a) => {
+      const { projectId } = scope(ctx, a, []);
+      if (
+        !provider?.selectionOptions ||
+        !store.hasInspections ||
+        app.draining ||
+        !isProjectSchedulable(store, projectId)
+      )
+        unavailable();
+      try {
+        return provider.selectionOptions(projectId);
+      } catch {
+        unavailable();
+      }
+    },
+    inspection_repair_draft: (ctx, a) => {
+      const { projectId, actor } = scope(ctx, a, [
+        'sourceInspectionId',
+        'version',
+        'snapshotDigest',
+        'reportVersion',
+        'inputId',
+        'goal',
+        'additionalPaths',
+        'acceptance',
+        'failure',
+      ]);
+      if (
+        !provider ||
+        !store.hasInspections ||
+        app.draining ||
+        !isProjectSchedulable(store, projectId)
+      )
+        unavailable();
+      try {
+        return store.tx(() => {
+          const r = read(projectId, a.sourceInspectionId);
+          if (r.actor.id !== actor.id || r.actor.generation !== actor.generation)
+            throw new ApiError(403, 'original owner required');
+          const input = a as unknown as LinkedRepairInput;
+          return createLinkedRepair(store, r, input, (scopePaths) => {
+            if (provider.freshness(r) !== 'current') stale();
+            const task = app.contracts.submitDraft({
+              projectId,
+              sourceId: actor.id,
+              inputId: randomUUID(),
+              manual: true,
+              goal: input.goal,
+              scopePaths,
+              acceptance: input.acceptance,
+            });
+            app.emit(projectId, 'task.submitted', { taskId: task.id, parentId: null }, task.id);
+            return task;
+          });
+        });
+      } catch (error) {
+        if (error instanceof Conflict) throw new ApiError(409, error.message, 'repair_unavailable');
+        throw error;
+      }
     },
     inspection_prepare: (ctx, a) => write(ctx, a, 'prepare'),
     inspection_start: (ctx, a) => write(ctx, a, 'start'),
@@ -263,6 +405,15 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
         } catch {
           /* Historical reports survive missing sources. */
         }
+      let reason: string | null = '检查来源不可用或已变化，请重新选择';
+      if (
+        !app.draining &&
+        freshness === 'current' &&
+        isProjectSchedulable(store, projectId) &&
+        original.id === actor.id &&
+        original.generation === actor.generation
+      )
+        reason = repairReason(store, r);
       return {
         ...view,
         readOnly: true,
@@ -278,7 +429,8 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
           !!r.plan &&
           configured(r.plan),
         canCancel: !stopRequested && (r.state === 'awaiting_confirmation' || !!op),
-        canRepair: false,
+        canRepair: reason === null,
+        repairReason: reason,
         canDeliver: false,
       };
     },
@@ -314,8 +466,7 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
             return 'denied';
           if (i.certificationBusy || i.activeRuns >= i.maxConcurrency) return 'wait';
         }
-        return snapshotDigest(planFor(r.projectId, r.plan.base.branch, r.plan.source.branch)) ===
-          r.snapshotDigest
+        return snapshotDigest(planFor(r.projectId, inspectionInput(r.plan))) === r.snapshotDigest
           ? 'ready'
           : 'denied';
       } catch {
@@ -324,5 +475,5 @@ export function bindInspections(app: App, provider?: InspectionProvider) {
     };
     provider?.advance(app.draining, admit);
   }
-  return { handlers, advance, drain: () => provider?.drain() };
+  return { handlers, advance, repairSource, draftRepairReason, drain: () => provider?.drain() };
 }

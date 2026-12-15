@@ -40,7 +40,7 @@ export function requireDraftReadiness(preview: DraftAvailability, mode: unknown)
 }
 
 /** No HEAD fallback: a missing branch must not silently select the checkout. */
-export function draftStartFacts(store: Store, projectId: string): DraftStartFacts {
+export function draftStartFacts(store: Store, projectId: string, task?: Task): DraftStartFacts {
   const row = readProjectRow(store, projectId);
   if (!row || row.lifecycle === 'removed') throw new ApiError(404, 'project missing');
   const repo = row.repoPath ?? row.repo;
@@ -50,7 +50,7 @@ export function draftStartFacts(store: Store, projectId: string): DraftStartFact
   const trusted = latestPolicySnapshot(store, projectId);
   const check = checkSetState(store, projectId);
   return {
-    intent: 'complete',
+    intent: task?.linkedRepair ? 'repair' : 'complete',
     projectId,
     active: row.lifecycle === 'active',
     repoAvailable,
@@ -100,7 +100,7 @@ export function draftRevision(store: Store, t: Task, facts?: DraftStartFacts) {
       messages,
       store.get('policies', t.projectId),
       store.get('relations', t.id),
-      facts ?? draftStartFacts(store, t.projectId),
+      facts ?? draftStartFacts(store, t.projectId, t),
     ]),
   );
 }

@@ -131,6 +131,14 @@ export function inspectionAuthors(
       matched = true;
     receipts.push(hash(JSON.stringify([a.runId, a.sessionId, config.fingerprint, family])));
   }
+  // Keep excluding earlier writers when a repaired squash becomes a new source.
+  if (task.linkedRepair) {
+    const prior = task.linkedRepair.authors;
+    if (prior.status !== 'verified' || !prior.evidenceRef) return unknown;
+    for (const id of prior.excludedIntegrations) ids.add(id);
+    for (const family of prior.excludedFamilies) families.add(family);
+    receipts.push(hash(JSON.stringify([task.linkedRepair.repairDigest, prior])));
+  }
   const verified = complete && matched && !pending.size;
   return {
     status: verified ? 'verified' : 'unknown',

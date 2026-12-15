@@ -10,6 +10,7 @@ import {
   type InspectionReport,
   type InspectionResult,
   type InspectionTicket,
+  type Task,
 } from '../domain/types.js';
 import type { Store } from './store.js';
 
@@ -19,6 +20,21 @@ export function readInspection(store: Store, id: string): InspectionRecord | und
   if (!store.hasInspections || !isInspectionId(id)) return;
   const row = store.db.prepare('SELECT doc FROM inspections WHERE id=?').get(id);
   return row ? JSON.parse(String(row.doc)) : undefined;
+}
+
+/** A read-only inspection cannot supply a task authorization or a previous decision. */
+export function requireRepairAuthorization(store: Store, task: Task) {
+  if (!task.linkedRepair) return;
+  const row = store.db
+    .prepare(
+      `SELECT 1 FROM authorizations a JOIN decisions d ON d.id=a.decision_id
+     WHERE a.task_id=? AND d.task_id=a.task_id AND a.spec_version=? AND d.spec_version=a.spec_version
+     AND a.via='command_center' AND d.via=a.via AND d.kind='confirm_start'
+     AND json_extract(a.doc,'$.mode')='confirm' AND json_extract(a.doc,'$.repairDigest')=?
+     AND json_extract(d.doc,'$.doc.repairDigest')=json_extract(a.doc,'$.repairDigest')`,
+    )
+    .get(task.id, task.specVersion, task.linkedRepair.repairDigest);
+  if (!row) throw new Conflict('repair_confirmation_required');
 }
 
 function save(store: Store, r: InspectionRecord, now: number) {

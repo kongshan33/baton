@@ -1,3 +1,5 @@
+import { readInspection, requireRepairAuthorization } from '../store/inspections.js';
+import { repairReason } from './linked-repair.js';
 import { perform, pendingDuration } from '../core/operations.js';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
@@ -123,6 +125,21 @@ export function mergeFollowup(
   conflicts?: string[],
 ) {
   store.tx(() => {
+    // A new target would need a new inspection and explicit repair consent.
+    // Never convert a linked repair into an ordinary or auto-queued follow-up.
+    if (task.linkedRepair) {
+      const detail = { reason: 'repair_reselection_required', cause: reason, evidenceIds };
+      store.sql(
+        `UPDATE merge_entries SET state='failed',push_status=NULL,wait_detail=?,
+        target_revision_at_start=?,updated_at=? WHERE id=?`,
+        JSON.stringify(detail),
+        target,
+        Date.now(),
+        entry.id,
+      );
+      recordMergeEvent(store, entry, task, 'merge.rejected', detail);
+      return;
+    }
     const version = checkSetState(store, task.projectId).currentVersion;
     const otherId = store.db
       .prepare(
@@ -230,6 +247,23 @@ export function mergeFollowup(
   });
 }
 
+export function repairSourceCurrent(store: Store, task: Task) {
+  const link = task.linkedRepair;
+  if (!link) return true;
+  try {
+    requireRepairAuthorization(store, task);
+    const record = readInspection(store, link.sourceInspectionId);
+    return (
+      !!record &&
+      record.snapshotDigest === link.snapshotDigest &&
+      record.reportVersion === link.reportVersion &&
+      repairReason(store, record) === null
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function sourceProblems(
   store: Store,
   entry: Pick<MergeEntryRow, 'projectId' | 'candidateId' | 'requiresReview'>,
@@ -238,6 +272,7 @@ export function sourceProblems(
   now: number,
 ) {
   if (
+    !repairSourceCurrent(store, task) ||
     task.status !== 'DONE' ||
     task.activeRun ||
     task.projectId !== entry.projectId ||

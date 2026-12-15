@@ -1,4 +1,5 @@
 import { confirmedEscapePaths, sampleGreenCompletion } from '../store/delivery-audits.js';
+import { requireRepairAuthorization } from '../store/inspections.js';
 import { pairFamilyProblem, reviewFamily } from '../domain/review-family.js';
 import { measureReviewDiff, reviewSizeRule } from '../gate/review-size.js';
 import { changeAudit } from '../gate/change-audit.js';
@@ -224,6 +225,7 @@ export class Workflow {
       c = new Core(this.store, d, this.now);
     try {
       const t = c.task(taskId);
+      requireRepairAuthorization(this.store, t);
       // A task bound to a confirmed check-set version takes its checks from that version only;
       // caller-provided checks are ignored (design 15.7, task 16.22).
       const bound = boundChecks(this.store, taskId);
@@ -270,6 +272,7 @@ export class Workflow {
         changeAuditVersion: 2,
         id: taskId,
         ...options,
+        ...(t.linkedRepair && { validationBase: t.linkedRepair.base.commit }),
         ...(bound ? { checkSetVersion: bound.version, knownFailures: bound.knownFailures } : {}),
         specVersion: t.specVersion,
         policyVersion: c.facts(taskId).currentPolicy!.version,
@@ -1245,6 +1248,17 @@ export class Workflow {
       driver.context = JSON.stringify({
         context,
         objectiveProblems: problems,
+        ...(t.linkedRepair && {
+          importedChange: {
+            base: t.linkedRepair.base.commit,
+            source: t.linkedRepair.source.commit,
+            importedPaths: t.linkedRepair.files.flatMap((f) =>
+              f.previousPath ? [f.previousPath, f.path] : [f.path],
+            ),
+            additionalPaths: t.linkedRepair.additionalPaths,
+            failureEvidence: t.linkedRepair.failure,
+          },
+        }),
         repair:
           t.phase === 'REPAIR'
             ? 'Fix blocking issues only; retain every acceptance condition. Do not expand scope for style suggestions.'

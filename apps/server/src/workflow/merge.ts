@@ -54,6 +54,7 @@ import {
   replayProblems,
   runReplayChecks,
   saveReplay,
+  repairSourceCurrent,
   sourceProblems,
 } from './merge-replay.js';
 import { createCommitTree } from '../git/commit.js';
@@ -417,6 +418,7 @@ export function enqueueMerge(
   if (task.status !== 'DONE') {
     throw new Conflict(`task must be DONE before merge_enqueue (is ${task.status})`);
   }
+  if (!repairSourceCurrent(store, task)) throw new Conflict('repair_reselection_required');
   const override = input.commitMessage ?? task.commitMessageEdit?.text ?? null;
   if (override && scan(override).length)
     throw new Conflict('commit_message_secret: 提交说明包含凭据，请删除后重试');
@@ -1024,6 +1026,8 @@ function advanceMerge(store: Store, input: MergeInput): MergeEntryRow {
     mergeFollowup(store, entry, task, target, why, ids);
     return reload();
   };
+  if (task.linkedRepair && (moved || entry.targetBranch !== task.linkedRepair.base.branch))
+    return reject('repair_reselection_required', [original.id]);
   if (!recovering) {
     const problems = sourceProblems(store, entry, task, original, now);
     if (problems.length) return reject('source_evidence_rejected', problems);

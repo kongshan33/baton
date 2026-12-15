@@ -3,6 +3,7 @@ import { chmodSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { activeOperation, stopOperation, taskBinding } from './operations.js';
 import { Store } from '../store/store.js';
+import { requireRepairAuthorization } from '../store/inspections.js';
 import { MAX_REASSIGNMENTS, STOP_CONFIRM_TIMEOUT_MS } from '../store/migrations.js';
 import {
   computeTaskMetrics,
@@ -457,6 +458,7 @@ export class Core {
   queue(id: string) {
     this.store.tx(() => {
       const t = this.task(id);
+      requireRepairAuthorization(this.store, t);
       if (!['DRAFT', 'PAUSED', 'WAITING_INPUT', 'RECOVERING'].includes(t.status))
         throw new Conflict('task is not queueable');
       if (t.activeRun || this.unresolvedRequests(t).length)
@@ -493,6 +495,7 @@ export class Core {
   ) {
     this.store.tx(() => {
       let t = this.task(id);
+      requireRepairAuthorization(this.store, t);
       if (
         t.status !== 'QUEUED' ||
         t.activeRun ||

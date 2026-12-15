@@ -122,8 +122,12 @@ export async function start(
     commandCenterRpc(app, owner, method, params);
   if (routing) rpc('tasks_cancel', { taskId: h.id });
   rpc('target_branch_set', { projectId: 'p', branch: g(['branch', '--show-current']) });
-  if (push)
-    rpc('git_settings_set', { projectId: 'p', pushRemote: 'receiver', pushAfterMerge: true });
+  // Local-only fixtures have no receiver. Make that choice explicit before draft preflight.
+  rpc('git_settings_set', {
+    projectId: 'p',
+    ...(push ? { pushRemote: 'receiver' } : {}),
+    pushAfterMerge: !!push,
+  });
   rpc('checks_detect', { projectId: 'p' });
   await confirmFixtureCheck(app, owner, 'p', python + " -B -c '" + rule + "'");
   const taskId: string = rpc('tasks_submit', {

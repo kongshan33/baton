@@ -1,5 +1,6 @@
 import { GATE_RULE_PACK_VERSION } from '../domain/evidence-chain.js';
-import { pairFamilyProblem } from '../domain/review-family.js';
+import { requireRepairAuthorization } from '../store/inspections.js';
+import { pairFamilyProblem, repairReviewerProblem } from '../domain/review-family.js';
 import { changeTrace } from '../domain/change-trace.js';
 import { readAcceptanceRuns } from '../store/acceptance-runs.js';
 import { coveringWaivers, type WaiverRecord } from '../domain/waiver.js';
@@ -163,6 +164,16 @@ function candidateMissing(f: GateFacts): string | undefined {
     !f.workspaceAllowed
   )
     return 'authorization';
+  if (
+    task.linkedRepair &&
+    (c.base !== task.linkedRepair.base.commit ||
+      p.validationBase !== c.base ||
+      !!c.scopeViolations?.length ||
+      !c.writerRunId ||
+      !p.checkSetVersion ||
+      !f.requiredChecks?.length)
+  )
+    return 'repair_binding';
   if (f.candidateArchiveSha256 !== c.sha256) return 'archive_hash';
 }
 function reviewMissing(f: GateFacts): string | undefined {
@@ -179,6 +190,13 @@ function reviewMissing(f: GateFacts): string | undefined {
   )
     return r?.ineligibleAt ? 'ineligible' : 'review';
   const kind = r.reviewKind ?? 'independent';
+  if (
+    task.linkedRepair &&
+    (kind !== 'independent' ||
+      !r.independent ||
+      repairReviewerProblem(task, r.integrationId, r.model))
+  )
+    return 'repair_reviewer';
   if (kind === 'same_source') {
     if (r.sameSourceSettingAtStart !== true) return 'same_source_setting_off';
   } else if (!r.independent) {
@@ -989,6 +1007,7 @@ export function validatePipelineGate(
   requestedCandidateId: string,
   now = Date.now(),
 ) {
+  requireRepairAuthorization(store, task);
   const facts = collectGateFacts(store, task, requestedCandidateId);
   if (facts?.v08) facts.v08.evaluatedAt = now;
   const failures = facts

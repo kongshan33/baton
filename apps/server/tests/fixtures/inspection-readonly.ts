@@ -380,8 +380,8 @@ export async function inspectionFixture(t: TestContext, mode: 'scripted' | 'serv
   const sources: InspectionSources = web('inspection_sources', { projectId });
   assert.equal(sources.available, true, 'I5 must install the fixed-commit provider in App');
   assert.deepEqual([...sources.branches].sort(), ['main', 'regression', 'topic']);
-  assert.equal(sources.selectionEnabled, false);
-  assert.equal(sources.repairEnabled, false);
+  assert.equal(sources.selectionEnabled, true);
+  assert.equal(sources.repairEnabled, true);
   function read(inspectionId: string, reportVersion?: string): InspectionView {
     const view: InspectionView = web('inspection_get', {
       projectId,

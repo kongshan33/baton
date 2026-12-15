@@ -491,6 +491,7 @@ export function applyRevision(
     throw new RevisionError(409, 'revision_not_applicable', { state: rev.state });
   const task = store.get<DraftTask>('tasks', rev.taskId);
   if (!task) throw new RevisionError(404, 'task_not_found', { taskId: rev.taskId });
+  if (task.linkedRepair) throw new RevisionError(409, 'repair_reselection_required');
   if (rev.baseSpecVersion !== task.specVersion)
     throw new RevisionError(409, 'spec_version_changed', {
       baseSpecVersion: rev.baseSpecVersion,
@@ -785,6 +786,7 @@ export class Revisions {
   }): ContractRevision {
     return this.store.tx(() => {
       const task = this.task(input.taskId);
+      if (task.linkedRepair) throw new RevisionError(409, 'repair_reselection_required');
       if (task.status === 'DRAFT') {
         throw new RevisionError(409, 'reject_draft', {
           message: tr(

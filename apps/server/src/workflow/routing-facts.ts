@@ -1,6 +1,6 @@
 import { Registry, type IntegrationSnapshot } from '../agents/registry.js';
 import type { Effect, Integration, Pipeline, Review, Task } from '../domain/types.js';
-import { reviewFamily } from '../domain/review-family.js';
+import { repairReviewerProblem, reviewFamily } from '../domain/review-family.js';
 import type { Store } from '../store/store.js';
 import { effectiveSameSourceSetting } from './review-settings.js';
 import {
@@ -22,6 +22,16 @@ const identity = (i: IntegrationSnapshot) => ({
   executable: i.executable ?? i.id,
   modelFamily: i.modelFamily,
 });
+
+function excludedReviewers(task: Task, integrations: IntegrationSnapshot[]) {
+  if (!task.linkedRepair) return undefined;
+  const excluded: Record<string, string> = Object.create(null);
+  for (const i of integrations) {
+    const issue = repairReviewerProblem(task, i.id, i.modelFamily);
+    if (issue) excluded[i.id] = issue;
+  }
+  return excluded;
+}
 
 function qualifies(c: FullRouteCandidate) {
   return c.rejected.every((reason) => reason === 'no_slot');
@@ -72,7 +82,13 @@ export function draftRoles(
       })
     : null;
   const review = routeFull({
-    task: { id: task.id, phase: 'REVIEW', authors: writers, minReviewerIndependence: floor },
+    task: {
+      id: task.id,
+      phase: 'REVIEW',
+      authors: writers,
+      minReviewerIndependence: floor,
+      familyExclusions: excludedReviewers(task, integrations),
+    },
     integrations,
   });
   const byId = new Map(integrations.map((i) => [i.id, i]));
@@ -321,6 +337,7 @@ export function routingTask(
   const first = p?.firstReviewId ? store.get<Review>('reviews', p.firstReviewId) : null;
   const same =
     !floor &&
+    !task.linkedRepair &&
     !high &&
     task.mergeFollowup?.kind !== 'conflict' &&
     effectiveSameSourceSetting(store, task.projectId, task.id).allowed;
@@ -385,6 +402,12 @@ export function routingTask(
       else if (first && family && family === reviewFamily(first.model))
         result.familyExclusions[i.id] = '与首审同模型族 ' + family;
     }
+  }
+  if (task.linkedRepair) {
+    result.familyExclusions = {
+      ...result.familyExclusions,
+      ...excludedReviewers(task, integrations),
+    };
   }
   if (floor && high && !first) {
     // Do not spend the first review on a harness with no independent peer.

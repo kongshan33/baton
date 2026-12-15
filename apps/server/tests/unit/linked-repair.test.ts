@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { collectGateFacts, evaluateGate } from '../../src/core/gate.js';
+import { git } from '../../src/workspace/workspace.js';
 import {
   Conflict,
   type InspectionRecord,
@@ -427,4 +431,109 @@ test('42.6.3 retargeting the project or moving either ref requires a new selecti
     f.g('update-ref', 'refs/heads/' + branch, from, to);
     assertLinkedRepair(f.store, task, record);
   }
+});
+
+test('42.6.3 I6 imports the approved tree and freezes both paths for new checks and review', async (t) => {
+  const { f, web, record, input, original } = await deliveredSource(t);
+  const { projectId } = record;
+  const { taskId }: LinkedRepairReceipt = web('inspection_repair_draft', {
+    ...input,
+    goal: 'Raise the multiplication limit',
+    failure: 'The current CAP of six excludes 3 times 3',
+    acceptance: ['Keep multiplication and raise CAP to nine'],
+  });
+  const draft: DraftView = web('draft_get', { projectId, taskId });
+  assert.ok(draft.task.linkedRepair && record.plan);
+  const link = draft.task.linkedRepair;
+  const current = () => f.task(taskId);
+  const source = () =>
+    f.g(['--no-optional-locks', 'status', '--porcelain', '--untracked-files=all']);
+  const status = source();
+  const heads = () => f.g(['for-each-ref', '--format=%(refname) %(objectname)']);
+  const before = heads();
+  assert.throws(() => f.app.withCore(projectId, (c) => c.queue(taskId)), Conflict);
+  assert.throws(() =>
+    f.app.contracts.startDraft({
+      taskId,
+      decidedBy: 'owner',
+      via: 'command_center',
+      mode: 'confirm',
+    }),
+  );
+  assert.equal(current().workspace, '');
+  assert.throws(() => f.app.dispatch(f.owner, 'draft_get', { taskId }, 'command_center'), {
+    status: 403,
+  });
+  assert.equal(
+    f.app.dispatch(f.owner, 'tasks_get', { taskId }, 'cli').task.linkedRepair,
+    undefined,
+  );
+  assert.equal(draft.startAvailability.defaults.available, false);
+  f.held.add('author');
+  web('tasks_draft_start', {
+    projectId,
+    taskId,
+    mode: 'confirm',
+    intent: 'repair',
+    expectedRevision: draft.revision,
+    idempotencyKey: 'confirm-import',
+    repairDigest: link.repairDigest,
+  });
+  assert.equal(current().workspace, '');
+  await f.until(
+    () => !!current().activeRun || ['FAILED', 'WAITING_INPUT'].includes(current().status),
+  );
+  const { workspace, activeRun } = current();
+  const state = () =>
+    JSON.stringify([
+      current().status,
+      current().error,
+      f.store
+        .all<{ taskId: string; question: string }>('requests')
+        .filter((r) => r.taskId === taskId)
+        .map((r) => r.question),
+    ]);
+  assert.ok(activeRun && workspace && workspace !== f.repo, state());
+  assert.equal(git(workspace, ['rev-parse', 'HEAD']), original.base);
+  assert.equal(git(workspace, ['write-tree']), record.plan.source.tree);
+  assert.equal(
+    git(workspace, ['show', ':calc.py']),
+    f.g(['show', record.plan.source.commit + ':calc.py']),
+  );
+  // Script an additional change inside the still-owned developer attempt.
+  writeFileSync(join(workspace, 'limits.py'), 'CAP = 9\n');
+  f.release('author', activeRun);
+  await f.until(() => ['DONE', 'FAILED', 'WAITING_INPUT', 'CANCELLED'].includes(current().status));
+  await f.app.finishBackgroundWork();
+  const pipeline = f.app.flow.get(taskId);
+  assert.equal(current().status, 'DONE', state());
+  assert.ok(pipeline.candidateId && pipeline.candidateId !== original.id);
+  const facts = collectGateFacts(f.store, current(), pipeline.candidateId)!;
+  assert.equal(facts.candidate?.base, original.base);
+  assert.deepEqual(
+    git(workspace, ['diff', '--name-only', original.base, facts.candidate!.tree]).split('\n'),
+    ['calc.py', 'limits.py'],
+  );
+  assert.ok(
+    facts.checkRuns.length &&
+      facts.checkRuns.every((c) => c?.taskId === taskId && c.candidateId === pipeline.candidateId),
+  );
+  assert.ok(
+    facts.review?.independent &&
+      facts.review.taskId === taskId &&
+      facts.review.candidateId === pipeline.candidateId,
+  );
+  assert.equal(facts.review.integrationId, 'reviewer');
+  for (const patch of [{ model: 'gpt-4o' }, { model: null }, { integrationId: 'author' }]) {
+    const altered = evaluateGate({ ...facts, review: { ...facts.review, ...patch } });
+    assert.ok(altered.failures.some((x) => x.missing === 'repair_reviewer'));
+  }
+  assert.ok(
+    evaluateGate({ ...facts, candidate: original }).failures.some(
+      (x) => x.condition === 'candidate_current',
+    ),
+  );
+  assert.equal(source(), status);
+  assert.equal(heads(), before);
+  assert.deepEqual(readInspection(f.store, record.inspectionId), record);
 });

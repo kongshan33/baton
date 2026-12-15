@@ -23,6 +23,12 @@ import {
   materializeInspection,
   verifyInspectionTree,
 } from '../workspace/inspection.js';
+import {
+  selectionOptions,
+  selectionSnapshot,
+  selectionFreshness,
+  materializeSelection,
+} from '../workspace/inspection-selection.js';
 import { inspectionCopy } from '../workspace/inspection-copy.js';
 import { inspectionAuthors } from './inspection-authors.js';
 import {
@@ -40,6 +46,21 @@ type Work = ReturnType<typeof inspectionWork>[number];
 type Check = Awaited<ReturnType<typeof startInspectionCheck>>;
 type Active = { done: Promise<void>; result?: Check | null };
 type Copy = ReturnType<typeof inspectionCopy>;
+
+/** Rebuild exactly the choices originally confirmed, even if other files have changed. */
+export function inspectionInput(plan: InspectionPlan): InspectionSelection {
+  const input = { baseBranch: plan.base.branch, sourceBranch: plan.source.branch };
+  if (plan.kind === 'commit' && !plan.selection) return input;
+  if (plan.kind !== 'selection' || !plan.selection) throw new Error('invalid inspection manifest');
+  const { head, entries } = plan.selection;
+  return {
+    ...input,
+    workspace: {
+      head,
+      entries: entries.map(({ path, version, digest }) => ({ path, version, digest })),
+    },
+  };
+}
 
 function evidence(
   checks: InspectionEvidence['checks'],
@@ -84,18 +105,25 @@ function bindWorkflow(
   let stopping = false;
 
   function plan(projectId: string, selection: InspectionSelection): InspectionPlan {
-    const snapshot = inspectionSnapshot(store, projectId, selection);
-    const authors = inspectionAuthors(store, projectId, snapshot);
-    const review = selectReviewer?.(store, authors, projectId) ?? null;
+    const snapshot = selection.workspace
+      ? selectionSnapshot(store, projectId, selection)
+      : inspectionSnapshot(store, projectId, selection);
+    const authors: InspectionPlan['authors'] = selection.workspace
+      ? { status: 'unknown', evidenceRef: null, excludedIntegrations: [], excludedFamilies: [] }
+      : inspectionAuthors(store, projectId, snapshot);
+    const review = selection.workspace
+      ? null
+      : (selectReviewer?.(store, authors, projectId) ?? null);
     const checks = planInspectionChecks(store, projectId);
     const limitations: string[] = [];
     if (authors.status !== 'verified') limitations.push('无法核验全部改动作者，不能证明审查独立');
-    if (!selectReviewer) limitations.push(nativeReviewUnavailable);
+    if (selection.workspace) limitations.push('工作区选区仅执行离线检查，不能核验作者或转为修复');
+    else if (!selectReviewer) limitations.push(nativeReviewUnavailable);
     else if (!review) limitations.push('没有符合只读认证与作者排除条件的项目审查者');
     else if (!reviewFamily(review.family)) limitations.push('审查模型族未知');
     if (snapshot.files.some((f) => f.binary)) limitations.push('二进制差异未覆盖审查');
     return {
-      kind: 'commit',
+      kind: selection.workspace ? 'selection' : 'commit',
       projectId,
       ...snapshot,
       authors,
@@ -182,10 +210,7 @@ function bindWorkflow(
     const pinned = record.plan!;
     let copy: Copy;
     try {
-      const current = plan(ticket.projectId, {
-        baseBranch: pinned.base.branch,
-        sourceBranch: pinned.source.branch,
-      });
+      const current = plan(ticket.projectId, inspectionInput(pinned));
       if (snapshotDigest(current) !== ticket.snapshotDigest) throw new Error('approval changed');
       copy = inspectionCopy(store, directory, ticket, true);
     } catch {
@@ -200,7 +225,8 @@ function bindWorkflow(
     }
     try {
       copy.initialize();
-      materializeInspection(store, pinned, copy.source);
+      if (pinned.kind === 'selection') materializeSelection(store, pinned, copy.source);
+      else materializeInspection(store, pinned, copy.source);
     } catch {
       return finish(ticket, copy, 'inspection_materialization_failed');
     }
@@ -255,6 +281,7 @@ function bindWorkflow(
   }
 
   return {
+    selectionOptions: (projectId) => selectionOptions(store, projectId),
     sources(projectId) {
       const { branches, defaultBase } = inspectionRepository(store, projectId);
       return { branches, defaultBase };
@@ -268,7 +295,9 @@ function bindWorkflow(
         snapshotDigest(record.plan) !== record.snapshotDigest
       )
         return 'unknown';
-      return inspectionFreshness(store, record.plan);
+      return record.plan.kind === 'selection'
+        ? selectionFreshness(store, record.plan)
+        : inspectionFreshness(store, record.plan);
     },
     advance(draining, admit) {
       stopping = draining;
