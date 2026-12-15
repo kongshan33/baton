@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useI18n } from '../i18n';
 import type { InspectionPlan, InspectionSources } from '../types';
+import { inspectionCheckLabel, inspectionExplanation } from './inspectionText';
 import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
@@ -168,7 +169,7 @@ export function InspectionPlanDetails({ plan }: { plan: InspectionPlan }) {
   const { authors, review } = plan;
   const excluded = useExclusionLabels();
   const verified = authors.status === 'verified' && !!authors.evidenceRef;
-  const limits = [...plan.limitations];
+  const limits = plan.limitations.map(inspectionExplanation);
   if (!verified)
     limits.push(
       tr(
@@ -226,7 +227,7 @@ export function InspectionPlanDetails({ plan }: { plan: InspectionPlan }) {
           <ul className={s.exclusions}>
             {plan.excluded.map((item, index) => (
               <li key={index}>
-                {excluded[item.kind]} · {item.reason}
+                {excluded[item.kind]} · {inspectionExplanation(item.reason)}
               </li>
             ))}
             {!plan.excluded.length && (
@@ -251,9 +252,17 @@ export function InspectionPlanDetails({ plan }: { plan: InspectionPlan }) {
               <dd>
                 v{plan.checkSetVersion} · {plan.checks.length}{' '}
                 {tr('项', plan.checks.length === 1 ? 'check' : 'checks')}
-                {plan.checks.map(({ id, label }) => (
-                  <div key={id}>{label || id}</div>
-                ))}
+                {plan.checks.map((check) => {
+                  const title = inspectionCheckLabel(check);
+                  return check.label && title !== check.label ? (
+                    <details key={check.id}>
+                      <summary>{title}</summary>
+                      <code>{check.label}</code>
+                    </details>
+                  ) : (
+                    <div key={check.id}>{title}</div>
+                  );
+                })}
               </dd>
             </div>
             <div>
@@ -297,7 +306,7 @@ export function InspectionPlanDetails({ plan }: { plan: InspectionPlan }) {
           {!!limits.length && (
             <div className={s.warning}>
               <strong className={a.calloutTitle}>{tr('检查受限', 'Limited inspection')}</strong>
-              {limits.map((limit, index) => (
+              {[...new Set(limits)].map((limit, index) => (
                 <span key={index}>{limit}</span>
               ))}
             </div>

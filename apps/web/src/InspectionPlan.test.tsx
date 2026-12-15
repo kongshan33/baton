@@ -75,6 +75,27 @@ describe('42.6.1 local branch selection', () => {
 });
 
 describe('42.6.1 fixed-commit preview', () => {
+  it('keeps the bound check digest accessible and explains the service restriction before start', async () => {
+    const label = 'test · user:fixture · ' + 'a'.repeat(64);
+    render(
+      <InspectionPlanDetails
+        plan={{
+          ...plan,
+          checks: [{ id: 'user:fixture', label }],
+          excluded: [{ kind: 'staged', reason: 'commit_only' }],
+          review: null,
+          limitations: ['原生审查暂未开放，当前驱动无法隔离宿主凭据或按检查清除审查输入'],
+        }}
+      />,
+    );
+    expect(document.body).toHaveTextContent('暂存改动 · 仅检查已提交的内容');
+    expect(document.body).toHaveTextContent('原生审查暂未开放');
+    expect(document.body).not.toHaveTextContent(/可能消耗模型额度|commit_only/);
+    expect(screen.getByText(label)).not.toBeVisible();
+    await userEvent.setup().click(screen.getByText('test · user:fixture'));
+    expect(screen.getByText(label)).toBeVisible();
+  });
+
   it('shows both commits, exact checks, exclusions and possible model usage before authorization', () => {
     render(<InspectionPlanDetails plan={plan} />);
     expect(screen.getByText(plan.source.commit)).toBeVisible();

@@ -1,7 +1,8 @@
 import { spawn, spawnSync, type ChildProcessByStdio } from 'node:child_process';
 import {
   closeSync,
-  cpSync,
+  constants,
+  copyFileSync,
   fsyncSync,
   lstatSync,
   mkdirSync,
@@ -151,7 +152,13 @@ function profile(directory: string, readable: string[], denied: string[], temp: 
     '/usr/local/bin',
     '/usr/local/lib',
   ];
-  const files = [realpathSync(process.execPath), '/dev/null', '/dev/random', '/dev/urandom'];
+  const files = [
+    realpathSync(process.execPath),
+    '/private/var/select/sh',
+    '/dev/null',
+    '/dev/random',
+    '/dev/urandom',
+  ];
   const subpaths = (paths: string[]) =>
     paths.map((p) => '(subpath ' + sbplString(p) + ')').join(' ');
   // The normal offline profile permits loopback and host reads. Inspections admit neither.
@@ -165,6 +172,9 @@ function profile(directory: string, readable: string[], denied: string[], temp: 
     '(deny signal)',
     '(allow signal (target self))',
     '(deny file-read*)',
+    // macOS needs the root vnode to start a process and /bin/sh reads
+    // its system selector. Literal matches never grant a subtree.
+    '(allow file-read-data (literal "/"))',
     '(allow file-read* ' +
       subpaths(tools) +
       ' ' +
@@ -235,6 +245,19 @@ async function supervise(
   });
 }
 
+// Recursive fs.cpSync creates directories using the process umask. Create
+// every level privately, without changing the service-wide umask.
+function copyInspectionTree(source: string, destination: string) {
+  mkdirSync(destination, { mode: 0o700 });
+  for (const entry of readdirSync(source, { withFileTypes: true })) {
+    const from = join(source, entry.name);
+    const to = join(destination, entry.name);
+    if (entry.isDirectory()) copyInspectionTree(from, to);
+    else if (entry.isFile()) copyFileSync(from, to, constants.COPYFILE_EXCL);
+    else throw new Error('unexpected inspection entry');
+  }
+}
+
 export async function runInspectionCheck(job: Job): Promise<Result> {
   const { store, plan, ticket, index, cwd, command, timeout } = job;
   const id = plan.checks[index].id;
@@ -264,7 +287,7 @@ export async function runInspectionCheck(job: Job): Promise<Result> {
     const controlDir = join(stage, 'control'),
       logDir = join(stage, 'logs');
     if (!verifyInspectionTree(plan, cwd)) return skip('inspection_tree_changed');
-    cpSync(cwd, tree, { recursive: true, force: false, errorOnExist: true });
+    copyInspectionTree(cwd, tree);
     if (!verifyInspectionTree(plan, tree)) return skip('inspection_tree_changed');
     for (const dir of [temp, logDir, controlDir]) mkdirSync(dir, { mode: 0o700 });
 
@@ -330,12 +353,16 @@ export async function runInspectionCheck(job: Job): Promise<Result> {
     )
       return skip('checker_runtime_unavailable');
     if (
-      spawnSync(argv[0], [...argv.slice(1), 'test -r . && ! test -r ../control'], {
-        cwd: tree,
-        env: clean,
-        timeout: 5000,
-        stdio: 'ignore',
-      }).status !== 0
+      spawnSync(
+        argv[0],
+        [
+          ...argv.slice(1),
+          'test -r . && ! test -r ../control && ! test -r "$1" && ! test -r "$2"',
+          'inspection-probe',
+          ...denied,
+        ],
+        { cwd: tree, env: clean, timeout: 5000, stdio: 'ignore' },
+      ).status !== 0
     )
       return skip('sandbox_unavailable');
 

@@ -38,7 +38,7 @@ function reported(view: InspectionView) {
     report.checks.map((c) => c.id),
     ['user:fixture'],
   );
-  assert.ok(report.checks[0].evidenceRef);
+  assert.ok(report.checks[0].evidenceRef, report.checks[0].reason ?? undefined);
   return report;
 }
 
@@ -158,7 +158,7 @@ test('42.6.1 42.8.1 offline pass and scripted review survive restart without tru
   assert.equal(report.checks[0].outcome, 'passed');
   assert.equal(report.conclusion, 'limited');
   assert.notEqual(report.review.independence, 'independent');
-  assert.equal(report.review.outcome, 'passed');
+  assert.equal(report.review.outcome, 'passed', report.review.reason ?? undefined);
   assert.ok(report.review.evidenceRef);
   assert.deepEqual(
     f.reviews.map((r) => r.value),
@@ -219,6 +219,26 @@ test('42.6.1 42.8.1 offline pass and scripted review survive restart without tru
   f.clean('expired evidence and preserved receipt');
 });
 
+test('42.6.1 service excludes native review before confirmation and runs only the offline check', async (t) => {
+  const f = await inspectionFixture(t, 'service');
+  const preview = f.preview();
+  assert.equal(preview.plan?.review, null);
+  const reason = preview.plan?.limitations.find((text) => text.includes('原生审查'));
+  assert.ok(reason);
+  f.start(preview);
+  await f.restart();
+  const view = await f.finish(preview.inspectionId);
+  const report = reported(view);
+  assert.equal(report.checks[0].outcome, 'passed', report.checks[0].reason ?? undefined);
+  assert.equal(report.conclusion, 'limited');
+  assert.equal(report.review.outcome, 'not_run');
+  assert.equal(report.review.reason, reason);
+  assert.equal(report.review.evidenceRef, null);
+  assert.deepEqual(f.reviews, []);
+  denyWrites(f, view);
+  f.clean('service offline only');
+});
+
 test('42.6.1 42.8.1 a failing fixed commit produces a located finding and no delivery', async (t) => {
   const f = await inspectionFixture(t);
   const preview = f.preview('regression');
@@ -226,7 +246,7 @@ test('42.6.1 42.8.1 a failing fixed commit produces a located finding and no del
   const view = await f.finish(preview.inspectionId);
   const report = reported(view);
   assert.equal(report.checks[0].outcome, 'failed');
-  assert.equal(report.review.outcome, 'findings');
+  assert.equal(report.review.outcome, 'findings', report.review.reason ?? undefined);
   assert.ok(report.review.evidenceRef);
   assert.equal(report.conclusion, 'findings');
   assert.ok(

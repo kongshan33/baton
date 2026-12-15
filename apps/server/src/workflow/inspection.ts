@@ -30,7 +30,11 @@ import {
   reconcileInspectionCheck,
   startInspectionCheck,
 } from './inspection-checks.js';
-import { inspectionReviewTurn, planInspectionReview } from './inspection-review.js';
+import {
+  inspectionReviewTurn,
+  nativeReviewUnavailable,
+  planInspectionReview,
+} from './inspection-review.js';
 
 type Work = ReturnType<typeof inspectionWork>[number];
 type Check = Awaited<ReturnType<typeof startInspectionCheck>>;
@@ -50,12 +54,31 @@ function evidence(
   return { checks, review, findings, limitations, artifactRefs };
 }
 
-/** The controller is the only writer. Async check callbacks publish to memory only.
- * A recovered claim can reconcile existing work, never launch another executor. */
 export function createInspectionProvider(
   store: Store,
   directory: string,
   drivers: DriverFactory,
+): InspectionProvider {
+  return bindWorkflow(store, directory, drivers, planInspectionReview);
+}
+
+/** The shared native queue cannot erase inputs per inspection. Exclude it
+ * before confirmation and capacity accounting. Keep the driver for reconciliation. */
+export function createNativeInspectionProvider(
+  store: Store,
+  directory: string,
+  drivers: DriverFactory,
+): InspectionProvider {
+  return bindWorkflow(store, directory, drivers, null);
+}
+
+/** The controller is the only writer. Async check callbacks publish to memory only.
+ * A recovered claim can reconcile existing work, never launch another executor. */
+function bindWorkflow(
+  store: Store,
+  directory: string,
+  drivers: DriverFactory,
+  selectReviewer: typeof planInspectionReview | null,
 ): InspectionProvider {
   const active = new Map<string, Active>();
   let stopping = false;
@@ -63,11 +86,12 @@ export function createInspectionProvider(
   function plan(projectId: string, selection: InspectionSelection): InspectionPlan {
     const snapshot = inspectionSnapshot(store, projectId, selection);
     const authors = inspectionAuthors(store, projectId, snapshot);
-    const review = planInspectionReview(store, authors, projectId);
+    const review = selectReviewer?.(store, authors, projectId) ?? null;
     const checks = planInspectionChecks(store, projectId);
     const limitations: string[] = [];
     if (authors.status !== 'verified') limitations.push('无法核验全部改动作者，不能证明审查独立');
-    if (!review) limitations.push('没有符合只读认证与作者排除条件的项目审查者');
+    if (!selectReviewer) limitations.push(nativeReviewUnavailable);
+    else if (!review) limitations.push('没有符合只读认证与作者排除条件的项目审查者');
     else if (!reviewFamily(review.family)) limitations.push('审查模型族未知');
     if (snapshot.files.some((f) => f.binary)) limitations.push('二进制差异未覆盖审查');
     return {

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import { useI18n } from '../i18n';
 import type { InspectionPlan, InspectionReport as Report, InspectionView } from '../types';
 import { InspectionFiles, useExclusionLabels } from './InspectionPlan';
+import { inspectionCheckLabel, inspectionExplanation } from './inspectionText';
 import b from '../styles/button.module.css';
 import s from './InspectionReport.module.css';
 
@@ -91,10 +92,17 @@ function Evidence({ plan, report }: { plan: InspectionPlan; report: Report }) {
         <InspectionFiles files={plan.files} />
         {plan.excluded.map((entry, i) => (
           <p key={i}>
-            {exclusions[entry.kind]} · {entry.reason}
+            {exclusions[entry.kind]} · {inspectionExplanation(entry.reason)}
           </p>
         ))}
         <h3>{tr('固定版本', 'Fixed versions')}</h3>
+        {plan.checks.map((check) =>
+          check.label && check.label !== inspectionCheckLabel(check) ? (
+            <p key={check.id}>
+              <code>{check.label}</code>
+            </p>
+          ) : null,
+        )}
         <p>
           {tr('比较基线', 'Baseline')} · <code>{plan.base.commit}</code>
         </p>
@@ -172,7 +180,9 @@ function Check({ label, check }: { label: string; check?: Report['checks'][numbe
   return (
     <Result label={label} tone={failed ? 'fail' : passed ? 'pass' : 'limited'}>
       {outcome()}
-      {check?.reason && <> · {check.reason}</>}
+      {check?.reason && !(failed && check.reason === 'check_failed') && (
+        <> · {inspectionExplanation(check.reason)}</>
+      )}
     </Result>
   );
 }
@@ -250,11 +260,15 @@ export function InspectionReport({ view, onReselect, readControl }: Props) {
     rows.length === checks.length &&
     byId.size === checks.length &&
     rows.every(({ check }) => check?.outcome === 'passed' && check.evidenceRef);
-  const limits = [...new Set([...plan.limitations, ...report.limitations])];
+  const limits = [...plan.limitations, ...report.limitations];
   if (plan.files.some((file) => file.binary))
-    limits.push(
-      tr('二进制文件的内容未完整审查。', 'Binary file contents were not fully reviewed.'),
-    );
+    limits.push(tr('含二进制文件，检查覆盖受限。', 'Binary files limit inspection coverage.'));
+  // These reasons already appear beside the affected check or review.
+  const explained = new Set(
+    rows.flatMap(({ id, check }) => (check?.reason ? [id + ' · ' + check.reason] : [])),
+  );
+  if (review.reason) explained.add(review.reason);
+  const otherLimits = limits.filter((line) => !explained.has(line)).map(inspectionExplanation);
   const hasFindings =
     report.conclusion === 'findings' ||
     findings.length > 0 ||
@@ -344,7 +358,7 @@ export function InspectionReport({ view, onReselect, readControl }: Props) {
             <h2>{tr('检查结果', 'Check results')}</h2>
             <ul className={s.box}>
               {rows.map(({ id, label, check }) => (
-                <Check key={id} label={label || id} check={check} />
+                <Check key={id} label={inspectionCheckLabel({ id, label })} check={check} />
               ))}
               <Result
                 label={tr('审查记录', 'Review record')}
@@ -358,7 +372,7 @@ export function InspectionReport({ view, onReselect, readControl }: Props) {
                     : clean
                       ? tr('独立审查通过', 'Independent review passed')
                       : tr('仅供参考', 'For reference only')}
-                {review.reason && <> · {review.reason}</>}
+                {review.reason && <> · {inspectionExplanation(review.reason)}</>}
                 <br />
                 {independence}
               </Result>
@@ -379,10 +393,10 @@ export function InspectionReport({ view, onReselect, readControl }: Props) {
               ))}
             </section>
           )}
-          {limits.length > 0 && (
+          {otherLimits.length > 0 && (
             <section>
               <h2>{tr('仍需留意', 'Limitations')}</h2>
-              {limits.map((text, i) => (
+              {[...new Set(otherLimits)].map((text, i) => (
                 <p key={i} className={s.note}>
                   {text}
                 </p>

@@ -29,6 +29,8 @@ type Turn =
   | { state: 'unknown' }
   | ({ state: 'stopped' } & Pick<InspectionEvidence, 'review' | 'findings'>);
 type Reviewer = NonNullable<InspectionPlan['review']>;
+export const nativeReviewUnavailable =
+  '原生审查暂未开放，当前驱动无法隔离宿主凭据或按检查清除审查输入';
 
 function skipped(reason: string): Turn {
   return {
@@ -397,7 +399,12 @@ export function inspectionReviewTurn(
   workspace: string,
   action: 'launch' | 'poll' | 'cancel',
 ): Turn {
-  if (!plan.review) return skipped('没有符合只读认证与作者排除条件的项目审查者');
+  if (!plan.review)
+    return skipped(
+      plan.limitations.includes(nativeReviewUnavailable)
+        ? nativeReviewUnavailable
+        : '没有符合只读认证与作者排除条件的项目审查者',
+    );
   const reviewer = plan.review;
   const runId = ticket.attempt;
   const launch = effect(ticket, plan, 'launch');
@@ -412,8 +419,7 @@ export function inspectionReviewTurn(
       // read host provider settings. The four reviewer observations do not
       // attest isolation of those inputs or per-inspection erasure. Do not
       // hand it the patch. Already dispatched work still needs reconciliation.
-      if (driver instanceof NativeDriver)
-        return skipped('当前原生驱动无法隔离宿主凭据或按检查清除审查输入');
+      if (driver instanceof NativeDriver) return skipped(nativeReviewUnavailable);
       const config = current(store, driver, reviewer);
       if (
         !config ||

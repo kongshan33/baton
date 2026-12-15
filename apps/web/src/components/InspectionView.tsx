@@ -6,6 +6,7 @@ import b from '../styles/button.module.css';
 import p from '../styles/page.module.css';
 import { InspectionPicker, InspectionPlanDetails } from './InspectionPlan';
 import { InspectionReport } from './InspectionReport';
+import { inspectionCheckLabel, inspectionExplanation } from './inspectionText';
 import {
   canCancel,
   canStart,
@@ -58,7 +59,7 @@ function Progress({ view }: { view: RecordView }) {
           <strong>
             {tr('已授权的离线检查', 'Authorized offline checks')} · v{plan.checkSetVersion}
           </strong>
-          <p>{plan.checks.map((c) => c.label || c.id).join(tr('、', ', '))}</p>
+          <p>{plan.checks.map(inspectionCheckLabel).join(tr('、', ', '))}</p>
         </li>
         <li>
           <strong>{tr('只读审查', 'Read-only review')}</strong>
@@ -341,7 +342,7 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
                 view.failure &&
                 view.failure !== 'authorization_changed' && (
                   <p className={s.warning} role="alert">
-                    {view.failure}
+                    {inspectionExplanation(view.failure)}
                   </p>
                 )}
               <footer className={s.actions}>

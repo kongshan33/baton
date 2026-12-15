@@ -28,6 +28,7 @@ import type {
 } from '../../src/server/types.js';
 import { inspectionWork } from '../../src/store/inspections.js';
 import { Store } from '../../src/store/store.js';
+import { createNativeInspectionProvider } from '../../src/workflow/inspection.js';
 import { git } from '../../src/workspace/workspace.js';
 import { confirmFixtureCheck } from '../support/confirmed-check.js';
 import { ScriptedDriver } from '../support/scenario.js';
@@ -38,7 +39,7 @@ import { prepare } from './inspection.js';
 const command = 'test ! -e local.txt && test ! -e ignored.txt && test "$(cat value.txt)" -gt 0';
 const marker = 'D5-UNSELECTED-';
 
-function repositories(root: string) {
+function repositories(root: string, nested: boolean) {
   const repo = join(root, 'source');
   const remote = join(root, 'receiver.git');
   mkdirSync(repo);
@@ -56,6 +57,12 @@ function repositories(root: string) {
   }
   writeFileSync(join(repo, '.gitignore'), 'ignored.txt\n');
   g('add', '--', '.gitignore');
+  if (nested) {
+    // Also exercise the private mode and Git executable bit below the root.
+    mkdirSync(join(repo, 'src'));
+    writeFileSync(join(repo, 'src', 'example'), 'example\n', { mode: 0o755 });
+    g('add', '--', 'src/example');
+  }
   const main = commit(1, 'test(inspection): seed a passing baseline');
   g('tag', 'baseline');
   g('clone', '--bare', '--quiet', '--no-hardlinks', repo, remote);
@@ -191,7 +198,7 @@ export function confirmation(view: InspectionView, idempotencyKey: string): Conf
   return { projectId, inspectionId, version, snapshotDigest, idempotencyKey };
 }
 
-export async function inspectionFixture(t: TestContext) {
+export async function inspectionFixture(t: TestContext, mode: 'scripted' | 'service' = 'scripted') {
   // Never redirect fixture setup to an inherited Git directory, worktree or index.
   for (const key of [
     'GIT_DIR',
@@ -227,7 +234,7 @@ export async function inspectionFixture(t: TestContext) {
     }
     rmSync(root, { recursive: true, force: true });
   });
-  const source = repositories(root);
+  const source = repositories(root, mode === 'service');
   const { repo, remote, g } = source;
   const { projectId } = prepare;
   provision(directory, [{ id: 'owner', role: 'owner', projects: [projectId] }]);
@@ -340,8 +347,15 @@ export async function inspectionFixture(t: TestContext) {
     assert.equal(id, reviewer.id);
     return new Reader(join(directory, 'scripted.sqlite'), currentReviewer(), 'normal');
   }
-  // I5 installs the workflow in App. Never substitute a provider or a check runner here.
-  app = new App(store, directory, drivers);
+  // Use the same workflow and real offline runner in both modes. The service
+  // must not plan or launch even the fully qualified scripted reviewer.
+  const openApp = () =>
+    mode === 'service'
+      ? new App(store, directory, drivers, {
+          inspections: createNativeInspectionProvider(store, directory, drivers),
+        })
+      : new App(store, directory, drivers);
+  app = openApp();
   const web = (name: string, args: Record<string, unknown>) =>
     app.dispatch(owner, name, args, 'command_center', 'inspection-fixture');
   await confirmFixtureCheck(app, owner, projectId, command);
@@ -450,7 +464,7 @@ export async function inspectionFixture(t: TestContext) {
     await app.finishBackgroundWork();
     store.close();
     store = open();
-    app = new App(store, directory, drivers);
+    app = openApp();
   }
   function clean(label: string) {
     unchanged(label);

@@ -45,7 +45,7 @@ function fixture(t: TestContext) {
     advance: () => assert.fail('no executor'),
     drain: async () => {},
   };
-  const open = (inspections?: InspectionProvider) =>
+  const open = (inspections: InspectionProvider | null = null) =>
     new App(
       h.store,
       h.dir,

@@ -71,6 +71,7 @@ import { fleetAgents } from './fleet.js';
 import { recoveryHandlers } from './resolve-action.js';
 import { bindRecovery } from './recovery-bridge.js';
 import { bindInspections, guardInspectionTarget } from './inspections.js';
+import { createInspectionProvider } from '../workflow/inspection.js';
 import { cancelInspection } from '../store/inspections.js';
 import { recoveryInFlight } from '../store/recovery.js';
 import { taskStopReceipt } from './task-stop.js';
@@ -337,8 +338,8 @@ export type RpcHandler = (ctx: RpcContext, args: Record<string, any>) => unknown
 export type RpcHandlerMap = Record<string, RpcHandler>;
 
 export interface AppOptions {
-  /** Installed at I5. Without the fixed-commit provider admission stays closed. */
-  inspections?: InspectionProvider;
+  /** Defaults to the fixed-commit workflow. Explicit null keeps admission closed. */
+  inspections?: InspectionProvider | null;
   observationClock?: () => number;
   auditDraw?: () => number;
   workflowClock?: () => number;
@@ -483,7 +484,8 @@ export class App {
     this.caches.onReady(({ projectId, lockfileHash, jobId }) =>
       this.recovery.ready(projectId, lockfileHash, jobId),
     );
-    this.inspections = bindInspections(this, options.inspections);
+    const { inspections = createInspectionProvider(store, directory, drivers) } = options;
+    this.inspections = bindInspections(this, inspections ?? undefined);
     this.registerAll(this.inspections.handlers);
     this.registerAll(checkHandlers(this));
     this.registerAll(this.systemHandlers());

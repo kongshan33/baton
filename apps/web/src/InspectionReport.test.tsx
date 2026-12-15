@@ -23,6 +23,26 @@ function open(overrides: Partial<InspectionView> = {}) {
 }
 
 describe('42.6.1 fixed-commit read-only report', () => {
+  it('explains a skipped offline check once and keeps the full definition in evidence', async () => {
+    const label = 'test · test · ' + 'd'.repeat(64);
+    const { user } = open({
+      plan: { ...plan, checks: [{ id: 'test', label }] },
+      report: {
+        ...report,
+        conclusion: 'limited',
+        checks: [
+          { id: 'test', outcome: 'not_run', evidenceRef: null, reason: 'sandbox_unavailable' },
+        ],
+        limitations: ['test · sandbox_unavailable'],
+      },
+    });
+    expect(screen.getByText('test · test')).toBeVisible();
+    expect(screen.getByText(/未运行 · 无法确认离线隔离/)).toBeVisible();
+    expect(document.body).not.toHaveTextContent(/sandbox_unavailable|独立审查通过/);
+    await user.click(screen.getByText('查看所选改动与证据'));
+    expect(screen.getByText(label)).toBeVisible();
+  });
+
   it('keeps a clean result read-only, with the exact commits and evidence behind the summary', async () => {
     const { read, onReselect, user } = open();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('本次检查未发现问题');

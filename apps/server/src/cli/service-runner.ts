@@ -21,6 +21,7 @@ import type { Principal } from '../server/types.js';
 import { openBrowser } from './browser.js';
 import { launchMenubar } from './menubar.js';
 import { ensureSandboxSelftest } from '../workspace/selftest.js';
+import { createNativeInspectionProvider } from '../workflow/inspection.js';
 const LOG_LIMIT = 5 * 1024 * 1024;
 export const logPath = (directory: string) => resolve(directory, 'logs', 'service.log');
 /** Keeps one previous log file so the service log stays bounded. */
@@ -93,7 +94,9 @@ export async function runService(directory: string, options: RunOptions = {}) {
       undefined,
       store,
     );
-  const app = new App(store, directory, factory);
+  const app = new App(store, directory, factory, {
+    inspections: createNativeInspectionProvider(store, directory, factory),
+  });
   const runCoordinatorCertify = (config: Integration, signal: AbortSignal) =>
     certifyCoordinatorCapabilities(store, config, directory, { signal }).then(() => undefined);
   app.integrations.setCoordinatorCertifier(runCoordinatorCertify);
