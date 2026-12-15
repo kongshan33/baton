@@ -725,6 +725,19 @@
   background: var(--gray-50);
 }
 
+.progressTime {
+  display: inline-block;
+  margin-inline-start: 10px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 640px) {
+  .progressTime {
+    display: block;
+    margin-inline-start: 0;
+  }
+}
+
 .recent ol {
   margin: 10px 0 0;
   padding: 0;

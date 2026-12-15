@@ -128,8 +128,29 @@ export function useTodayProjection(
   const today = useQuery({
     queryKey,
     enabled,
-    queryFn: ({ signal }) =>
-      readToday({ projectId, ...(acceptanceOnly ? { section: 'acceptance' } : {}) }, signal),
+    queryFn: async ({ signal }) => {
+      const next = await readToday(
+        { projectId, ...(acceptanceOnly ? { section: 'acceptance' } : {}) },
+        signal,
+      );
+      const previous = client.getQueryData<TodayView>(queryKey)?.projection;
+      // An unchanged snapshot includes any additional pages the user has opened.
+      return previous && previous.snapshotId === next.projection?.snapshotId
+        ? { ...next, projection: previous }
+        : next;
+    },
+    // Same-session report corrections need not change the task status or emit an event.
+    refetchInterval: (query) =>
+      !acceptanceOnly &&
+      query.state.data?.projection?.sections.processing?.items.some(
+        (row) =>
+          row.status === 'RUNNING' ||
+          row.status === 'RECOVERING' ||
+          row.status === 'QUEUED' ||
+          !!row.mergeEntryId,
+      )
+        ? 5000
+        : false,
     gcTime: 0,
   });
   const [loading, setLoading] = useState<TodaySection | null>(null);

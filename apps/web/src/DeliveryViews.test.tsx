@@ -703,6 +703,31 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(loader).not.toHaveBeenCalled();
   });
 
+  it('explains exhausted attempts after a repair without labeling it as a timeout', async () => {
+    const summary = '已用完 6 次执行额度，未能启动修复后复审';
+    installService({
+      tasks_get: () => ({
+        task: {
+          id: 't-101',
+          projectId: 'p',
+          status: 'FAILED',
+          phase: 'REVIEW',
+          specVersion: 1,
+          error: 'attempt or time budget exhausted',
+        },
+        progress: { summary, failure: true },
+        activity: [
+          { at: 2, label: '改动检查全部通过（4/4）' },
+          { at: 1, label: '修复已结束' },
+        ],
+      }),
+      task_report_get: () => baseReport({ l0: '已失败', canEnqueue: false }),
+    });
+    renderWithQuery(<ReportView taskId="t-101" project={project} />);
+    expect(await screen.findByText(summary)).toBeVisible();
+    expect(screen.getByText('修复已结束 · 改动检查全部通过（4/4）')).toBeVisible();
+    expect(screen.queryByText(/审查超时/)).toBeNull();
+  });
   it('shows the bound timeout reason above collapsed stop evidence on failed reports', async () => {
     installService({
       tasks_get: () => ({

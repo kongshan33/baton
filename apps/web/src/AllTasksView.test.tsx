@@ -28,6 +28,31 @@ function row(overrides: Partial<TaskListRow> & { taskId: string; title: string }
 }
 
 describe('AllTasksView (Task 29.8, R22)', () => {
+  it('shows the current step in the row without exposing an executor ID', async () => {
+    installService({
+      tasks_list: () => ({
+        rows: [
+          row({
+            taskId: 'current',
+            title: '调整汇报',
+            progress: '正在补充审查报告（第 1 次）',
+            executor: 'internal-id',
+          }),
+        ],
+        nextCursor: null,
+      }),
+    });
+    renderWithQuery(
+      <AllTasksView
+        projectId="p"
+        onOpenDraft={vi.fn()}
+        onOpenRunning={vi.fn()}
+        onOpenReport={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText(/正在补充审查报告/)).toBeVisible();
+    expect(screen.queryByText(/internal-id/)).toBeNull();
+  });
   it('renders status filters including all completed tasks and queries tasks_list when switching filters', async () => {
     const service = installService({
       tasks_list: (): TasksListResponse => ({

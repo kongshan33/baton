@@ -27,6 +27,7 @@ import type {
   Status,
   Task,
   TodayProcessing,
+  TaskStageProgress,
 } from '../types';
 import { ActionButton } from './ActionButton';
 import {
@@ -131,6 +132,8 @@ export interface RevisionPreviewData {
 }
 
 export interface RunningTaskDetail {
+  progress?: TaskStageProgress;
+  activity?: Array<{ at: number; label: string }>;
   reviewSplit?: ReviewSplitView;
   execution?: ExecutionView | null;
   reviewTimeoutRetries?: number;
@@ -719,7 +722,9 @@ function RunningTask({
     // A slot in a different project can be released without emitting a local task event.
     refetchInterval: (query) => {
       const t = query.state.data?.task;
-      return t?.status === 'QUEUED' ||
+      return t?.status === 'RUNNING' ||
+        t?.status === 'RECOVERING' ||
+        t?.status === 'QUEUED' ||
         t?.stopRequested === 'cancel' ||
         routingItem ||
         isExecuting(query.state.data?.execution)
@@ -1371,15 +1376,39 @@ function RunningTask({
 
   const phase = PHASE_LABEL[task.phase];
   const phaseLabel = phase ? tr(phase.zh, phase.en) : task.phase;
-  const subtitle =
-    !waitingForStop && task.status === 'RUNNING' && !openRequests.length
-      ? tr(
-          `${phaseLabel}中。可以关闭页面，有结果时再回来。`,
-          `${phaseLabel} in progress. You can leave and return when results are ready.`,
-        )
-      : undefined;
+  const progress = detail.progress;
+  const activeSummary =
+    !waitingForStop &&
+    !isTerminal &&
+    !openRequests.length &&
+    task.status !== 'PAUSED' &&
+    progress?.summary;
+  const subtitle = activeSummary ? (
+    <span role="status">
+      {activeSummary}
+      {progress.startedAt != null && progress.deadline != null && (
+        <span className={s.progressTime}>
+          {tr(
+            `本次 ${formatTime(progress.startedAt)} 开始，${formatTime(progress.deadline)} 截止`,
+            `Started at ${formatTime(progress.startedAt)} · Deadline ${formatTime(progress.deadline)}`,
+          )}
+        </span>
+      )}
+    </span>
+  ) : !waitingForStop && task.status === 'RUNNING' && !openRequests.length ? (
+    tr(
+      `${phaseLabel}中。可以关闭页面，有结果时再回来。`,
+      `${phaseLabel} in progress. You can leave and return when results are ready.`,
+    )
+  ) : undefined;
   const recent = [
-    ...(detail.routingDecisions ?? [])
+    ...(detail.activity ?? []).map(({ at, label }, index) => ({
+      id: 'step-' + index,
+      at,
+      label,
+      note: '',
+    })),
+    ...(detail.activity?.length ? [] : (detail.routingDecisions ?? []))
       .filter((item) => item.chosen && item.createdAt != null)
       .map((item) => ({
         id: item.id,
@@ -1389,17 +1418,17 @@ function RunningTask({
           ? tr(PHASE_LABEL[item.phase].zh, PHASE_LABEL[item.phase].en)
           : item.phase,
       })),
-    ...(latestCandidate?.createdAt != null
+    ...(!detail.activity?.length && latestCandidate?.createdAt != null
       ? [
           {
             id: latestCandidate.id,
             at: latestCandidate.createdAt,
-            label: tr('已冻结候选', 'Candidate frozen'),
-            note: latestCandidate.id.slice(0, 12),
+            label: tr('已保存本轮改动', 'Changes saved for this round'),
+            note: '',
           },
         ]
       : []),
-    ...(task.statusChangedAt != null
+    ...(!detail.activity?.length && task.statusChangedAt != null
       ? [
           {
             id: 'status',
@@ -1415,7 +1444,7 @@ function RunningTask({
   ]
     .filter((item) => Number.isFinite(new Date(item.at).getTime()))
     .sort((a, b) => b.at - a.at)
-    .slice(0, 3);
+    .slice(0, detail.activity?.length ? 5 : 3);
   const spentMin = Math.round(task.spentMs / 60_000);
   const budgetMin = Math.max(1, Math.round(task.maxMs / 60_000));
 
@@ -1572,6 +1601,11 @@ function RunningTask({
       <div className={s.layout}>
         <div className={s.primary}>
           <TaskStopProgress stop={stop} />
+          {!waitingForStop && task.status === 'FAILED' && progress?.failure && (
+            <section className={s.needCard} role="status">
+              <strong>{progress.summary}</strong>
+            </section>
+          )}
           {!waitingForStop &&
             (detail.reviewTimeoutRetries != null || retryControl) &&
             (task.status === 'FAILED' || task.status === 'RUNNING') &&
@@ -1684,7 +1718,14 @@ function RunningTask({
             />
           )}
 
-          <ExecutionStatus execution={execution} foldConfirmed compact className={s.subNote} />
+          {!(
+            activeSummary &&
+            execution?.action === 'check' &&
+            execution.state === 'running' &&
+            !execution.stopRequested
+          ) && (
+            <ExecutionStatus execution={execution} foldConfirmed compact className={s.subNote} />
+          )}
           {!waitingForStop && statusMessage && (
             <div className={s.statusMsg} role="status">
               {statusMessage}
@@ -2279,11 +2320,11 @@ function RunningTask({
             </section>
           )}
 
-          {!waitingForStop && !isTerminal && (
+          {!waitingForStop && (!isTerminal || !!detail.activity?.length) && (
             <section className={s.recent}>
               <h2 className={s.sectionLabel}>{tr('最近进展', 'Recent activity')}</h2>
               <ol>
-                {currentProcessing?.summary && (
+                {!isTerminal && !activeSummary && currentProcessing?.summary && (
                   <li>
                     <span>{currentProcessing.summary}</span>
                   </li>
@@ -2292,12 +2333,12 @@ function RunningTask({
                   <li key={item.id}>
                     <span>
                       {item.label}
-                      <small>{item.note}</small>
+                      {item.note && <small>{item.note}</small>}
                     </span>
                     <time dateTime={new Date(item.at).toISOString()}>{formatTime(item.at)}</time>
                   </li>
                 ))}
-                {!recent.length && !currentProcessing?.summary && (
+                {!recent.length && (activeSummary || !currentProcessing?.summary) && (
                   <li>{tr('尚无进展记录。', 'No activity recorded yet.')}</li>
                 )}
               </ol>

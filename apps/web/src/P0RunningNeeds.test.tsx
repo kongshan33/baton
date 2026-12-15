@@ -1023,3 +1023,35 @@ describe('Review size split', () => {
     });
   });
 });
+
+it('shows active corrections, attempt timing and safe recent steps in place of a generic subtitle', async () => {
+  const label = '缺少红线检查项，正在补充审查报告（第 1 次）';
+  const now = new Date(2026, 11, 15, 22, 53).getTime();
+  renderRunning(
+    makeDetail({
+      task: makeTask({ status: 'RUNNING', phase: 'REVIEW' }),
+      progress: { summary: label, startedAt: now, deadline: now + 1800000 },
+      activity: [{ at: now - 1000, label: '审查报告缺少红线检查项' }],
+    }),
+  );
+  expect(await screen.findByText(label)).toBeVisible();
+  expect(screen.getByText(/22:53 开始，23:23 截止/)).toBeVisible();
+  expect(screen.getByText('审查报告缺少红线检查项')).toBeVisible();
+  expect(screen.queryByText(/审查中。可以关闭页面/)).toBeNull();
+});
+it('keeps repair and check milestones after the attempt budget blocked review', async () => {
+  const label = '已用完 6 次执行额度，未能启动修复后复审';
+  renderRunning(
+    makeDetail({
+      task: makeTask({ status: 'FAILED', phase: 'REVIEW' }),
+      progress: { summary: label, failure: true },
+      activity: [
+        { at: 20, label: '改动检查全部通过（4/4）' },
+        { at: 10, label: '修复已结束' },
+      ],
+    }),
+  );
+  expect(await screen.findByText(label)).toBeVisible();
+  expect(screen.getByText('改动检查全部通过（4/4）')).toBeVisible();
+  expect(screen.queryByText(/审查超时/)).toBeNull();
+});

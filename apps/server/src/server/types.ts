@@ -424,6 +424,12 @@ export interface TodayInspection extends TodayRow {
   reportVersion: string;
   view: TodayViewControl;
 }
+export interface TaskStageProgress {
+  summary: string;
+  startedAt?: number;
+  deadline?: number;
+  failure?: boolean;
+}
 export interface TodayProcessing extends TodayRow {
   kind: 'processing';
   taskId: string;
@@ -593,6 +599,7 @@ export interface DraftCard {
   acceptance: string[];
 }
 export interface DraftProgress {
+  progress?: TaskStageProgress;
   handoff: DraftHandoff;
   needsYou: boolean;
   summary: { acceptanceCount: number; scopePathCount: number | null };

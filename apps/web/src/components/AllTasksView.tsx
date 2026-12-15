@@ -21,6 +21,7 @@ export type TaskStatusFilter =
   | 'cancelled';
 
 export interface TaskListRow {
+  progress?: string;
   taskId: string;
   title: string;
   status: Status;
@@ -324,7 +325,7 @@ export function AllTasksView({
                             )}
                           </div>
                           <div className={s.meta}>
-                            {row.executor ?? tr('未分配', 'Unassigned')} ·{' '}
+                            {row.progress ?? row.executor ?? tr('未分配', 'Unassigned')} ·{' '}
                             {formatDuration(row.durationSeconds, locale)}
                           </div>
                         </div>

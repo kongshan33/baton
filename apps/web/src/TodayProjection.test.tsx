@@ -1,3 +1,4 @@
+import { onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -99,6 +100,8 @@ function openProject(projection = todayFixture(), overrides: Partial<Service['ha
 }
 
 afterEach(() => {
+  // The offline scenario must not pause the next test's progress refresh.
+  onlineManager.setOnline(true);
   history.replaceState(null, '', '/');
   sessionStorage.clear();
   vi.useRealTimers();
@@ -297,6 +300,40 @@ describe('R39 Today snapshots and counts', () => {
     expect(screen.queryByText(row.title)).toBeNull();
     expect(sessionStorage.getItem('cursor:owner:p')).toBe('64');
   });
+  it('refreshes an ongoing review correction even without a new task event', async () => {
+    const current = todayFixture();
+    current.counts.processing = 1;
+    current.sections.processing = {
+      items: [
+        {
+          key: 'active',
+          taskId: 'active',
+          projectId: 'p',
+          kind: 'processing',
+          title: '调整任务汇报',
+          phase: 'REVIEW',
+          status: 'RUNNING',
+          summary: '正在独立审查改动',
+          updatedAt: 1,
+          path: '/?running=active',
+          stopPending: false,
+          canCancel: true,
+          mergeEntryId: null,
+        },
+      ],
+      nextCursor: null,
+    };
+    const service = openProject(current);
+    expect(await screen.findByText('正在独立审查改动')).toBeVisible();
+    const next = structuredClone(current);
+    next.snapshotId = 'correcting';
+    next.sections.processing!.items[0].summary = '缺少红线检查项，正在补充审查报告（第 1 次）';
+    service.handlers.today_get = () => ({ ...empty, projection: next });
+    expect(await screen.findByText(/缺少红线检查项/, {}, { timeout: 8000 })).toBeVisible();
+    expect(screen.queryByText('正在独立审查改动')).toBeNull();
+    expect(calls(service, 'task_review_retry')).toHaveLength(0);
+  }, 10000);
+
   it('ignores a delayed page after an event and suppresses both counts offline', async () => {
     const p = todayFixture();
     p.sections.acceptance!.nextCursor = 'page-2';

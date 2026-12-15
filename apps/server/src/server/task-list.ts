@@ -1,3 +1,4 @@
+import { taskProgress } from './task-progress.js';
 import { hash } from '../domain/hash.js';
 import {
   terminal,
@@ -42,6 +43,7 @@ const VALID_FILTERS = new Set<StatusFilter>([
 ]);
 
 export interface TaskListRow {
+  progress?: string;
   taskId: string;
   title: string;
   status: Status;
@@ -334,7 +336,19 @@ export function tasksList(store: Store, principal: Principal, args: TaskListArgs
       const facts = collectReportFacts(store, taskId, false);
       const deviation = facts ? hasReportDeviation(facts) : false;
 
+      const merging = entries.find(
+        (e) =>
+          e.pushStatus === 'pushing' ||
+          !['failed', 'cancelled', 'merged', 'reverted'].includes(e.state),
+      );
+      const progress = taskProgress(
+        store,
+        task,
+        merging?.pushStatus === 'pushing' ? 'pushing' : merging?.state,
+        taskAttempts,
+      );
       rows.push({
+        ...(progress ? { progress: progress.summary } : {}),
         taskId,
         title: taskTitle(task),
         status: task.status,

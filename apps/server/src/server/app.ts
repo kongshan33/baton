@@ -196,6 +196,7 @@ import {
 } from '../workflow/merge.js';
 import { reportActions, requireReportAction } from '../workflow/report-actions.js';
 import { retryReview, reviewRetryView } from './review-retry.js';
+import { taskProgress, taskActivity } from './task-progress.js';
 import { reviewTimeoutRetries } from './review-timeout.js';
 import { reviewSplitView, sizeBlock, splitReview } from './review-split.js';
 import { prepareTaskRework } from '../workflow/rework.js';
@@ -2891,6 +2892,7 @@ export class App {
             p.role === 'owner' &&
             !p.taskIds &&
             channelOf(p) === 'local';
+          const reviews = this.store.all<Review>('reviews').filter((r) => r.taskId === t.id);
           const retries = reviewTimeoutRetries(this.directory, t, pipeline, f.attempts);
           return {
             task: linkedRepair && !canReadEvidence ? summary : t,
@@ -2989,7 +2991,9 @@ export class App {
               approved: humanAcceptanceApproved,
             },
             relation: this.store.get<Relation>('relations', t.id) ?? null,
-            reviews: this.store.all<Review>('reviews').filter((r) => r.taskId === t.id),
+            reviews,
+            progress: taskProgress(this.store, t, undefined, f.attempts),
+            activity: taskActivity(this.store, t, pipeline, f.attempts, reviews, currentGateChecks),
             findings: this.store.all<Finding>('findings').filter((r) => r.taskId === t.id),
           };
         });
@@ -3328,6 +3332,7 @@ export class App {
     const handoff = draftHandoff(this.store, task);
     return {
       handoff,
+      progress: taskProgress(this.store, task),
       summary: {
         acceptanceCount: task.acceptance?.length ?? 0,
         scopePathCount: task.scopePaths?.length ?? null,

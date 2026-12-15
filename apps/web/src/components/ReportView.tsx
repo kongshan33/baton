@@ -9,6 +9,7 @@ import { ExecutionStatus, isExecuting, reviewTimeoutLabel } from './ExecutionSta
 import { useTaskDelivery } from './deliveryStatus';
 import type {
   ExecutionView,
+  TaskStageProgress,
   NeedsYouItem,
   DeliveryAssurance,
   ReportCheck,
@@ -514,6 +515,8 @@ function ReportScreen({
       api<{
         task?: Task;
         execution?: ExecutionView | null;
+        progress?: TaskStageProgress;
+        activity?: Array<{ at: number; label: string }>;
         reviewTimeoutRetries?: number;
         reviewRetry?: ReviewRetryOffer;
         requests?: Array<{
@@ -812,7 +815,11 @@ function ReportScreen({
     task?.status === 'FAILED' && task.phase === 'REVIEW' && !waitingForStop
       ? reviewTimeoutLabel(taskDetailQuery.data?.reviewTimeoutRetries, locale)
       : undefined;
-  const errorSummary = timeout ?? (failure && failureSummary(failure, locale));
+  const progressFailure =
+    task?.status === 'FAILED' && !waitingForStop && taskDetailQuery.data?.progress?.failure
+      ? taskDetailQuery.data.progress.summary
+      : undefined;
+  const errorSummary = progressFailure ?? timeout ?? (failure && failureSummary(failure, locale));
   const showProcessAction = task?.status === 'FAILED' && !!report?.l2Phases.length;
   const deliveryLabel = waitingForStop
     ? tr('等待停写确认', 'Waiting for stop confirmation')
@@ -1005,6 +1012,15 @@ function ReportScreen({
                   </p>
                 )}
                 {errorSummary && <p className={s.failure}>{errorSummary}</p>}
+                {progressFailure && !!taskDetailQuery.data?.activity?.length && (
+                  <p className={s.needLine}>
+                    {taskDetailQuery.data.activity
+                      .slice(0, 2)
+                      .reverse()
+                      .map((step) => step.label)
+                      .join(' · ')}
+                  </p>
+                )}
                 {!waitingForStop &&
                   task?.status === 'FAILED' &&
                   task.phase === 'REVIEW' &&

@@ -64,6 +64,7 @@ export type {
   TodayCandidate,
   TodayInspection,
   TodayProcessing,
+  TaskStageProgress,
   TodayDraft,
   TodayResult,
   TodayRows,
