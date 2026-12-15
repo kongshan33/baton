@@ -162,12 +162,13 @@ async function showSample(t: TestContext, sample: Sample) {
       new RegExp(level),
     );
     const summary = page.getByTestId('decision-summary');
-    assert.ok((await summary.innerText()).includes(card.assurance.candidateId.slice(0, 8)));
+    const candidate = new RegExp(card.assurance.candidateId.slice(0, 8));
+    await page.getByTestId('report-view').getByText(candidate).first().waitFor();
     if (sample === 'D9') {
-      assert.match(await summary.innerText(), /原始证据已清除/);
+      assert.match(await page.getByTestId('report-purged-badge').innerText(), /证据已过期清除/);
       assert.match(await summary.innerText(), /AC-2/);
       assert.equal(card.canEnqueue, false);
-      assert.equal(await enqueue(page).count(), 0);
+      assert.ok(await enqueue(page).isDisabled());
       assert.equal(
         card.l3.some((r: { kind: string }) => r.kind === 'check'),
         false,
@@ -193,26 +194,26 @@ async function showSample(t: TestContext, sample: Sample) {
     await narrow(page);
     if (sample === 'D9') {
       await page.reload();
-      await summary.getByText(/原始证据已清除/).waitFor();
+      await page.getByTestId('report-purged-badge').waitFor();
       await page
         .getByText(/候选验收证据已失效/)
         .first()
         .waitFor();
-      assert.equal(await enqueue(page).count(), 0);
+      assert.ok(await enqueue(page).isDisabled());
       assert.ok(await rework(page).isEnabled());
     }
     if (sample === 'H7') {
+      const details = summary.getByText('核对详细证据', { exact: true });
+      await tabTo(page, details);
+      await page.keyboard.press('Enter');
       const evidence = summary.getByRole('link', { name: /核对候选/ });
       await tabTo(page, evidence);
       await page.keyboard.press('Enter');
       await page.waitForURL(/#delivery-assurance$/);
       await page.locator('#delivery-assurance').waitFor();
       await page.reload();
-      await page
-        .getByTestId('decision-summary')
-        .getByText(new RegExp(card.assurance.candidateId.slice(0, 8)))
-        .first()
-        .waitFor();
+      await page.getByTestId('report-view').getByText(candidate).first().waitFor();
+      await connected(page);
       assert.ok(await enqueue(page).isEnabled());
       assert.ok(await rework(page).isEnabled());
     }
@@ -351,6 +352,7 @@ async function shippingTask(t: TestContext, sample: ShippingSample | 'regression
   const review = store.get<Review>('reviews', reviewId);
   assert.ok(review?.valid && review.candidateId === candidateId);
   if (sample === 'U6') {
+    assert.equal(review.independenceLevel, 'L2');
     store.put('reviews', reviewId, { ...review, output: null, error: null, purgedAt: Date.now() });
   }
   return { app, taskId, candidateId, boundary, ordinary };
@@ -364,7 +366,7 @@ const openRows = (rows: Locator) =>
 
 async function gateRows(page: Page, expected: '通过' | '未通过' | '缺少证据') {
   const rows = page
-    .getByTestId('report-results')
+    .getByTestId('report-view')
     .getByTestId('report-gates')
     .locator('[data-gate-level]');
   await rows.first().waitFor();
@@ -480,8 +482,16 @@ async function shippingReport(t: TestContext, sample: ShippingSample) {
     );
     const focus = page.getByTestId('report-review-focus');
     await focus.waitFor();
-    assert.match(await page.getByTestId('report-independence-badge').innerText(), /L2.*不同工具/);
-    assert.match(await focus.innerText(), /未证实模型族不同/);
+    const badge = await page.getByTestId('report-independence-badge').innerText();
+    if (sample === 'U6') {
+      // A retained requirement is not proof that a purged review met it.
+      assert.match(badge, /要求 L2.*实际 未知/);
+      assert.match(await page.getByTestId('decision-summary').innerText(), /审查记录缺失或失效/);
+      assert.equal(card.canEnqueue, false);
+    } else {
+      assert.match(badge, /L2.*不同工具/);
+      assert.match(await focus.innerText(), /未证实模型族不同/);
+    }
     const criterion = focus.getByRole('listitem').filter({ hasText: f.boundary });
     await criterion.waitFor();
     const trace = assurance.changeTrace?.filter((h) => h.target === 'AC-1') ?? [];
@@ -587,15 +597,29 @@ function decisionChecks() {
       assert.equal(card.canEnqueue, false);
       assert.ok(card.enqueueDisabledReason);
       assert.equal(card.canRework, true);
-      assert.equal(await enqueue(page).count(), 0);
-      await page
-        .getByTestId('report-view')
-        .getByText(/目标分支/)
-        .first()
-        .waitFor();
+      const blocked = enqueue(page);
+      assert.ok(await blocked.isDisabled());
+      assert.equal(await blocked.getAttribute('aria-describedby'), 'enqueue-disabled');
+      assert.match(await page.locator('#enqueue-disabled').innerText(), /目标分支/);
+      const writes: string[] = [];
+      page.on('request', (req) => {
+        if (req.url().endsWith('/api') && req.postDataJSON()?.method === 'merge_enqueue')
+          writes.push('merge_enqueue');
+      });
+      await blocked.evaluate((el) => (el as HTMLButtonElement).click());
+      assert.throws(
+        () =>
+          f.rpc('merge_enqueue', { ...card.decision.locator, idempotencyKey: 'missing-target' }),
+        { status: 409 },
+      );
+      assert.equal(
+        f.store.db.prepare('SELECT id FROM merge_entries WHERE task_id=?').get(f.taskId),
+        undefined,
+      );
       await tabTo(page, rework(page));
       await page.keyboard.press('Enter');
-      await page.getByPlaceholder('填写退回原因').waitFor();
+      await page.getByRole('textbox', { name: '退回原因' }).waitFor();
+      assert.deepEqual(writes, []);
       await narrow(page);
       console.log('R1', card.enqueueDisabledReason, 'rework', card.canRework);
     });
@@ -634,14 +658,16 @@ function decisionChecks() {
           assert.equal(response.status(), mode === 'R2' ? 403 : 409);
           assert.deepEqual(submissions, [initial.reportVersion]);
           await page
-            .getByText(/请刷新/)
-            .first()
+            .getByRole('alert')
+            .filter({ hasText: /报告已过期或权限已变化/ })
             .waitFor();
+          assert.equal((await enqueue(page).count()) + (await rework(page).count()), 0);
           const latest = await report(page, url, f.taskId);
           if (mode === 'R2') {
             assert.equal(latest.canEnqueue, false);
             assert.equal(latest.canRework, false);
-            assert.equal((await enqueue(page).count()) + (await rework(page).count()), 0);
+            assert.ok(await enqueue(page).isDisabled());
+            assert.ok(await rework(page).isDisabled());
             assert.ok(latest.reworkDisabledReason && latest.enqueueDisabledReason);
           } else {
             assert.notEqual(latest.reportVersion, initial.reportVersion);
@@ -679,7 +705,7 @@ function decisionChecks() {
       // No report or command response is constructed here.
       f.store.put('pipelines', taskId, { ...f.app.flow.get(taskId), candidateId: null });
       const result = page.waitForResponse(responseFor('task_rework'));
-      await button(page, '确认退回').click();
+      await button(page, '确认退回修复').click();
       const response = await result;
       const sent = response.request().postDataJSON().params;
       assert.equal(response.status(), 409);
@@ -692,11 +718,7 @@ function decisionChecks() {
       }
       await page
         .getByRole('alert')
-        .filter({ hasText: /原操作已过期/ })
-        .waitFor();
-      await page
-        .getByText(/候选或验收版本不匹配/)
-        .first()
+        .filter({ hasText: /报告已过期或权限已变化/ })
         .waitFor();
       assert.equal((await rework(page).count()) + (await enqueue(page).count()), 0);
       await page.reload();
@@ -704,7 +726,8 @@ function decisionChecks() {
         .getByText(/候选或验收版本不匹配/)
         .first()
         .waitFor();
-      assert.equal((await rework(page).count()) + (await enqueue(page).count()), 0);
+      assert.ok(await enqueue(page).isDisabled());
+      assert.ok(await rework(page).isDisabled());
       assert.equal(taskCount(), before);
       console.log('R4', response.status(), 'new tasks', taskCount() - before);
     });
@@ -734,7 +757,7 @@ function decisionChecks() {
     await site(f.app, async (page, url, disconnect) => {
       await page.goto(url + '/?project=p');
       await connected(page);
-      const bell = page.getByRole('button', { name: /需要你处理的事项，/ });
+      const bell = page.getByRole('button', { name: /需要你决定，/ });
       await tabTo(page, bell);
       const notices = page.getByRole('dialog', { name: '通知' });
       const link = notices.getByRole('link', { name: /Verify a second product/ });

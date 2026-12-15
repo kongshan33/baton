@@ -306,7 +306,9 @@ test('Task 37.1 (R33.1～R33.2): policy_status reads base .baton/policy.json and
         .items.filter((item: { kind: string }) => item.kind === 'policy_change');
     assert.deepEqual(
       policyNeeds().map((item: { link: string }) => item.link),
-      ['/?project=p&view=settings&section=policy&itemId=policy%3Ap&needKind=policy_change&needAt=0'],
+      [
+        '/?project=p&view=settings&section=policy&itemId=policy%3Ap&needKind=policy_change&needAt=0',
+      ],
     );
     assert.equal(statusBefore.currentHash, hash(policyRaw));
     assert.equal(statusBefore.trustedHash, null);

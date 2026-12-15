@@ -31,7 +31,7 @@ import {
 } from 'node:fs';
 import { routingFixture, routingPeer, holdRun } from '../acceptance/trusted-delivery.js';
 import { scenario as deliveryFixture } from '../support/scenario.js';
-import { confirmFixtureCheck } from '../support/confirmed-check.js';
+import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { App } from '../../src/server/app.js';
 import { serve } from '../../src/server/server.js';
 import { provision } from '../../src/server/auth.js';
@@ -86,8 +86,25 @@ async function withFixture(
     await f.close();
   }
 }
-const needsCount = (page: Page) =>
-  page.locator('section[aria-labelledby="h-needs"] h2 + span').innerText();
+const decisions = (page: Page) => page.locator('section[aria-labelledby="h-needs"]');
+const needsCount = (page: Page) => decisions(page).locator('h2 > span').innerText();
+const projectedTasks = (page: Page) =>
+  page.locator(
+    'main section:is([aria-labelledby="h-needs"], [aria-labelledby="h-drafts"], [aria-labelledby="h-run"]) > ul > li',
+  );
+
+async function deferFirst(page: Page) {
+  const list = decisions(page);
+  const first = list.locator('li strong').first();
+  const title = await first.innerText();
+  const row = list.getByRole('listitem').filter({ hasText: title });
+  await row.getByRole('button', { name: '稍后', exact: true }).press('Enter');
+  await row.getByRole('button', { name: '取消稍后' }).waitFor();
+  assert.notEqual(await first.innerText(), title);
+  assert.equal(await needsCount(page), '2');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'h-needs');
+}
+const bellName = '需要你决定，2 项，等你验收，0 项';
 test(
   'one-time link signs in and the page shows needs, tasks and the live connection',
   options,
@@ -96,7 +113,7 @@ test(
       const context = await browser.newContext({ locale: 'zh-CN' });
       const { page, problems } = await open(context);
       await page.goto(f.link());
-      await page.getByRole('heading', { name: /今天交给 Baton 什么/ }).waitFor();
+      await page.getByRole('heading', { name: '今天想完成什么？' }).waitFor();
       await page.locator('header[data-connected="true"]').waitFor();
       assert.equal(
         await page
@@ -106,8 +123,9 @@ test(
         0,
       );
       assert.equal(await needsCount(page), '2');
-      assert.equal(await page.locator('ul > li').count(), 6);
-      assert.match(await page.locator('article').innerText(), /应该保留旧的错误码吗？|额度已用尽/);
+      assert.equal(await projectedTasks(page).count(), 6);
+      assert.match(await decisions(page).innerText(), /应该保留旧的错误码吗？/);
+      assert.match(await decisions(page).innerText(), /额度已用尽/);
       assert.equal(new URL(page.url()).pathname, '/');
       assert.deepEqual(problems, []);
       await context.close();
@@ -134,13 +152,7 @@ test('"later" cycles the cards and keeps keyboard focus', options, async () => {
     const context = await browser.newContext();
     const { page } = await open(context);
     await page.goto(f.link());
-    const card = page.locator('article');
-    await card.waitFor();
-    const first = await card.locator('b').innerText();
-    await page.getByRole('button', { name: '稍后' }).focus();
-    await page.keyboard.press('Enter');
-    assert.notEqual(await card.locator('b').innerText(), first);
-    assert.equal(await page.evaluate(() => document.activeElement?.textContent), '稍后');
+    await deferFirst(page);
     await context.close();
   });
 });
@@ -163,11 +175,11 @@ test(
           'page',
         );
         await page.goto(f.host.url + '/?project=p&view=needs');
-        const deck = page.getByRole('region', { name: '需要你' });
-        await deck.getByRole('link', { name: '去处理' }).waitFor();
+        const deck = decisions(page);
+        await deck.getByRole('link', { name: '处理', exact: true }).first().waitFor();
         assert.equal(await page.evaluate(() => document.activeElement?.id), 'h-needs');
-        const summary = await deck.locator('article b').innerText();
-        await page.getByRole('button', { name: '需要你处理的事项，2 项' }).click();
+        const summary = await deck.locator('li p').first().innerText();
+        await page.getByRole('button', { name: '需要你决定，2 项，等你验收，1 项' }).click();
         await page
           .getByRole('dialog', { name: '通知' })
           .getByText(summary, { exact: true })
@@ -186,7 +198,7 @@ test(
         await page.reload();
         await page.getByRole('heading', { name: '全部任务' }).waitFor();
         await page.goBack();
-        await deck.getByRole('heading', { name: '需要你' }).waitFor();
+        await deck.getByRole('heading', { name: /需要你决定/ }).waitFor();
         assert.equal(new URL(page.url()).searchParams.get('project'), 'p');
         assert.deepEqual(problems, []);
       } finally {
@@ -205,7 +217,7 @@ test('events from the service update the page without a reload', options, async 
     f.seed('p', '实时出现的任务', { status: 'RUNNING', phase: 'VERIFY' }, '这是新问题吗？');
     await page.getByText('实时出现的任务').first().waitFor({ timeout: 10000 });
     assert.equal(await needsCount(page), '3');
-    assert.equal(await page.getByText('7 个任务').count(), 1);
+    assert.equal(await projectedTasks(page).count(), 7);
     await context.close();
   });
 });
@@ -241,7 +253,11 @@ test(
       try {
         const { page, problems } = await open(context);
         await page.goto(f.link());
-        await page.getByRole('link', { name: /修改字幕验收/ }).click();
+        await page
+          .locator('section[aria-labelledby="h-run"] li')
+          .filter({ hasText: '修改字幕验收' })
+          .getByRole('button')
+          .click();
         await page.getByRole('button', { name: '修改契约', exact: true }).click();
         const panel = page.getByRole('dialog', { name: '修改契约' });
         await panel.getByLabel('AC-1', { exact: true }).fill('导出中文字幕');
@@ -270,7 +286,11 @@ test('an open task detail refreshes in place on a project event', options, async
       await page.goto(f.link());
       await page.locator('header[data-connected="true"]').waitFor();
       const task = f.seed('p', '详情刷新前', { status: 'RUNNING' });
-      await page.getByRole('link', { name: /详情刷新前/ }).click();
+      await page
+        .locator('section[aria-labelledby="h-run"] li')
+        .filter({ hasText: '详情刷新前' })
+        .getByRole('button')
+        .click();
       await page.getByRole('heading', { name: '详情刷新前' }).waitFor();
       f.store.put('tasks', task.id, { ...task, goal: '详情刷新后' });
       f.app.emit('p', 'fixture.changed', { taskId: task.id }, task.id);
@@ -288,7 +308,7 @@ test(
       const context = await browser.newContext();
       const { page, problems } = await open(context);
       await page.goto(f.link());
-      await page.getByText('没有进行中的任务。').waitFor();
+      await page.getByRole('heading', { name: '没有需要你决定的事' }).waitFor();
       await page.getByRole('button', { name: '手工填写契约' }).click();
       const form = page.getByTestId('manual-edit-form');
       assert.equal(await form.getByLabel('目标').inputValue(), '');
@@ -315,16 +335,32 @@ test(
   'one sentence opens an editable draft and shows the coordinator availability after dispatch',
   options,
   async () => {
-    await withFixture('empty', async (f) => {
+    // The first-goal wizard saves a manual draft. Dispatch auto-drafting in an established project.
+    await withFixture('busy', async (f) => {
       const context = await browser.newContext();
       const { page, problems } = await open(context);
       await page.goto(f.link());
       const goal = page.getByLabel('用一句话描述目标');
+      await page.getByRole('button', { name: '交给 Baton' }).waitFor();
       await goal.fill('调查字幕导出');
       await goal.press('Enter');
       await page.waitForURL(/draft=/);
+      const taskId = new URL(page.url()).searchParams.get('draft');
+      assert.ok(taskId);
+      const draft = f.store.get<{ status: string; goal: string }>('tasks', taskId);
+      assert.equal(draft?.status, 'DRAFT');
+      assert.equal(draft.goal, '调查字幕导出');
       await page.getByText('协调者暂时不可用', { exact: true }).waitFor();
-      await page.getByRole('button', { name: '手工填写契约' }).first().waitFor();
+      await page.getByRole('button', { name: '手工填写契约', exact: true }).waitFor();
+      // Without scope or acceptance criteria the editor opens directly.
+      const field = page.getByTestId('manual-edit-form').getByRole('textbox', {
+        name: '目标',
+        exact: true,
+      });
+      assert.equal(await field.inputValue(), '调查字幕导出');
+      assert.ok(await field.isEditable());
+      await field.fill('调查字幕导出失败');
+      assert.equal(await field.inputValue(), '调查字幕导出失败');
       assert.deepEqual(problems, []);
       await context.close();
     });
@@ -549,43 +585,44 @@ test(
           const { fontSize, fontWeight } = getComputedStyle(el);
           return [fontSize, fontWeight];
         };
-        assert.deepEqual(await page.locator('main h1').evaluate(type), ['26px', '400']);
+        assert.deepEqual(await page.locator('main h1').evaluate(type), ['26px', '500']);
         assert.deepEqual(await goal.evaluate(type), ['16px', '400']);
         assert.deepEqual(
           await goal.evaluate((el) => {
             const form = el.closest('form')!;
             return [form.offsetHeight, form.offsetWidth, getComputedStyle(form).backgroundColor];
           }),
-          [52, 650, 'rgb(255, 255, 255)'],
+          [172, 812, 'rgb(255, 255, 255)'],
         );
-        const bell = page.getByRole('button', { name: '需要你处理的事项，2 项' });
+        const bell = page.getByRole('button', { name: bellName });
         assert.deepEqual(
           await bell
             .locator('span')
             .evaluate((el) => [el.getBoundingClientRect().width, el.textContent]),
           [6, ''],
         );
-        assert.equal(await bell.getAttribute('title'), '需要你处理的事项，2 项');
+        assert.equal(await bell.getAttribute('title'), bellName);
         assert.equal(
           await page.getByRole('button', { name: '导入讨论' }).locator('svg').count(),
-          0,
+          1,
         );
         assert.equal(
           (await page.getByRole('button', { name: '开始听写' }).boundingBox())?.width,
           36,
         );
-        assert.equal((await page.locator('form canvas').boundingBox())?.width, 28);
-        const deck = page.getByRole('region', { name: '需要你' }).getByRole('article');
-        await deck.waitFor();
-        assert.deepEqual(await deck.locator('b').evaluate(type), ['14px', '500']);
-        assert.deepEqual(await deck.getByRole('button', { name: '稍后' }).evaluate(type), [
-          '14px',
+        const mic = page.getByRole('button', { name: '开始听写' }).locator('svg');
+        assert.equal((await mic.boundingBox())?.width, 20);
+        const deck = decisions(page);
+        const row = deck.getByRole('listitem').first();
+        assert.deepEqual(await row.locator('strong').evaluate(type), ['14px', '500']);
+        assert.deepEqual(await row.getByRole('button', { name: '稍后' }).evaluate(type), [
+          '13px',
           '400',
         ]);
-        assert.equal(await deck.evaluate((el) => getComputedStyle(el).boxShadow), 'none');
-        const badge = deck.locator('span:has(+ b)');
-        assert.deepEqual(await badge.evaluate(type), ['11px', '400']);
-        assert.equal(await badge.evaluate((el) => getComputedStyle(el, '::before').width), '5px');
+        assert.equal(await row.evaluate((el) => getComputedStyle(el).boxShadow), 'none');
+        const count = deck.locator('h2 > span');
+        assert.deepEqual(await count.evaluate(type), ['13px', '400']);
+        assert.equal(await count.innerText(), '2');
         const tones = await page.evaluate(() => {
           const root = getComputedStyle(document.documentElement);
           return Array.from(root)
@@ -607,7 +644,7 @@ test(
         assert.equal(await dialog.evaluate((el) => getComputedStyle(el).borderTopWidth), '1px');
         await page.keyboard.press('Escape');
         await dialog.waitFor({ state: 'hidden' });
-        await page.getByRole('button', { name: /需要你处理的事项/ }).click();
+        await page.getByRole('button', { name: bellName }).click();
         const notice = page.getByRole('dialog');
         await notice.waitFor();
         assert.equal(await notice.evaluate((el) => getComputedStyle(el).borderTopWidth), '1px');
@@ -645,15 +682,19 @@ test(
           await start.isEnabled(),
           ['满足启动条件', '当前繁忙，启动后排队'].includes(verdict),
         );
-        await page.goto(f.host.url + '/?onboarding=1');
-        const path = page.getByLabel('仓库路径', { exact: true });
-        assert.deepEqual(
-          await path.evaluate((el) => [
-            getComputedStyle(el).height,
-            getComputedStyle(el).borderRadius,
-          ]),
-          ['40px', '10px'],
-        );
+        await withFixture('onboarding', async (wizard) => {
+          await context.clearCookies();
+          await page.goto(wizard.link());
+          await page.getByRole('button', { name: /demo-repo/ }).waitFor();
+          const path = page.getByLabel('仓库路径', { exact: true });
+          assert.deepEqual(
+            await path.evaluate((el) => [
+              getComputedStyle(el).height,
+              getComputedStyle(el).borderRadius,
+            ]),
+            ['40px', '10px'],
+          );
+        });
         assert.deepEqual(problems, []);
       } finally {
         await context.close();
@@ -706,6 +747,7 @@ test(
         });
         await page.getByRole('button', { name: '导入讨论' }).click();
         const discussion = page.getByRole('dialog', { name: '导入讨论' });
+        await discussion.getByRole('button', { name: '查看 MCP 示例' }).click();
         await discussion.getByRole('button', { name: '复制提示语' }).click();
         await discussion.getByRole('alert').filter({ hasText: '手动复制' }).waitFor();
         assert.equal(await discussion.getByText('已复制提示语').count(), 0);
@@ -723,16 +765,14 @@ test(
         await page.keyboard.press('ArrowRight');
         assert.equal(await tabs.first().getAttribute('aria-selected'), 'true');
         await checkLayout();
-        await page.goto(f.host.url + '/?onboarding=1');
-        const path = page.getByLabel('仓库路径', { exact: true });
-        await path.waitFor();
-        assert.ok((await path.boundingBox())!.height >= 40);
-        await checkLayout();
         for (const locale of ['zh-CN', 'en']) {
           await page.evaluate((lang) => localStorage.setItem('baton.locale', lang), locale);
           await page.goto(f.host.url + '/?report=' + done.id);
           await page.getByRole('heading', { level: 1, name: '联调导出完成汇报' }).waitFor();
-          const evidence = page.getByRole('button', { name: /查看证据|View evidence/ });
+          const summaryToggle = page.getByText(/核对详细证据|Inspect detailed evidence/);
+          await summaryToggle.click();
+          const evidence = page.getByRole('button', { name: /审查意见|Review comments/ });
+          await evidence.scrollIntoViewIfNeeded();
           const box = await evidence.boundingBox();
           assert.ok(box && box.y >= 0 && box.y + box.height <= 844);
           await page
@@ -758,7 +798,7 @@ test(
         }
         await page.getByRole('button', { name: 'Edit manually' }).click();
         const form = page.getByTestId('manual-edit-form');
-        const goal = form.getByLabel('Goal', { exact: true });
+        const goal = form.getByRole('textbox', { name: 'Goal', exact: true });
         assert.ok(await goal.evaluate((el) => el === document.activeElement));
         await goal.fill('Review calculator');
         await form.getByRole('button', { name: 'Cancel edit' }).focus();
@@ -773,6 +813,16 @@ test(
         await checkLayout();
         await page.setViewportSize({ width: 320, height: 760 });
         await checkLayout();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await withFixture('onboarding', async (wizard) => {
+          await context.clearCookies();
+          await page.goto(wizard.link());
+          await page.getByRole('button', { name: /demo-repo/ }).waitFor();
+          const path = page.getByLabel('仓库路径', { exact: true });
+          await path.waitFor();
+          assert.ok((await path.boundingBox())!.height >= 40);
+          await checkLayout();
+        });
         assert.deepEqual(problems, []);
       } finally {
         await context.close();
@@ -841,10 +891,7 @@ test(
       try {
         const { page, problems } = await open(context);
         await page.goto(f.link());
-        const later = page.getByRole('button', { name: '稍后' });
-        await later.click();
-        assert.ok(await later.evaluate((el) => document.activeElement === el));
-        await page.locator('[aria-labelledby="h-needs"] [inert]').waitFor({ state: 'detached' });
+        await deferFirst(page);
 
         const pipe = page.getByRole('list', { name: '阶段进度条' });
         const loops = (el: Element) =>
@@ -950,31 +997,47 @@ test(
   options,
   async () => {
     await withFixture('onboarding', async (f) => {
-      const context = await browser.newContext({ locale: 'zh-CN' });
+      const context = await browser.newContext({ locale: 'zh-CN', reducedMotion: 'reduce' });
       try {
         const { page, problems } = await open(context);
         await page.goto(f.link());
 
         // Step 1: opens automatically for wildcard owner with 0 projects, scans immediately without consent
-        await page.getByRole('heading', { name: '选一个 Git 仓库' }).waitFor();
+        await page.getByRole('heading', { name: '先从一件事开始' }).waitFor();
         const repoBtn = page.getByRole('button', { name: /demo-repo/ });
         await repoBtn.waitFor({ timeout: 10000 });
-        await repoBtn.click();
+        await page.setViewportSize({ width: 375, height: 812 });
+        await page.evaluate(() => document.fonts.ready);
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+        const seed = page.getByLabel('第一件事的目标');
+        const scan = page.getByRole('button', { name: '重新扫描' });
+        const path = page.getByLabel('仓库路径', { exact: true });
+        for (const field of [seed, scan, repoBtn, path]) {
+          const box = await field.boundingBox();
+          assert.ok(box && box.x >= 0 && box.x + box.width <= 375);
+        }
+        await seed.fill('核对仓库说明');
+        await seed.press('Tab');
+        await page.keyboard.press('Tab');
+        assert.ok(await repoBtn.evaluate((el) => el === document.activeElement));
+        await page.keyboard.press('Enter');
+        await page.getByRole('button', { name: '保存目标并继续' }).waitFor();
+        assert.equal(await seed.inputValue(), '核对仓库说明');
+        assert.equal(f.store.all('tasks').length, 0);
 
-        // Step 2: 项目设置 -> confirm once
-        await page.getByRole('heading', { name: '项目设置' }).waitFor();
-        const confirmBtn = page.getByRole('button', { name: '确认，开始准备' });
-        await confirmBtn.waitFor();
-        await page.waitForFunction(
-          () => {
-            const btns = Array.from(document.querySelectorAll('button'));
-            const b = btns.find((el) => el.textContent?.includes('确认，开始准备'));
-            return Boolean(b && !b.disabled);
+        // Resume a four-step import confirmed through the same local Web session.
+        const projectId = new URL(page.url()).searchParams.get('wizardProject');
+        assert.ok(projectId);
+        const setup = await page.request.post(f.host.url + '/api', {
+          headers: { Origin: f.host.url },
+          data: {
+            method: 'import_setup_confirm',
+            params: { projectId, idempotencyKey: 'legacy-setup' },
           },
-          undefined,
-          { timeout: 10000 },
-        );
-        await confirmBtn.click();
+        });
+        assert.equal(setup.status(), 200);
+        await page.reload();
+        await page.getByRole('button', { name: '继续原四步向导' }).click();
 
         // Step 3: Agent -> shows no verified developer warning and CERTIFY_QUOTA_NOTICE
         await page.getByRole('heading', { name: 'Agent' }).waitFor();
@@ -987,6 +1050,7 @@ test(
 
         // Reload page -> resumes at Step 3 (Agent)
         await page.reload();
+        await page.getByRole('button', { name: '继续原四步向导' }).click();
         await page.getByText('接着上次的进度：第 3 步「Agent」').waitFor({ timeout: 10000 });
         await page.getByRole('heading', { name: 'Agent' }).waitFor();
 
@@ -1000,7 +1064,10 @@ test(
         await page.getByRole('button', { name: '完成' }).click();
         await page.getByRole('heading', { name: 'demo-repo 准备好了' }).waitFor();
         await page.getByRole('button', { name: '交代第一个任务' }).click();
-        await page.getByRole('heading', { name: /今天交给 Baton 什么/ }).waitFor();
+        await page.getByRole('heading', { name: '今天想完成什么？' }).waitFor();
+        await decisions(page).getByText('确认必需检查集合').waitFor();
+        await page.getByLabel('用一句话描述目标').waitFor();
+        assert.equal(f.store.all('tasks').length, 0);
 
         assert.deepEqual(problems, []);
       } finally {
@@ -1093,6 +1160,7 @@ test(
       const app = new App(h.store, h.dir, h.factory, { auditDraw: () => 5 });
       const rpc = (name: string, args: Record<string, unknown>) =>
         commandCenterRpc(app, owner, name, args);
+      configureLocalDelivery(app, owner, 'p');
       await confirmFixtureCheck(
         app,
         owner,
@@ -1118,9 +1186,9 @@ test(
       await page.goto(host.createOpenLink(owner).url);
       await page.goto(host.url + '/?project=p&view=needs');
       await page
-        .locator('article')
+        .locator('section[aria-labelledby="h-needs"] li')
         .filter({ hasText: '全绿交付已抽中' })
-        .getByRole('link', { name: '去处理' })
+        .getByRole('link', { name: '处理', exact: true })
         .click();
       const card = page.getByRole('region', { name: '交付保证度声明' });
       const platforms = card
@@ -1144,9 +1212,10 @@ test(
       await page.getByText(/owner.*未发现缺陷.*乘法边界/).waitFor();
       assert.equal(q().greenSampling.completed, 1);
       await page.goto(host.url + '/?project=p&view=needs');
-      await page.getByRole('heading', { name: '需要你', exact: true }).waitFor();
       const remaining = rpc('needs_you_list', { projectId: 'p' }).items;
-      const bell = page.getByRole('button', { name: `需要你处理的事项，${remaining.length} 项` });
+      const bell = page.getByRole('button', {
+        name: new RegExp('需要你决定，' + remaining.length + ' 项，等你验收'),
+      });
       await bell.click();
       assert.equal(
         await page
@@ -1155,7 +1224,8 @@ test(
           .count(),
         0,
       );
-      assert.equal(await needsCount(page), String(remaining.length));
+      if (remaining.length) assert.equal(await needsCount(page), String(remaining.length));
+      else assert.equal(await decisions(page).count(), 0);
       assert.deepEqual(problems, []);
     } finally {
       await context.close();
@@ -1356,6 +1426,7 @@ for (const reason of [
           await card.getByText(state.probed!.fingerprint, { exact: true }).first().waitFor();
         }
         if (missingAuthor) certifyAuthor();
+        configureLocalDelivery(app, owner, 'p');
         await confirmFixtureCheck(
           app,
           owner,
@@ -1390,6 +1461,12 @@ for (const reason of [
         for (const cap of REQUIRED_CAPABILITIES.reviewer)
           registry.observe('standby', cap, 'pass', 'synthetic standby reviewer');
         await page.reload();
+        await page.waitForFunction(() => {
+          const start = [...document.querySelectorAll('button')].find(
+            (el) => el.textContent?.trim() === '确认并启动',
+          );
+          return start && !start.disabled;
+        });
         const submitted = page.waitForResponse(
           (r) => r.request().postData()?.includes('"tasks_draft_start"') === true,
         );
@@ -2077,6 +2154,9 @@ test(
     const f = await routingFixture(t);
     const holder = await holdRun(f, 'reviewer');
     const taskId = await routingPeer(f, 'p2');
+    // Let the developer start while the pair is eligible. Revoke the reviewing role before review.
+    await f.until(() => !!f.task(taskId).activeRun);
+    assert.equal(f.task(taskId).phase, 'IMPLEMENT');
     const reg = new Registry(f.store);
     reg.observe('reviewer', 'review_contract', 'fail', 'isolated fixture after authorization');
     await f.until(() => f.task(taskId).status === 'WAITING_INPUT');
@@ -2125,9 +2205,9 @@ test(
       }
       await page.goto(host.url + (native?.home ?? '/?project=p2&view=needs'));
       await page
-        .locator('article')
+        .locator('section[aria-labelledby="h-needs"] li')
         .filter({ hasText: 'Verify a second product' })
-        .getByRole('link', { name: '去处理' })
+        .getByRole('link', { name: '处理', exact: true })
         .click();
       const card = page.getByRole('region', { name: '派工受阻' });
       await card.getByText(/review_contract/).waitFor();

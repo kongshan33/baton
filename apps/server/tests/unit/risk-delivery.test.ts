@@ -26,7 +26,7 @@ for (const mode of [
 ] as const) {
   test(`normal task entry: ${mode}`, async (ctx) => {
     const h = scenario('normal', {
-      extraReviewer: mode === 'base policy' ? undefined : 'acp',
+      extraReviewer: 'acp',
       soloDeveloper: true,
     });
     try {
@@ -70,7 +70,7 @@ for (const mode of [
         repo: h.workspace,
         workflow: {
           developer: 'author',
-          reviewers: mode === 'base policy' ? ['reviewer'] : ['reviewer', 'reviewer2'],
+          reviewers: ['reviewer', 'reviewer2'],
           checks: [],
           humanRequired: false,
         },
@@ -95,6 +95,22 @@ for (const mode of [
           const previous = e.runId && this.job(e.runId);
           const receipt = super.execute(e);
           const run = e.payload.execution as { role: string; workspace: string } | undefined;
+          if (
+            !previous &&
+            e.kind === 'launch' &&
+            run?.role === 'reviewer' &&
+            mode === 'base policy'
+          ) {
+            // Pair eligibility is checked before the first review. Lose the peer only after dispatch.
+            const first = (e.payload.driverConfig as { id: string }).id;
+            assert.ok(first === 'reviewer' || first === 'reviewer2');
+            new Registry(h.store).observe(
+              first === 'reviewer' ? 'reviewer2' : 'reviewer',
+              'review_contract',
+              'fail',
+              'isolated peer lost certification after first dispatch',
+            );
+          }
           if (!previous && e.kind === 'launch' && run?.role === 'developer') {
             round++;
             const failing = mode === 'raise risk' && round < 3;

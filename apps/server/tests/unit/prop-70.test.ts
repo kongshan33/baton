@@ -316,10 +316,7 @@ test('Property 70b: needs_you_list equals union over active projects and project
             assert.equal(p.needsYouCount, exp.need);
           }
 
-          assert.deepEqual(
-            needsList.items.map((i) => i.itemId).sort(),
-            expectedActiveItems.sort(),
-          );
+          assert.deepEqual(needsList.items.map((i) => i.itemId).sort(), expectedActiveItems.sort());
           const nameOf: Record<string, string> = { p1: 'AlphaProj', p2: 'BetaProj' };
           for (const item of needsList.items) {
             assert.equal(item.projectName, nameOf[item.projectId]);
