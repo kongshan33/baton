@@ -1,3 +1,4 @@
+import { testChrome } from '../support/chrome.js';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -124,8 +125,7 @@ test('chat card reads only the exact authorized draft and cannot submit a checkl
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM ' + table).get()?.n, 0);
 });
 
-const chrome =
-  process.env.BATON_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const chrome = testChrome();
 test(
   'chat snapshot and MCP Apps iframe support keyboard, undo, restoration and revision isolation',
   { skip: existsSync(chrome) ? false : 'Chrome unavailable' },

@@ -1,3 +1,4 @@
+import { testChrome } from '../support/chrome.js';
 import { commandCenterRpc } from '../support/draft-rpc.js';
 // Covers real-Chrome end-to-end for the Web console (was tests/web.test.ts).
 /**
@@ -46,8 +47,7 @@ import type {
 import type { InputRequest } from '../../src/domain/types.js';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { startWebFixture, type Scenario } from '../fixtures/web-fixture.js';
-const CHROME =
-  process.env.BATON_CHROME ?? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
+const CHROME = testChrome();
 const skip = existsSync(CHROME) ? false : 'Chrome is not installed';
 const built = existsSync('apps/web/dist/index.html');
 const options = { skip };
