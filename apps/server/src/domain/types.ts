@@ -672,6 +672,8 @@ export interface Task {
   maxUnits: number | null;
   units: number;
   error: string | null;
+  /** Controller failures are recoverable pauses, never user questions. */
+  workflowFault?: 'workspace' | 'review_dispatch' | 'workflow';
   // v5 fields: backfilled by the v5 migration; new tasks get them with R2.18 and R4 (tasks 3, 7).
   acceptanceIds?: string[];
   stopConfirmTimeoutMs?: number;

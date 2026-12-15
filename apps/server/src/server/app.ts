@@ -4210,18 +4210,7 @@ export class App {
             humanRequired: project.workflow?.humanRequired ?? false,
           });
         } catch (err) {
-          const detail = err instanceof Error ? err.message : String(err);
-          this.withCore(t.projectId, (c) => {
-            if (
-              !terminal.has(c.task(t.id).status) &&
-              !c.facts(t.id).requests.some((r) => r.status === 'open')
-            )
-              c.ask(
-                t.id,
-                `Failed to prepare workspace or workflow pipeline for queued task: ${detail}`,
-                'blocker',
-              );
-          });
+          this.withCore(t.projectId, (core) => core.pauseForFault(t.id, 'workspace', err));
         }
       }
     }
@@ -4234,6 +4223,14 @@ export class App {
       if (t.status === 'QUEUED' && !t.activeRun && !allowedQueued.has(t.id)) {
         continue;
       }
+      if (
+        t.status === 'WAITING_INPUT' &&
+        p.stage === 'review' &&
+        !t.activeRun &&
+        this.withCore(t.projectId, (core) => core.retireReviewFault(t.id))
+      )
+        continue;
+      if (t.status === 'PAUSED' && t.workflowFault && !t.activeRun) continue;
       if (!terminal.has(t.status) || t.activeRun) {
         try {
           if (
@@ -4247,16 +4244,15 @@ export class App {
           this.flow.tick(t.id);
         } catch (error) {
           if (error instanceof DispatchCommitError) throw error;
-          this.withCore(t.projectId, (c) => {
-            if (
-              !terminal.has(c.task(t.id).status) &&
-              !c.facts(t.id).requests.some((r) => r.status === 'open')
-            )
-              c.ask(
-                t.id,
-                'Background workflow requires attention; inspect candidate and integration evidence.',
-                'blocker',
-              );
+          this.withCore(t.projectId, (core) => {
+            const current = this.store.get<Pipeline>('pipelines', t.id);
+            core.pauseForFault(
+              t.id,
+              current?.stage === 'review' && !current.runId && !core.task(t.id).activeRun
+                ? 'review_dispatch'
+                : 'workflow',
+              error,
+            );
           });
         }
       }

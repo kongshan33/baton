@@ -46,7 +46,17 @@ function processing(store: Store, task: Task, entry: Merge | undefined, canWrite
       ? tr(`合并队列 · ${entry.state}`, `Merge queue · ${entry.state}`)
       : operation && intentOf(operation).action === 'check'
         ? tr('正在检查', 'Checking')
-        : task.status + ' · ' + task.phase;
+        : task.status === 'PAUSED' && task.workflowFault
+          ? task.workflowFault === 'review_dispatch'
+            ? tr(
+                '审查派工异常，原改动已保留，可重试审查。',
+                'Review dispatch paused. Changes preserved. Retry review.',
+              )
+            : tr(
+                '系统异常，任务已暂停。可查看详情并重试。',
+                'System error. Check task details to retry.',
+              )
+          : task.status + ' · ' + task.phase;
   const params: Record<string, string> = entry
     ? { project: task.projectId, view: 'merge', entry: entry.id }
     : { project: task.projectId, running: task.id };

@@ -782,6 +782,40 @@ describe('41.4.3 Web decision origin', () => {
   );
 });
 
+it('shows a retryable review fault without asking for input or approval', async () => {
+  const user = userEvent.setup();
+  const { service } = renderRunning(
+    makeDetail({
+      task: makeTask({ status: 'PAUSED', phase: 'REVIEW', workflowFault: 'review_dispatch' }),
+      requests: [
+        {
+          id: 'old',
+          taskId: 't-p0',
+          status: 'superseded',
+          specVersion: 1,
+          kind: 'blocker',
+          question: 'Background workflow requires attention',
+          answer: null,
+        },
+      ],
+    }),
+  );
+  const retry = await screen.findByRole('button', { name: '重试审查' });
+  expect(screen.getByText(/审查派工异常/)).toBeVisible();
+  expect(screen.queryByText(/Background workflow/)).toBeNull();
+  expect(screen.queryByRole('button', { name: /发送答复|确认验收通过/ })).toBeNull();
+  expect(service.calls.some((c) => c.method === 'tasks_resume')).toBe(false);
+  await user.click(retry);
+  await waitFor(() =>
+    expect(service.calls.filter((c) => c.method === 'tasks_resume')).toEqual([
+      { method: 'tasks_resume', params: { taskId: 't-p0' } },
+    ]),
+  );
+  expect(service.calls.some((c) => ['tasks_answer', 'tasks_approve'].includes(c.method))).toBe(
+    false,
+  );
+});
+
 describe('Review size split', () => {
   const acceptance = ['说明失败原因', '成功后说明合并决定', '隐藏哈希', '展开和收起都清晰'];
   const view = { requestId: 'size', limits: { lines: 400, bytes: 65536 } };

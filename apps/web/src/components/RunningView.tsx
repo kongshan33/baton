@@ -1160,6 +1160,7 @@ function RunningTask({
   const stopNeedsDecision =
     ['timed_out', 'confirmed'].includes(activeRevision?.revision.stopStatus ?? '') &&
     activeRevision?.revision.state === 'applying';
+  const fault = task.status === 'PAUSED' ? task.workflowFault : undefined;
   const handoffBranch = task.status === 'PAUSED' ? task.handedOffBranch : null;
   const checkoutCommand =
     handoffBranch &&
@@ -1500,7 +1501,11 @@ function RunningTask({
                   pendingLabel={tr('继续中…', 'Resuming…')}
                   onClick={() => void resumeTaskAction.run()}
                 >
-                  {tr('继续', 'Resume')}
+                  {fault === 'review_dispatch'
+                    ? tr('重试审查', 'Retry review')
+                    : fault
+                      ? tr('重试', 'Retry')
+                      : tr('继续', 'Resume')}
                 </ActionButton>
               )}
             {userConsole && (
@@ -1559,6 +1564,28 @@ function RunningTask({
       <div className={s.layout}>
         <div className={s.primary}>
           <TaskStopProgress stop={stop} />
+          {!waitingForStop && fault && (
+            <section className={s.needCard} role="status">
+              <strong>
+                {fault === 'review_dispatch'
+                  ? tr('审查派工异常，系统已暂停', 'Review dispatch paused due to a system error')
+                  : fault === 'workspace'
+                    ? tr('工作区准备失败，系统已暂停', 'Workspace setup failed. Task paused.')
+                    : tr('后台执行异常，系统已暂停', 'Background execution failed. Task paused.')}
+              </strong>
+              <p>
+                {fault === 'review_dispatch'
+                  ? tr(
+                      '审查员尚未接手。原改动和检查记录已保留。重试会重新派工，无需答复或验收。',
+                      'No reviewer started. Your changes and checks are preserved. Retry to dispatch a reviewer. No reply or approval is needed.',
+                    )
+                  : tr(
+                      '当前进度已保留。排除故障后可从这里重试，无需答复。',
+                      'Progress is saved. Retry here once the issue is fixed. No reply is needed.',
+                    )}
+              </p>
+            </section>
+          )}
           {!waitingForStop && split && (
             <ReviewSplit
               key={JSON.stringify([task.id, split.requestId, split.revision])}

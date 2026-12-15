@@ -264,6 +264,8 @@ export class Core {
         writeTaskMetrics(this.store, computeTaskMetrics(this.store, t, status, now));
       t.statusChangedAt = now;
     }
+    if ((status === 'QUEUED' && status !== t.status) || terminal.has(status))
+      delete t.workflowFault;
     t.status = status;
     t.version++;
     this.put(t);
@@ -792,6 +794,87 @@ export class Core {
         this.store.put('requests', r.id, r);
       }
       this.stop(t, 'cancel');
+    });
+  }
+  /** Record only a bounded controller location. Exception text can contain repository data. */
+  pauseForFault(id: string, fault: NonNullable<Task['workflowFault']>, error: unknown) {
+    this.store.tx(() => {
+      const task = this.task(id);
+      if (
+        !['QUEUED', 'RUNNING', 'RECOVERING'].includes(task.status) ||
+        task.stopRequested ||
+        this.unresolvedRequests(task).length
+      )
+        return;
+      const site =
+        error instanceof Error
+          ? error.stack?.match(
+              /\n +at [^\n]*?\/(?:src|dist)\/((?:server|core|workflow|workspace|agents)\/[a-z0-9-]+\.[jt]s:\d+:\d+)\)?(?:\n|$)/,
+            )?.[1]
+          : undefined;
+      task.workflowFault = fault;
+      this.change(task, task.status, 'workflow.fault', { phase: task.phase, fault, site });
+      this.stop(task, 'pause');
+    });
+  }
+
+  /** The old controller asked a fixed internal question before a review could launch.
+   * Retire only that placeholder, never a user decision or a live run. */
+  retireReviewFault(id: string) {
+    return this.store.tx(() => {
+      const task = this.task(id);
+      if (
+        task.status !== 'WAITING_INPUT' ||
+        task.phase !== 'REVIEW' ||
+        task.activeRun ||
+        task.stopRequested
+      )
+        return false;
+      const pending = this.unresolvedRequests(task);
+      if (pending.length !== 1) return false;
+      const r = pending[0];
+      if (
+        r.kind !== 'blocker' ||
+        r.meta ||
+        r.options ||
+        r.answer !== null ||
+        r.specVersion !== task.specVersion ||
+        r.question !==
+          'Background workflow requires attention; inspect candidate and integration evidence.'
+      )
+        return false;
+      const p = this.store.get<Pipeline>('pipelines', id);
+      if (
+        !p?.candidateId ||
+        p.stage !== 'review' ||
+        p.series ||
+        p.runId ||
+        p.reviewId ||
+        p.reviewWorkspace ||
+        p.specVersion !== task.specVersion ||
+        p.inputSeq !== task.inputSeq ||
+        activeOperation(this.store, 'task:' + id) ||
+        this.facts(id).ownership.length
+      )
+        return false;
+      const c = this.store.get<Candidate>('candidates', p.candidateId);
+      if (
+        !c ||
+        c.taskId !== id ||
+        c.specVersion !== task.specVersion ||
+        c.inputSeq !== task.inputSeq ||
+        c.policyVersion !== p.policyVersion
+      )
+        return false;
+      this.store.put('requests', r.id, { ...r, status: 'superseded' });
+      task.workflowFault = 'review_dispatch';
+      this.change(task, 'PAUSED', 'workflow.fault', {
+        phase: task.phase,
+        fault: task.workflowFault,
+        legacyRequestId: r.id,
+        candidateId: c.id,
+      });
+      return true;
     });
   }
   pause(id: string) {

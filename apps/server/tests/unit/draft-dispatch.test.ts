@@ -9,14 +9,15 @@ import { scenario } from '../support/scenario.js';
 import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { Store } from '../../src/store/store.js';
 import { App } from '../../src/server/app.js';
+import { Reviews } from '../../src/workflow/reviews.js';
 import { Registry } from '../../src/agents/registry.js';
 import { Scheduler } from '../../src/workflow/scheduler.js';
 import type { IntegrationSnapshot } from '../../src/workflow/router.js';
 import type { InputRequest, Pipeline, Task } from '../../src/domain/types.js';
 import type { Principal, Project } from '../../src/server/types.js';
 
-async function importedDraft(t: test.TestContext) {
-  const h = scenario('normal', { soloDeveloper: true });
+async function importedDraft(t: test.TestContext, inheritedReviewLink = false) {
+  const h = scenario('normal', { soloDeveloper: true, inheritedReviewLink });
   t.after(() => h.close());
   const drivers: string[] = [];
   const app = new App(
@@ -322,7 +323,7 @@ test('Scheduler.evaluate() ignores orphan RUNNING/RECOVERING tasks whose project
   }
 });
 
-test('App.tick() catches lazy worktree/pipeline failure and records a blocker instead of crashing', async (t) => {
+test('App.tick() pauses workspace setup faults without creating user decisions', async (t) => {
   const { h, app, taskId, drivers } = await importedDraft(t);
   // Keep routing eligible. Fail at the actual worktree creation after dispatch.
   writeFileSync(join(h.dir, 'workspaces'), 'not a directory', { flag: 'wx' });
@@ -331,9 +332,10 @@ test('App.tick() catches lazy worktree/pipeline failure and records a blocker in
   const reqs = h.store
     .all<InputRequest>('requests')
     .filter((r) => r.taskId === taskId && r.status === 'open');
-  assert.equal(reqs.length, 1);
-  assert.equal(reqs[0].kind, 'blocker');
-  assert.match(reqs[0].question, /Failed to prepare workspace or workflow pipeline/);
+  assert.equal(reqs.length, 0);
+  const task = h.store.get<Task>('tasks', taskId)!;
+  assert.equal(task.status, 'PAUSED');
+  assert.equal(task.workflowFault, 'workspace');
   assert.deepEqual(drivers, []);
 });
 
@@ -479,3 +481,82 @@ test('Scheduler.evaluate() and App.tick() respect project.workflow.developer whe
     h.close();
   }
 });
+
+for (const legacy of [false, true]) {
+  test(
+    'review dispatch fault preserves the candidate without a decision, legacy=' + legacy,
+    async (t) => {
+      const { h, app, taskId, rpc, owner } = await importedDraft(t, legacy);
+      const read = () => rpc('tasks_get', { taskId });
+      for (let i = 0; i < 40 && app.task(owner, taskId).phase !== 'REVIEW'; i++)
+        await tickAndWait(app);
+      const before = app.flow.get(taskId);
+      assert.equal(before.stage, 'review', JSON.stringify(read().requests));
+      assert.ok(before.candidateId && before.checkIds.length && !before.runId);
+      const projectId = app.task(owner, taskId).projectId;
+      if (legacy) {
+        assert.throws(
+          () =>
+            h.store.tx(() => {
+              app.withCore(projectId, (core) => {
+                core.ask(taskId, 'Please confirm a real review decision', 'blocker');
+                assert.equal(core.retireReviewFault(taskId), false);
+                assert.ok(read().requests.some((r: InputRequest) => r.status === 'open'));
+              });
+              throw new Error('restore decision fixture');
+            }),
+          /restore decision fixture/,
+        );
+        app.withCore(projectId, (core) =>
+          core.ask(
+            taskId,
+            'Background workflow requires attention; inspect candidate and integration evidence.',
+            'blocker',
+          ),
+        );
+        assert.equal(read().task.status, 'WAITING_INPUT');
+      } else {
+        t.mock.method(
+          Reviews.prototype,
+          'prepare',
+          () => {
+            throw new Error('fixture-private-error');
+          },
+          { times: 1 },
+        );
+      }
+      await tickAndWait(app);
+      const detail = read();
+      assert.equal(detail.task.status, 'PAUSED', JSON.stringify(detail.requests));
+      assert.equal(detail.task.workflowFault, 'review_dispatch');
+      assert.equal(detail.requests.length, legacy ? 1 : 0);
+      if (legacy) assert.equal(detail.requests[0].status, 'superseded');
+      assert.ok(
+        !rpc('needs_you_list', { projectId }).items.some(
+          (i: { taskId: string }) => i.taskId === taskId,
+        ),
+      );
+      const today = rpc('today_get', { projectId }).projection.sections;
+      assert.ok(today.processing.items.some((i: { taskId: string }) => i.taskId === taskId));
+      assert.ok(!today.decisions.items.some((i: { taskId: string }) => i.taskId === taskId));
+      const faults = h.store.db
+        .prepare("SELECT body FROM events WHERE task_id=? AND kind='workflow.fault'")
+        .all(taskId);
+      assert.equal(faults.length, 1);
+      assert.ok(!JSON.stringify([detail, faults]).includes('fixture-private-error'));
+      app.tick();
+      assert.equal(read().task.version, detail.task.version);
+      assert.equal(app.flow.get(taskId).candidateId, before.candidateId);
+      assert.deepEqual(app.flow.get(taskId).checkIds, before.checkIds);
+      assert.equal(read().attempts.length, 1);
+      rpc('tasks_resume', { taskId });
+      assert.equal(read().task.workflowFault, undefined);
+      await tickAndWait(app);
+      assert.equal(read().attempts.length, 2);
+      assert.equal(read().attempts[1].phase, 'REVIEW');
+      assert.equal(app.flow.get(taskId).candidateId, before.candidateId);
+      assert.deepEqual(app.flow.get(taskId).checkIds, before.checkIds);
+      app.cancelActiveExecutions();
+    },
+  );
+}

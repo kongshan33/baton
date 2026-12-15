@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import { symlinkSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Store } from '../../src/store/store.js';
 import { Core } from '../../src/core/core.js';
@@ -266,6 +266,7 @@ export function scenario(
     maxMs?: number;
     checker?: string[];
     fixtureRoot?: string;
+    inheritedReviewLink?: boolean;
   } = {},
 ) {
   const root = resolve(options.fixtureRoot ?? 'work/p0/p3');
@@ -280,6 +281,11 @@ export function scenario(
     'def add(a,b):\n    return a-b\ndef multiply(a,b):\n    return a+b\n',
   );
   git(workspace, ['add', 'calc.py']);
+  if (options.inheritedReviewLink) {
+    mkdirSync(resolve(workspace, 'docs', 'v2'), { recursive: true });
+    symlinkSync('../../calc.py', resolve(workspace, 'docs', 'v2', 'example.py'));
+    git(workspace, ['add', 'docs/v2/example.py']);
+  }
   git(workspace, ['diff', '--cached', '--stat']);
   git(workspace, ['diff', '--cached']);
   git(workspace, [
