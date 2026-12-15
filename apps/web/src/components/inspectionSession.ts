@@ -6,23 +6,29 @@ import type {
   ConfirmInspection,
   InspectionId,
   InspectionReceipt,
+  InspectionSelectionOptions,
   InspectionSources,
   InspectionView,
+  InspectionWorkspace,
   PrepareInspection,
 } from '../types';
 import { request } from './resolveRequest';
+import { digest, matchesMenu, validMenu, validSource } from './inspectionScope';
 
 export type InspectionPage = Extract<ConsolePage, { kind: 'inspect' | 'inspection' }>;
 type Write =
-  | { command: 'prepare'; baseBranch: string; sourceBranch: string }
+  | {
+      command: 'prepare';
+      baseBranch: string;
+      sourceBranch: string;
+      workspace?: InspectionWorkspace;
+    }
   | { command: 'start' | 'cancel'; view: InspectionView };
 type Handle = { command: InspectionReceipt['command']; idempotencyKey: string };
 type Problem = 'denied' | 'changed' | 'unavailable' | 'offline' | 'missing' | 'unconfirmed';
 
 type Destination = (page: InspectionPage, replace: boolean) => void;
 
-const digest = /^[a-f0-9]{64}$/;
-const objectId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const recentKey = (actor: string, project: string) =>
   JSON.stringify(['last-inspection', actor, project]);
 
@@ -95,7 +101,7 @@ export function inFlight(view: InspectionView) {
 export function canStart(view: InspectionView) {
   return (
     view.state === 'awaiting_confirmation' &&
-    view.canStart &&
+    view.canStart === true &&
     view.freshness === 'current' &&
     !!view.plan &&
     view.clearedAt === null &&
@@ -106,7 +112,7 @@ export function canStart(view: InspectionView) {
 
 export function canCancel(view: InspectionView) {
   return (
-    view.canCancel &&
+    view.canCancel === true &&
     !!view.plan &&
     view.clearedAt === null &&
     !view.stopRequested &&
@@ -121,7 +127,6 @@ function checkRecord(page: InspectionPage, view: InspectionView, receipt?: Inspe
     view.inspectionId !== page.inspectionId ||
     view.readOnly !== true ||
     view.canDeliver !== false ||
-    view.canRepair !== false ||
     !Number.isSafeInteger(view.version) ||
     view.version < 1 ||
     !digest.test(view.snapshotDigest) ||
@@ -139,13 +144,10 @@ function checkRecord(page: InspectionPage, view: InspectionView, receipt?: Inspe
   const { plan, report } = view;
   if (
     !plan ||
-    plan.kind !== 'commit' ||
+    !validSource(plan) ||
     plan.projectId !== view.projectId ||
     plan.offline !== true ||
     !digest.test(plan.repositoryDigest) ||
-    ![plan.base, plan.source].every(
-      (ref) => ref?.branch && objectId.test(ref.commit) && objectId.test(ref.tree),
-    ) ||
     !plan.files.length ||
     !plan.checks.length
   )
@@ -153,7 +155,12 @@ function checkRecord(page: InspectionPage, view: InspectionView, receipt?: Inspe
   if (
     view.state === 'reported' &&
     (!report ||
-      !report.readOnly ||
+      report.readOnly !== true ||
+      !Array.isArray(report.checks) ||
+      !Array.isArray(report.findings) ||
+      !Array.isArray(report.limitations) ||
+      !Array.isArray(report.artifactRefs) ||
+      !report.review ||
       report.inspectionId !== view.inspectionId ||
       report.snapshotDigest !== view.snapshotDigest ||
       report.reportVersion !== view.reportVersion)
@@ -170,6 +177,8 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
   const recent = recentKey(actor, projectId);
   const client = useQueryClient();
   const [sources, setSources] = useState<InspectionSources>();
+  const [menu, setMenu] = useState<InspectionSelectionOptions | null>();
+  const [repairEnabled, setRepairEnabled] = useState(false);
   const [view, setView] = useState<InspectionView>();
   const [problem, setProblem] = useState<Problem>();
   const [busy, setBusy] = useState(true);
@@ -185,15 +194,23 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
     stored(key, handle ? JSON.stringify(handle) : null);
   }
 
-  async function sync(write?: Write) {
+  async function sync(write?: Write, loadMenu = false) {
     if (controller.current || (write && (history || problem || pending.current))) return;
     if (write?.command === 'prepare') {
       if (
         inspectionId ||
-        !sources?.available ||
-        write.baseBranch === write.sourceBranch ||
-        !sources.branches.includes(write.baseBranch) ||
-        !sources.branches.includes(write.sourceBranch)
+        sources?.available !== true ||
+        (write.workspace
+          ? sources.selectionEnabled !== true ||
+            !menu ||
+            menu.projectId !== projectId ||
+            write.baseBranch !== menu.branch ||
+            write.sourceBranch !== menu.branch ||
+            !matchesMenu(menu, write.workspace)
+          : menu !== undefined ||
+            write.baseBranch === write.sourceBranch ||
+            !sources.branches.includes(write.baseBranch) ||
+            !sources.branches.includes(write.sourceBranch))
       )
         return;
     } else if (
@@ -210,9 +227,23 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
     const { signal } = controller.current;
     setBusy(true);
     setProblem(undefined);
+    setRepairEnabled(false);
     let writing = false;
     try {
       let receipt: InspectionReceipt | undefined;
+      if (loadMenu) {
+        if (inspectionId || !sources?.available || sources.selectionEnabled !== true) return;
+        setMenu(null);
+        const options = await request<InspectionSelectionOptions>(
+          'inspection_selection_options',
+          { projectId },
+          signal,
+        );
+        if (signal.aborted) return;
+        if (!validMenu(options, projectId) || !sources.branches.includes(options.branch)) stale();
+        setMenu(options);
+        return;
+      }
       if (write) {
         setCancelConflict(false);
         setSubmitting(write.command);
@@ -224,6 +255,7 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
                 idempotencyKey,
                 baseBranch: write.baseBranch,
                 sourceBranch: write.sourceBranch,
+                ...(write.workspace ? { workspace: write.workspace } : {}),
               }
             : {
                 projectId,
@@ -278,6 +310,7 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
         );
         if (signal.aborted) return;
         if (options?.projectId !== projectId || !Array.isArray(options.branches)) stale();
+        setMenu(undefined);
         setSources(options);
         return;
       }
@@ -307,6 +340,31 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
         void client.invalidateQueries({ queryKey: ['today', projectId] });
         void client.invalidateQueries({ queryKey: ['needs-you'] });
         return;
+      }
+      // A bookmark may bypass the picker. Check the project switch as well
+      // as this record's permissions. A missing switch leaves the report readable.
+      if (
+        current.canRepair === true &&
+        current.repairReason === null &&
+        current.plan?.kind === 'commit' &&
+        current.freshness === 'current' &&
+        (current.state === 'awaiting_confirmation' || current.state === 'reported')
+      ) {
+        const flags = await request<InspectionSources>(
+          'inspection_sources',
+          { projectId },
+          signal,
+        ).catch((error) => {
+          if (error instanceof ApiError && (error.status === 401 || error.status === 403))
+            throw error;
+          return null;
+        });
+        if (signal.aborted) return;
+        setRepairEnabled(
+          flags?.projectId === projectId &&
+            flags.available === true &&
+            flags.repairEnabled === true,
+        );
       }
       setView(current);
       if (inFlight(current)) timer.current = setTimeout(() => void sync(), 3000);
@@ -346,6 +404,13 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
 
   return {
     sources,
+    menu,
+    repairEnabled,
+    chooseWorkspace: (selected: boolean) => {
+      if (controller.current) return;
+      if (selected) void sync(undefined, true);
+      else setMenu(undefined);
+    },
     view,
     problem,
     busy,
@@ -358,8 +423,8 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
       remember(null);
       void sync();
     },
-    prepare: (baseBranch: string, sourceBranch: string) =>
-      void sync({ command: 'prepare', baseBranch, sourceBranch }),
+    prepare: (baseBranch: string, sourceBranch: string, workspace?: InspectionWorkspace) =>
+      void sync({ command: 'prepare', baseBranch, sourceBranch, workspace }),
     decide: (command: 'start' | 'cancel') => {
       if (view) void sync({ command, view });
     },

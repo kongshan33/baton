@@ -3,6 +3,7 @@ import { api, ApiError } from '../api';
 import { tr } from '../i18n';
 import type { DraftStartMode, DraftViewData, DraftWriteBinding, DraftWriteReceipt } from '../types';
 import type { ManualEditPayload } from '../components/DraftContractCard';
+import { isRepairDraft, repairDraftBlock } from '../components/repairEligibility';
 import { useAction } from './useAction';
 
 type Decision =
@@ -18,7 +19,7 @@ type Decision =
 interface Request {
   before: DraftViewData;
   method: Decision[0];
-  params: DraftWriteBinding & Decision[1];
+  params: DraftWriteBinding & Decision[1] & { intent?: 'repair'; repairDigest?: string };
 }
 
 // One pending action across *all* modes and fields. Only an explicit retry can
@@ -45,7 +46,7 @@ export function useDraftDecision(
           return;
         }
         setUncertain(null);
-        if (error.status === 409) onConflict(request.before);
+        if (error.status === 409 || request.params.intent === 'repair') onConflict(request.before);
       },
     },
   );
@@ -53,11 +54,19 @@ export function useDraftDecision(
   function send(before: DraftViewData, ...[method, payload]: Decision) {
     const { task, revision } = before;
     if (!revision || task.status !== 'DRAFT' || uncertain) return Promise.resolve(false);
+    if (
+      isRepairDraft(before) &&
+      (method !== 'tasks_draft_start' || payload.mode !== 'confirm' || repairDraftBlock(before))
+    )
+      return Promise.resolve(false);
     return action.run({
       before,
       method,
       params: {
         ...payload,
+        ...(task.linkedRepair
+          ? { intent: 'repair' as const, repairDigest: task.linkedRepair.repairDigest }
+          : {}),
         projectId: task.projectId,
         taskId: task.id,
         expectedRevision: revision,
@@ -70,6 +79,8 @@ export function useDraftDecision(
     pending: action.state === 'pending',
     error: action.error,
     reset: action.reset,
+    retryRevision: uncertain?.params.expectedRevision,
+    retryDigest: uncertain?.params.repairDigest,
     retry: uncertain ? () => action.run(uncertain) : null,
   };
 }

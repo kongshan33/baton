@@ -14,6 +14,8 @@ import type {
 } from '../types';
 import d from './Dialog.module.css';
 import s from './DraftSummary.module.css';
+import { isRepairDraft, repairDraftBlock, validRepairLink } from './repairEligibility';
+import { RepairSource } from './LinkedRepair';
 
 interface Props {
   draft: DraftViewData;
@@ -76,7 +78,7 @@ function validRow(row: Row) {
 export function hasDraftAssessment(draft: DraftViewData): draft is DraftViewData & DraftAssessment {
   const { startFacts, summary, readiness } = draft;
   return (
-    startFacts?.intent === 'complete' &&
+    startFacts?.intent === (isRepairDraft(draft) ? 'repair' : 'complete') &&
     startFacts.projectId === draft.task.projectId &&
     typeof startFacts.pushAfterMerge === 'boolean' &&
     (startFacts.targetRef === null || typeof startFacts.targetRef === 'string') &&
@@ -94,6 +96,7 @@ export function hasDraftAssessment(draft: DraftViewData): draft is DraftViewData
 export function draftModeAvailable(draft: DraftViewData, mode: DraftStartMode): boolean {
   if (
     !hasDraftAssessment(draft) ||
+    (isRepairDraft(draft) && (mode !== 'confirm' || !!repairDraftBlock(draft))) ||
     draft.startAvailability?.[mode]?.available !== true ||
     draft.readiness.some(({ gate, state, blocks }) => {
       if (blocks.includes(mode)) return true;
@@ -423,6 +426,7 @@ export function DraftSummary(props: Props) {
         : tr(`${branch} · 仅本地合并`, `${branch} · Local merge only`);
   const goal = task.goal.trim() || tr('目标未知', 'Goal unknown');
   const title = task.title?.trim() || goal;
+  const link = task.linkedRepair;
   return (
     <div className={s.summary}>
       <h1 className={s.heading}>{title}</h1>
@@ -434,8 +438,60 @@ export function DraftSummary(props: Props) {
       </div>
       <div className={s.columns}>
         <div className={s.contract}>
+          {link && validRepairLink(link) && (
+            <>
+              <RepairSource source={link} />
+              <section>
+                <h2 className={s.title}>{tr('原始失败', 'Original failure')}</h2>
+                <p className={s.goal}>{link.failure}</p>
+                <h2 className={s.title}>{tr('额外允许修改的文件', 'Additional allowed files')}</h2>
+                {link.additionalPaths.length ? (
+                  <ul className={s.list}>
+                    {link.additionalPaths.map((path) => (
+                      <li key={path}>
+                        <code>{path}</code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p>{tr('无，仅限原始差异。', 'None. Only the imported paths are in scope.')}</p>
+                )}
+                <details className={s.details}>
+                  <summary>{tr('来源和修复版本', 'Source and repair versions')}</summary>
+                  <dl className={s.facts}>
+                    <div>
+                      <dt>{tr('原检查', 'Inspection')}</dt>
+                      <dd>{link.sourceInspectionId}</dd>
+                    </div>
+                    <div>
+                      <dt>{tr('快照', 'Snapshot')}</dt>
+                      <dd>
+                        <code>{link.snapshotDigest}</code>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{tr('报告', 'Report')}</dt>
+                      <dd>
+                        {link.reportVersion ?? tr('自行提交失败证据', 'User-provided failure')}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{tr('修复摘要', 'Repair digest')}</dt>
+                      <dd>
+                        <code>{link.repairDigest}</code>
+                      </dd>
+                    </div>
+                  </dl>
+                </details>
+              </section>
+            </>
+          )}
           <section>
-            <h2 className={s.title}>{tr('这次改什么', 'What will change')}</h2>
+            <h2 className={s.title}>
+              {link
+                ? tr('完整修改范围', 'Full change scope')
+                : tr('这次改什么', 'What will change')}
+            </h2>
             <ul className={s.list}>
               <li>
                 <Mark name="file" />

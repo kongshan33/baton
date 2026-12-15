@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useI18n } from '../i18n';
 import type { ConsolePage } from '../navigate';
 import type { InspectionView as RecordView } from '../types';
@@ -6,6 +6,8 @@ import b from '../styles/button.module.css';
 import p from '../styles/page.module.css';
 import { InspectionPicker, InspectionPlanDetails } from './InspectionPlan';
 import { InspectionReport } from './InspectionReport';
+import { RepairEditor } from './LinkedRepair';
+import { repairBlock } from './repairEligibility';
 import { inspectionCheckLabel, inspectionExplanation } from './inspectionText';
 import {
   canCancel,
@@ -52,7 +54,15 @@ function Progress({ view }: { view: RecordView }) {
           <p>
             <bdi>{plan.base.branch}</bdi> · <code>{plan.base.commit.slice(0, 8)}</code>
             {' → '}
-            <bdi>{plan.source.branch}</bdi> · <code>{plan.source.commit.slice(0, 8)}</code>
+            {plan.kind === 'selection' ? (
+              <>
+                {tr('选区合成树', 'Selection tree')} · <code>{plan.source.tree.slice(0, 8)}</code>
+              </>
+            ) : (
+              <>
+                <bdi>{plan.source.branch}</bdi> · <code>{plan.source.commit.slice(0, 8)}</code>
+              </>
+            )}
           </p>
         </li>
         <li>
@@ -106,6 +116,9 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
   const { tr } = useI18n();
   const {
     sources,
+    menu,
+    chooseWorkspace,
+    repairEnabled,
     view,
     problem,
     busy,
@@ -124,8 +137,17 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
   const active = !!view && inFlight(view);
   const confirm = view?.state === 'awaiting_confirmation' && !active;
   const ready = !!view && canStart(view);
+  const [editing, setEditing] = useState(false);
+  const canRepair = !!view && !busy && repairEnabled && !repairBlock(view);
   const screen =
-    problem || (report ? 'report' : active ? 'progress' : (view?.state ?? (sources && 'picker')));
+    problem ||
+    (editing
+      ? 'repair'
+      : report
+        ? 'report'
+        : active
+          ? 'progress'
+          : (view?.state ?? (sources && 'picker')));
   useLayoutEffect(() => {
     if (!screen) return;
     const title = root.current?.querySelector('h1');
@@ -177,6 +199,20 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
               ? tr('检查已取消', 'Inspection cancelled')
               : tr('检查未完成', 'Inspection incomplete');
   const uncertain = problem === 'missing' || problem === 'unconfirmed';
+  if (editing && canRepair)
+    return (
+      <div ref={root} className={s.page}>
+        <RepairEditor
+          view={view}
+          projectName={projectName}
+          navigate={navigate}
+          onBack={() => {
+            setEditing(false);
+            refresh();
+          }}
+        />
+      </div>
+    );
   return (
     <div className={active ? s.progress : s.page} ref={root}>
       <div className={s.nav}>
@@ -234,6 +270,7 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
         <InspectionReport
           view={view}
           onReselect={reselect}
+          onRepair={canRepair ? () => setEditing(true) : undefined}
           readControl={busy ? null : readControl}
         />
       ) : !sources && !view ? (
@@ -269,8 +306,8 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
             <p>
               {active
                 ? tr(
-                    '可以继续编辑原文件。检查只针对已确认的提交，结果将显示在今天。',
-                    'Keep editing the original files. The report in Today will cover only the confirmed commits.',
+                    '可以继续编辑原文件。检查只针对已确认的快照，结果将显示在今天。',
+                    'Keep editing the original files. The report in Today will cover only the confirmed snapshot.',
                   )
                 : confirm || sources
                   ? tr(
@@ -293,15 +330,23 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
                         )}
             </p>
           </header>
-          {sources && <InspectionPicker sources={sources} busy={busy} onPrepare={prepare} />}
+          {sources && (
+            <InspectionPicker
+              sources={sources}
+              busy={busy}
+              onPrepare={prepare}
+              menu={menu}
+              onWorkspace={chooseWorkspace}
+            />
+          )}
           {view && (
             <>
               {view.freshness !== 'current' ? (
                 <p className={s.warning} role="status">
                   {view.freshness === 'changed'
                     ? tr(
-                        '来源已有新改动。这份快照仅对应原提交，请重新选择后再检查当前改动。',
-                        'Source changed. This snapshot covers the original commits only. Reselect to check current changes.',
+                        '来源已有新改动。请重新选择，核对新快照后再检查。',
+                        'The source changed. Reselect and review a new snapshot before checking.',
                       )
                     : tr(
                         '无法确认来源是否仍然有效。请核对本地分支后刷新。',
@@ -345,6 +390,32 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
                     {inspectionExplanation(view.failure)}
                   </p>
                 )}
+              {confirm &&
+                view.freshness === 'current' &&
+                !busy &&
+                (canRepair ? (
+                  <div className={s.direct}>
+                    <span>
+                      {tr(
+                        '已有可复现的失败？可以跳过本次检查，单独建立修复草稿。',
+                        'Already have a reproducible failure? Create a separate draft without running this check.',
+                      )}
+                    </span>
+                    <button type="button" className={b.secondary} onClick={() => setEditing(true)}>
+                      {tr('提交已有失败证据', 'Provide failure evidence')}
+                    </button>
+                  </div>
+                ) : (
+                  (view.plan?.kind === 'selection' || view.repairReason !== undefined) && (
+                    <p className={s.warning}>
+                      {repairBlock(view) ??
+                        tr(
+                          '本项目未开放关联修复。',
+                          'Linked repair is unavailable for this project.',
+                        )}
+                    </p>
+                  )
+                ))}
               <footer className={s.actions}>
                 {canCancel(view) && (
                   <button className={b.ghost} disabled={busy} onClick={() => decide('cancel')}>

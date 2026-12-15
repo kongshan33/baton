@@ -6,6 +6,8 @@ import { optionLabel, routineRecommendation } from '../draft-question';
 import { useAction } from '../hooks/useAction';
 import { useConfirmLeave } from '../hooks/useConsolePage';
 import { useDraftDecision } from '../hooks/useDraftDecision';
+import { buildConsolePageUrl, type RepairOrigin } from '../navigate';
+import { isRepairDraft, matchesOrigin, repairDraftBlock, validOrigin } from './repairEligibility';
 import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import b from '../styles/button.module.css';
 import p from '../styles/page.module.css';
@@ -32,6 +34,8 @@ interface Props {
   project: ProjectView;
   expectedRevision?: string;
   canWrite?: boolean;
+  localOwner?: boolean;
+  repairOrigin?: RepairOrigin;
   onBack: () => void;
   onStarted: (taskId: string) => void;
   onNavigate?: (href: string) => void;
@@ -77,6 +81,8 @@ export function DraftView({
   onNavigate,
   expectedRevision,
   canWrite = false,
+  localOwner = false,
+  repairOrigin,
   onRevisionAccepted,
   onRepair,
 }: Props) {
@@ -102,7 +108,13 @@ export function DraftView({
   const [initialRevision] = useState(expectedRevision);
   const verified = useRef<DraftViewData | null>(null);
   const draftQuery = useQuery({
-    queryKey: ['draft', project.id, taskId, initialRevision],
+    queryKey: [
+      'draft',
+      project.id,
+      taskId,
+      initialRevision,
+      ...(repairOrigin ? [repairOrigin] : []),
+    ],
     gcTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
@@ -119,6 +131,8 @@ export function DraftView({
       if (
         data.task?.id !== taskId ||
         data.task.projectId !== project.id ||
+        (repairOrigin && !matchesOrigin(data, repairOrigin)) ||
+        (verified.current && isRepairDraft(verified.current) !== isRepairDraft(data)) ||
         (pinned && (data.revision !== pinned || data.task.status !== 'DRAFT')) ||
         (data.handoff &&
           (data.handoff.projectId !== project.id ||
@@ -134,8 +148,9 @@ export function DraftView({
       query.state.data?.coordinatorProgress?.status === 'running' ? 1000 : false,
   });
   const draft = draftQuery.data;
+  const repair = !!draft && isRepairDraft(draft);
   const modelsQuery = useQuery({
-    enabled: !!draft && canWrite,
+    enabled: !!draft && canWrite && !repair,
     queryKey: ['integration-models', project.id],
     queryFn: () =>
       api<{ integrations?: IntegrationModelsView[] } | IntegrationModelsView[]>(
@@ -195,6 +210,7 @@ export function DraftView({
   const isDraft = draft?.task.status === 'DRAFT';
   const writable = !!(
     canWrite &&
+    (!repair || localOwner) &&
     isDraft &&
     draft?.revision &&
     /^[a-f0-9]{64}$/.test(draft.revision)
@@ -206,7 +222,7 @@ export function DraftView({
     investigate.state === 'pending' ||
     startAccepted;
   useEffect(() => {
-    if (!draft || !writable || opened.current) return;
+    if (!draft || repair || !writable || opened.current) return;
     opened.current = true;
     if (
       ['idle', 'unavailable', 'budget_exceeded'].includes(draft.coordinatorProgress.status) &&
@@ -216,7 +232,7 @@ export function DraftView({
     ) {
       setInput({ kind: 'editor', before: draft, value: '' });
     }
-  }, [draft, writable]);
+  }, [draft, repair, writable]);
   useEffect(() => {
     if (startAccepted && draft && !isDraft && !draftQuery.error && !started.current) {
       started.current = true;
@@ -224,13 +240,24 @@ export function DraftView({
     }
   }, [startAccepted, draft, isDraft, draftQuery.error, onStarted, taskId]);
 
-  if (!draft)
+  const denied =
+    repair &&
+    (!localOwner ||
+      (draftQuery.error instanceof ApiError && [401, 403].includes(draftQuery.error.status)));
+  if (!draft || denied)
     return (
       <div className={s.page} data-testid="draft-view">
         <button type="button" className={p.back} onClick={onBack}>
           {tr('← 今天', '← Today')}
         </button>
-        {draftQuery.error ? (
+        {denied ? (
+          <ErrorLine
+            text={tr(
+              '请由项目所有者从本地指挥台查看关联修复。',
+              'Open this linked repair in the local console as project owner.',
+            )}
+          />
+        ) : draftQuery.error ? (
           <ErrorLine
             text={
               initialRevision
@@ -257,7 +284,8 @@ export function DraftView({
   const modelChanged =
     input?.kind === 'model' &&
     input.before.developerPreference?.integrationId !== draft.developerPreference?.integrationId;
-  const canInput = (kind: Input['kind']) => !blocked && !stale && (!input || input.kind === kind);
+  const canInput = (kind: Input['kind']) =>
+    !repair && !blocked && !stale && (!input || input.kind === kind);
   function edit(kind: Input['kind'], value: string | null) {
     if (!value && kind !== 'editor') {
       setInput(null);
@@ -283,10 +311,28 @@ export function DraftView({
     else onNavigate?.(href);
   }
 
-  const recommendation = routineRecommendation(draft);
+  const link = draft.task.linkedRepair;
+  const repairProblem = repair && repairDraftBlock(draft);
+  const original =
+    link && validOrigin(link)
+      ? buildConsolePageUrl(
+          link.reportVersion
+            ? {
+                kind: 'inspection',
+                projectId: project.id,
+                inspectionId: link.sourceInspectionId,
+                reportVersion: link.reportVersion,
+              }
+            : { kind: 'inspect', projectId: project.id, inspectionId: link.sourceInspectionId },
+          '',
+          '/',
+        )
+      : null;
+  const recommendation = !repair && routineRecommendation(draft);
   const complete = hasDraftAssessment(draft);
   const investigating = draft.coordinatorProgress.status === 'running';
-  const disableStart = blocked || !!input || stale || investigating || draftQuery.isFetching;
+  const disableStart =
+    blocked || !!input || stale || investigating || draftQuery.isFetching || !!repairProblem;
   const canStart = (mode: DraftStartMode) =>
     !disableStart && draftModeAvailable(draft, mode) && (mode === 'confirm' || !!recommendation);
   const reasons = (draft.startAvailability?.confirm?.reasons ?? []).filter(
@@ -308,7 +354,12 @@ export function DraftView({
             {tr('← 今天', '← Today')}
           </button>
           <span className={s.tag}>
-            {isDraft ? tr('草稿', 'Draft') : draft.task.status} {draft.handoff?.shortId}
+            {isDraft
+              ? repair
+                ? tr('关联修复', 'Linked repair')
+                : tr('草稿', 'Draft')
+              : draft.task.status}{' '}
+            {draft.handoff?.shortId}
           </span>
           {draft.importedDiscussion?.submitter && (
             <span className={s.fine}>
@@ -317,7 +368,7 @@ export function DraftView({
             </span>
           )}
         </div>
-        {writable && (
+        {writable && !repair && (
           <div className={s.topActs}>
             {investigating && (
               <ActionButton
@@ -440,39 +491,41 @@ export function DraftView({
         }}
       >
         <div className={s.primary}>
-          <DraftQuestionCard
-            question={answer}
-            inferredAnswer={draft.inferredAnswer}
-            progress={draft.coordinatorProgress}
-            disabled={!canInput('answer') || (!!answer && !currentQuestion)}
-            selected={selected}
-            onSelect={(value) => edit('answer', value)}
-            allowDelegate={!!recommendation && draftModeAvailable(draft, 'defaults')}
-            onLater={() => {
-              if (selected) setInput(null);
-              else onBack();
-            }}
-            answering={busy}
-            retrying={busy || stale || !!draftQuery.error || confirmDiscard}
-            retryError={investigate.error}
-            agentsHref={agentsHref}
-            onAnswer={(questionId, choice) => {
-              if (!canInput('answer') || !currentQuestion || questionId !== answer.id) return;
-              if (choice.inferred && choice.optionIndex !== undefined)
-                void decision.send(draft, 'draft_inferred_confirm', {
-                  questionId,
-                  optionIndex: choice.optionIndex,
-                });
-              else if (choice.coordinatorDecides || choice.optionId)
-                void decision.send(draft, 'draft_answer', {
-                  questionId,
-                  optionId: choice.coordinatorDecides ? 'coordinator_decides' : choice.optionId!,
-                });
-            }}
-            onManualEdit={() => edit('editor', '')}
-            onRetryAutoDraft={writable ? () => void investigate.run('retry') : undefined}
-            onNavigate={navigate}
-          />
+          {!repair && (
+            <DraftQuestionCard
+              question={answer}
+              inferredAnswer={draft.inferredAnswer}
+              progress={draft.coordinatorProgress}
+              disabled={!canInput('answer') || (!!answer && !currentQuestion)}
+              selected={selected}
+              onSelect={(value) => edit('answer', value)}
+              allowDelegate={!!recommendation && draftModeAvailable(draft, 'defaults')}
+              onLater={() => {
+                if (selected) setInput(null);
+                else onBack();
+              }}
+              answering={busy}
+              retrying={busy || stale || !!draftQuery.error || confirmDiscard}
+              retryError={investigate.error}
+              agentsHref={agentsHref}
+              onAnswer={(questionId, choice) => {
+                if (!canInput('answer') || !currentQuestion || questionId !== answer.id) return;
+                if (choice.inferred && choice.optionIndex !== undefined)
+                  void decision.send(draft, 'draft_inferred_confirm', {
+                    questionId,
+                    optionIndex: choice.optionIndex,
+                  });
+                else if (choice.coordinatorDecides || choice.optionId)
+                  void decision.send(draft, 'draft_answer', {
+                    questionId,
+                    optionId: choice.coordinatorDecides ? 'coordinator_decides' : choice.optionId!,
+                  });
+              }}
+              onManualEdit={() => edit('editor', '')}
+              onRetryAutoDraft={writable ? () => void investigate.run('retry') : undefined}
+              onNavigate={navigate}
+            />
+          )}
           <DraftSummary
             disableStart={disableStart}
             allowDefaults={!!recommendation}
@@ -515,22 +568,24 @@ export function DraftView({
                   });
               }}
             >
-              <DeveloperModelSelector
-                preference={draft.developerPreference}
-                integrations={integrations}
-                locked={!canInput('model')}
-                agentsHref={agentsHref}
-                onRepair={() => navigate(agentsHref)}
-                customInput={input?.kind === 'model' ? input.value : ''}
-                onInput={(value) => edit('model', value)}
-                onChange={async (next) =>
-                  canInput('model') &&
-                  decision.send(draft, 'draft_developer_preference_set', {
-                    integrationId: next?.integrationId ?? null,
-                    model: next?.model ?? null,
-                  })
-                }
-              />
+              {!repair && (
+                <DeveloperModelSelector
+                  preference={draft.developerPreference}
+                  integrations={integrations}
+                  locked={!canInput('model')}
+                  agentsHref={agentsHref}
+                  onRepair={() => navigate(agentsHref)}
+                  customInput={input?.kind === 'model' ? input.value : ''}
+                  onInput={(value) => edit('model', value)}
+                  onChange={async (next) =>
+                    canInput('model') &&
+                    decision.send(draft, 'draft_developer_preference_set', {
+                      integrationId: next?.integrationId ?? null,
+                      model: next?.model ?? null,
+                    })
+                  }
+                />
+              )}
             </DraftContractCard>
           </DraftSummary>
         </div>
@@ -555,7 +610,18 @@ export function DraftView({
           <button
             type="button"
             className={b.secondary}
-            disabled={decision.pending || !canWrite}
+            disabled={
+              decision.pending ||
+              !canWrite ||
+              (repair &&
+                (!writable ||
+                  draftQuery.isFetching ||
+                  !!draftQuery.error ||
+                  !!repairProblem ||
+                  !draftModeAvailable(draft, 'confirm') ||
+                  decision.retryRevision !== draft.revision ||
+                  decision.retryDigest !== link?.repairDigest))
+            }
             onClick={() => void decision.retry?.()}
           >
             {tr('结果未知，按原请求重试', 'Outcome unknown. Retry original request')}
@@ -568,6 +634,8 @@ export function DraftView({
                 '当前状态、会话或版本不允许修改草稿。',
                 'This state, session or revision does not allow edits.',
               )
+            ) : repairProblem ? (
+              <span>{repairProblem}</span>
             ) : stale ? (
               tr('草稿已变化，先核对差异。', 'Review draft changes first.')
             ) : input ? (
@@ -623,16 +691,41 @@ export function DraftView({
             <button type="button" className={b.ghost} onClick={onBack} disabled={busy}>
               {tr('保留草稿', 'Keep draft')}
             </button>
-            <button
-              type="button"
-              className={b.secondary}
-              aria-expanded={talkOpen}
-              disabled={!talkOpen && !canInput('message')}
-              onClick={() => setTalkOpen((v) => !v)}
-            >
-              {tr('调整契约', 'Adjust Contract')}
-              {input?.kind === 'message' && !talkOpen ? ' •' : ''}
-            </button>
+            {repair ? (
+              original && (
+                <a
+                  className={cx(b.secondary, b.link)}
+                  href={original}
+                  onClick={(event) => {
+                    if (
+                      !onNavigate ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.button !== 0
+                    )
+                      return;
+                    event.preventDefault();
+                    onNavigate(original);
+                  }}
+                >
+                  {link?.reportVersion
+                    ? tr('回到原报告', 'Back to report')
+                    : tr('回到原检查', 'Back to inspection')}
+                </a>
+              )
+            ) : (
+              <button
+                type="button"
+                className={b.secondary}
+                aria-expanded={talkOpen}
+                disabled={!talkOpen && !canInput('message')}
+                onClick={() => setTalkOpen((v) => !v)}
+              >
+                {tr('调整契约', 'Adjust Contract')}
+                {input?.kind === 'message' && !talkOpen ? ' •' : ''}
+              </button>
+            )}
             {recommendation && (
               <button
                 type="button"
@@ -649,7 +742,9 @@ export function DraftView({
               disabled={!canStart('confirm')}
               onClick={() => void decision.send(draft, 'tasks_draft_start', { mode: 'confirm' })}
             >
-              {tr('确认并启动', 'Confirm & Start')}
+              {repair
+                ? tr('确认并启动修复', 'Confirm and start repair')
+                : tr('确认并启动', 'Confirm & Start')}
             </button>
           </div>
         </div>

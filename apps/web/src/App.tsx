@@ -24,8 +24,13 @@ export function App() {
     page.kind === 'draft' ? page.handoff : page.kind === 'home' ? page.prefill : undefined;
   const invalidEntry = page.kind === 'home' && page.invalidEntry;
   const invalidReport = page.kind === 'home' && page.invalidReport;
-  const inspection = page.kind === 'inspect' || page.kind === 'inspection';
-  const result = page.kind === 'report' ? page.locator : inspection ? page : undefined;
+  const inspection =
+    page.kind === 'inspect' || page.kind === 'inspection'
+      ? page
+      : page.kind === 'draft'
+        ? page.repair
+        : undefined;
+  const result = page.kind === 'report' ? page.locator : inspection;
   const needsSession =
     !!entry || invalidEntry || page.kind === 'draft' || !!result || !!invalidReport;
   const [dismissedPendingId, setDismissedPendingId] = useState<string | null>(null);

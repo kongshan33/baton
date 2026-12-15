@@ -3,6 +3,7 @@ import type {
   DraftPrefillTakeRequest,
   DraftResolveRequest,
   InspectionId,
+  LinkedRepair,
   ReportLocator,
   ResolveTarget,
   TaskStatusFilter,
@@ -44,6 +45,10 @@ interface NeedOrigin {
   returnId?: string;
 }
 export type ConsolePage = Page & { need?: NeedOrigin };
+export type RepairOrigin = Pick<
+  LinkedRepair,
+  'sourceInspectionId' | 'snapshotDigest' | 'reportVersion'
+> & { projectId: string };
 type Page =
   | {
       kind: 'home';
@@ -55,7 +60,7 @@ type Page =
   | { kind: 'agents'; routingTask?: string }
   | { kind: 'merge'; entry?: string; originTaskId?: string }
   | { kind: 'task'; taskId: string }
-  | { kind: 'draft'; taskId: string; handoff?: DraftResolveRequest }
+  | { kind: 'draft'; taskId: string; handoff?: DraftResolveRequest; repair?: RepairOrigin }
   | { kind: 'running'; taskId: string }
   | { kind: 'waiver'; taskId: string }
   | { kind: 'report'; taskId: string; locator?: ReportLocator }
@@ -135,6 +140,31 @@ function readResult(params: URLSearchParams): ConsolePage {
 
 export function readConsolePage(search: string = location.search): ConsolePage {
   const params = new URLSearchParams(search);
+  // Pin a newly created draft to its origin across reloads. These fields
+  // never grant permission or supply the start digest.
+  if (params.has('repairFrom') || params.has('snapshot') || params.has('repairReport')) {
+    const sourceInspectionId = params.get('repairFrom') ?? '';
+    const snapshotDigest = params.get('snapshot') ?? '';
+    const reportVersion = params.get('repairReport');
+    const taskId = params.get('draft') ?? '';
+    const projectId = params.get('project') ?? '';
+    if (
+      params.size === (reportVersion === null ? 4 : 5) &&
+      validId(projectId) &&
+      validId(taskId) &&
+      !taskId.startsWith('inspection:') &&
+      isInspectionId(sourceInspectionId) &&
+      digest.test(snapshotDigest) &&
+      (reportVersion === null || digest.test(reportVersion))
+    ) {
+      return {
+        kind: 'draft',
+        taskId,
+        repair: { projectId, sourceInspectionId, snapshotDigest, reportVersion },
+      };
+    }
+    return { kind: 'home', invalidEntry: true };
+  }
   // An active check has its own refreshable address. A historical report
   // always requires its original version, even after the evidence expires.
   if (params.has('inspectionRun') || params.getAll('view').includes('inspect')) {
@@ -364,6 +394,20 @@ export function buildConsolePageUrl(
     const { projectId, taskId, revision } = page.handoff;
     return pathname + '?' + new URLSearchParams({ project: projectId, handoff: taskId, revision });
   }
+  if (page.kind === 'draft' && page.repair) {
+    const { sourceInspectionId, snapshotDigest, reportVersion, projectId: project } = page.repair;
+    return (
+      pathname +
+      '?' +
+      new URLSearchParams({
+        project,
+        draft: page.taskId,
+        repairFrom: sourceInspectionId,
+        snapshot: snapshotDigest,
+        ...(reportVersion ? { repairReport: reportVersion } : {}),
+      })
+    );
+  }
   if (page.kind === 'home' && page.prefill) {
     const { projectId, marker } = page.prefill;
     return pathname + '?' + new URLSearchParams({ project: projectId, prefill: marker });
@@ -378,6 +422,9 @@ export function buildConsolePageUrl(
     'originTask',
     'inspection',
     'inspectionRun',
+    'repairFrom',
+    'snapshot',
+    'repairReport',
     ...versionKeys,
     'routingTask',
     'itemId',

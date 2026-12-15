@@ -1,6 +1,12 @@
 import { useState } from 'react';
 import { useI18n } from '../i18n';
-import type { InspectionPlan, InspectionSources } from '../types';
+import type {
+  InspectionPlan,
+  InspectionSources,
+  InspectionSelectionOptions,
+  InspectionWorkspace,
+} from '../types';
+import { SelectionDetails, WorkspaceSelection } from './WorkspaceSelection';
 import { inspectionCheckLabel, inspectionExplanation } from './inspectionText';
 import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
@@ -10,10 +16,52 @@ import s from './InspectionPlan.module.css';
 interface PickerProps {
   sources: InspectionSources;
   busy: boolean;
-  onPrepare: (baseBranch: string, sourceBranch: string) => void;
+  menu?: InspectionSelectionOptions | null;
+  onWorkspace?: (selected: boolean) => void;
+  onPrepare: (baseBranch: string, sourceBranch: string, workspace?: InspectionWorkspace) => void;
 }
 
 export function InspectionPicker(props: PickerProps) {
+  const { tr } = useI18n();
+  const exclusions = useExclusionLabels();
+  const { menu, sources, busy, onWorkspace, onPrepare } = props;
+  if (sources.available !== true || sources.selectionEnabled !== true || !onWorkspace)
+    return <BranchPicker {...props} />;
+  return (
+    <>
+      <fieldset className={s.choices} disabled={busy}>
+        <legend>{tr('选择来源', 'Select source')}</legend>
+        <label>
+          <input
+            type="radio"
+            name="origin"
+            checked={menu === undefined}
+            onChange={() => onWorkspace(false)}
+          />
+          {tr('本地分支', 'Local branches')}
+        </label>
+        <label>
+          <input
+            type="radio"
+            name="origin"
+            checked={menu !== undefined}
+            onChange={() => onWorkspace(true)}
+          />
+          {tr('工作区选区', 'Workspace selection')}
+        </label>
+      </fieldset>
+      {menu === undefined ? (
+        <BranchPicker {...props} />
+      ) : menu ? (
+        <WorkspaceSelection menu={menu} busy={busy} onPrepare={onPrepare} exclusions={exclusions} />
+      ) : (
+        <p role="status">{tr('正在核对可选版本…', 'Checking available versions…')}</p>
+      )}
+    </>
+  );
+}
+
+function BranchPicker(props: PickerProps) {
   const { tr } = useI18n();
   const { available, branches, projectId } = props.sources;
   const options = [...new Set(branches.filter(Boolean))];
@@ -208,20 +256,26 @@ export function InspectionPlanDetails({ plan }: { plan: InspectionPlan }) {
     <div className={s.wrap}>
       <div className={s.columns}>
         <div>
-          <h2>{tr('固定提交', 'Fixed commits')}</h2>
-          <ul className={s.list}>
-            {[plan.base, plan.source].map((commit, index) => (
-              <li key={index}>
-                <div>
-                  <strong>
-                    {index ? tr('来源分支', 'Source branch') : tr('比较基线', 'Base branch')} ·{' '}
-                    <bdi>{commit.branch}</bdi>
-                  </strong>
-                  <code className={s.note}>{commit.commit}</code>
-                </div>
-              </li>
-            ))}
-          </ul>
+          {plan.kind === 'selection' ? (
+            <SelectionDetails plan={plan} />
+          ) : (
+            <>
+              <h2>{tr('固定提交', 'Fixed commits')}</h2>
+              <ul className={s.list}>
+                {[plan.base, plan.source].map((commit, index) => (
+                  <li key={index}>
+                    <div>
+                      <strong>
+                        {index ? tr('来源分支', 'Source branch') : tr('比较基线', 'Base branch')} ·{' '}
+                        <bdi>{commit.branch}</bdi>
+                      </strong>
+                      <code className={s.note}>{commit.commit}</code>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
           <InspectionFiles files={plan.files} />
           <h3>{tr('不在本次检查范围内', 'Outside this inspection')}</h3>
           <ul className={s.exclusions}>
@@ -230,7 +284,15 @@ export function InspectionPlanDetails({ plan }: { plan: InspectionPlan }) {
                 {excluded[item.kind]} · {inspectionExplanation(item.reason)}
               </li>
             ))}
-            {!plan.excluded.length && (
+            {!plan.excluded.length && plan.kind === 'selection' && (
+              <li>
+                {tr(
+                  '未选版本和忽略文件不纳入。',
+                  'Unselected versions and ignored files are excluded.',
+                )}
+              </li>
+            )}
+            {!plan.excluded.length && plan.kind === 'commit' && (
               <li>
                 {tr(
                   '仅比较两个提交，不含本地未提交内容。',

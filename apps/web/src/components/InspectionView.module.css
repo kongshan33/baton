@@ -125,6 +125,22 @@
   padding-top: 16px;
   justify-content: flex-end;
 }
+.repairActions {
+  composes: actions;
+  margin-top: 24px;
+}
+.repairSource h2 {
+  margin-top: 18px;
+}
+.direct {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
 @container workspace (width < 520px) {
   .heading h1 {
     font-size: var(--text-xl);

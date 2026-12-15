@@ -694,7 +694,7 @@ export function Console({
         ) : missingNotice && openedNotice !== page ? null : page.kind === 'task' ? (
           <p>{tr('正在打开任务…', 'Opening task…')}</p>
         ) : page.kind === 'draft' ? (
-          <div key={JSON.stringify([project.id, page.taskId])} hidden={missingNotice}>
+          <div key={JSON.stringify([project.id, page.taskId, page.repair])} hidden={missingNotice}>
             <DraftWorkspace
               project={project}
               identity={identity}
@@ -705,6 +705,8 @@ export function Console({
               {(repair) => (
                 <DraftView
                   taskId={page.taskId}
+                  repairOrigin={page.repair}
+                  localOwner={localOwner}
                   canWrite={canDraft && !unavailable && !missingNotice}
                   expectedRevision={page.handoff?.revision}
                   onRevisionAccepted={

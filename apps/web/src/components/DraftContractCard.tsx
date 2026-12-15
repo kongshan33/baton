@@ -11,6 +11,7 @@ import { planFields } from './DraftChangePlan';
 import { describeVerification } from './DraftVerification';
 import s from './DraftView.module.css';
 import e from './DraftEditor.module.css';
+import { isRepairDraft } from './repairEligibility';
 
 export type { ManualEditPayload } from './draft-editor';
 
@@ -206,13 +207,14 @@ export function DraftContractCard(props: Props) {
     if (wasEditing.current && !manualEditOpen) editButton.current?.focus();
     wasEditing.current = manualEditOpen;
   }, [manualEditOpen]);
-  const suggestions = draft.suggestions.filter(
-    (item) => !item.accepted && !dismissed.includes(item.id),
-  );
+  const repair = isRepairDraft(draft);
+  const suggestions = repair
+    ? []
+    : draft.suggestions.filter((item) => !item.accepted && !dismissed.includes(item.id));
   const modified = new Set(draft.modifiedFields);
   const unknown = tr('未知', 'Unknown');
   const none = tr('无', 'None');
-  const isDraft = task.status === 'DRAFT';
+  const isDraft = !repair && task.status === 'DRAFT';
   const locked = !isDraft || manualEditOpen || busy || stale;
   const authorizations = planFields(task.changePlan);
   const questions = [

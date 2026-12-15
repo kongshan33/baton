@@ -3,6 +3,46 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  min-width: 0;
+  margin: 12px 0;
+  padding: 6px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-card);
+}
+.choices legend {
+  font-weight: 500;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.choices label {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: var(--touch-target);
+  cursor: pointer;
+}
+.choices input {
+  margin: 0;
+  accent-color: var(--ink);
+}
+.hash {
+  display: block;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.manifest p {
+  margin: 12px 0;
+}
+.manifest summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+}
 
 .note,
 .exclusions {

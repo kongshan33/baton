@@ -2,6 +2,9 @@ import type { ReactNode } from 'react';
 import { useI18n } from '../i18n';
 import type { InspectionPlan, InspectionReport as Report, InspectionView } from '../types';
 import { InspectionFiles, useExclusionLabels } from './InspectionPlan';
+import { SelectionDetails } from './WorkspaceSelection';
+import { validSource } from './inspectionScope';
+import { repairBlock } from './repairEligibility';
 import { inspectionCheckLabel, inspectionExplanation } from './inspectionText';
 import b from '../styles/button.module.css';
 import s from './InspectionReport.module.css';
@@ -9,6 +12,7 @@ import s from './InspectionReport.module.css';
 interface Props {
   view: InspectionView;
   onReselect: () => void;
+  onRepair?: () => void;
   readControl?: ReactNode;
 }
 
@@ -40,7 +44,15 @@ function Scope({ plan }: { plan: InspectionPlan }) {
           <div key={i}>
             <dt>{i === 0 ? tr('比较基线', 'Baseline') : tr('来源', 'Source')}</dt>
             <dd>
-              <bdi>{ref.branch}</bdi> · <code>{ref.commit.slice(0, 8)}</code>
+              {i === 1 && plan.kind === 'selection' ? (
+                <>
+                  {tr('选区合成树', 'Selection tree')} · <code>{ref.tree.slice(0, 8)}</code>
+                </>
+              ) : (
+                <>
+                  <bdi>{ref.branch}</bdi> · <code>{ref.commit.slice(0, 8)}</code>
+                </>
+              )}
             </dd>
           </div>
         ))}
@@ -103,12 +115,18 @@ function Evidence({ plan, report }: { plan: InspectionPlan; report: Report }) {
             </p>
           ) : null,
         )}
-        <p>
-          {tr('比较基线', 'Baseline')} · <code>{plan.base.commit}</code>
-        </p>
-        <p>
-          {tr('来源', 'Source')} · <code>{plan.source.commit}</code>
-        </p>
+        {plan.kind === 'selection' ? (
+          <SelectionDetails plan={plan} />
+        ) : (
+          <>
+            <p>
+              {tr('比较基线', 'Baseline')} · <code>{plan.base.commit}</code>
+            </p>
+            <p>
+              {tr('来源', 'Source')} · <code>{plan.source.commit}</code>
+            </p>
+          </>
+        )}
         <p>
           {tr('快照摘要', 'Snapshot digest')} · <code>{report.snapshotDigest}</code>
         </p>
@@ -187,7 +205,7 @@ function Check({ label, check }: { label: string; check?: Report['checks'][numbe
   );
 }
 
-export function InspectionReport({ view, onReselect, readControl }: Props) {
+export function InspectionReport({ view, onReselect, readControl, onRepair }: Props) {
   const { tr } = useI18n();
   const { plan, report, freshness, inspectionId } = view;
   const cleared = view.clearedAt !== null;
@@ -201,7 +219,7 @@ export function InspectionReport({ view, onReselect, readControl }: Props) {
     </div>
   );
   const reselect = (
-    <button className={b.primary} type="button" onClick={onReselect}>
+    <button className={onRepair ? b.secondary : b.primary} type="button" onClick={onReselect}>
       {tr('重新选择改动', 'Reselect changes')}
     </button>
   );
@@ -209,10 +227,10 @@ export function InspectionReport({ view, onReselect, readControl }: Props) {
     cleared ||
     !report ||
     !plan ||
-    !view.readOnly ||
-    !report.readOnly ||
+    view.readOnly !== true ||
+    report.readOnly !== true ||
     view.state !== 'reported' ||
-    plan.kind !== 'commit' ||
+    !validSource(plan) ||
     plan.projectId !== view.projectId ||
     report.inspectionId !== inspectionId ||
     report.snapshotDigest !== view.snapshotDigest ||
@@ -246,6 +264,7 @@ export function InspectionReport({ view, onReselect, readControl }: Props) {
       (authors.excludedFamilies.includes(reviewer.family) ||
         authors.excludedIntegrations.includes(reviewer.integrationId)));
   const independent =
+    plan.kind === 'commit' &&
     verified &&
     !excluded &&
     reviewer?.fingerprint &&
@@ -293,6 +312,7 @@ export function InspectionReport({ view, onReselect, readControl }: Props) {
       ? tr('本次检查未发现问题', 'No issues found in this inspection')
       : tr('检查结果受限', 'Limited inspection results');
   const stale = freshness !== 'current';
+  const blocked = repairBlock(view);
   const independence = excluded
     ? tr(
         '审查工具或模型族与作者同源，审查不独立。',
@@ -324,10 +344,15 @@ export function InspectionReport({ view, onReselect, readControl }: Props) {
         </h1>
         {stale && (
           <p role="status" className={s.warning}>
-            {tr(
-              `这份报告对应原提交 ${plan.source.commit.slice(0, 8)}，仅供历史参考。请重新选择检查范围。`,
-              `This report only covers the original commit ${plan.source.commit.slice(0, 8)}. Reselect the scope for a new inspection.`,
-            )}
+            {plan.kind === 'selection'
+              ? tr(
+                  '这份报告仅对应原工作区选区，供历史参考。请重新选择文件版本。',
+                  'This historical report covers only the original selection. Reselect the file versions.',
+                )
+              : tr(
+                  `这份报告对应原提交 ${plan.source.commit.slice(0, 8)}，仅供历史参考。请重新选择检查范围。`,
+                  `This report only covers the original commit ${plan.source.commit.slice(0, 8)}. Reselect the scope for a new inspection.`,
+                )}
           </p>
         )}
         {stale && (
@@ -407,9 +432,22 @@ export function InspectionReport({ view, onReselect, readControl }: Props) {
         </div>
         <Scope plan={plan} />
       </div>
+      {!stale &&
+        !onRepair &&
+        (plan.kind === 'selection' || (hasFindings && view.repairReason !== undefined)) && (
+          <p className={s.note}>
+            {blocked ??
+              tr('本项目未开放关联修复。', 'Linked repair is unavailable for this project.')}
+          </p>
+        )}
       <footer className={s.actions}>
         {readControl}
         {reselect}
+        {onRepair && !blocked && (
+          <button type="button" className={b.primary} onClick={onRepair}>
+            {tr('帮我修好', 'Help me fix it')}
+          </button>
+        )}
       </footer>
     </article>
   );
