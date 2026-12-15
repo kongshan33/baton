@@ -8,7 +8,7 @@
 
 ## 任务 42 并行交接
 
-**42 调度**　r7.2
+**42 调度**　i7.2
 
 [任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。42.8.1 已有路径 C 的固定提交自动化证据，完整演练待做。
 
@@ -24,7 +24,7 @@
 
 **第六轮**　[I6 接入与分项证据](docs/reports/p6/42/round-6.md#i6-接入--i61)已完成，产品提交 `6fc06157869420c281f1ead64eb70283775b0af9`。42.6.2～3 首次 16/18，修正无远端样例后仅复测两项，2/2 通过。[选区对照](docs/reports/p6/42/i6-readonly.csv)共 63 对摘要一致。选区只读，修复限能核实目标和作者的固定提交，另需显式授权。脚本执行者验证，浏览器与真实模型待验。未签收。I6 回执提交 `9c551d67752d2a3dffc081b4e02bab0599c823e5`。
 
-**第七轮**　[原交付与 X 修订](docs/reports/p6/42/round-7.md#x--r72-试跑授权修订)保留 r7.1 三笔原提交。B7、D7 已停写，按原提交接入。仅 C7 在 r7.2 迁移原差异并绑定试跑提案、命令和检查点。A 接入前在试跑计划前后核对授权，I7 仍须注册新 RPC。X 静态核对 3 份 TypeScript，0 条诊断，未运行产品测试。接续 I7，按 B7 → 修订的 C7 → D7 固定候选。
+**第七轮**　[I7 接入与版本回执](docs/reports/p6/42/round-7.md#i7-接入--i72)完成，产品与测试候选 `34aafd341f8517027ecde1f444661fea823212d0`。Orca 三线已停写，按 B7 → 修订的 C7 → D7 接入。X r7.2 绑定试跑提案、检查点和实际命令。v13 兼容旧四步，保存、启用、试跑、批准与启动分离。服务端 20 份、Web 14 份 TypeScript 静态诊断为 0。第七轮未跑产品测试，尚未签收。下一步 `执行 42 V`，按[验证矩阵](docs/reports/p6/42-verification/matrix.md)核对 22 个子项、48 个画面和默认入口后统一回归。实机、真人与样本均未启动。
 
 **验证**　I1 队列首次 4/5，修正随机抽检干扰后失败项复测 1/1。I2 只做静态核对，服务端 29 份和 Web 27 份 TypeScript 诊断为 0。A3 另核对 11 份服务端 TypeScript，诊断为 0。I3 服务端 24 份和 Web 40 份 TypeScript 诊断为 0。A4 核对 11 份服务端 TypeScript，诊断为 0。I2、A3、I3 和 A4 未运行产品测试。迁移、通知、浏览器、Swift 和默认回归留待 V，真实 MCP 和原生端演练留待 L。41.4.6 与日常样本继续暂停。
 
