@@ -115,6 +115,8 @@ const shared = [
   'apps/server/tests/fixtures/resolve-action.ts',
   'apps/server/tests/fixtures/inspection.ts',
   'apps/server/tests/fixtures/inspection-repair.ts',
+  'apps/server/tests/fixtures/wizard-first.ts',
+  'apps/server/tests/unit/wizard-first.test.ts',
   'apps/server/tests/unit/inspection-contract.test.ts',
   'apps/server/tests/unit/resolve-action.test.ts',
   'apps/server/tests/unit/today-shared.test.ts',
@@ -134,6 +136,8 @@ const shared = [
     'store/recovery',
     'core/operations',
     'store/inspections',
+    'store/wizard-first',
+    'server/wizard-first',
     'server/inspections',
     'server/recovery-bridge',
     'server/fleet',
@@ -209,7 +213,7 @@ function verifyLane(code, branch, release) {
       'apps/server/tests/fixtures/recovery-workflow.ts',
       'apps/server/tests/unit/recovery-workflow.test.ts',
     );
-  if (code.endsWith('5') || code.endsWith('6')) {
+  if (/[567]$/.test(code)) {
     // In this round both server lanes add files. Include untracked paths and both ends of renames.
     const allowed = {
       B5: /^apps\/server\/(src\/(workflow|workspace)\/inspection(-[a-z0-9-]+)?\.ts|tests\/(fixtures\/inspection-workflow|unit\/inspection-workflow\.test)\.ts)$/,
@@ -218,6 +222,9 @@ function verifyLane(code, branch, release) {
       B6: /^apps\/server\/(src\/workspace\/inspection-selection(-[a-z0-9-]+)?\.ts|tests\/(fixtures\/inspection-selection|unit\/inspection-selection\.test)\.ts)$/,
       C6: /^apps\/web\/src\//,
       D6: /^apps\/server\/(src\/workflow\/linked-repair(-[a-z0-9-]+)?\.ts|tests\/(fixtures\/linked-repair|unit\/linked-repair\.test)\.ts)$/,
+      B7: /^apps\/server\/(src\/projects\/(wizard(-[a-z0-9-]+)?|repo|discover|picker|recent(-sessions|-worker)?)\.ts|tests\/(fixtures\/wizard-onboarding|unit\/(wizard-onboarding|p6-import)\.test)\.ts)$/,
+      C7: /^apps\/web\/src\//,
+      D7: /^(apps\/server\/tests\/(fixtures\/journeys-42(-[a-z0-9-]+)?|unit\/journeys-42(-[a-z0-9-]+)?\.test)\.ts|docs\/reports\/p6\/42-verification\/(matrix\.md|observations\.csv|calculation\.md))$/,
     }[code];
     const paths = new Set(
       [
@@ -290,7 +297,7 @@ function show() {
     section(read('docs/internals/architecture.md'), '### 主线必须保留的边界', /^### /m),
     section(guide, '### 共同约定'),
     round && section(guide, '### 第 ' + round + ' 轮', /^#{2,3} /m),
-    [1, 2, 3, 4, 5, 6].includes(round) && read('docs/reports/p6/42/round-' + round + '.md'),
+    milestones.includes(round) && read('docs/reports/p6/42/round-' + round + '.md'),
     '以下是原始要求。只实现本卡分工，其他内容用于理解前因后果。',
   );
   const screenIds = new Set();
@@ -304,12 +311,17 @@ function show() {
       ),
     );
     designs.add(stage.design);
-    if (id === '42.8') continue;
+    if (id === '42.8') {
+      if (code === 'D7' || code === 'I7')
+        for (const name of images) screenIds.add(name.slice(0, 2));
+      continue;
+    }
     for (const [, first, last] of stage.row.split('· 屏 ')[1].matchAll(/(\d\d)(?:～(\d\d))?/g)) {
       for (let i = Number(first); i <= Number(last ?? first); i++)
         screenIds.add(String(i).padStart(2, '0'));
     }
   }
+  if (code === 'C7') for (const id of ['07', '28', '32']) screenIds.add(id);
   const focus = images.filter((name) => screenIds.has(name.slice(0, 2)));
   parts.push(
     ...designs,

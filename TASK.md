@@ -8,7 +8,7 @@
 
 ## 任务 42 并行交接
 
-**42 调度**　i6.1
+**42 调度**　r7.1
 
 [任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。42.8.1 已有路径 C 的固定提交自动化证据，完整演练待做。
 
@@ -22,7 +22,9 @@
 
 **第五轮**　[I5 接入与只读证明](docs/reports/p6/42/round-5.md#i5-接入--i51)已完成，产品提交 `627fdeffe1a458b6b8cd9e2ea5e17fcaf06976d8`。42.6.1 固定提交在隔离库首次 4/7，定向复测 1/4、4/4。七个场景均有通过证据，[前后对照](docs/reports/p6/42/i5-readonly.csv)逐项一致。正式服务仅安排离线检查，原生审查受限，X 缺口见报告。未迁移用户库，未签收。I5 回执提交 `d0bc86b49fd9e0e8372f0e979401f0d855387f3a`。
 
-**第六轮**　[I6 接入与分项证据](docs/reports/p6/42/round-6.md#i6-接入--i61)已完成，产品提交 `6fc06157869420c281f1ead64eb70283775b0af9`。42.6.2～3 首次 16/18，修正无远端样例后仅复测两项，2/2 通过。[选区对照](docs/reports/p6/42/i6-readonly.csv)共 63 对摘要一致。选区只读，修复限能核实目标和作者的固定提交，另需显式授权。脚本执行者验证，浏览器与真实模型待验。未签收。下一步执行 42 A7。
+**第六轮**　[I6 接入与分项证据](docs/reports/p6/42/round-6.md#i6-接入--i61)已完成，产品提交 `6fc06157869420c281f1ead64eb70283775b0af9`。42.6.2～3 首次 16/18，修正无远端样例后仅复测两项，2/2 通过。[选区对照](docs/reports/p6/42/i6-readonly.csv)共 63 对摘要一致。选区只读，修复限能核实目标和作者的固定提交，另需显式授权。脚本执行者验证，浏览器与真实模型待验。未签收。I6 回执提交 `9c551d67752d2a3dffc081b4e02bab0599c823e5`。
+
+**第七轮**　[A7 接口、样例、分工与待验清单](docs/reports/p6/42/round-7.md)已发布。沿用 v13 和旧四步，目标检查点分开保存。可填写、可检查和可开工分别判定。A7 仅静态核对 6 份 TypeScript，诊断为 0，未跑产品测试。新 RPC 和首次使用路径待接入。下一步按 `r7.1` 并行执行 42 B7、C7、D7。三线停写交付后由 A 按 B7 → C7 → D7 执行 I7，固定候选后另行执行 V。
 
 **验证**　I1 队列首次 4/5，修正随机抽检干扰后失败项复测 1/1。I2 只做静态核对，服务端 29 份和 Web 27 份 TypeScript 诊断为 0。A3 另核对 11 份服务端 TypeScript，诊断为 0。I3 服务端 24 份和 Web 40 份 TypeScript 诊断为 0。A4 核对 11 份服务端 TypeScript，诊断为 0。I2、A3、I3 和 A4 未运行产品测试。迁移、通知、浏览器、Swift 和默认回归留待 V，真实 MCP 和原生端演练留待 L。41.4.6 与日常样本继续暂停。
 

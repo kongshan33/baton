@@ -477,6 +477,73 @@ export interface MergeRecoveryView {
 
 /** The native shell may negotiate future intents but cannot authorize them. */
 export type DraftIntent = 'complete' | 'inspect' | 'repair';
+/** R42. A first goal can outlive setup. It contains no approval or cached capability. */
+export interface WizardFirstInput {
+  intent: DraftIntent;
+  goal: string;
+}
+export type WizardFirstDestination =
+  | { kind: 'changes' }
+  | { kind: 'inspection'; inspectionId: InspectionId }
+  | { kind: 'draft'; taskId: string };
+export type WizardCheckpoint = WizardFirstInput & {
+  version: 1;
+  projectId: string;
+  /** Stable across saves. Assigned by the server on the first write. */
+  inputId: string;
+  revision: number;
+} & (
+    | { state: 'editing' | 'skipped'; destination: null }
+    | { state: 'handed_off'; destination: WizardFirstDestination }
+  );
+export type WizardCheckpointRead =
+  | { status: 'empty' | 'unsupported'; checkpoint: null }
+  | { status: 'saved'; checkpoint: WizardCheckpoint };
+export interface WizardRequirement {
+  kind:
+    | 'repository'
+    | 'branch'
+    | 'target'
+    | 'checks'
+    | 'trial'
+    | 'cache'
+    | 'policy'
+    | 'identity'
+    | 'signing'
+    | 'push'
+    | 'developer'
+    | 'reviewer'
+    | 'qa'
+    | 'source'
+    | 'authors'
+    | 'knowledge'
+    | 'preferences';
+  state:
+    | 'empty'
+    | 'detected'
+    | 'preparing'
+    | 'ready'
+    | 'skipped'
+    | 'changed'
+    | 'failed'
+    | 'unavailable';
+  /** Paths that require this item to be ready. Optional setup blocks neither. */
+  requiredFor: ('inspect' | 'start')[];
+  code: string;
+  text: string;
+}
+export interface WizardPreparation {
+  projectId: string;
+  intent: DraftIntent;
+  /** Digest of the current inputs to discovery and approval, never an authorization. */
+  digest: string;
+  branch: string | null;
+  revision: string | null;
+  checkSetVersion: number | null;
+  openProposalId: string | null;
+  requirements: WizardRequirement[];
+}
+
 export type DraftStartMode = 'confirm' | 'defaults';
 export interface DraftStartFacts {
   intent: DraftIntent;

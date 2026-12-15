@@ -11,6 +11,9 @@ import type {
   Decision,
   DraftAssessment,
   DraftIntent,
+  WizardCheckpointRead,
+  WizardFirstInput,
+  WizardPreparation,
   DraftStartFacts,
   DraftNote,
   DraftSuggestion,
@@ -29,6 +32,7 @@ import type {
   InspectionRecord,
   InspectionId,
   InspectionSelection,
+  LinkedRepairInput,
   Status,
   Task,
   TaskFieldSources,
@@ -323,6 +327,38 @@ export interface TodayCandidate extends TodayRow {
   invalidReason: string | null;
   view: TodayViewControl | null;
 }
+/** Local owner Web session only. Revision zero denotes an absent first-goal checkpoint. */
+export interface WizardFirstBinding {
+  expectedRevision: number;
+  preparationDigest: string;
+}
+export type WizardFirstCommand = {
+  projectId: string;
+  idempotencyKey: string;
+} & (
+  | { action: 'save' | 'skip'; expectedRevision: number; input: WizardFirstInput }
+  | ({ action: 'activate' | 'continue' } & WizardFirstBinding)
+);
+export interface WizardFirstReceipt {
+  projectId: string;
+  revision: number;
+  duplicate: boolean;
+}
+export interface WizardFirstCapabilities {
+  canFill: boolean;
+  canChooseChanges: boolean;
+  canInspect: boolean;
+  canStart: boolean;
+}
+export interface WizardFirstView extends WizardFirstCapabilities {
+  version: 1;
+  projectId: string;
+  saved: WizardCheckpointRead;
+  preparation: WizardPreparation | null;
+  /** Only present after the server resolves the original target with current access. */
+  handoff: DraftHandoff | null;
+}
+
 export type InspectionSources = {
   projectId: string;
   available: boolean;
@@ -333,6 +369,9 @@ export type InspectionSources = {
   repairEnabled: boolean;
 };
 export type PrepareInspection = InspectionSelection & { projectId: string; idempotencyKey: string };
+/** Optional continuation for a goal already handed to the changes picker. */
+export type WizardFirstInspection = PrepareInspection & { wizard: WizardFirstBinding };
+export type WizardFirstRepair = LinkedRepairInput & { wizard: WizardFirstBinding };
 export type ConfirmInspection = {
   projectId: string;
   inspectionId: InspectionId;
