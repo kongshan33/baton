@@ -329,8 +329,8 @@ export type InspectionSources = {
   reason: string | null;
   branches: string[];
   defaultBase: string | null;
-  selectionEnabled: false;
-  repairEnabled: false;
+  selectionEnabled: boolean;
+  repairEnabled: boolean;
 };
 export type PrepareInspection = InspectionSelection & { projectId: string; idempotencyKey: string };
 export type ConfirmInspection = {
@@ -347,7 +347,8 @@ export type InspectionView = Omit<InspectionRecord, 'actor'> & {
   stopRequested: boolean;
   canStart: boolean;
   canCancel: boolean;
-  canRepair: false;
+  canRepair: boolean;
+  repairReason?: string | null;
   canDeliver: false;
 };
 export interface InspectionReceipt {
@@ -583,6 +584,8 @@ export interface DraftCapabilities {
   draftIntents: DraftIntent[];
 }
 export interface DraftView extends Partial<DraftAssessment> {
+  /** Present only for linked drafts. A null reason allows explicit confirmation. */
+  repairReason?: string | null;
   revision?: string;
   handoff?: DraftHandoff;
   startFacts?: DraftStartFacts;

@@ -161,6 +161,15 @@ function repository(store: Store, projectId: string) {
 }
 type Repo = ReturnType<typeof repository>;
 
+// Shared read-only Git plumbing. Selection code owns its private index and copy.
+export {
+  repository as inspectionObjects,
+  inventory as inspectionInventory,
+  objectId as inspectionObjectId,
+  limits as inspectionLimits,
+  validName as inspectionName,
+};
+
 export function inspectionRepository(store: Store, projectId: string) {
   return safe(() => {
     const repo = repository(store, projectId);

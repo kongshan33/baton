@@ -114,6 +114,7 @@ const shared = [
   'apps/server/tests/fixtures/today.ts',
   'apps/server/tests/fixtures/resolve-action.ts',
   'apps/server/tests/fixtures/inspection.ts',
+  'apps/server/tests/fixtures/inspection-repair.ts',
   'apps/server/tests/unit/inspection-contract.test.ts',
   'apps/server/tests/unit/resolve-action.test.ts',
   'apps/server/tests/unit/today-shared.test.ts',
@@ -208,12 +209,15 @@ function verifyLane(code, branch, release) {
       'apps/server/tests/fixtures/recovery-workflow.ts',
       'apps/server/tests/unit/recovery-workflow.test.ts',
     );
-  if (code.endsWith('5')) {
+  if (code.endsWith('5') || code.endsWith('6')) {
     // In this round both server lanes add files. Include untracked paths and both ends of renames.
     const allowed = {
       B5: /^apps\/server\/(src\/(workflow|workspace)\/inspection(-[a-z0-9-]+)?\.ts|tests\/(fixtures\/inspection-workflow|unit\/inspection-workflow\.test)\.ts)$/,
       C5: /^apps\/web\//,
       D5: /^apps\/server\/tests\/(fixtures\/inspection-readonly|unit\/inspection-readonly\.test)\.ts$/,
+      B6: /^apps\/server\/(src\/workspace\/inspection-selection(-[a-z0-9-]+)?\.ts|tests\/(fixtures\/inspection-selection|unit\/inspection-selection\.test)\.ts)$/,
+      C6: /^apps\/web\/src\//,
+      D6: /^apps\/server\/(src\/workflow\/linked-repair(-[a-z0-9-]+)?\.ts|tests\/(fixtures\/linked-repair|unit\/linked-repair\.test)\.ts)$/,
     }[code];
     const paths = new Set(
       [
@@ -225,7 +229,7 @@ function verifyLane(code, branch, release) {
         .filter(Boolean),
     );
     const conflicts = [...paths].filter((path) => !allowed.test(path));
-    expect(!conflicts.length, '超出第五轮分工，交 A 处理 X\n' + conflicts.join('\n'));
+    expect(!conflicts.length, '超出本轮分工，交 A 处理 X\n' + conflicts.join('\n'));
   }
   const changed = [
     git('diff', '--name-only', base, '--', ...protectedPaths),
@@ -286,7 +290,7 @@ function show() {
     section(read('docs/internals/architecture.md'), '### 主线必须保留的边界', /^### /m),
     section(guide, '### 共同约定'),
     round && section(guide, '### 第 ' + round + ' 轮', /^#{2,3} /m),
-    [1, 2, 3, 4, 5].includes(round) && read('docs/reports/p6/42/round-' + round + '.md'),
+    [1, 2, 3, 4, 5, 6].includes(round) && read('docs/reports/p6/42/round-' + round + '.md'),
     '以下是原始要求。只实现本卡分工，其他内容用于理解前因后果。',
   );
   const screenIds = new Set();

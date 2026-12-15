@@ -544,6 +544,7 @@ export interface DraftAssessment {
 }
 
 export interface Task {
+  linkedRepair?: LinkedRepair;
   mergeFollowup?: {
     entryId: string;
     kind: 'repair' | 'conflict';
@@ -765,7 +766,29 @@ export type InspectionId = `inspection:${string}`;
 export function isInspectionId(value: unknown): value is InspectionId {
   return typeof value === 'string' && value.startsWith('inspection:');
 }
+export type InspectionChoice = {
+  path: string;
+  version: 'index' | 'worktree' | 'untracked';
+  digest: string;
+};
+export interface InspectionSelectionOptions {
+  projectId: string;
+  branch: string;
+  head: string;
+  choices: InspectionChoice[];
+  excluded: InspectionPlan['excluded'];
+}
+export type InspectionWorkspace = { head: string; entries: InspectionChoice[] };
+export type InspectionManifest = {
+  head: string;
+  entries: (InspectionChoice & {
+    mode: '100644' | '100755' | null;
+    contentDigest: string | null;
+    previousPath?: string;
+  })[];
+};
 export type InspectionSelection = {
+  workspace?: InspectionWorkspace;
   baseBranch: string;
   sourceBranch: string;
 };
@@ -775,7 +798,8 @@ export interface InspectionCommit {
   tree: string;
 }
 export interface InspectionPlan {
-  kind: 'commit';
+  kind: 'commit' | 'selection';
+  selection?: InspectionManifest;
   projectId: string;
   repositoryDigest: string;
   base: InspectionCommit;
@@ -810,6 +834,36 @@ export interface InspectionPlan {
     mayConsumeModelQuota: boolean;
   } | null;
   limitations: string[];
+}
+/** New authorization covers the whole imported change plus these extra paths. */
+export interface LinkedRepairInput {
+  projectId: string;
+  sourceInspectionId: InspectionId;
+  version: number;
+  snapshotDigest: string;
+  reportVersion: string | null;
+  inputId: string;
+  goal: string;
+  additionalPaths: string[];
+  acceptance: string[];
+  failure?: string;
+}
+export interface LinkedRepair {
+  sourceInspectionId: InspectionId;
+  snapshotDigest: string;
+  reportVersion: string | null;
+  base: InspectionCommit;
+  source: InspectionCommit;
+  files: InspectionPlan['files'];
+  authors: InspectionPlan['authors'];
+  additionalPaths: string[];
+  failure: string;
+  repairDigest: string;
+}
+export interface LinkedRepairReceipt {
+  projectId: string;
+  taskId: string;
+  duplicate: boolean;
 }
 export interface InspectionTicket {
   inspectionId: InspectionId;
@@ -876,6 +930,7 @@ export type InspectionResult = InspectionTicket &
 export type InspectionAdmission = (record: InspectionRecord) => 'ready' | 'wait' | 'denied';
 /** The existing controller calls advance. Never start a parallel polling loop. */
 export interface InspectionProvider {
+  selectionOptions?(projectId: string): InspectionSelectionOptions;
   sources(projectId: string): { branches: string[]; defaultBase: string | null };
   plan(projectId: string, selection: InspectionSelection): InspectionPlan;
   freshness(record: InspectionRecord): InspectionFreshness;
