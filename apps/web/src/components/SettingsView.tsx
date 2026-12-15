@@ -64,6 +64,7 @@ export interface CheckTrialView {
   infra_reason?: string | null;
   lockfile_hash?: string | null;
   duration_ms?: number | null;
+  timeout_ms?: number;
   actions?: string[];
   stale?: boolean;
 }
@@ -376,6 +377,15 @@ interface DraftSelection {
   required: boolean;
   knownFailure: boolean;
   note?: string;
+  timeoutSeconds?: string;
+}
+
+function trialTimeout(trial: CheckTrialView | undefined, selection: DraftSelection | undefined) {
+  if (trial?.stale) return undefined;
+  if (trial?.result !== 'timeout' || selection?.timeoutSeconds === undefined)
+    return trial?.timeout_ms;
+  const seconds = Number(selection.timeoutSeconds);
+  return Number.isInteger(seconds) && seconds >= 10 && seconds <= 1800 ? seconds * 1000 : null;
 }
 
 function missedCache(trial: CheckTrialView | undefined) {
@@ -696,7 +706,40 @@ export function SettingsView({
   const cacheReady = knownLocks && currentLocks.every((lf) => lf.state === 'ready');
   const cacheBuilding = knownLocks && currentLocks.some((lf) => lf.state === 'building');
   const cacheBlocks = cacheTrials.some((trial) => selections[trial.item_key]?.required !== false);
-  const trialBlocked = !!activeTrial || checksBusy || checksLoading || !displayCandidates.length;
+  const remaining = displayCandidates.filter(({ key }) => {
+    const trial = trialByKey.get(key);
+    return (
+      !trial ||
+      trial.stale ||
+      trial.cleanup_quiescent !== 1 ||
+      !(
+        trial.actions?.includes('enable') ||
+        (selections[key]?.knownFailure && trial.actions?.includes('known_failure'))
+      )
+    );
+  });
+  const firstRun = !displayCandidates.some(({ key }) => trialByKey.has(key));
+  const singleKey = remaining.length === 1 ? remaining[0].key : '';
+  const shortCommand =
+    singleKey === 'npm:test'
+      ? 'npm test'
+      : /^npm:[\w:.-]{1,30}$/.test(singleKey)
+        ? 'npm run ' + singleKey.slice(4)
+        : '';
+  const runLabel = firstRun
+    ? tr('试跑全部检查', 'Run All Checks')
+    : shortCommand
+      ? tr(`只试跑 ${shortCommand}`, `Run only ${shortCommand}`)
+      : tr(`试跑剩余 ${remaining.length} 项`, `Run remaining checks (${remaining.length})`);
+  const trialBlocked =
+    !!activeTrial ||
+    checksBusy ||
+    checksLoading ||
+    !displayCandidates.length ||
+    displayCandidates.some(({ key }) => trialByKey.get(key)?.cleanup_quiescent === 0);
+  const invalidTimeout = remaining.some(
+    ({ key }) => trialTimeout(trialByKey.get(key), selections[key]) === null,
+  );
   const confirmBlocked = cacheBlocks || trialBlocked;
   function goToSection(next: SettingsSection) {
     setSection(next);
@@ -707,8 +750,8 @@ export function SettingsView({
   if (checksData?.proposalStale) {
     confirmIssues.push(
       tr(
-        '目标分支的清单文件已变更，请先点击「重新探测」或「试跑检查」更新后再确认。',
-        'Target branch manifests have changed; click "Redetect" or "Run Trial" before confirming.',
+        '目标分支的清单文件已变更，请重新探测或试跑后再确认。',
+        'Target branch manifests changed. Redetect or run a trial before confirming.',
       ),
     );
   }
@@ -723,6 +766,13 @@ export function SettingsView({
           `${item.command} has no trial result yet; run a trial first.`,
         ),
       );
+    } else if (trial.cleanup_quiescent !== 1) {
+      confirmIssues.push(
+        tr(
+          `${item.key} 的清理尚未确认，请稍后刷新试跑结果。`,
+          `Cleanup pending for ${item.key}. Refresh trial results shortly.`,
+        ),
+      );
     } else if (trial.stale) {
       confirmIssues.push(
         tr(
@@ -730,6 +780,14 @@ export function SettingsView({
           `${item.command} trial result is stale; re-run the trial first.`,
         ),
       );
+    } else if (trial.result === 'timeout') {
+      if (selection?.required !== false || trialTimeout(trial, selection) !== trial.timeout_ms)
+        confirmIssues.push(
+          tr(
+            `${item.key} 试跑超时，请核对时限后重新试跑。`,
+            `${item.key} timed out. Check its timeout and retry.`,
+          ),
+        );
     } else if (
       !missedCache(trial) &&
       selection?.required !== false &&
@@ -784,13 +842,17 @@ export function SettingsView({
     }
   }
 
-  async function handleTrialChecks() {
-    if (trialBlocked) return;
+  async function handleTrialChecks(candidates: CheckCandidateView[]) {
+    if (trialBlocked || !candidates.length) return;
+    const items = candidates.map(({ key }) => ({
+      key,
+      timeoutMs: trialTimeout(trialByKey.get(key), selections[key]),
+    }));
+    if (items.some((item) => item.timeoutMs === null)) return;
     setChecksBusy(true);
     setChecksError(null);
     notify(null);
     try {
-      const items = displayCandidates.map((c) => ({ key: c.key }));
       await api('checks_trial', { projectId: project.id, items });
       notify(
         tr('已启动试跑，结果会自动更新。', 'Trial started. Results will update automatically.'),
@@ -817,6 +879,7 @@ export function SettingsView({
         return {
           key: c.key,
           required: sel.required,
+          timeoutMs: trialByKey.get(c.key)?.timeout_ms,
           ...(sel.knownFailure ? { knownFailure: true } : {}),
         };
       });
@@ -850,8 +913,8 @@ export function SettingsView({
       } else if (code === 'trial_stale') {
         setChecksError(
           tr(
-            '试跑结果已过期（目标分支、清单或命令已变化），请先点击「试跑检查」重新试跑后再确认。',
-            'Trial results are stale (target branch, manifests, or commands changed). Click "Run Trial" before confirming.',
+            '试跑结果已过期（目标分支、清单或命令已变化），请重新试跑后再确认。',
+            'Trial results are stale (target branch, manifests, or commands changed). Retry before confirming.',
           ),
         );
         void loadChecks();
@@ -1248,14 +1311,26 @@ export function SettingsView({
                 >
                   {tr('重新探测', 'Redetect')}
                 </button>
-                <button
-                  type="button"
-                  className={b.secondaryCompact}
-                  disabled={trialBlocked}
-                  onClick={() => void handleTrialChecks()}
-                >
-                  {tr('试跑检查', 'Run Trial')}
-                </button>
+                {remaining.length > 0 && (
+                  <button
+                    type="button"
+                    className={b.primaryCompact}
+                    disabled={trialBlocked || invalidTimeout}
+                    onClick={() => void handleTrialChecks(remaining)}
+                  >
+                    {runLabel}
+                  </button>
+                )}
+                {remaining.length < displayCandidates.length && (
+                  <button
+                    type="button"
+                    className={b.secondaryCompact}
+                    disabled={trialBlocked || invalidTimeout}
+                    onClick={() => void handleTrialChecks(displayCandidates)}
+                  >
+                    {tr('重新试跑全部', 'Rerun All Checks')}
+                  </button>
+                )}
                 <button
                   type="button"
                   className={b.secondaryCompact}
@@ -1301,8 +1376,8 @@ export function SettingsView({
                 <div role="status">
                   {cacheReady
                     ? tr(
-                        '缓存已就绪。请点击「试跑检查」重新试跑。如果已启动，等完成后刷新试跑结果。',
-                        'Cache ready. Select Run Trial to retry. If already started, refresh the results once it finishes.',
+                        `缓存已就绪。请点击「${runLabel}」重新试跑。`,
+                        `Cache ready. Select “${runLabel}” to retry.`,
                       )
                     : cacheBuilding
                       ? tr(
@@ -1359,8 +1434,8 @@ export function SettingsView({
               {displayCandidates.length > 0 && (
                 <span>
                   {tr(
-                    '「试跑检查」会运行全部候选命令，包括未设为必需的检查。',
-                    'Run Trial runs every candidate command, including optional checks.',
+                    '试跑包括非必需检查。默认跳过已通过或已接受为已知失败的有效结果。',
+                    'Trials include optional checks. By default, valid passes and accepted known failures are skipped.',
                   )}
                 </span>
               )}
@@ -1541,6 +1616,60 @@ export function SettingsView({
                       </label>
                     </div>
 
+                    {trial?.result === 'timeout' && !trial.stale && (
+                      <div className={s.baselineBox}>
+                        <div>
+                          {trial.timeout_ms &&
+                            tr(
+                              `上次时限 ${trial.timeout_ms / 1000} 秒。`,
+                              `Previous timeout: ${trial.timeout_ms / 1000} seconds. `,
+                            )}
+                          {tr(
+                            '请检查命令是否持续监听。重试会执行完整命令。',
+                            'Check whether the command stays in watch mode. Retrying runs the full command.',
+                          )}
+                        </div>
+                        <div className={s.actions}>
+                          <label className={s.checkboxLabel}>
+                            {tr('时限（秒）', 'Timeout (seconds)')}
+                            <input
+                              type="number"
+                              className={s.input}
+                              min={10}
+                              max={1800}
+                              step={1}
+                              disabled={trialBlocked}
+                              aria-invalid={trialTimeout(trial, sel) === null}
+                              value={
+                                sel.timeoutSeconds ??
+                                (trial.timeout_ms ? trial.timeout_ms / 1000 : '')
+                              }
+                              onChange={(e) => {
+                                const timeoutSeconds = e.currentTarget.value;
+                                setSelections((prev) => ({
+                                  ...prev,
+                                  [item.key]: { ...sel, timeoutSeconds },
+                                }));
+                              }}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className={b.secondaryCompact}
+                            disabled={trialBlocked || trialTimeout(trial, sel) === null}
+                            onClick={() => void handleTrialChecks([item])}
+                          >
+                            {tr('仅重试本项', 'Retry only this check')}
+                          </button>
+                          <span>
+                            {tr(
+                              '请输入 10 到 1800 之间的整数秒，重试后生效。',
+                              'Enter 10–1800 whole seconds. Applies on retry.',
+                            )}
+                          </span>
+                        </div>
+                      </div>
+                    )}
                     {trial?.result === 'baseline_fail' && (
                       <div className={s.baselineBox} data-testid={`baseline-options-${item.key}`}>
                         <div>
@@ -1656,8 +1785,8 @@ export function SettingsView({
                 <span className={s.cardDesc}>
                   {cacheReady
                     ? tr(
-                        '缓存已就绪。请返回并点击「试跑检查」。',
-                        'Cache ready. Return to checks and select Run Trial.',
+                        '缓存已就绪。请返回检查与提议，重新试跑。',
+                        'Cache ready. Return to checks to retry.',
                       )
                     : tr(
                         '构建后请刷新状态，等缓存就绪再返回试跑。',

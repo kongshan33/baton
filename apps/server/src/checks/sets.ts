@@ -213,6 +213,7 @@ interface TrialRow {
   cleanup_quiescent: number;
   extraction: string | null;
   failure_ids_json: string | null;
+  suggestion: string | null;
   created_at: number;
 }
 function trialActions(trial: TrialRow) {

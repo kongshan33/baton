@@ -241,7 +241,7 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     );
 
     await screen.findByText(CHECK_PRIVILEGE_NOTICE);
-    await user.click(screen.getByRole('button', { name: '试跑检查' }));
+    await user.click(screen.getByRole('button', { name: '重新试跑全部' }));
     await waitFor(() => {
       const trialCall = service.calls.find((c) => c.method === 'checks_trial');
       expect(trialCall?.params).toEqual({
@@ -277,7 +277,7 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     await act(async () => {
       render(<SettingsView project={sampleProject} identity={sampleIdentity} onBack={vi.fn()} />);
     });
-    const run = screen.getByRole('button', { name: '试跑检查' });
+    const run = screen.getByRole('button', { name: '试跑剩余 2 项' });
     const confirm = screen.getByRole('button', { name: '确认检查集合' });
     const optional = within(screen.getByTestId('check-item-npm:lint')).getByRole('checkbox');
     fireEvent.click(optional);
@@ -328,7 +328,7 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     });
     expect(screen.getByText(/试跑目标已变化/)).toBeVisible();
     expect(screen.queryByText('正在试跑')).toBeNull();
-    expect(screen.getByRole('button', { name: '试跑检查' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: '只试跑 npm run lint' })).toBeDisabled();
     await act(async () => {
       fireEvent.click(screen.getByRole('tab', { name: '依赖缓存' }));
       await vi.advanceTimersByTimeAsync(0);
@@ -364,7 +364,7 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
         },
       ],
     });
-    installService({ checks_get: () => data });
+    const service = installService({ checks_get: () => data, checks_trial: () => ({}) });
     render(
       <SettingsView
         project={sampleProject}
@@ -379,6 +379,129 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     expect(
       (screen.getByRole('button', { name: '确认检查集合' }) as HTMLButtonElement).disabled,
     ).toBe(true);
+    await userEvent.setup().click(screen.getByRole('button', { name: '只试跑 npm run build' }));
+    expect(service.calls.find((c) => c.method === 'checks_trial')?.params.items).toEqual([
+      { key: 'npm:build' },
+    ]);
+  });
+
+  it('keeps four passes and retries only the timed-out full command before confirming its new timeout', async () => {
+    vi.useFakeTimers();
+    const data = makeChecksResponse();
+    const candidates = data.openProposal!.detection.candidates;
+    const command =
+      'npm run build:test && npm run build:web && npm run test:server && npm run test:web';
+    Object.assign(candidates[1], {
+      key: 'npm:test',
+      command,
+      resolvedCommand: command,
+      use: 'test',
+    });
+    data.trials[1] = {
+      ...data.trials[0],
+      id: 'timeout',
+      item_key: 'npm:test',
+      result: 'timeout',
+      timeout_ms: 600000,
+      suggestion: 'vitest run',
+      actions: ['retry', 'not_required'],
+    };
+    for (const key of ['npm:lint', 'npm:check', 'npm:build:web']) {
+      candidates.push({ ...candidates[0], key, command: key, resolvedCommand: key });
+      data.trials.push({ ...data.trials[0], id: key, item_key: key });
+    }
+    const service = installService({
+      checks_get: (params) => (params.items ? { previewDigest: 'preview' } : structuredClone(data)),
+      checks_trial: () => {
+        data.activeTrial = { matchesTarget: true, items: [{ key: 'npm:test', phase: 'running' }] };
+        return { id: 'retry' };
+      },
+      checks_confirm: () => ({ version: 1 }),
+    });
+    await act(async () => {
+      render(<SettingsView project={sampleProject} identity={sampleIdentity} onBack={vi.fn()} />);
+    });
+    const button = (name: string) => screen.getByRole('button', { name });
+    const run = button('只试跑 npm test');
+    const confirm = button('确认检查集合');
+    const input = screen.getByRole('spinbutton', { name: '时限（秒）' });
+    expect(screen.getByText(/上次时限 600 秒/)).toBeVisible();
+    expect(screen.queryByText(/vitest run/)).toBeNull();
+    expect(screen.getByText(command)).toBeVisible();
+    expect(input).toHaveValue(600);
+    expect(confirm).toBeDisabled();
+    const checkbox = within(screen.getByTestId('check-item-npm:test')).getByRole('checkbox');
+    fireEvent.click(checkbox);
+    for (const value of ['', '9', '1801', '60.5']) {
+      fireEvent.change(input, { target: { value } });
+      expect(run).toBeDisabled();
+      expect(button('仅重试本项')).toBeDisabled();
+      expect(button('重新试跑全部')).toBeDisabled();
+      expect(confirm).toBeDisabled();
+    }
+    fireEvent.change(input, { target: { value: '1200' } });
+    expect(confirm).toBeDisabled();
+    fireEvent.click(checkbox);
+    await act(async () => {
+      fireEvent.click(run);
+    });
+    expect(
+      service.calls.filter((c) => c.method === 'checks_trial').map((c) => c.params.items),
+    ).toEqual([[{ key: 'npm:test', timeoutMs: 1200000 }]]);
+    expect(screen.getAllByText('试跑通过')).toHaveLength(4);
+    expect(confirm).toBeDisabled();
+    data.activeTrial = null;
+    data.trials[1] = { ...data.trials[0], id: 'retry', item_key: 'npm:test', timeout_ms: 1200000 };
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2000);
+    });
+    expect(screen.getAllByText('试跑通过')).toHaveLength(5);
+    expect(button('重新试跑全部')).toBeEnabled();
+    expect(confirm).toBeEnabled();
+    expect(service.calls.some((c) => c.method === 'checks_confirm')).toBe(false);
+    await act(async () => {
+      fireEvent.click(confirm);
+    });
+    const expectedItems = candidates.map(({ key }) => ({
+      key,
+      required: true,
+      ...(key === 'npm:test' ? { timeoutMs: 1200000 } : {}),
+    }));
+    expect(
+      service.calls
+        .filter((c) => c.params.items && c.method !== 'checks_trial')
+        .map((c) => c.params.items),
+    ).toEqual([expectedItems, expectedItems]);
+  });
+
+  it('includes untried optional checks and skips only explicitly accepted known failures', async () => {
+    const data = makeChecksResponse();
+    data.trials.shift();
+    const service = installService({ checks_get: () => data, checks_trial: () => ({}) });
+    render(<SettingsView project={sampleProject} identity={sampleIdentity} onBack={vi.fn()} />);
+    await screen.findByRole('button', { name: '试跑剩余 2 项' });
+    fireEvent.click(within(screen.getByTestId('check-item-npm:build')).getByRole('checkbox'));
+    fireEvent.click(screen.getByRole('button', { name: '记为已知失败并加入' }));
+    expect(screen.getByRole('button', { name: '确认检查集合' })).toBeDisabled();
+    await userEvent.setup().click(screen.getByRole('button', { name: '只试跑 npm run build' }));
+    expect(service.calls.find((c) => c.method === 'checks_trial')?.params.items).toEqual([
+      { key: 'npm:build' },
+    ]);
+  });
+
+  it('requires cleanup before retrying or confirming an earlier timeout', async () => {
+    const data = makeChecksResponse();
+    Object.assign(data.trials[1], {
+      result: 'timeout',
+      timeout_ms: 600000,
+      actions: ['retry'],
+      cleanup_quiescent: 0,
+    });
+    installService({ checks_get: () => data });
+    render(<SettingsView project={sampleProject} identity={sampleIdentity} onBack={vi.fn()} />);
+    await screen.findByText(/清理尚未确认/);
+    for (const name of ['只试跑 npm run lint', '仅重试本项', '重新试跑全部', '确认检查集合'])
+      expect(screen.getByRole('button', { name })).toBeDisabled();
   });
 
   function missingDependencies() {
@@ -424,7 +547,7 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     const optional = () => within(screen.getByTestId('check-item-npm:lint')).getByRole('checkbox');
     await screen.findByText(/依赖缓存缺失，离线试跑无法执行/);
     expect(screen.queryByText(/dependency_cache_missing|取消「设为必需」/)).not.toBeInTheDocument();
-    expect(screen.getByText(/会运行全部候选命令/)).toBeInTheDocument();
+    expect(screen.getByText(/试跑包括非必需检查/)).toBeInTheDocument();
     await user.click(optional());
     expect(button('确认检查集合')).toBeDisabled();
     await user.click(button('前往构建依赖缓存'));
@@ -443,7 +566,7 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     expect(service.calls.filter((c) => !c.method.endsWith('_get')).map((c) => c.method)).toEqual([
       'deps_cache_build',
     ]);
-    await user.click(button('试跑检查'));
+    await user.click(button('试跑剩余 2 项'));
     expect(service.calls.find((c) => c.method === 'checks_trial')?.params.items).toEqual([
       { key: 'npm:build' },
       { key: 'npm:lint' },

@@ -356,6 +356,70 @@ test('Task 16.23b: reportFormat none baseline_fail offers only 2 actions and rej
   }
 });
 
+test('retrying one timed out check keeps the other receipts and confirms the full set', async () => {
+  const f = createFixture({
+    build: 'echo build',
+    typecheck: 'tsc --noEmit',
+    lint: 'echo lint',
+    'test:harness': 'echo harness',
+    test: 'node --test && vitest run',
+  });
+  const commands: string[] = [];
+  const trials = new CheckTrials(f.store, {
+    run: async ({ argv, timeoutMs }) => {
+      const cmd = argv.at(-1)!;
+      commands.push(cmd);
+      const timeout = cmd.includes('vitest') && timeoutMs === 600000;
+      return {
+        failureClass: null,
+        infraReason: null,
+        exitCode: timeout ? null : 0,
+        error: timeout ? 'timeout' : null,
+        stdout: '',
+        stderr: '',
+        cleanup: { quiescent: true },
+      };
+    },
+  });
+  const checks = f.app.checks;
+  const items = ['npm:build', 'npm:typecheck', 'npm:lint', 'npm:test:harness', 'npm:test'].map(
+    (key) => ({ key, required: true }),
+  );
+  try {
+    const all = await checks.trialPlan('p', items);
+    await trials.wait(trials.start('p', all, all.items).id);
+    const before = checks.get('p').trials;
+    assert.equal(before.filter((t) => t.result === 'pass').length, 4);
+    const timedOut = before.find((t) => t.item_key === 'npm:test')!;
+    assert.equal(timedOut.result, 'timeout');
+    assert.notEqual(timedOut.suggestion, 'vitest run');
+    assert.throws(() => checks.preview('p', 0, items), /trial_not_eligible/);
+    const retry = await checks.trialPlan('p', [{ key: 'npm:test', timeoutMs: 1800000 }]);
+    await trials.wait(trials.start('p', retry, retry.items).id);
+    assert.deepEqual(commands.slice(5), ['node --test && vitest run']);
+    const after = checks.get('p').trials;
+    for (const row of before.filter((t) => t.result === 'pass'))
+      assert.equal(after.find((t) => t.item_key === row.item_key)?.id, row.id);
+    assert.throws(
+      () =>
+        checks.preview(
+          'p',
+          0,
+          items.map((item) => ({ ...item, timeoutMs: 600000 })),
+        ),
+      /trial_stale/,
+    );
+    const { previewDigest } = checks.preview('p', 0, items);
+    checks.confirm('p', 0, items, previewDigest, { by: 'owner', via: 'command_center' });
+    const confirmed = checks.get('p').items;
+    assert.equal(confirmed.filter((item) => item.required).length, 5);
+    assert.equal(confirmed.find((item) => item.key === 'npm:test')?.timeoutMs, 1800000);
+  } finally {
+    await trials.drain();
+    f.close();
+  }
+});
+
 test('checks_get reports live project trial progress separately from completed results', async () => {
   const f = createFixture({ build: 'echo build', test: 'echo test' });
   const read = () => f.app.dispatch(f.owner, 'checks_get', { projectId: 'p' }, 'command_center');

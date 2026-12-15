@@ -72,6 +72,8 @@ export interface ConfirmOnPassOptions {
 }
 
 function watchSuggestion(command: string) {
+  // A single tool at the end of a pipeline cannot replace the full check.
+  if (/[;&|\n]/.test(command)) return '检查各步骤是否开启监听模式，保留完整命令单次运行';
   if (/\bvitest\b/.test(command)) return 'vitest run';
   const once = command.replace(/(^|\s)(?:--watchAll|--watch|-w)(?=\s|$)/g, '').trim();
   return once === command ? '改用单次运行参数' : once;
