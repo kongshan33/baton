@@ -8,7 +8,7 @@
 
 ## 任务 42 并行交接
 
-**42 调度**　r7.3
+**42 调度**　r3.2
 
 [任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。**42.8.1 未通过**，T 处理中。[V 首次回归](docs/reports/p6/42-verification/v-i7.2.md)已完成，按[本轮限定范围](docs/reports/p6/42/round-7.md#t-回交--r73)只修 V 的失败和中断，保留原始证据。
 
@@ -33,6 +33,8 @@
 **交 T**　按[失败清单](docs/reports/p6/42-verification/v-failures.csv)先核 E08 入队按钮与服务端权限、旧报告绑定、预检失败明细、通知与原请求、Web 交互。保留首次结果，只补失败、受影响及中断未达部分。V 未修改产品，不切换阶段。真实 MCP、原生系统交互及真实模型未验。41.4.6 与日常入组继续暂停，41.5 仍为 0/30。
 
 **T · X r7.3**　失败版 `5739d21` 的产品为 `34aafd3`。只交回 C7 处理 Web 失败 W01～16、首屏溢出及对应交互。A 核对服务端、共享测试及浏览器失败。沿用接口，旧提交保留，未启动 L、F。
+
+**T · X r3.2**　C7 `2f62a9b` 以 `f2fbec8` 接回，W01～16 分次定向通过，375 px 实测待补。报告浏览器 E01～06 在新决策卡缺少原有的独立性解释和文件缺失说明。只重发 C3，见[交接](docs/reports/p6/42/round-3.md#t--x-r32)。A 保留其他失败和中断项。
 
 ## 下一次从这里开始
 
