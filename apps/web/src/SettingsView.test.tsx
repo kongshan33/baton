@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -15,6 +15,7 @@ import { httpError, installService } from './test-helpers';
 import type { IdentityView, PolicyStatusView, ProjectView } from './types';
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -255,6 +256,87 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
         service.calls.some((c) => c.method === 'checks_detect' && c.params.projectId === 'proj-1'),
       ).toBe(true);
     });
+  });
+
+  it('tracks an active trial, replaces old results and retains selections without confirming', async () => {
+    vi.useFakeTimers();
+    const data = makeChecksResponse();
+    for (const row of data.trials) row.stale = true;
+    const service = installService({
+      checks_get: () => structuredClone(data),
+      checks_trial: () => {
+        data.activeTrial = {
+          matchesTarget: true,
+          items: [
+            { key: 'npm:build', phase: 'running' },
+            { key: 'npm:lint', phase: 'queued' },
+          ],
+        };
+      },
+    });
+    await act(async () => {
+      render(<SettingsView project={sampleProject} identity={sampleIdentity} onBack={vi.fn()} />);
+    });
+    const run = screen.getByRole('button', { name: '试跑检查' });
+    const confirm = screen.getByRole('button', { name: '确认检查集合' });
+    const optional = within(screen.getByTestId('check-item-npm:lint')).getByRole('checkbox');
+    fireEvent.click(optional);
+    await act(async () => {
+      fireEvent.click(run);
+    });
+    expect(screen.getByText(/已完成 0\/2 项。正在运行 npm:build/)).toBeVisible();
+    expect(screen.getByText('等待试跑')).toBeVisible();
+    expect(screen.queryByText(/过期|基线已有失败/)).toBeNull();
+    expect(run).toBeDisabled();
+    expect(confirm).toBeDisabled();
+    data.activeTrial!.items[0].phase = 'done';
+    data.activeTrial!.items[1].phase = 'running';
+    data.trials[0].stale = false;
+    const tick = () =>
+      act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+    await tick();
+    expect(screen.getByText(/已完成 1\/2 项。正在运行 npm:lint/)).toBeVisible();
+    expect(screen.getByText('试跑通过')).toBeVisible();
+    expect(confirm).toBeDisabled();
+    data.activeTrial = null;
+    data.trials[1] = { ...data.trials[0], id: 'new', item_key: 'npm:lint' };
+    await tick();
+    expect(screen.getAllByText('试跑通过')).toHaveLength(2);
+    expect(optional).not.toBeChecked();
+    expect(confirm).toBeEnabled();
+    await tick();
+    expect(service.calls.map((c) => c.method)).toEqual([
+      'checks_get',
+      'checks_trial',
+      'checks_get',
+      'checks_get',
+      'checks_get',
+    ]);
+  });
+
+  it('keeps an old target separate and stops polling when leaving checks', async () => {
+    vi.useFakeTimers();
+    const data = makeChecksResponse({
+      activeTrial: { matchesTarget: false, items: [{ key: 'npm:build', phase: 'running' }] },
+    });
+    const read = vi.fn(() => structuredClone(data));
+    installService({ checks_get: read });
+    await act(async () => {
+      render(<SettingsView project={sampleProject} identity={sampleIdentity} onBack={vi.fn()} />);
+    });
+    expect(screen.getByText(/试跑目标已变化/)).toBeVisible();
+    expect(screen.queryByText('正在试跑')).toBeNull();
+    expect(screen.getByRole('button', { name: '试跑检查' })).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('tab', { name: '依赖缓存' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(read).toHaveBeenCalledTimes(1);
   });
 
   it('flags stale trials and disables confirmation until re-run', async () => {

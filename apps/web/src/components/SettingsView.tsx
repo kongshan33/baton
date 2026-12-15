@@ -104,6 +104,10 @@ export interface ChecksGetResponse {
   proposalStale?: boolean;
   openProposal: OpenCheckProposalView | null;
   trials: CheckTrialView[];
+  activeTrial?: {
+    matchesTarget: boolean;
+    items: { key: string; phase: 'queued' | 'running' | 'done' }[];
+  } | null;
 }
 
 interface ChecksPreviewResponse {
@@ -418,6 +422,7 @@ export function SettingsView({
   }, [section, locale]);
 
   // --- Checks state ---
+  const checksRequest = useRef(0);
   const [checksData, setChecksData] = useState<ChecksGetResponse | null>(null);
   const [checksLoading, setChecksLoading] = useState(false);
   const [checksError, setChecksError] = useState<string | null>(null);
@@ -464,10 +469,12 @@ export function SettingsView({
   const [credResetConfirm, setCredResetConfirm] = useState(false);
 
   const loadChecks = useCallback(async () => {
+    const request = ++checksRequest.current;
     setChecksLoading(true);
     setChecksError(null);
     try {
       const res = await api<ChecksGetResponse>('checks_get', { projectId: project.id });
+      if (request !== checksRequest.current) return;
       setChecksData(res);
       if (res.targetBranch) setBranchInput(res.targetBranch);
       // A trip to Dependencies must keep edits for this proposal only. Never
@@ -503,9 +510,9 @@ export function SettingsView({
         return next;
       });
     } catch (e) {
-      setChecksError(errorText(e));
+      if (request === checksRequest.current) setChecksError(errorText(e));
     } finally {
-      setChecksLoading(false);
+      if (request === checksRequest.current) setChecksLoading(false);
     }
   }, [project.id]);
 
@@ -544,6 +551,7 @@ export function SettingsView({
   }, [project.id]);
 
   const loadGit = useCallback(async () => {
+    const request = ++checksRequest.current;
     setGitError(null);
     const [checksRes, reviewRes, wizardRes, knowledgeRes] = await Promise.allSettled([
       api<ChecksGetResponse>('checks_get', { projectId: project.id }),
@@ -553,6 +561,7 @@ export function SettingsView({
         projectId: project.id,
       }).catch(() => null),
     ]);
+    if (request !== checksRequest.current) return;
     if (checksRes.status === 'fulfilled') {
       setChecksData(checksRes.value);
       setBranchInput(checksRes.value.targetBranch ?? project.targetBranch ?? '');
@@ -621,9 +630,32 @@ export function SettingsView({
     else if (section === 'policy') void loadPolicy();
     else if (section === 'git') void loadGit();
     else if (section === 'global') void loadGlobal();
+    return () => {
+      checksRequest.current++;
+    };
   }, [section, loadChecks, loadDeps, loadPolicy, loadGit, loadGlobal]);
 
+  // Only poll an active job. Schedule the next read after the previous one
+  // settles, so a slow service cannot cause overlapping requests.
+  const activeTrial = checksData?.activeTrial;
+  useEffect(() => {
+    if (section !== 'checks' || !activeTrial || checksBusy || checksLoading) return;
+    const timer = window.setTimeout(() => void loadChecks(), 2000);
+    return () => window.clearTimeout(timer);
+  }, [section, activeTrial, checksBusy, checksLoading, loadChecks]);
+
   // --- Checks helpers & handlers ---
+  const pending = useMemo(() => {
+    const phases = new Map<string, 'queued' | 'running'>();
+    if (activeTrial?.matchesTarget) {
+      for (const item of activeTrial.items)
+        if (item.phase !== 'done') phases.set(item.key, item.phase);
+    }
+    return phases;
+  }, [activeTrial]);
+  const completed = activeTrial?.items.filter((i) => i.phase === 'done').length ?? 0;
+  const running = activeTrial?.items.find((i) => i.phase === 'running');
+
   const displayCandidates = useMemo(() => {
     if (!checksData) return [];
     if (checksData.openProposal?.detection.candidates?.length) {
@@ -635,10 +667,10 @@ export function SettingsView({
   const trialByKey = useMemo(() => {
     const map = new Map<string, CheckTrialView>();
     for (const t of checksData?.trials ?? []) {
-      if (!map.has(t.item_key)) map.set(t.item_key, t);
+      if (!pending.has(t.item_key) && !map.has(t.item_key)) map.set(t.item_key, t);
     }
     return map;
-  }, [checksData]);
+  }, [checksData, pending]);
 
   const cacheTrials = useMemo(
     () =>
@@ -649,8 +681,8 @@ export function SettingsView({
     [displayCandidates, trialByKey],
   );
   useEffect(() => {
-    if (section === 'checks' && cacheTrials.length) void loadDeps();
-  }, [section, cacheTrials, loadDeps]);
+    if (section === 'checks' && !activeTrial && cacheTrials.length) void loadDeps();
+  }, [section, activeTrial, cacheTrials, loadDeps]);
 
   // Trial failures are historical. Only current lockfiles, not old cache rows,
   // can establish whether the user needs to build before retrying.
@@ -664,7 +696,8 @@ export function SettingsView({
   const cacheReady = knownLocks && currentLocks.every((lf) => lf.state === 'ready');
   const cacheBuilding = knownLocks && currentLocks.some((lf) => lf.state === 'building');
   const cacheBlocks = cacheTrials.some((trial) => selections[trial.item_key]?.required !== false);
-  const confirmBlocked = cacheBlocks || checksBusy || checksLoading || !displayCandidates.length;
+  const trialBlocked = !!activeTrial || checksBusy || checksLoading || !displayCandidates.length;
+  const confirmBlocked = cacheBlocks || trialBlocked;
   function goToSection(next: SettingsSection) {
     setSection(next);
     tabs.current?.querySelector<HTMLButtonElement>(`[data-section="${next}"]`)?.focus();
@@ -680,6 +713,7 @@ export function SettingsView({
     );
   }
   for (const item of displayCandidates) {
+    if (pending.has(item.key)) continue;
     const trial = trialByKey.get(item.key);
     const selection = selections[item.key];
     if (!trial) {
@@ -751,7 +785,7 @@ export function SettingsView({
   }
 
   async function handleTrialChecks() {
-    if (!displayCandidates.length) return;
+    if (trialBlocked) return;
     setChecksBusy(true);
     setChecksError(null);
     notify(null);
@@ -759,10 +793,7 @@ export function SettingsView({
       const items = displayCandidates.map((c) => ({ key: c.key }));
       await api('checks_trial', { projectId: project.id, items });
       notify(
-        tr(
-          '已启动试跑检查，完成后可刷新试跑结果。',
-          'Check trial started. Refresh trial results once complete.',
-        ),
+        tr('已启动试跑，结果会自动更新。', 'Trial started. Results will update automatically.'),
         'info',
       );
       await loadChecks();
@@ -1212,7 +1243,7 @@ export function SettingsView({
                 <button
                   type="button"
                   className={b.secondaryCompact}
-                  disabled={checksBusy || checksLoading}
+                  disabled={!!activeTrial || checksBusy || checksLoading}
                   onClick={() => void handleDetectChecks()}
                 >
                   {tr('重新探测', 'Redetect')}
@@ -1220,7 +1251,7 @@ export function SettingsView({
                 <button
                   type="button"
                   className={b.secondaryCompact}
-                  disabled={checksBusy || checksLoading || displayCandidates.length === 0}
+                  disabled={trialBlocked}
                   onClick={() => void handleTrialChecks()}
                 >
                   {tr('试跑检查', 'Run Trial')}
@@ -1244,7 +1275,28 @@ export function SettingsView({
               </div>
             </div>
 
-            {cacheTrials.length > 0 && (
+            {activeTrial && (
+              <p role="status" className={s.notice}>
+                {tr(
+                  `试跑中，已完成 ${completed}/${activeTrial.items.length} 项。`,
+                  `Trial in progress. ${completed}/${activeTrial.items.length} complete. `,
+                )}
+                {!activeTrial.matchesTarget
+                  ? tr(
+                      '试跑目标已变化，待本轮结束后再核对当前检查。',
+                      'The target changed. Review current checks when this trial finishes.',
+                    )
+                  : running
+                    ? tr(`正在运行 ${running.key}。`, `Running ${running.key}. `)
+                    : null}
+                {tr(
+                  '结果会自动更新，可离开此页。',
+                  'Results update automatically. You can leave this page.',
+                )}
+              </p>
+            )}
+
+            {!activeTrial && cacheTrials.length > 0 && (
               <div className={s.confirmBox}>
                 <div role="status">
                   {cacheReady
@@ -1281,11 +1333,12 @@ export function SettingsView({
               </div>
             )}
 
-            {confirmIssues.map((issue, index) => (
-              <p key={index} className={cx(s.notice, s.noticeWarn)}>
-                {issue}
-              </p>
-            ))}
+            {!activeTrial &&
+              confirmIssues.map((issue, index) => (
+                <p key={index} className={cx(s.notice, s.noticeWarn)}>
+                  {issue}
+                </p>
+              ))}
 
             {checksData?.currentVersion === null && (
               <p className={cx(s.notice, s.noticeWarn)}>
@@ -1381,7 +1434,7 @@ export function SettingsView({
                   <button
                     type="button"
                     className={b.secondaryCompact}
-                    disabled={checksBusy}
+                    disabled={!!activeTrial || checksBusy}
                     onClick={() => void handleDismissProposal()}
                   >
                     {tr('忽略提议', 'Dismiss Proposal')}
@@ -1399,6 +1452,7 @@ export function SettingsView({
             ) : (
               displayCandidates.map((item) => {
                 const trial = trialByKey.get(item.key);
+                const phase = pending.get(item.key);
                 const sel = selections[item.key] ?? { required: true, knownFailure: false };
                 const failureIds = trial ? parseFailureIds(trial.failure_ids_json) : [];
                 const canKnownFailure = Boolean(trial?.actions?.includes('known_failure'));
@@ -1424,7 +1478,14 @@ export function SettingsView({
                           ) : (
                             <span className={s.tag}>{tr('非必需', 'Optional')}</span>
                           )}
-                          {sel.knownFailure && (
+                          {phase && (
+                            <span className={s.tag}>
+                              {phase === 'running'
+                                ? tr('正在试跑', 'Running')
+                                : tr('等待试跑', 'Queued')}
+                            </span>
+                          )}
+                          {!phase && sel.knownFailure && (
                             <span className={cx(s.tag, s.tagWarn)}>
                               {tr('记为已知失败', 'Known failure')}
                             </span>

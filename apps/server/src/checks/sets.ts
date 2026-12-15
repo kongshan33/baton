@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { hash } from '../domain/hash.js';
 import type { Store } from '../store/store.js';
+import type { TrialJob } from './trial.js';
 import {
   compareCodePoints,
   detectRevision,
@@ -352,7 +353,7 @@ export class CheckSets {
       (t.manifest_digest !== digest || t.created_at > now || now - t.created_at > 86400000)
     );
   }
-  get(projectId: string) {
+  get(projectId: string, job?: TrialJob) {
     const { branch } = this.project(projectId),
       { currentVersion } = checkSetState(this.store, projectId);
     const p = this.proposal(projectId);
@@ -401,7 +402,23 @@ export class CheckSets {
             )
           : false,
       }));
+    // Keep activity separate from completed evidence. A branch change must
+    // not attribute an old job's progress to the new target.
+    const activeTrial =
+      job?.projectId === projectId && job.state === 'running'
+        ? {
+            matchesTarget:
+              job.target.branch === branch &&
+              job.target.revision === currentTarget?.revision &&
+              job.target.manifestDigest === currentTarget.digest,
+            items: job.items.map(({ key, phase }) => ({
+              key,
+              phase: phase === 'done' || phase === 'queued' ? phase : 'running',
+            })),
+          }
+        : null;
     return {
+      activeTrial,
       currentVersion,
       items: currentItems,
       targetBranch: branch,

@@ -133,7 +133,7 @@ export function checkHandlers(app: App): RpcHandlerMap {
     checks_get: (ctx, a) => {
       const id = project(ctx, a.projectId);
       if (a.items !== undefined) return app.checks.preview(id, a.baseVersion, a.items);
-      return app.checks.get(id);
+      return app.checks.get(id, app.trials.active(id));
     },
     checks_trial: async (ctx, a) => {
       const id = project(ctx, a.projectId);

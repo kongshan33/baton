@@ -356,6 +356,73 @@ test('Task 16.23b: reportFormat none baseline_fail offers only 2 actions and rej
   }
 });
 
+test('checks_get reports live project trial progress separately from completed results', async () => {
+  const f = createFixture({ build: 'echo build', test: 'echo test' });
+  const read = () => f.app.dispatch(f.owner, 'checks_get', { projectId: 'p' }, 'command_center');
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let running!: () => void;
+  const entered = new Promise<void>((resolve) => {
+    running = resolve;
+  });
+  let count = 0;
+  const trials = new CheckTrials(f.store, {
+    run: async () => {
+      if (++count === 2) {
+        running();
+        await gate;
+      }
+      return {
+        failureClass: null,
+        infraReason: null,
+        exitCode: 0,
+        error: null,
+        stdout: '',
+        stderr: '',
+        cleanup: { quiescent: true },
+      };
+    },
+  });
+  (f.app as { trials: CheckTrials }).trials = trials;
+  try {
+    assert.equal(read().activeTrial, null);
+    const plan = await f.app.checks.trialPlan('p', [{ key: 'npm:build' }, { key: 'npm:test' }]);
+    const job = trials.start('p', plan, plan.items);
+    assert.deepEqual(read().activeTrial, {
+      matchesTarget: true,
+      items: [
+        { key: 'npm:build', phase: 'queued' },
+        { key: 'npm:test', phase: 'queued' },
+      ],
+    });
+    await Promise.race([entered, trials.wait(job.id)]);
+    const view = read();
+    assert.deepEqual(view.activeTrial, {
+      matchesTarget: true,
+      items: [
+        { key: 'npm:build', phase: 'done' },
+        { key: 'npm:test', phase: 'running' },
+      ],
+    });
+    assert.equal(view.trials.length, 1);
+    assert.equal(f.app.checks.get('p', { ...job, projectId: 'other' }).activeTrial, null);
+    execFileSync('git', ['-C', f.repo, 'branch', 'other']);
+    f.app.checks.setBranch('p', 'other', { by: 'owner', via: 'command_center' });
+    assert.equal(read().activeTrial.matchesTarget, false);
+    release();
+    await trials.wait(job.id);
+    assert.equal(read().activeTrial, null);
+    assert.equal(read().trials.length, 2);
+    assert.equal(read().currentVersion, null);
+  } finally {
+    release();
+    await trials.drain();
+    f.close();
+  }
+});
+
 test('Task 16.23c: /stop refuses while a CheckTrial is active and /stop cancelRunning drains cleanly before close', async () => {
   const f = createFixture({ test: 'sleep 10' });
   let releaseTrial!: () => void;
