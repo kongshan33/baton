@@ -229,6 +229,7 @@ export function splitReview(
     store.put('tasks', draft.id, {
       ...current,
       developerAttemptMs: task.developerAttemptMs,
+      reviewAttemptMs: task.reviewAttemptMs,
       draftNotes: [
         {
           id: 'original-goal',

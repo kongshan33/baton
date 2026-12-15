@@ -18,6 +18,7 @@ export type Phase =
   | 'REPAIR'
   | 'FINALIZE';
 export const MAX_DEVELOPER_ATTEMPT_MS = 30 * 60_000;
+export const MAX_REVIEW_ATTEMPT_MS = 30 * 60_000;
 export const terminal = new Set<Status>(['DONE', 'FAILED', 'CANCELLED']);
 
 // v0.8 Contract, Policy, Gate, and Repair Routing types (design §26.3, Task 35.1).
@@ -660,6 +661,7 @@ export interface Task {
     | 'contract_revision'
     | 'policy'
     | 'budget'
+    | 'review_timeout'
     | 'reassign';
   inputSeq: number;
   spentMs: number;
@@ -668,6 +670,8 @@ export interface Task {
   phaseMs: number;
   /** Implementation and repair only. Older tasks use their existing phase budget. */
   developerAttemptMs?: number;
+  /** Formal task reviews only. Without this override phaseMs remains the authorized limit. */
+  reviewAttemptMs?: number;
   maxAttempts: number;
   repairRounds: number;
   maxRepairs: number;
@@ -772,6 +776,8 @@ export interface Attempt {
   units: number;
   sessionId: string | null;
   failureKind?: FailureKind;
+  /** Frozen candidate for a formal review, absent on probes and legacy attempts. */
+  candidateId?: string;
   /** Inputs the executor was chosen from (R4.2); routingDecisionId arrives with P6-c. */
   routing?: unknown;
   launchReason?: 'initial' | 'contract_revision' | 'reassign' | 'retry';
@@ -832,6 +838,18 @@ export interface Driver {
   query(effect: Effect): Query;
   inspect(runId: string): 'running' | 'stopped' | 'unknown';
 }
+/** Role alone also matches certification and inspection. Only task reviews bind a frozen candidate. */
+export function taskReviewCandidate(role: string | undefined, binding: unknown): string | null {
+  const b = binding as { phase?: unknown; stage?: unknown; candidateId?: unknown } | undefined;
+  return role === 'reviewer' &&
+    b?.phase === 'REVIEW' &&
+    b.stage === 'review' &&
+    typeof b.candidateId === 'string' &&
+    b.candidateId
+    ? b.candidateId
+    : null;
+}
+
 export class NotApplied extends Error {}
 export class Conflict extends Error {}
 
@@ -1566,7 +1584,14 @@ export interface Pipeline {
   lastBlockingFingerprint?: string | null;
   /** The review of the current candidate: one series may span a session and a fallback session. */
   series?: ReviewSeries | null;
-  failures: { at: number; stage: string; reason: string; runId: string | null }[];
+  failures: {
+    at: number;
+    stage: string;
+    reason: string;
+    runId: string | null;
+    candidateId?: string;
+    failureKind?: FailureKind;
+  }[];
   createdAt: number;
 }
 export type RoundPath = 'initial' | 'same_session' | 'new_session_fallback';

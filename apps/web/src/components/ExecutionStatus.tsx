@@ -1,4 +1,4 @@
-import { useI18n } from '../i18n';
+import { type Locale, tr, useI18n } from '../i18n';
 import type { ExecutionView } from '../types';
 
 const actions = {
@@ -13,6 +13,17 @@ const actions = {
   sync: ['同步', 'Sync'],
 } as const;
 
+export function reviewTimeoutLabel(count: number | undefined, locale: Locale) {
+  if (count == null || !Number.isInteger(count) || count < 0) return;
+  return count === 0
+    ? tr('审查超时', 'Review timed out', locale)
+    : tr(
+        `审查超时，已重试 ${count} 次`,
+        `Review timed out, retried ${count} ${count === 1 ? 'time' : 'times'}`,
+        locale,
+      );
+}
+
 export function isExecuting(execution?: ExecutionView | null) {
   return !!execution && !(execution.state === 'stopped' && execution.stopConfirmed);
 }
@@ -21,10 +32,12 @@ export function ExecutionStatus({
   execution,
   compact = false,
   className,
+  foldConfirmed = false,
 }: {
   execution?: ExecutionView | null;
   compact?: boolean;
   className?: string;
+  foldConfirmed?: boolean;
 }) {
   const { tr } = useI18n();
   if (!execution) return null;
@@ -45,6 +58,23 @@ export function ExecutionStatus({
           : execution.state === 'running'
             ? tr('执行中', 'Running')
             : tr('停写未确认', 'Stop unconfirmed');
+  const ids = !compact && (
+    <>
+      {tr('操作', 'Operation')} <code>{execution.operationId}</code> · {tr('尝试', 'Attempt')}{' '}
+      <code>{execution.attemptId}</code>
+    </>
+  );
+  if (foldConfirmed && !isExecuting(execution)) {
+    return (
+      <details className={className}>
+        <summary>{tr('技术详情', 'Technical details')}</summary>
+        <div>
+          {tr(label[0], label[1])} · {status}
+        </div>
+        {ids}
+      </details>
+    );
+  }
   return (
     <div className={className}>
       {compact && running && execution.action === 'check' ? (
@@ -62,8 +92,7 @@ export function ExecutionStatus({
       {!compact && (
         <details>
           <summary>{tr('执行记录', 'Execution details')}</summary>
-          {tr('操作', 'Operation')} <code>{execution.operationId}</code> · {tr('尝试', 'Attempt')}{' '}
-          <code>{execution.attemptId}</code>
+          {ids}
         </details>
       )}
     </div>

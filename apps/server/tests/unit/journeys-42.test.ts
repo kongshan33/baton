@@ -74,6 +74,11 @@ test('42.8.1 H follows one MCP proposal through Web confirmation, Today and loca
     .find((a) => a.taskId === taskId && a.phase === 'IMPLEMENT');
   assert.ok(developer);
   assert.equal(developer.deadline - developer.startedAt, 30 * 60_000);
+  const reviewer = f.store
+    .all<Attempt>('attempts')
+    .find((a) => a.taskId === taskId && a.phase === 'REVIEW');
+  assert.ok(reviewer?.candidateId);
+  assert.equal(reviewer.deadline - reviewer.startedAt, 30 * 60_000);
   await f.app.finishBackgroundWork();
   f.reopen();
   const progress = await status();

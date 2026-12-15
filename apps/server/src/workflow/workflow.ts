@@ -31,6 +31,7 @@ import {
   type CheckRun,
   type CheckDefinition,
   type Finding,
+  type FailureKind,
   type Pipeline,
   type Review,
   type Task,
@@ -357,10 +358,17 @@ export class Workflow {
     return core.task(p.id);
   }
   /** Infrastructure failures only; format corrections have their own budget in the review series. */
-  private failure(core: Core, p: Pipeline, reason: string) {
+  private failure(core: Core, p: Pipeline, reason: string, failureKind?: FailureKind) {
     const key = p.stage + ':' + (p.candidateId ?? 'initial');
     this.store.tx(() => {
-      p.failures.push({ at: this.now(), stage: p.stage, reason, runId: p.runId });
+      p.failures.push({
+        at: this.now(),
+        stage: p.stage,
+        reason,
+        runId: p.runId,
+        ...(p.stage === 'review' && p.candidateId ? { candidateId: p.candidateId } : {}),
+        ...(failureKind ? { failureKind } : {}),
+      });
       p.infraFailures[key] = (p.infraFailures[key] ?? 0) + 1;
       p.runId = null;
       if (p.series) p.series.runId = null;
@@ -1041,7 +1049,13 @@ export class Workflow {
     }
     if (t.activeRun) {
       // A reviewer session may be waiting for us: judge its report and queue any correction.
-      if (p.stage === 'review' && p.runId && p.series && p.series.runId === p.runId)
+      if (
+        p.stage === 'review' &&
+        !t.stopRequested &&
+        p.runId &&
+        p.series &&
+        p.series.runId === p.runId
+      )
         new Reviews(core, driver, this.artifacts).advance(p, true, (q) => this.put(q));
       core.step();
       return core.task(taskId);
@@ -1571,6 +1585,12 @@ export class Workflow {
           const independenceLevel = decision.candidates.find(
             (c) => c.id === reviewer,
           )?.independenceLevel;
+          // An infrastructure retry reuses the candidate's series without a correction.
+          // Neither a second independent review nor a format fallback is a retry.
+          if (existingSeries && existingSeries.relaunch === null) {
+            const attempt = this.store.get<Attempt>('attempts', runId)!;
+            this.store.put('attempts', runId, { ...attempt, launchReason: 'retry' });
+          }
           p.runId = runId;
           p.reviewWorkspace = snapshot.workspace;
           p.snapshotHash = snapshot.hash;
@@ -1653,7 +1673,15 @@ export class Workflow {
       lastErrors: [],
       final: false,
     };
-    const step = reviews.advance(p, false, (q) => this.put(q));
+    const attempt = this.store.get<Attempt>('attempts', p.runId);
+    const job = driver.job(p.runId);
+    // Never accept a late result after Core requested a timeout stop. A failed first
+    // turn can also contain partial output, which is not a report to correct.
+    const step =
+      attempt?.outcome === 'review_timeout' ||
+      (p.series.nextPath === 'initial' && job?.success === false && job.failureKind)
+        ? { action: 'infra' as const }
+        : reviews.advance(p, false, (q) => this.put(q));
     if (step.action === 'relaunch') {
       this.store.tx(() => {
         p.runId = null;
@@ -1664,8 +1692,17 @@ export class Workflow {
       return core.task(taskId);
     }
     if (step.action !== 'record') {
-      this.store.tx(() => reviews.clearPlaceholder(p.series?.placeholderId));
-      this.failure(core, p, driver.job(p.runId)?.error ?? 'review execution failed');
+      const kind = attempt?.failureKind ?? job?.failureKind;
+      const reason =
+        kind === 'timeout'
+          ? 'review timeout'
+          : job?.error || (kind ? 'review execution failed: ' + kind : 'review execution failed');
+      this.store.tx(() => {
+        reviews.clearPlaceholder(p.series?.placeholderId);
+        if (attempt && !attempt.failureKind && kind)
+          this.store.put('attempts', attempt.runId, { ...attempt, failureKind: kind });
+        this.failure(core, p, reason, kind);
+      });
       return core.task(taskId);
     }
     const series = p.series;

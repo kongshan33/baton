@@ -235,6 +235,7 @@ for (const mode of [
           assert.match(request?.question ?? '', mode === 'same family' ? /模型族/ : /拆分/);
           if (mode === 'oversized diff') {
             assert.equal(view.reviews.length, 0);
+            h.store.put('tasks', taskId, { ...view.task, reviewAttemptMs: 750_000 });
             const requestId = request.id;
             const read = () => rpc('tasks_get', { taskId });
             const pending = () =>
@@ -330,6 +331,7 @@ for (const mode of [
             for (const [index, id] of result.ids.entries()) {
               const child = rpc('draft_get', { taskId: id }).task;
               assert.equal(child.status, 'DRAFT');
+              assert.equal(child.reviewAttemptMs, 750_000);
               assert.deepEqual(child.acceptance, [
                 index ? 'success' : 'failure',
                 'details',

@@ -183,10 +183,19 @@ test('tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and a
     assert.equal(draft.workspace, '');
     assert.equal(h.store.get<Pipeline>('pipelines', draft.id), undefined);
 
+    // A chat draft saved before formal review had a separate budget.
+    h.store.put('tasks', draft.id, {
+      ...h.store.get<Task>('tasks', draft.id)!,
+      phaseMs: 900_000,
+      maxMs: 3_600_000,
+      developerAttemptMs: 1_800_000,
+    });
     // Start via tasks_draft_start: transitions DRAFT -> QUEUED, binds check_set_version, still no Pipeline.
     commandCenterRpc(app, owner, 'tasks_draft_start', { taskId: draft.id, mode: 'confirm' });
     const queued = h.store.get<Task>('tasks', draft.id)!;
     assert.equal(queued.status, 'QUEUED');
+    assert.equal(queued.reviewAttemptMs, 1_800_000);
+    assert.equal(queued.phaseMs, 900_000);
     assert.equal(queued.workspace, '');
     assert.equal(h.store.get<Pipeline>('pipelines', draft.id), undefined);
 

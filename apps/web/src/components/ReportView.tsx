@@ -4,7 +4,7 @@ import { INDEPENDENCE_LABELS } from './gateLabels';
 import { reportExpired, useReportSession } from './ReportSession';
 import { CheckReceipts, ReportFindings, REDLINE_LABELS } from './ReportFindings';
 import { AuditReceipts, ProjectHistory, useDeliveryQuality } from './DeliveryQuality';
-import { ExecutionStatus, isExecuting } from './ExecutionStatus';
+import { ExecutionStatus, isExecuting, reviewTimeoutLabel } from './ExecutionStatus';
 import { useTaskDelivery } from './deliveryStatus';
 import type {
   ExecutionView,
@@ -285,6 +285,7 @@ function failureSummary(error: string, locale: Locale) {
   const label =
     new Map([
       ['developer execution failed', '开发阶段执行失败'],
+      ['review timeout', '审查超时'],
       ['review execution failed', '审查阶段执行失败'],
       ['QA_Author execution failed or stop unconfirmed', '测试编写失败或未确认停止'],
     ]).get(reason) ?? reason;
@@ -511,6 +512,7 @@ function ReportScreen({
       api<{
         task?: Task;
         execution?: ExecutionView | null;
+        reviewTimeoutRetries?: number;
         requests?: Array<{
           id: string;
           taskId: string;
@@ -803,7 +805,11 @@ function ReportScreen({
       report.reviewerIndependence < report.minReviewerIndependence);
   const failed = task?.status === 'FAILED' || report?.redlines?.some((r) => r.verdict === 'fail');
   const failure = task?.status === 'FAILED' ? task.error : null;
-  const errorSummary = failure && failureSummary(failure, locale);
+  const timeout =
+    task?.status === 'FAILED' && task.phase === 'REVIEW' && !waitingForStop
+      ? reviewTimeoutLabel(taskDetailQuery.data?.reviewTimeoutRetries, locale)
+      : undefined;
+  const errorSummary = timeout ?? (failure && failureSummary(failure, locale));
   const showProcessAction = task?.status === 'FAILED' && !!report?.l2Phases.length;
   const deliveryLabel = waitingForStop
     ? tr('等待停写确认', 'Waiting for stop confirmation')
@@ -977,7 +983,6 @@ function ReportScreen({
                     report.l0
                   )}
                 </p>
-                <ExecutionStatus execution={execution ?? delivery?.execution} />
                 {approvalRequestId !== undefined && !request && (
                   <p role="status">
                     {tr(
@@ -987,6 +992,7 @@ function ReportScreen({
                   </p>
                 )}
                 {errorSummary && <p className={s.failure}>{errorSummary}</p>}
+                <ExecutionStatus execution={execution ?? delivery?.execution} foldConfirmed />
                 {decision ? (
                   <ReportReview
                     report={report}

@@ -20,6 +20,8 @@ import {
   Conflict,
   isInspectionId,
   MAX_DEVELOPER_ATTEMPT_MS,
+  MAX_REVIEW_ATTEMPT_MS,
+  taskReviewCandidate,
   NotApplied,
   terminal,
   type Task,
@@ -553,10 +555,14 @@ export class Core {
       const runId = randomUUID();
       const startedAt = this.now();
       const execution = this.driver.execution ?? null;
+      const binding = taskBinding(this.store, t);
+      const reviewCandidate = taskReviewCandidate(execution?.role, binding);
       const budget =
         execution?.role === 'developer'
           ? Math.min(t.developerAttemptMs ?? t.phaseMs, MAX_DEVELOPER_ATTEMPT_MS)
-          : t.phaseMs;
+          : reviewCandidate
+            ? Math.min(t.reviewAttemptMs ?? t.phaseMs, MAX_REVIEW_ATTEMPT_MS)
+            : t.phaseMs;
       // Persist a single absolute cutoff. Dispatch delays and recovery cannot reset it.
       const deadline = startedAt + Math.min(budget, t.maxMs - t.spentMs);
       t.activeRun = runId;
@@ -575,6 +581,7 @@ export class Core {
         driver: this.driver.identity,
         ...(routing ? { routingDecisionId: routing.decisionId } : {}),
         deadline,
+        ...(reviewCandidate ? { candidateId: reviewCandidate } : {}),
         units: 0,
         sessionId: null,
       } satisfies Attempt);
@@ -587,7 +594,7 @@ export class Core {
       );
       this.change(t, 'RUNNING', 'attempt.allocated', { runId });
       this.effect(t, 'launch', `launch:${runId}`, {
-        binding: taskBinding(this.store, t),
+        binding,
         workspace: t.workspace,
         goal: t.goal,
         scope: t.scope,
@@ -967,6 +974,20 @@ export class Core {
       a.status = 'stopped';
       a.endedAt = this.now();
       a.outcome = t.stopRequested ?? observation;
+      if (
+        a.phase === 'REVIEW' &&
+        (!t.stopRequested ||
+          (t.stopRequested === 'budget' && a.candidateId && a.endedAt >= a.deadline))
+      ) {
+        const result = this.driver.completion?.(runId);
+        if (
+          result?.proof &&
+          !result.success &&
+          result.specVersion === a.specVersion &&
+          result.failureKind
+        )
+          a.failureKind ??= result.failureKind;
+      }
       this.store.put('attempts', runId, a);
       this.store.sql('DELETE FROM ownership WHERE run_id=?', runId);
       for (const e of this.store
@@ -1087,13 +1108,19 @@ export class Core {
         t.accountedAt = Math.max(this.now(), t.accountedAt);
         this.put(t);
         const a = this.store.get<Attempt>('attempts', t.activeRun)!;
-        if (
-          !terminal.has(t.status) &&
-          (t.spentMs >= t.maxMs ||
-            this.now() >= a.deadline ||
-            (t.maxUnits !== null && t.units >= t.maxUnits))
-        )
+        if (terminal.has(t.status)) continue;
+        if (t.spentMs >= t.maxMs || (t.maxUnits !== null && t.units >= t.maxUnits)) {
           this.fail(t, 'execution budget exhausted');
+        } else if (this.now() >= a.deadline) {
+          // Core may observe the same cutoff before the worker reports a timeout.
+          // Keep ownership until stop proof, then let Workflow consume one retry.
+          if (a.phase === 'REVIEW' && a.candidateId) {
+            if (t.stopRequested) continue;
+            a.failureKind = 'timeout';
+            this.store.put('attempts', a.runId, a);
+            this.stop(t, 'review_timeout');
+          } else this.fail(t, 'execution budget exhausted');
+        }
       }
     }
   }

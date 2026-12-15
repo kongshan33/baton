@@ -45,13 +45,19 @@ function fixture() {
   core.policy('p', 'authorized disposable ACP fixture', [workspace], ['launch', 'deliver']);
   return { dir, workspace, store, reg, cfg, driver, core };
 }
-for (const [name, role, phaseMinutes, remainingMinutes, expectedMinutes] of [
+for (const [name, role, phaseMinutes, remainingMinutes, expectedMinutes, formal, reviewMinutes] of [
   ['developer', 'developer', 30, 60, 30],
   ['shorter phase', 'developer', 15, 60, 15],
   ['long phase', 'developer', 60, 60, 30],
   ['remaining budget', 'developer', 30, 7, 7],
   ['short remaining budget', 'developer', 30, 1, 1],
-  ['reviewer', 'reviewer', 30, 60, 3],
+  ['reviewer probe', 'reviewer', 30, 60, 3],
+  ['formal review', 'reviewer', 15, 60, 30, true, 30],
+  ['review cap', 'reviewer', 60, 60, 30, true],
+  ['legacy phase', 'reviewer', 15, 60, 15, true],
+  ['short explicit review', 'reviewer', 30, 60, 2, true, 2],
+  ['review remaining budget', 'reviewer', 30, 7, 7, true],
+  ['review short remaining budget', 'reviewer', 30, 1, 1, true],
   ['QA author', 'qa_author', 30, 60, 3],
   ['probe without a role', undefined, 30, 60, 3],
 ] as const)
@@ -72,19 +78,39 @@ for (const [name, role, phaseMinutes, remainingMinutes, expectedMinutes] of [
         phaseMs: phaseMinutes * 60_000,
         maxMs: (remainingMinutes + 1) * 60_000,
       });
+      if (reviewMinutes)
+        h.store.put('tasks', task.id, { ...task, reviewAttemptMs: reviewMinutes * 60_000 });
       h.core.queue(task.id);
+      if (role === 'reviewer') {
+        h.core.advance(task.id, 'IMPLEMENT');
+        h.core.advance(task.id, 'VERIFY');
+        h.core.advance(task.id, 'REVIEW');
+        if (formal) {
+          h.store.put('candidates', 'candidate', { id: 'candidate', taskId: task.id });
+          h.store.put('pipelines', task.id, {
+            id: task.id,
+            stage: 'review',
+            candidateId: 'candidate',
+          });
+        }
+      }
       h.core.charge(task.id, 60_000);
       if (role) h.driver.execution = { role, workspace: h.workspace };
       h.core.launch(task.id);
       const run = h.core.task(task.id).activeRun!;
       // A fresh controller dispatching the persisted effect cannot add the queue delay.
-      if (role === 'developer') now += 2_000;
+      if (role === 'developer' || formal) now += 2_000;
       const resumed = new Core(h.store, h.driver);
       resumed.recover();
       resumed.step();
       const deadline = started + expectedMinutes * 60_000;
       assert.equal(h.driver.job(run)!.deadline, deadline);
-      if (role === 'developer') {
+      if (formal) {
+        assert.equal(h.driver.job(run)!.hardDeadline, deadline);
+        assert.equal(h.driver.job(run)!.awaitMs, 120_000);
+        assert.equal(h.core.facts(task.id).attempts[0].candidateId, 'candidate');
+      }
+      if (role === 'developer' || formal) {
         assert.equal(h.core.facts(task.id).attempts[0].deadline, deadline);
         const launch = h.core.facts(task.id).effects.find((e) => e.kind === 'launch')!;
         assert.equal(launch.payload.deadline, deadline);
@@ -96,7 +122,12 @@ for (const [name, role, phaseMinutes, remainingMinutes, expectedMinutes] of [
     }
   });
 
-for (const change of ['stale effect', 'identity check in progress', 'ACP server version changed'])
+for (const change of [
+  'stale effect',
+  'identity check in progress',
+  'ACP server version changed',
+  'expired review',
+])
   test('recovery closes an unstarted native job: ' + change, () => {
     const h = fixture();
     try {
@@ -113,7 +144,13 @@ for (const change of ['stale effect', 'identity check in progress', 'ACP server 
           state: 'queued',
           workspace: h.workspace,
           config: change === 'stale effect' ? { ...h.cfg, fingerprint: 'obsolete' } : h.cfg,
-          deadline: Date.now() + 20_000,
+          deadline: change === 'expired review' ? Date.now() - 1 : Date.now() + 20_000,
+          ...(change === 'expired review'
+            ? {
+                role: 'reviewer',
+                launch: { binding: { phase: 'REVIEW', stage: 'review', candidateId: 'frozen' } },
+              }
+            : {}),
         }),
       );
       h.driver.ensureSupervisors();
@@ -121,6 +158,7 @@ for (const change of ['stale effect', 'identity check in progress', 'ACP server 
       assert.equal(h.driver.inspect(runId), 'stopped');
       assert.equal(job.success, false);
       assert.equal(job.worker, undefined);
+      if (change === 'expired review') assert.equal(job.failureKind, 'timeout');
       assert.deepEqual(job.cleanup?.tracked, []);
     } finally {
       h.driver.close();

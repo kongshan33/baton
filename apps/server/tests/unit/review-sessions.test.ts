@@ -1,8 +1,10 @@
 // Covers P5 task 3 (was tests/p5-review.test.ts).
+import { reviewTimeoutRetries } from '../../src/server/review-timeout.js';
+import { Core } from '../../src/core/core.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { scenario, ScriptedDriver } from '../support/scenario.js';
-import type { Driver, Effect, Review } from '../../src/domain/types.js';
+import type { Attempt, Driver, Effect, Review, Task } from '../../src/domain/types.js';
 import { Registry } from '../../src/agents/registry.js';
 
 type Harness = ReturnType<typeof scenario>;
@@ -113,6 +115,10 @@ test('an unusable session falls back to a new session of the same integration', 
       [2, 'new_session_fallback', 0],
     ]);
     assert.equal(new Set(rounds(h, review).map((r) => r.session)).size, 3);
+    assert.equal(
+      h.store.all<Attempt>('attempts').filter((a) => a.launchReason === 'retry').length,
+      0,
+    );
   } finally {
     h.close();
   }
@@ -246,5 +252,125 @@ test('ordinary review launches bind native output to the candidate and current r
     } finally {
       h.close();
     }
+  }
+});
+
+test('two timed out review jobs preserve the cause and count one actual retry on the candidate', () => {
+  const h = scenario();
+  try {
+    const ids: string[] = [];
+    for (let i = 0; i < 2; ++i) {
+      const task = h.run(() => {
+        const p = h.workflow.get(h.id);
+        return p.stage === 'review' && !!p.runId;
+      });
+      const runId = task.activeRun!;
+      assert.ok(runId);
+      ids.push(runId);
+      const driver = h.factory('reviewer');
+      try {
+        const job = driver.job(runId)!;
+        driver.db.prepare('UPDATE jobs SET doc=? WHERE id=?').run(
+          JSON.stringify({
+            ...job,
+            success: false,
+            cancelled: true,
+            failureKind: 'timeout',
+            answer: undefined,
+            ...(i ? { error: 'review execution failed' } : {}),
+          }),
+          runId,
+        );
+      } finally {
+        driver.close();
+      }
+      h.restart();
+      const result = h.tick();
+      assert.equal(result.status, i ? 'FAILED' : 'QUEUED');
+      if (i) assert.equal(result.error, 'infrastructure retry budget exhausted: review timeout');
+    }
+    const p = h.workflow.get(h.id);
+    const attempts = h.store
+      .all<Attempt>('attempts')
+      .filter((a) => a.candidateId === p.candidateId);
+    assert.deepEqual(
+      attempts.map((a) => a.runId),
+      ids,
+    );
+    assert.deepEqual(
+      attempts.map((a) => a.failureKind),
+      ['timeout', 'timeout'],
+    );
+    assert.deepEqual(
+      attempts.filter((a) => a.launchReason === 'retry').map((a) => a.runId),
+      [ids[1]],
+    );
+    assert.equal(p.infraFailures['review:' + p.candidateId], 2);
+    assert.equal(reviewTimeoutRetries(h.dir, h.store.get<Task>('tasks', h.id)!, p, attempts), 1);
+    assert.deepEqual(
+      p.failures.map((f) => [f.stage, f.candidateId, f.failureKind, f.reason, f.runId]),
+      ids.map((id) => ['review', p.candidateId, 'timeout', 'review timeout', id]),
+    );
+    assert.equal(h.store.all('reviews').length, 0);
+  } finally {
+    h.close();
+  }
+});
+
+test('a task review deadline requests stop and retains ownership until proof before retry', () => {
+  let now = Date.now();
+  const h = scenario('mt-valid', { now: () => now });
+  try {
+    const task = h.run(
+      () => h.workflow.get(h.id).stage === 'review' && !!h.workflow.get(h.id).runId,
+    );
+    const runId = task.activeRun!;
+    const attempt = h.store.get<Attempt>('attempts', runId)!;
+    assert.equal(attempt.deadline - attempt.startedAt, 30 * 60_000);
+    now = attempt.deadline;
+    const { core, driver } = h.core();
+    try {
+      driver.stopConfirmed = false;
+      // Deliver the deadline cancellation without letting the fixture confirm it.
+      const timed = new Core(h.store, driver, () => now);
+      timed.step();
+      assert.equal(core.task(h.id).stopRequested, 'review_timeout');
+      assert.equal(core.task(h.id).activeRun, runId);
+      assert.equal(core.facts(h.id).ownership.length, 1);
+      assert.equal(h.workflow.get(h.id).failures.length, 0);
+      driver.closeInput(runId);
+    } finally {
+      driver.close();
+    }
+    h.restart();
+    assert.equal(h.tick().status, 'QUEUED');
+    const p = h.workflow.get(h.id);
+    assert.equal(p.failures.length, 1);
+    assert.equal(p.failures[0].failureKind, 'timeout');
+    assert.equal(p.failures[0].runId, runId);
+    assert.equal(h.store.all('reviews').length, 0);
+    assert.equal(h.run().status, 'DONE');
+    assert.equal(h.workflow.get(h.id).candidateId, p.candidateId);
+  } finally {
+    h.close();
+  }
+});
+
+test('the remaining task budget ends review without granting another attempt', () => {
+  let now = Date.now();
+  const h = scenario('mt-valid', { now: () => now, maxMs: 600_000 });
+  try {
+    const task = h.run(
+      () => h.workflow.get(h.id).stage === 'review' && !!h.workflow.get(h.id).runId,
+    );
+    const attempt = h.store.get<Attempt>('attempts', task.activeRun!)!;
+    now = attempt.deadline;
+    const result = h.tick();
+    assert.equal(result.status, 'FAILED');
+    assert.equal(result.error, 'execution budget exhausted');
+    assert.equal(h.workflow.get(h.id).failures.length, 0);
+    assert.equal(h.store.all<Attempt>('attempts').filter((a) => a.phase === 'REVIEW').length, 1);
+  } finally {
+    h.close();
   }
 });

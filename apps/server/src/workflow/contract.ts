@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { hash } from '../domain/hash.js';
+import { MAX_DEVELOPER_ATTEMPT_MS, MAX_REVIEW_ATTEMPT_MS } from '../domain/types.js';
 import { tr } from '../domain/i18n.js';
 import { shortAcceptanceIds } from '../domain/acceptance.js';
 import { Registry } from '../agents/registry.js';
@@ -2344,6 +2345,17 @@ export class ContractBuilder {
         });
       }
 
+      // F10 chat drafts (including split drafts) only had a developer override.
+      // Apply the new review default once, at first authorization, never on resume.
+      if (
+        task.reviewAttemptMs === undefined &&
+        task.developerAttemptMs === MAX_DEVELOPER_ATTEMPT_MS &&
+        task.phaseMs === 900_000 &&
+        task.maxMs === 3_600_000 &&
+        task.spentMs === 0
+      ) {
+        task.reviewAttemptMs = MAX_REVIEW_ATTEMPT_MS;
+      }
       task.authorization = policy;
       task.acceptanceIds = shortAcceptanceIds(task.acceptance);
       if (task.coordinatorPending?.length) {

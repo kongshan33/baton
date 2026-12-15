@@ -703,6 +703,37 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(loader).not.toHaveBeenCalled();
   });
 
+  it('shows the bound timeout reason above collapsed stop evidence on failed reports', async () => {
+    installService({
+      tasks_get: () => ({
+        task: {
+          id: 't-101',
+          projectId: 'p',
+          status: 'FAILED',
+          phase: 'REVIEW',
+          specVersion: 1,
+          error: 'infrastructure retry budget exhausted: review execution failed',
+        },
+        reviewTimeoutRetries: 1,
+        execution: {
+          action: 'launch',
+          state: 'stopped',
+          stopConfirmed: true,
+          operationId: 'op-secret',
+          attemptId: 'attempt-secret',
+          allowedActions: [],
+        },
+      }),
+      task_report_get: () => baseReport({ l0: '已失败', canEnqueue: false }),
+    });
+    renderWithQuery(<ReportView taskId="t-101" project={project} />);
+    expect(await screen.findByText('审查超时，已重试 1 次')).toBeVisible();
+    expect(screen.queryByText(/审查阶段执行失败/)).toBeNull();
+    expect(screen.getByText(/本次操作已确认停写/)).not.toBeVisible();
+    expect(screen.getByText('op-secret')).not.toBeVisible();
+    await userEvent.setup().click(screen.getByText('技术详情'));
+    expect(screen.getByText(/本次操作已确认停写/)).toBeVisible();
+  });
   it('normalizes and renders a live server ReportCard payload from task_report_get', async () => {
     const user = userEvent.setup();
     const loadEvidence = vi.fn(async () => 'check receipt');

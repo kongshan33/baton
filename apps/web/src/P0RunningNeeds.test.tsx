@@ -777,11 +777,30 @@ describe('41.4.3 Web decision origin', () => {
       expect(screen.queryByRole('button', { name: '取消任务' })).toBeNull();
       expect(screen.queryByText('已完成')).toBeNull();
       expect(screen.queryByText('已取消')).toBeNull();
-      if (state === 'stopped') expect(screen.getByText(/本次操作已确认停写/)).toBeVisible();
+      if (state === 'stopped') {
+        const stopped = screen.getByText(/本次操作已确认停写/);
+        expect(stopped).not.toBeVisible();
+        await userEvent.setup().click(screen.getByText('技术详情'));
+        expect(stopped).toBeVisible();
+      }
     },
   );
 });
 
+it.each([
+  [0, '审查超时'],
+  [1, '审查超时，已重试 1 次'],
+  [2, '审查超时，已重试 2 次'],
+] as const)('shows %i actual retries after review timeout', async (count, label) => {
+  renderRunning(
+    makeDetail({
+      task: makeTask({ status: 'FAILED', phase: 'REVIEW' }),
+      reviewTimeoutRetries: count,
+    }),
+  );
+  expect(await screen.findByText(label)).toBeVisible();
+  expect(screen.queryByRole('button', { name: '重试审查' })).toBeNull();
+});
 it('shows a retryable review fault without asking for input or approval', async () => {
   const user = userEvent.setup();
   const { service } = renderRunning(

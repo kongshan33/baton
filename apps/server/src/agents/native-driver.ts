@@ -4,6 +4,8 @@ import { mkdirSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import {
   MAX_DEVELOPER_ATTEMPT_MS,
+  MAX_REVIEW_ATTEMPT_MS,
+  taskReviewCandidate,
   NotApplied,
   type Driver,
   type Task,
@@ -144,15 +146,23 @@ export class NativeDriver implements Driver {
         job.launch?.binding &&
         (task.stopRequested || task.activeRun !== job.runId || task.specVersion !== job.specVersion)
       );
-      if (revoked || !this.canLaunch(job.config)) {
+      // Recovery can visit the durable queue before Core has accounted for downtime.
+      const expired =
+        !revoked &&
+        !!taskReviewCandidate(job.role, job.launch?.binding) &&
+        job.deadline <= Date.now();
+      if (expired || revoked || !this.canLaunch(job.config)) {
         this.db.prepare('UPDATE jobs SET doc=? WHERE id=? AND doc=?').run(
           JSON.stringify({
             ...job,
             state: 'stopped',
             success: false,
-            error: revoked
-              ? 'launch revoked before supervisor start'
-              : 'integration changed before supervisor start',
+            ...(expired ? { failureKind: 'timeout' } : {}),
+            error: expired
+              ? 'review timeout before supervisor start'
+              : revoked
+                ? 'launch revoked before supervisor start'
+                : 'integration changed before supervisor start',
             ...(revoked ? { cancelled: true } : {}),
             cleanup: { quiescent: true, tracked: [], remaining: [], errors: [] },
           }),
@@ -183,13 +193,14 @@ export class NativeDriver implements Driver {
           throw new NotApplied('integration changed after launch was queued');
         const execution = e.payload.execution as NativeDriver['execution'];
         const role = execution?.role ?? 'developer';
-        // Only a scheduled developer has a task-bound development budget. Probes with
-        // no explicit role, QA and the first review round keep their shorter limit.
+        const taskReview = taskReviewCandidate(execution?.role, e.payload.binding);
         const cutoff = Number(e.payload.deadline ?? Infinity);
-        const limit =
-          execution?.role === 'developer' && Number.isFinite(cutoff)
-            ? MAX_DEVELOPER_ATTEMPT_MS
-            : 180_000;
+        let limit = 180_000;
+        if (Number.isFinite(cutoff)) {
+          if (execution?.role === 'developer') limit = MAX_DEVELOPER_ATTEMPT_MS;
+          else if (taskReview) limit = MAX_REVIEW_ATTEMPT_MS;
+        }
+        const deadline = Math.min(Date.now() + limit, cutoff);
         const job: Job = {
           runId: e.runId!,
           launch: { key: e.key, generation: e.generation, binding: e.payload.binding },
@@ -228,13 +239,13 @@ export class NativeDriver implements Driver {
                     ? ' Write only the assigned acceptance tests. For a single allowed file, write in place using one python3 -c command with pathlib.Path.write_text. Temporary siblings, shell redirections and edits to other files are outside that scope.'
                     : ''),
           }),
-          deadline: Math.min(Date.now() + limit, cutoff),
+          deadline,
           state: 'queued',
           ...(execution?.role === 'reviewer'
             ? {
                 awaitMs: REVIEW_AWAIT_MS,
                 ...(Number.isFinite(Number(e.payload.deadline))
-                  ? { hardDeadline: Number(e.payload.deadline) }
+                  ? { hardDeadline: taskReview ? deadline : cutoff }
                   : {}),
               }
             : {}),

@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { hash } from '../domain/hash.js';
 import { tr } from '../domain/i18n.js';
 import { localCredentials } from '../domain/secrets.js';
-import { MAX_DEVELOPER_ATTEMPT_MS, type Task } from '../domain/types.js';
+import { MAX_DEVELOPER_ATTEMPT_MS, MAX_REVIEW_ATTEMPT_MS, type Task } from '../domain/types.js';
 import type { Store } from '../store/store.js';
 
 export type DraftFieldSource = 'coordinator' | 'imported' | 'user' | 'default';
@@ -1167,6 +1167,7 @@ export function proposeTask(
     maxMs: 3_600_000,
     phaseMs: 900_000,
     developerAttemptMs: MAX_DEVELOPER_ATTEMPT_MS,
+    reviewAttemptMs: MAX_REVIEW_ATTEMPT_MS,
     maxAttempts: 6,
     repairRounds: 0,
     maxRepairs: 2,

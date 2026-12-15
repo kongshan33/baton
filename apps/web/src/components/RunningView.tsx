@@ -3,7 +3,7 @@ import { readConsolePage, type ConsolePage } from '../navigate';
 import { ReviewSplit } from './ReviewSplit';
 import { ResolveSession } from './ResolveSession';
 import { rejectionLabel, waitLabel } from './routingLabels';
-import { ExecutionStatus, isExecuting } from './ExecutionStatus';
+import { ExecutionStatus, isExecuting, reviewTimeoutLabel } from './ExecutionStatus';
 import { TaskStopProgress, useTaskStop } from './TaskStop';
 import { DeliveryQuality } from './DeliveryQuality';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
@@ -132,6 +132,7 @@ export interface RevisionPreviewData {
 export interface RunningTaskDetail {
   reviewSplit?: ReviewSplitView;
   execution?: ExecutionView | null;
+  reviewTimeoutRetries?: number;
   queueWait?: QueueWait | null;
   candidateRisk?: { tier: 'docs' | 'standard' | 'high'; sensitivePaths: string[] };
   task: Task;
@@ -1564,6 +1565,14 @@ function RunningTask({
       <div className={s.layout}>
         <div className={s.primary}>
           <TaskStopProgress stop={stop} />
+          {!waitingForStop &&
+            detail.reviewTimeoutRetries != null &&
+            (task.status === 'FAILED' || task.status === 'RUNNING') &&
+            task.phase === 'REVIEW' && (
+              <section className={s.needCard} role="status">
+                <strong>{reviewTimeoutLabel(detail.reviewTimeoutRetries, locale)}</strong>
+              </section>
+            )}
           {!waitingForStop && fault && (
             <section className={s.needCard} role="status">
               <strong>
@@ -1664,7 +1673,7 @@ function RunningTask({
             />
           )}
 
-          <ExecutionStatus execution={execution} compact className={s.subNote} />
+          <ExecutionStatus execution={execution} foldConfirmed compact className={s.subNote} />
           {!waitingForStop && statusMessage && (
             <div className={s.statusMsg} role="status">
               {statusMessage}

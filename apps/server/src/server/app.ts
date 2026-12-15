@@ -195,6 +195,7 @@ import {
   tickProjectMergeQueue,
 } from '../workflow/merge.js';
 import { reportActions, requireReportAction } from '../workflow/report-actions.js';
+import { reviewTimeoutRetries } from './review-timeout.js';
 import { reviewSplitView, sizeBlock, splitReview } from './review-split.js';
 import { prepareTaskRework } from '../workflow/rework.js';
 import { MessageEdits } from './message-edits.js';
@@ -2890,6 +2891,7 @@ export class App {
             channelOf(p) === 'local';
           return {
             task: linkedRepair && !canReadEvidence ? summary : t,
+            reviewTimeoutRetries: reviewTimeoutRetries(this.directory, t, pipeline, f.attempts),
             reviewSplit: reviewSplitView(
               this.store,
               t,
