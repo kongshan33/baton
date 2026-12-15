@@ -25,15 +25,7 @@ import { DraftInvestigations } from '../coordinator/queue.js';
 import { writeImportRecord } from '../coordinator/records.js';
 import { killGroup } from '../coordinator/invoke.js';
 import { randomUUID } from 'node:crypto';
-import {
-  closeSync,
-  existsSync,
-  fstatSync,
-  mkdirSync,
-  openSync,
-  readSync,
-  realpathSync,
-} from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readSync, realpathSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { Store } from '../store/store.js';
@@ -85,6 +77,8 @@ import { projectToday, todayNotice } from './today.js';
 import { applyTodayChange, paginateToday, todayMenuCounts } from './today-shared.js';
 import { tr } from '../domain/i18n.js';
 import { prepareRepairWorkspace } from '../workspace/repair-workspace.js';
+import { prepareDeveloperWorkspace, reserveTaskWorkspace } from '../workspace/task-workspace.js';
+import { taskBranch } from '../domain/task-names.js';
 import { Workspaces, changedTreePaths, git } from '../workspace/workspace.js';
 import {
   draftHandoff,
@@ -1042,10 +1036,7 @@ export class App {
           parent: parent?.id ?? null,
         }),
       );
-    const old = this.store.get<{ taskId?: string; hash: string; workspace: string }>(
-      'submissions',
-      key,
-    );
+    const old = this.store.get<{ taskId?: string; hash: string }>('submissions', key);
     if (old && old.hash !== payloadHash)
       throw new ApiError(409, 'submission identity reused with different content');
     const warn = <T extends object>(t: T) =>
@@ -1062,7 +1053,6 @@ export class App {
         : t;
     if (old?.taskId) return warn(this.task(p, old.taskId));
     return this.withCore(project.id, (core) => {
-      const workspace = resolve(this.directory, 'workspaces', project.id, key);
       return this.store.tx(() => {
         const existing = this.store.get<{ taskId?: string; hash: string }>('submissions', key);
         if (existing && existing.hash !== payloadHash)
@@ -1082,7 +1072,7 @@ export class App {
           });
           this.investigations.enqueue(t.id, 'draft');
         }
-        this.store.put('submissions', key, { hash: payloadHash, workspace, taskId: t.id });
+        this.store.put('submissions', key, { hash: payloadHash, taskId: t.id });
         if (parent)
           this.store.put('relations', t.id, {
             id: t.id,
@@ -2908,7 +2898,7 @@ export class App {
               !!openRev,
             ),
             execution: taskExecution(this.store, t, ['owner', 'coordinator'].includes(p.role)),
-            branch: (pipeline as { branch?: string } | undefined)?.branch ?? 'baton/' + t.id,
+            branch: (pipeline as { branch?: string } | undefined)?.branch ?? taskBranch(t),
             baseCommit,
             candidateRisk: pipeline?.candidateId
               ? this.store.get<Candidate>('candidates', pipeline.candidateId)?.risk
@@ -4164,41 +4154,26 @@ export class App {
           }
           if (t.mergeFollowup?.kind === 'conflict') ref = t.mergeFollowup.target;
           this.withCore(t.projectId, (c) => {
-            const wsRoot = resolve(this.directory, 'workspaces', project.id);
-            const hasValidWorktree = (() => {
-              if (!t.workspace || !existsSync(t.workspace)) return false;
-              try {
-                const realWs = realpathSync(t.workspace);
-                const realRoot = existsSync(wsRoot) ? realpathSync(wsRoot) : wsRoot;
-                if (!realWs.startsWith(realRoot + '/') && realWs !== realRoot) return false;
-                const common = (cwd: string) =>
-                  realpathSync(resolve(cwd, git(cwd, ['rev-parse', '--git-common-dir'])));
-                return common(realWs) === common(repo);
-              } catch {
-                return false;
-              }
-            })();
-            let ws = t.workspace;
+            const workspacesDir = resolve(this.directory, 'workspaces');
+            let ws: string;
             if (t.linkedRepair) {
               const plan = this.inspections.repairSource(t);
-              ws = resolve(realpathSync(this.directory), 'workspaces', project.id, t.id);
-              if (t.workspace && (!hasValidWorktree || t.workspace !== ws))
-                throw new Conflict('repair workspace changed');
-              prepareRepairWorkspace(this.store, t, plan, repo, ws);
+              const binding = reserveTaskWorkspace(this.store, t, workspacesDir, repo);
+              ws = binding.workspace;
+              prepareRepairWorkspace(this.store, binding.task, plan, repo, ws);
               this.inspections.repairSource(t);
-              const fresh = c.task(t.id);
-              fresh.workspace = ws;
-              this.store.put('tasks', t.id, fresh);
-            } else if (!hasValidWorktree) {
-              ws = resolve(wsRoot, t.id);
-              mkdirSync(resolve(ws, '..'), { recursive: true });
-              if (!existsSync(ws)) {
-                new Workspaces(c, resolve(this.directory, 'artifacts')).create(repo, ws, ref);
-              }
-              const fresh = c.task(t.id);
-              fresh.workspace = ws;
-              this.store.put('tasks', t.id, fresh);
+            } else {
+              ws = prepareDeveloperWorkspace(
+                new Workspaces(c, resolve(this.directory, 'artifacts')),
+                t,
+                workspacesDir,
+                repo,
+                ref,
+              );
             }
+            const fresh = c.task(t.id);
+            fresh.workspace = ws;
+            this.store.put('tasks', t.id, fresh);
             this.authorizeWorkspaces(c, t.projectId, ws, { id: 'scheduler' });
           });
           const developer = allowedQueued.get(t.id)!.integrationId;

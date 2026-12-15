@@ -494,6 +494,11 @@ test('42.6.3 I6 imports the approved tree and freezes both paths for new checks 
         .map((r) => r.question),
     ]);
   assert.ok(activeRun && workspace && workspace !== f.repo, state());
+  assert.ok(current().workspaceName);
+  assert.ok(workspace.endsWith('/' + current().workspaceName));
+  assert.ok(!workspace.endsWith('/' + taskId));
+  assert.equal(git(workspace, ['branch', '--show-current']), '');
+  assert.equal(web('tasks_get', { taskId }).branch, null);
   assert.equal(git(workspace, ['rev-parse', 'HEAD']), original.base);
   assert.equal(git(workspace, ['write-tree']), record.plan.source.tree);
   assert.equal(

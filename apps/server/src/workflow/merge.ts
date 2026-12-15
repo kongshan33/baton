@@ -11,6 +11,7 @@ import {
 } from '../core/operations.js';
 import { pathCollisions } from '../workspace/collisions.js';
 import { scan } from '../domain/secrets.js';
+import { taskStem } from '../domain/task-names.js';
 import { hash } from '../domain/hash.js';
 import { tr } from '../domain/i18n.js';
 import { randomUUID } from 'node:crypto';
@@ -2073,7 +2074,7 @@ export function listMergeQueue(
       state,
       position,
       targetBranch: entryTargetBranch,
-      suggestedBranch: `baton/${taskId}`,
+      suggestedBranch: task ? `baton/deliver-${taskStem(task)}` : undefined,
       files,
       redirectedBranch,
       remoteName: r.remote_name == null ? undefined : String(r.remote_name),
@@ -2516,7 +2517,8 @@ export function revertMergeEntry(
       scopePaths,
       acceptance,
       acceptanceIds: ['AC-1'],
-      workspace: origTask.workspace,
+      // This is a new task. Never reuse the original delivery's checkout or its branch.
+      workspace: '',
       status: needsDecision ? 'WAITING_INPUT' : 'QUEUED',
       phase: needsDecision ? 'PLAN' : 'VERIFY',
       version: 1,

@@ -528,9 +528,10 @@ export class Workspaces extends CandidateChecks {
   ) {
     super(core.store, artifacts);
   }
-  create(repo: string, destination: string, ref = 'HEAD') {
+  create(repo: string, destination: string, ref = 'HEAD', branch?: string) {
     const root = realpathSync(repo);
-    git(root, ['worktree', 'add', '--detach', resolve(destination), ref]);
+    const mode = branch ? ['--no-track', '-b', branch] : ['--detach'];
+    git(root, ['worktree', 'add', ...mode, resolve(destination), ref]);
     return realpathSync(destination);
   }
   private stopped(t: Task) {

@@ -1,7 +1,8 @@
 import type { IntegrationSnapshot } from '../agents/registry.js';
 export type { IntegrationSnapshot } from '../agents/registry.js';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, realpathSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
+import { prepareDeveloperWorkspace } from '../workspace/task-workspace.js';
 import { resolve } from 'node:path';
 import { hash } from '../domain/hash.js';
 import { Core } from '../core/core.js';
@@ -951,12 +952,12 @@ export class Router {
 
       // Lazily create worktree on dispatch (moved from App.submit per R6.3 / Task 18.1).
       if (!task0.workspace || !existsSync(task0.workspace)) {
-        const wsPath = task0.workspace || resolve(opts.workspacesDir, task0.projectId, task0.id);
-        mkdirSync(resolve(wsPath, '..'), { recursive: true });
-        if (!existsSync(wsPath)) {
-          new Workspaces(core, opts.artifactsDir).create(opts.projectRepo, wsPath);
-        }
-        const realWs = realpathSync(wsPath);
+        const realWs = prepareDeveloperWorkspace(
+          new Workspaces(core, opts.artifactsDir),
+          task0,
+          opts.workspacesDir,
+          opts.projectRepo,
+        );
         const realBase = realpathSync(resolve(realWs, '..'));
         this.store.tx(() => {
           const t = this.store.get<DraftTask>('tasks', taskId)!;

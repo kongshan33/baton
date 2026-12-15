@@ -1,4 +1,5 @@
 import { readBasePolicy } from './base-policy.js';
+import { taskBranch } from '../domain/task-names.js';
 import { latestPolicySnapshot } from '../store/v08.js';
 import { clearWizardCheckpoints } from '../store/wizard-first.js';
 import { HEARTBEAT_TIMEOUT_MS } from '../store/delivery-signals.js';
@@ -1031,10 +1032,16 @@ function inspectProjectGitArtifacts(
   }
   const mainNorm = normalizeMaybeRealpath(repoPath);
   const managedRoot = normalizeMaybeRealpath(resolve(directory, 'workspaces', project.id));
+  const projectTasks = store.all<Task>('tasks').filter((t) => t.projectId === project.id);
+  const taskBranches = new Set(
+    projectTasks.flatMap((task) => {
+      const branch = task.workspaceName && taskBranch(task);
+      return branch ? [branch] : [];
+    }),
+  );
   const taskWorkspaces = new Set(
-    store
-      .all<Task>('tasks')
-      .filter((t) => t.projectId === project.id && t.workspace)
+    projectTasks
+      .filter((t) => t.workspace)
       .map((t) => normalizeMaybeRealpath(t.workspace))
       .filter((w) => w !== mainNorm),
   );
@@ -1048,7 +1055,11 @@ function inspectProjectGitArtifacts(
       if (norm === mainNorm) continue;
       const underManaged = norm === managedRoot || norm.startsWith(managedRoot + sep);
       const isTaskWt = taskWorkspaces.has(norm);
-      const isBatonBranch = Boolean(entry.branch && entry.branch.startsWith(branchPrefix));
+      const isBatonBranch = Boolean(
+        entry.branch &&
+          (entry.branch.startsWith(branchPrefix) ||
+            taskBranches.has(entry.branch.replace(/^refs\/heads\//, ''))),
+      );
       if (underManaged || isTaskWt || isBatonBranch) {
         worktrees.push({ path: entry.path, kept: true });
       }
@@ -1059,13 +1070,14 @@ function inspectProjectGitArtifacts(
   const brRes = gitRunner(repoPath, [
     'for-each-ref',
     '--format=%(refname:short)',
-    `refs/heads/baton/${project.id}/`,
+    'refs/heads/baton/',
   ]);
   const branches: { name: string; kept: true }[] = [];
   if (brRes.status === 0) {
     for (const line of brRes.stdout.split(/\r?\n/)) {
       const name = line.trim();
-      if (name) branches.push({ name, kept: true });
+      if (name.startsWith(`baton/${project.id}/`) || taskBranches.has(name))
+        branches.push({ name, kept: true });
     }
   }
   branches.sort((a, b) => codePointCompare(a.name, b.name));

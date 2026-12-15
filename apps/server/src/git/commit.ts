@@ -1,4 +1,6 @@
 import { scan } from '../domain/secrets.js';
+import type { Task } from '../domain/types.js';
+import { taskBranch } from '../domain/task-names.js';
 import { spawnSync } from 'node:child_process';
 import { writeFileSync, rmSync, mkdtempSync } from 'node:fs';
 import { join } from 'node:path';
@@ -117,16 +119,22 @@ export function createCommitTree(input: {
 }
 
 /**
- * Updates a task branch ref (`refs/heads/baton/<projectId>/<taskId>`) with compare-and-swap (R25.1).
+ * Updates the bound task branch by compare-and-swap (R25.1).
+ * A string is the historical task ID form, for legacy callers only.
  */
 export function updateTaskBranchCas(
   repoPath: string,
   projectId: string,
-  taskId: string,
+  task: Task | string,
   newCommit: string,
   oldCommit?: string | null,
 ): { ok: boolean; ref: string; stderr: string } {
-  const ref = `refs/heads/baton/${projectId}/${taskId}`;
+  if (typeof task !== 'string' && (task.projectId !== projectId || !taskBranch(task)))
+    return { ok: false, ref: '', stderr: 'task has no bound branch in this project' };
+  const ref =
+    typeof task !== 'string' && task.workspaceName
+      ? 'refs/heads/' + taskBranch(task)
+      : `refs/heads/baton/${projectId}/${typeof task === 'string' ? task : task.id}`;
   const args = ['-C', repoPath, 'update-ref', ref, newCommit];
   if (oldCommit !== undefined) {
     args.push(oldCommit ?? '0'.repeat(40));

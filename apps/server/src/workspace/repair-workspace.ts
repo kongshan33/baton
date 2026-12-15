@@ -91,7 +91,7 @@ export function prepareRepairWorkspace(
   );
   const parent = dirname(workspace);
   requireMatch(
-    join(parent, task.id) === workspace &&
+    join(parent, task.workspaceName ?? task.id) === workspace &&
       ![source.root, source.common].some(
         (root) => parent === root || parent.startsWith(root + '/'),
       ),

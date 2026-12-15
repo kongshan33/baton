@@ -643,6 +643,8 @@ export interface Task {
   scopePaths?: string[];
   acceptance: string[];
   workspace: string;
+  /** Reserved once before creating a delivery worktree. Absent on legacy tasks. */
+  workspaceName?: string;
   status: Status;
   phase: Phase;
   version: number;

@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { taskStem } from '../domain/task-names.js';
+import { availableName, occupiedBranches } from '../workspace/task-workspace.js';
 import { spawnSync } from 'node:child_process';
 import { Conflict, type InputRequest, type Task } from '../domain/types.js';
 import type { Store } from '../store/store.js';
@@ -163,9 +165,17 @@ export function circuitBreakHandoff(
 ): CircuitBreakHandoffResult {
   const task = store.get<Task>('tasks', taskId);
   if (!task) throw new Conflict(`task not found: ${taskId}`);
-  const safeBranch = branchName.trim() || `baton/handoff/${task.id}`;
+  const requested = branchName.trim();
+  const safeBranch =
+    requested ||
+    'baton/' +
+      availableName(
+        'handoff-' + taskStem(task),
+        task.workspace ? occupiedBranches(task.workspace) : new Set<string>(),
+      );
   if (task.workspace) {
-    const res = spawnSync('git', ['-C', task.workspace, 'branch', '-f', safeBranch, 'HEAD'], {
+    // Neither an automatic suggestion nor a user-entered name may replace an existing branch.
+    const res = spawnSync('git', ['-C', task.workspace, 'branch', '--', safeBranch, 'HEAD'], {
       encoding: 'utf8',
       timeout: 5000,
     });

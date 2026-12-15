@@ -169,8 +169,7 @@ function WaiverControls({
   onBack,
 }: CircuitBreakWaiverViewProps) {
   const { tr } = useI18n();
-  const defaultBranch = `baton/handoff-${taskId}`;
-  const [handoffBranch, setHandoffBranch] = useState(defaultBranch);
+  const [handoffBranch, setHandoffBranch] = useState('');
   const [confirmAbandon, setConfirmAbandon] = useState(false);
   const [cbResult, setCbResult] = useState<string | null>(null);
   const [waiverReasons, setWaiverReasons] = useState<Record<string, string>>({});
@@ -197,7 +196,7 @@ function WaiverControls({
   });
 
   const handoffAction = useAction(async () => {
-    const branch = handoffBranch.trim() || defaultBranch;
+    const branch = handoffBranch.trim();
     const res = await api<{ branch?: string }>('circuit_break_handoff', {
       taskId,
       branch,
@@ -368,6 +367,7 @@ function WaiverControls({
                   type="text"
                   className={s.input}
                   aria-label={tr('导出接管分支名', 'Handoff branch name')}
+                  placeholder={tr('留空按任务自动命名', 'Leave blank to name from task')}
                   value={handoffBranch}
                   onChange={(e) => setHandoffBranch(e.target.value)}
                 />

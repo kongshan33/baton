@@ -407,6 +407,7 @@ test('revertMergeEntry creates mechanical revert task cleanly, handles idempoten
 
     const revTask = store.get<Task>('tasks', rev1.revertTaskId)!;
     assert.equal(revTask.status, 'QUEUED');
+    assert.equal(revTask.workspace, '');
     assert.equal(revTask.phase, 'VERIFY');
     assert.deepEqual(revTask.scopePaths, ['src/a.ts']);
     const revCand = store.get<Candidate>('candidates', rev1.candidateId!)!;

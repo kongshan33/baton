@@ -3,12 +3,14 @@ import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
+import { git } from '../../src/workspace/workspace.js';
 import { tmpdir } from 'node:os';
 import { scenario } from '../support/scenario.js';
 import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { Store } from '../../src/store/store.js';
 import { App } from '../../src/server/app.js';
+import { previewProjectRemove } from '../../src/projects/projects.js';
 import { Reviews } from '../../src/workflow/reviews.js';
 import { Registry } from '../../src/agents/registry.js';
 import { Scheduler } from '../../src/workflow/scheduler.js';
@@ -66,6 +68,8 @@ test('imported project without a default developer dispatches only the scheduler
   const allocation = new Scheduler(h.store).allocation(app.task(owner, taskId));
   assert.equal(allocation?.integrationId, 'author');
   assert.equal(rpc('tasks_get', { taskId }).task.status, 'QUEUED');
+  assert.equal(rpc('tasks_get', { taskId }).branch, null);
+  assert.equal(git(h.workspace, ['branch', '--list', 'baton/*']), '');
   rpc('tasks_pause', { taskId });
   app.tick();
   assert.equal(rpc('tasks_get', { taskId }).task.status, 'PAUSED');
@@ -76,6 +80,17 @@ test('imported project without a default developer dispatches only the scheduler
   assert.equal(result.task.status, 'RUNNING');
   assert.ok(result.task.activeRun);
   assert.ok(existsSync(result.task.workspace));
+  assert.equal(basename(result.task.workspace), 'keep-calculator-available');
+  assert.equal(result.branch, 'baton/keep-calculator-available');
+  assert.equal(git(result.task.workspace, ['branch', '--show-current']), result.branch);
+  assert.equal(
+    git(h.workspace, ['rev-parse', result.branch]),
+    git(h.workspace, ['rev-parse', 'HEAD']),
+  );
+  git(h.workspace, ['branch', 'baton/unrelated-user-work']);
+  const preview = previewProjectRemove(h.store, h.dir, result.task.projectId);
+  assert.deepEqual(preview.branches, [{ name: result.branch, kept: true }]);
+  assert.ok(preview.worktrees.some((row) => row.path === result.task.workspace));
   assert.equal(h.store.get<Pipeline>('pipelines', taskId)?.checkSetVersion, 1);
   assert.equal(h.store.get<Pipeline>('pipelines', taskId)?.developer, allocation.integrationId);
   assert.equal(result.attempts[0].driver.name, allocation.integrationId);

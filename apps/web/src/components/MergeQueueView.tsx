@@ -1176,7 +1176,7 @@ export function MergeQueueView({
                             disabled={isBusy}
                             onClick={() => {
                               setBranchEditorId(branchEditorId === entry.id ? null : entry.id);
-                              setBranchInput(entry.suggestedBranch || `baton/${entry.taskId}`);
+                              setBranchInput(entry.suggestedBranch ?? '');
                             }}
                           >
                             {tr(
@@ -1355,7 +1355,7 @@ export function MergeQueueView({
                         disabled={isBusy}
                         onClick={() => {
                           setBranchEditorId(entry.id);
-                          setBranchInput(entry.suggestedBranch || `baton/${entry.taskId}`);
+                          setBranchInput(entry.suggestedBranch ?? '');
                         }}
                       >
                         {tr(

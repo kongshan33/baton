@@ -832,6 +832,8 @@ describe('CircuitBreakWaiverView (Task 37.3)', () => {
 
     // 2. Handoff
     const branchInput = within(card).getByLabelText('导出接管分支名');
+    expect(branchInput).toHaveValue('');
+    expect(branchInput).toHaveAttribute('placeholder', '留空按任务自动命名');
     await user.clear(branchInput);
     await user.type(branchInput, 'baton/manual-t-42');
     await user.click(within(card).getByRole('button', { name: '导出分支接管' }));

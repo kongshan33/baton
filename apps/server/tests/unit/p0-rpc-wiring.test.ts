@@ -318,7 +318,8 @@ test('tasks_get projects full runtime facts including routingDecisions, authorTe
     );
 
     const detail = app.dispatch(owner, 'tasks_get', { taskId: t.id }, 'command_center');
-    assert.equal(detail.branch, `baton/${t.id}`);
+    assert.equal(t.workspace, '');
+    assert.equal(detail.branch, null, 'a task without a workspace has no branch yet');
     assert.equal(detail.baseCommit, 'impl-base-sha');
     assert.equal(detail.attempts[0].failureKind, 'quota');
     assert.equal(detail.attempts[0].error, null);
