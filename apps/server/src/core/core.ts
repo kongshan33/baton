@@ -19,6 +19,7 @@ import { GateRejected, validatePipelineGate } from './gate.js';
 import {
   Conflict,
   isInspectionId,
+  MAX_DEVELOPER_ATTEMPT_MS,
   NotApplied,
   terminal,
   type Task,
@@ -548,8 +549,16 @@ export class Core {
         t = this.task(id);
       }
       const runId = randomUUID();
+      const startedAt = this.now();
+      const execution = this.driver.execution ?? null;
+      const budget =
+        execution?.role === 'developer'
+          ? Math.min(t.developerAttemptMs ?? t.phaseMs, MAX_DEVELOPER_ATTEMPT_MS)
+          : t.phaseMs;
+      // Persist a single absolute cutoff. Dispatch delays and recovery cannot reset it.
+      const deadline = startedAt + Math.min(budget, t.maxMs - t.spentMs);
       t.activeRun = runId;
-      t.accountedAt = this.now();
+      t.accountedAt = startedAt;
       const policy = this.store.get<Policy>('policies', t.projectId)!;
       this.store.put('attempts', runId, {
         runId,
@@ -558,12 +567,12 @@ export class Core {
         specVersion: t.specVersion,
         policyVersion: policy.version,
         status: 'starting',
-        startedAt: this.now(),
+        startedAt,
         endedAt: null,
         outcome: null,
         driver: this.driver.identity,
         ...(routing ? { routingDecisionId: routing.decisionId } : {}),
-        deadline: this.now() + t.phaseMs,
+        deadline,
         units: 0,
         sessionId: null,
       } satisfies Attempt);
@@ -591,8 +600,8 @@ export class Core {
               ...(routing.effectiveModel ? { effectiveModel: routing.effectiveModel } : {}),
             }
           : {}),
-        execution: this.driver.execution ?? null,
-        deadline: Math.min(this.now() + t.phaseMs, this.now() + t.maxMs - t.spentMs),
+        execution,
+        deadline,
       });
     });
   }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { LinkedRepairReceipt, ReportActions } from '../../src/domain/types.js';
+import type { Attempt, LinkedRepairReceipt, ReportActions } from '../../src/domain/types.js';
 import { reportTarget } from '../../src/server/today-shared.js';
 import type {
   DraftView,
@@ -66,6 +66,14 @@ test('42.8.1 H follows one MCP proposal through Web confirmation, Today and loca
     ['DONE', 'FAILED', 'CANCELLED', 'WAITING_INPUT'].includes(f.task(taskId).status),
   );
   assert.equal(f.task(taskId).status, 'DONE');
+  const task = f.task(taskId);
+  assert.equal(task.maxMs, 60 * 60_000);
+  assert.equal(task.phaseMs, 15 * 60_000);
+  const developer = f.store
+    .all<Attempt>('attempts')
+    .find((a) => a.taskId === taskId && a.phase === 'IMPLEMENT');
+  assert.ok(developer);
+  assert.equal(developer.deadline - developer.startedAt, 30 * 60_000);
   await f.app.finishBackgroundWork();
   f.reopen();
   const progress = await status();

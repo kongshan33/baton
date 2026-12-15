@@ -45,6 +45,57 @@ function fixture() {
   core.policy('p', 'authorized disposable ACP fixture', [workspace], ['launch', 'deliver']);
   return { dir, workspace, store, reg, cfg, driver, core };
 }
+for (const [name, role, phaseMinutes, remainingMinutes, expectedMinutes] of [
+  ['developer', 'developer', 30, 60, 30],
+  ['shorter phase', 'developer', 15, 60, 15],
+  ['long phase', 'developer', 60, 60, 30],
+  ['remaining budget', 'developer', 30, 7, 7],
+  ['short remaining budget', 'developer', 30, 1, 1],
+  ['reviewer', 'reviewer', 30, 60, 3],
+  ['QA author', 'qa_author', 30, 60, 3],
+  ['probe without a role', undefined, 30, 60, 3],
+] as const)
+  test('native launch deadline: ' + name, (ctx) => {
+    const started = Date.now();
+    let now = started;
+    ctx.mock.method(Date, 'now', () => now);
+    const h = fixture();
+    try {
+      // Persist the real launch and native job, but do not start a worker or call a model.
+      ctx.mock.method(h.driver, 'ensureSupervisors', () => {});
+      const task = h.core.create({
+        projectId: 'p',
+        goal: 'check launch budget',
+        scope: 'fixture',
+        acceptance: ['write'],
+        workspace: h.workspace,
+        phaseMs: phaseMinutes * 60_000,
+        maxMs: (remainingMinutes + 1) * 60_000,
+      });
+      h.core.queue(task.id);
+      h.core.charge(task.id, 60_000);
+      if (role) h.driver.execution = { role, workspace: h.workspace };
+      h.core.launch(task.id);
+      const run = h.core.task(task.id).activeRun!;
+      // A fresh controller dispatching the persisted effect cannot add the queue delay.
+      if (role === 'developer') now += 2_000;
+      const resumed = new Core(h.store, h.driver);
+      resumed.recover();
+      resumed.step();
+      const deadline = started + expectedMinutes * 60_000;
+      assert.equal(h.driver.job(run)!.deadline, deadline);
+      if (role === 'developer') {
+        assert.equal(h.core.facts(task.id).attempts[0].deadline, deadline);
+        const launch = h.core.facts(task.id).effects.find((e) => e.kind === 'launch')!;
+        assert.equal(launch.payload.deadline, deadline);
+      }
+    } finally {
+      h.driver.close();
+      h.store.close();
+      rmSync(h.dir, { recursive: true, force: true });
+    }
+  });
+
 for (const change of ['stale effect', 'identity check in progress', 'ACP server version changed'])
   test('recovery closes an unstarted native job: ' + change, () => {
     const h = fixture();

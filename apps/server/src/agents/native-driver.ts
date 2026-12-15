@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { basename, dirname, resolve } from 'node:path';
 import {
+  MAX_DEVELOPER_ATTEMPT_MS,
   NotApplied,
   type Driver,
   type Task,
@@ -182,6 +183,13 @@ export class NativeDriver implements Driver {
           throw new NotApplied('integration changed after launch was queued');
         const execution = e.payload.execution as NativeDriver['execution'];
         const role = execution?.role ?? 'developer';
+        // Only a scheduled developer has a task-bound development budget. Probes with
+        // no explicit role, QA and the first review round keep their shorter limit.
+        const cutoff = Number(e.payload.deadline ?? Infinity);
+        const limit =
+          execution?.role === 'developer' && Number.isFinite(cutoff)
+            ? MAX_DEVELOPER_ATTEMPT_MS
+            : 180_000;
         const job: Job = {
           runId: e.runId!,
           launch: { key: e.key, generation: e.generation, binding: e.payload.binding },
@@ -220,7 +228,7 @@ export class NativeDriver implements Driver {
                     ? ' Write only the assigned acceptance tests. For a single allowed file, write in place using one python3 -c command with pathlib.Path.write_text. Temporary siblings, shell redirections and edits to other files are outside that scope.'
                     : ''),
           }),
-          deadline: Math.min(Date.now() + 180_000, Number(e.payload.deadline ?? Infinity)),
+          deadline: Math.min(Date.now() + limit, cutoff),
           state: 'queued',
           ...(execution?.role === 'reviewer'
             ? {

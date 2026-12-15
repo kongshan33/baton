@@ -17,6 +17,7 @@ export type Phase =
   | 'REVIEW'
   | 'REPAIR'
   | 'FINALIZE';
+export const MAX_DEVELOPER_ATTEMPT_MS = 30 * 60_000;
 export const terminal = new Set<Status>(['DONE', 'FAILED', 'CANCELLED']);
 
 // v0.8 Contract, Policy, Gate, and Repair Routing types (design §26.3, Task 35.1).
@@ -663,6 +664,8 @@ export interface Task {
   accountedAt: number;
   maxMs: number;
   phaseMs: number;
+  /** Implementation and repair only. Older tasks use their existing phase budget. */
+  developerAttemptMs?: number;
   maxAttempts: number;
   repairRounds: number;
   maxRepairs: number;
