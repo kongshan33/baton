@@ -10,7 +10,7 @@
 
 **42 调度**　i7.2
 
-[任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。42.8.1 已有路径 C 的固定提交自动化证据，完整演练待做。
+[任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。**42.8.1 未通过**，候选保持 i7.2。[V 首次回归](docs/reports/p6/42-verification/v-i7.2.md)已完成，下一步 `执行 42 T，只处理本次失败和中断部分`。
 
 **第一轮**　[I1 接入与回验](docs/reports/p6/42/round-1.md#i1-接入--i12)已完成，产品提交 `96e0b2fe6737e251fbec73576b76a42df0698866`。42.1.1～3 还未签收。I1 回执提交 `3ca8cce9cc3d652d12eb5845f37c4d96511054fc`。
 
@@ -24,9 +24,13 @@
 
 **第六轮**　[I6 接入与分项证据](docs/reports/p6/42/round-6.md#i6-接入--i61)已完成，产品提交 `6fc06157869420c281f1ead64eb70283775b0af9`。42.6.2～3 首次 16/18，修正无远端样例后仅复测两项，2/2 通过。[选区对照](docs/reports/p6/42/i6-readonly.csv)共 63 对摘要一致。选区只读，修复限能核实目标和作者的固定提交，另需显式授权。脚本执行者验证，浏览器与真实模型待验。未签收。I6 回执提交 `9c551d67752d2a3dffc081b4e02bab0599c823e5`。
 
-**第七轮**　[I7 接入与版本回执](docs/reports/p6/42/round-7.md#i7-接入--i72)完成，产品与测试候选 `34aafd341f8517027ecde1f444661fea823212d0`。Orca 三线已停写，按 B7 → 修订的 C7 → D7 接入。X r7.2 绑定试跑提案、检查点和实际命令。v13 兼容旧四步，保存、启用、试跑、批准与启动分离。服务端 20 份、Web 14 份 TypeScript 静态诊断为 0。第七轮未跑产品测试，尚未签收。下一步 `执行 42 V`，按[验证矩阵](docs/reports/p6/42-verification/matrix.md)核对 22 个子项、48 个画面和默认入口后统一回归。实机、真人与样本均未启动。
+**第七轮**　[I7 接入与版本回执](docs/reports/p6/42/round-7.md#i7-接入--i72)完成，产品与测试候选 `34aafd341f8517027ecde1f444661fea823212d0`。Orca 三线已停写，按 B7 → 修订的 C7 → D7 接入。X r7.2 绑定试跑提案、检查点和实际命令。v13 兼容旧四步，保存、启用、试跑、批准与启动分离。服务端 20 份、Web 14 份 TypeScript 静态诊断为 0。I7 接入时未跑产品测试，保留[原始矩阵](docs/reports/p6/42-verification/matrix.md)。V 已核 22 个子项、48 个画面与 193 个测试定义的对应关系，未逐屏签收。
 
-**验证**　I1 队列首次 4/5，修正随机抽检干扰后失败项复测 1/1。I2 只做静态核对，服务端 29 份和 Web 27 份 TypeScript 诊断为 0。A3 另核对 11 份服务端 TypeScript，诊断为 0。I3 服务端 24 份和 Web 40 份 TypeScript 诊断为 0。A4 核对 11 份服务端 TypeScript，诊断为 0。I2、A3、I3 和 A4 未运行产品测试。迁移、通知、浏览器、Swift 和默认回归留待 V，真实 MCP 和原生端演练留待 L。41.4.6 与日常样本继续暂停。
+**验证**　I1 队列首次 4/5，修正随机抽检干扰后失败项复测 1/1。I2 只做静态核对，服务端 29 份和 Web 27 份 TypeScript 诊断为 0。A3 另核对 11 份服务端 TypeScript，诊断为 0。I3 服务端 24 份和 Web 40 份 TypeScript 诊断为 0。A4 核对 11 份服务端 TypeScript，诊断为 0。I2、A3、I3 和 A4 未运行产品测试。其余开发轮次保留各版交接，V 首次结果单列。
+
+**V · 42.8.1**　2026-12-15，启动 HEAD `2786ef5`，产品及测试 `34aafd3`。各执行一次，`npm run check` 通过，`npm test` 退出 1（Node 含 Chrome 740/817），只补未启动的 Web 段 551/567。[Swift](docs/reports/p7/42/v-i7.2.md) 34/34，独立报告浏览器 1/13。四套共 105 个失败、0 跳过。v10～v13 迁移及备份副本恢复有记录，辅助脚本首次断言错误与补查分列。只读 213 对摘要一致。[六组浏览器记录](docs/reports/p6/42-verification/v-browser.md)保留正反例及未运行范围，画面 34 在 375 px 宽时页面溢出至 667 px。
+
+**交 T**　按[失败清单](docs/reports/p6/42-verification/v-failures.csv)先核 E08 入队按钮与服务端权限、旧报告绑定、预检失败明细、通知与原请求、Web 交互。保留首次结果，只补失败、受影响及中断未达部分。未修改产品、未启动 T 或 L，不切换阶段。真实 MCP、原生系统交互及真实模型未验。41.4.6 与日常入组继续暂停，41.5 仍为 0/30。
 
 ## 下一次从这里开始
 

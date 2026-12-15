@@ -1,0 +1,106 @@
+id,entry,log_line,test_location,test_name,first_observation
+N01,node,953,unit/acceptance-pair.test.js:30:5,normal task entry pairs acceptance receipts: change,draft preflight unavailable
+N02,node,971,unit/acceptance-pair.test.js:30:5,normal task entry pairs acceptance receipts: preserve,draft preflight unavailable
+N03,node,989,unit/acceptance-pair.test.js:30:5,normal task entry pairs acceptance receipts: already-green,draft preflight unavailable
+N04,node,1007,unit/acceptance-pair.test.js:30:5,normal task entry pairs acceptance receipts: preparation-error,draft preflight unavailable
+N05,node,1025,unit/acceptance-pair.test.js:30:5,normal task entry pairs acceptance receipts: high-stable,draft preflight unavailable
+N06,node,1043,unit/acceptance-pair.test.js:30:5,normal task entry pairs acceptance receipts: high-survivor,draft preflight unavailable
+N07,node,1061,unit/acceptance-pair.test.js:30:5,normal task entry pairs acceptance receipts: high-flaky,draft preflight unavailable
+N08,node,1079,unit/acceptance-pair.test.js:30:5,normal task entry pairs acceptance receipts: new-test-file,draft preflight unavailable
+N09,node,1097,unit/change-attribution.test.js:38:5,normal task entry audits changed hunks: silent default,draft preflight unavailable
+N10,node,1115,unit/change-attribution.test.js:38:5,normal task entry audits changed hunks: authorized refactor,draft preflight unavailable
+N11,node,1133,unit/change-attribution.test.js:38:5,normal task entry audits changed hunks: authorized default,draft preflight unavailable
+N12,node,1151,unit/change-attribution.test.js:38:5,normal task entry audits changed hunks: orphan,draft preflight unavailable
+N13,node,1169,unit/change-attribution.test.js:38:5,normal task entry audits changed hunks: migration,draft preflight unavailable
+N14,node,1187,unit/change-attribution.test.js:38:5,normal task entry audits changed hunks: schema,draft preflight unavailable
+N15,node,1205,unit/change-attribution.test.js:38:5,normal task entry audits changed hunks: config,draft preflight unavailable
+N16,node,1223,unit/change-attribution.test.js:38:5,normal task entry audits changed hunks: vulnerability,draft preflight unavailable
+N17,node,1241,unit/change-attribution.test.js:38:5,normal task entry audits changed hunks: license,draft preflight unavailable
+N18,node,1259,unit/change-attribution.test.js:38:5,normal task entry audits changed hunks: missing snapshot,draft preflight unavailable
+N19,node,1277,unit/delivery-assurance.test.js:34:5,normal task entry reports bounded assurance and counts ci_failure as the first escape,draft preflight unavailable
+N20,node,1295,unit/delivery-assurance.test.js:34:5,normal task entry reports bounded assurance and counts revert as the first escape,draft preflight unavailable
+N21,node,1313,unit/delivery-assurance.test.js:34:5,normal task entry reports bounded assurance and counts hotfix as the first escape,draft preflight unavailable
+N22,delivery-handoff,1331,acceptance/trusted-delivery.js:1028:5,"41.2 cross-project slot stays reserved until stop, then the queued task runs without a retry",confirm.available false expected true
+N23,delivery-handoff,1350,acceptance/slow-check.test.js:427:5,41.3.1 service responds and independent work proceeds before check release,HTTP 409 expected 200 at slow start
+N24,node,1369,unit/draft-dispatch.test.js:14:1,tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and advances QUEUED -> RUNNING,draft preflight unavailable
+N25,node,1387,unit/draft-dispatch.test.js:192:1,App.tick() catches lazy worktree/pipeline failure and records a blocker instead of crashing,draft preflight unavailable
+N26,node,1405,unit/draft-dispatch.test.js:239:1,Scheduler.evaluate() and App.tick() respect project.workflow.developer when task has no developerPreference,draft preflight unavailable
+N27,node,1423,unit/draft-start-rpc.test.js:60:1,42.3.3 Web confirmation accepts racing retries once and fences a second decision,confirm.available false expected true
+N28,node,1442,unit/draft-start-rpc.test.js:108:1,"42.3.3 Web start rejects late questions, superseded answers and a replaced policy",confirm.available false expected true
+N29,node,1461,unit/draft-start-rpc.test.js:136:1,42.3.3 Web start rechecks reviewer evidence even when the draft revision is unchanged,confirm.available false expected true
+N30,node,1480,unit/gate3-delivery.test.js:15:5,draft start with green ordinary checks blocks delivery when the required acceptance test has no result,draft preflight unavailable
+N31,node,1498,unit/gate3-delivery.test.js:15:5,draft start with green ordinary checks blocks delivery when the required blind check has no result,draft preflight unavailable
+N32,node,1516,unit/p6-same-source.test.js:40:1,"Claude author with only Claude reviewer blocks by default, then completes as same_source once locally enabled",use the original request decision
+N33,node,1534,unit/p6-web.test.js:133:1,p6-web (29.11): draft_get startAvailability disables start with structured reasons and links,missing availability.confirm.available source pattern
+N34,node,1843,unit/p7-notifications.test.js:328:1,42.4.2 menu and Web share one original result and revalidate again at redemption,notice.deliver undefined at target read
+N35,node,1853,unit/prop-64.test.js:208:1,Property 64e: only a confirmed build runs; ready cache mounts read-only and ready listeners fire,confirm changed dependencies on the original request
+N36,node,1869,unit/prop-67.test.js:49:1,Property 67b: unconfirmed check set and open proposals block authorization without side effects; stale previewDigest is rejected,draft preflight unavailable
+N37,node,1887,unit/prop-70.test.js:54:1,Property 70b: needs_you_list equals union over active projects and projects_list counts match section-17 predicates,seed -1285119300 path 0:1:1:3:3:3:3:3 actual one task expected none
+N38,node,1932,unit/queue-recovery.test.js:32:1,42.1.1 a missing target then identity blocks just the original FIFO head across restart,draft preflight unavailable
+N39,node,1950,unit/recovery-entry.test.js:234:1,42.5.1 Web settings returns and recovery writes cannot cross projects or sessions,draft preflight unavailable
+N40,node,1968,unit/recovery-entry.test.js:314:1,"42.5.2 declining the proposed dependency never starts a build, even after replay",preview_unavailable expected null
+N41,node,1991,unit/recovery-entry.test.js:359:1,42.5.2 a scoped build resumes only its original request across restart,card.dependency absent
+N42,node,2012,unit/recovery-workflow.test.js:244:5,42.5.2 no build when answer changes after approval,use the dependency decision
+N43,node,2026,unit/review-upgrade.test.js:55:1,"upgrade evaluates the sealed candidate, deduplicates observations and preserves original DONE evidence",project missing
+N44,node,2044,unit/risk-delivery.test.js:24:5,normal task entry: raise risk,draft preflight unavailable
+N45,node,2062,unit/risk-delivery.test.js:24:5,normal task entry: base policy,draft preflight unavailable
+N46,node,2080,unit/risk-delivery.test.js:24:5,normal task entry: resume older candidate,draft preflight unavailable
+N47,node,2098,unit/risk-delivery.test.js:24:5,normal task entry: same family,draft preflight unavailable
+N48,node,2116,unit/risk-delivery.test.js:24:5,normal task entry: oversized diff,draft preflight unavailable
+N49,node,2134,unit/risk-delivery.test.js:24:5,normal task entry: docs,draft preflight unavailable
+N50,node,2152,unit/risk-delivery.test.js:24:5,normal task entry: base failure,draft preflight unavailable
+N51,node,2170,unit/risk-delivery.test.js:24:5,normal task entry: accepted baseline,draft preflight unavailable
+N52,node,2188,unit/risk-delivery.test.js:24:5,normal task entry: unstarted,draft preflight unavailable
+N53,node,2206,unit/server.test.js:260:1,P4 submit idempotency and new workspace policy do not interrupt existing task,draft preflight unavailable
+N54,node,2224,unit/server.test.js:312:1,"P4 HTTP, CLI and MCP share state; authentication, SSE and background loop",RUNNING expected DONE
+N55,node,2241,unit/server.test.js:488:1,P4 external MCP protocol executes allowed tools and bounds timeouts,external tool failed or stop unconfirmed
+N56,node,2259,unit/v7-migration.test.js:216:1,Task 37.1 (R33.1～R33.2): policy_status reads base .baton/policy.json and policy_trust requires command_center,policy link differs in item binding
+N57,chrome,2284,unit/web-e2e.test.js:70:1,"one-time link signs in and the page shows needs, tasks and the live connection",30s h-needs count innerText
+N58,chrome,2298,unit/web-e2e.test.js:100:1,"""later"" cycles the cards and keeps keyboard focus",30s article visible
+N59,chrome,2311,unit/web-e2e.test.js:115:1,"legacy agent, needs and report links resolve within the project and through browser history",30s Needs You action link visible
+N60,chrome,2324,unit/web-e2e.test.js:157:1,events from the service update the page without a reload,30s h-needs count innerText
+N61,chrome,2338,unit/web-e2e.test.js:189:1,edited acceptance criteria survive a reload of the revision preview until cancellation,30s acceptance edit link click
+N62,chrome,2351,unit/web-e2e.test.js:221:1,an open task detail refreshes in place on a project event,30s task detail link click
+N63,chrome,2364,unit/web-e2e.test.js:240:1,a blank manual draft persists the saved contract after reload and can be discarded,30s empty state visible
+N64,chrome,2377,unit/web-e2e.test.js:267:1,one sentence opens an editable draft and shows the coordinator availability after dispatch,30s waitForURL
+N65,chrome,2390,unit/web-e2e.test.js:460:1,shared controls and headings use the desktop scale and readable secondary text,font weight 500 expected 400
+N66,chrome,2416,unit/web-e2e.test.js:576:1,touch layouts fit the viewport and keep controls usable in both languages,30s copy prompt click
+N67,chrome,2429,unit/web-e2e.test.js:724:1,"motion follows the active phase, busy agent and executing queue head only",multiple Later buttons matched
+N68,chrome,2444,unit/web-e2e.test.js:824:1,"onboarding wizard imports a repo end-to-end, resumes after reload, shows agent gate & quota notice, with zero CSP violations",30s old repository heading visible
+N69,chrome,2457,unit/web-e2e.test.js:921:1,a randomly selected normal delivery opens from Needs You and retains its human audit after reload,draft preflight unavailable
+N70,chrome,2475,unit/web-e2e.test.js:1014:5,fleet certification through the native controller: quota,30s response after start action
+N71,chrome,2483,unit/web-e2e.test.js:1014:5,fleet certification through the native controller: infra,30s response after start action
+N72,chrome,2491,unit/web-e2e.test.js:1014:5,fleet certification through the native controller: auth,30s response after start action
+N73,chrome,2499,unit/web-e2e.test.js:1014:5,fleet certification through the native controller: independent_developer_required,30s response after start action
+N74,chrome,2507,unit/web-e2e.test.js:1014:5,fleet certification through the native controller: report_missing,30s response after start action
+N75,chrome,2515,unit/web-e2e.test.js:1014:5,fleet certification through the native controller: review_contract_invalid,30s response after start action
+N76,chrome,2523,unit/web-e2e.test.js:1014:5,fleet certification through the native controller: integration_changed,30s response after start action
+N77,chrome,2531,unit/web-e2e.test.js:1747:1,"41.2 one task links Needs You, fleet, retry, busy reviewer and automatic recovery",draft preflight unavailable
+W01,vitest,55,src/DeliveryViews.test.tsx:956:3,"handles branch redirect, signing retry, commit_message_resolve, push/retry-push, revert confirmation, and older merges link",timeout 5000ms
+W02,vitest,68,src/DraftView.test.tsx:233:35,submits a file-specific maintenance authorization only after an explicit save,未找到手工编辑
+W03,vitest,926,src/DraftView.test.tsx:329:3,"supports developer model selector: auto default, uncertified disabled with link, quota warning, known & custom model validation",timeout 5000ms
+W04,vitest,939,src/InspectionView.test.tsx:94:3,"previews only the two branches, confirms the displayed snapshot once and follows its report",timeout 5000ms
+W05,vitest,952,src/InspectionView.test.tsx:175:44,opens the empty home entry without starting a task or guessing an unavailable provider,期望无项目选择器，实际存在
+W06,vitest,985,src/MergeNotice.test.tsx:80:25,opens the original entry from a native link without initiating a write,未找到重新检查
+W07,vitest,1781,src/OnboardingWizard.test.tsx:340:25,"completes all 4 steps end-to-end, supports read-only look-back on completed steps, and shows agent gate + quota notices",未找到 npm run build
+W08,vitest,2753,src/TodayProjection.test.tsx:161:35,opens the bound candidate from Today without a view mutation or a delivery decision,未找到验收
+W09,vitest,3115,src/TodayProjection.test.tsx:349:33,"sends one scoped action per click, then restores the saved version from history",未找到暂存到历史
+W10,vitest,3191,src/TodayProjection.test.tsx:370:25,rejects missing view permission and removes stale actions on a denied refresh,未找到候选版本文案
+W11,vitest,3267,src/TodayProjection.test.tsx:395:38,retires a still-pending first read when a newer event arrives,期望已定义，实际 undefined
+W12,vitest,3322,src/TodayProjection.test.tsx:417:64,reconciles contradictory account totals without announcing a false zero,期望两项，实际零项
+W13,vitest,3384,src/TodayProjection.test.tsx:451:23,"finds an inspection beyond the first saved page, only marks unread on explicit request",未找到报告无合并权限的提示
+W14,vitest,3460,src/TodayProjection.test.tsx:496:33,uses the selected project snapshot when the account page predates a new review,未找到待验收一项的按钮
+W15,vitest,3536,src/TodayProjection.test.tsx:511:29,does not retry a timed out save before the authoritative read finishes,未找到暂存到历史
+W16,vitest,3612,src/WizardFirst.test.tsx:695:26,35 keeps ambiguous branches unselected and separates the baseline from detection,未找到读取检查提案
+E01,decision,48,acceptance/decision-browser.test.js:471:9,"41.4.5 H7 current candidate, release evidence and narrow layout",12s report-independence-badge
+E02,decision,61,acceptance/decision-browser.test.js:471:9,"41.4.5 K4 current candidate, release evidence and narrow layout",12s report-independence-badge
+E03,decision,74,acceptance/decision-browser.test.js:471:9,"41.4.5 D9 current candidate, release evidence and narrow layout",12s report-independence-badge
+E04,decision,87,acceptance/decision-browser.test.js:474:9,41.4.5 shipping B8 report evidence,draft preflight unavailable
+E05,decision,105,acceptance/decision-browser.test.js:474:9,41.4.5 shipping M3 report evidence,draft preflight unavailable
+E06,decision,123,acceptance/decision-browser.test.js:474:9,41.4.5 shipping U6 report evidence,draft preflight unavailable
+E07,decision,141,acceptance/decision-browser.test.js:476:5,41.4.5 shipping regression distinguishes an actual failed check,draft preflight unavailable
+E08,decision,159,acceptance/decision-browser.test.js:494:5,41.4.5 R1 missing target leaves rework available,enqueue button count 1 expected 0 while canEnqueue=false
+E09,decision,178,acceptance/decision-browser.test.js:516:9,41.4.5 R2 recheck channel at submit,12s refresh message
+E10,decision,191,acceptance/decision-browser.test.js:516:9,41.4.5 R3 recheck report version at submit,12s refresh message
+E11,decision,204,acceptance/decision-browser.test.js:566:5,41.4.5 R4 rework stays bound to the candidate displayed before expiry,12s task_rework response
+E12,decision,214,acceptance/decision-browser.test.js:609:5,"41.4.5 N1-N3 cross-project item, invalid fingerprint, reconnect and expired link",draft preflight unavailable
