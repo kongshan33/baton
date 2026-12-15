@@ -50,6 +50,8 @@ export const HIGH_RISK = {
   import_setup_confirm: 'import_setup',
   wizard_knowledge_options: 'command_center_only',
   wizard_get: 'command_center_only',
+  wizard_first_get: 'command_center_only',
+  wizard_first_set: 'import_setup',
   wizard_trial_retry: 'import_setup',
   wizard_detect: 'command_center_only',
   wizard_agents_discover: 'command_center_only',

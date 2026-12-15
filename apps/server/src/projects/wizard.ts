@@ -10,6 +10,7 @@ import type { DraftIntent, Integration, WizardPreparation } from '../domain/type
 import type { Detection } from '../checks/detect.js';
 import { publishJobProgress } from '../store/project-jobs.js';
 import type { Store } from '../store/store.js';
+import { clearWizardCheckpoints } from '../store/wizard-first.js';
 import { readProjectRow, type GitProbeRunner, defaultGitProbeRunner } from './projects.js';
 import { knowledgeOptions, proposeDocuments } from './wizard-knowledge.js';
 import { refreshRules } from './rules.js';
@@ -1262,14 +1263,7 @@ export class ImportWizard {
       throw new WizardError(409, 'project_not_importing', { lifecycle: project.lifecycle });
     if (!this.wizardRow(projectId)) throw new WizardError(404, 'wizard_missing');
     this.store.tx(() => {
-      // Both A7 keys end in one SHA-256. Match the complete namespace, even
-      // for project ids containing SQL metacharacters or another id as prefix.
-      this.store.sql(
-        `DELETE FROM service_meta WHERE substr(id,1,length(id)-64) IN (?,?)
-         AND substr(id,-64) NOT GLOB '*[^0-9a-f]*'`,
-        'wizard-first:' + projectId + ':',
-        'wizard-first-write:' + projectId + ':',
-      );
+      clearWizardCheckpoints(this.store, projectId);
       this.store.sql('DELETE FROM dependency_caches WHERE project_id=?', projectId);
       this.store.sql('DELETE FROM manifest_hashes WHERE project_id=?', projectId);
       this.store.sql('DELETE FROM check_set_proposals WHERE project_id=?', projectId);

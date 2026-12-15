@@ -1,5 +1,6 @@
 import { readBasePolicy } from './base-policy.js';
 import { latestPolicySnapshot } from '../store/v08.js';
+import { clearWizardCheckpoints } from '../store/wizard-first.js';
 import { HEARTBEAT_TIMEOUT_MS } from '../store/delivery-signals.js';
 import { SAMPLE_PERCENT } from '../store/delivery-audits.js';
 import { spawnSync } from 'node:child_process';
@@ -1147,6 +1148,7 @@ export function finalizeRemovingProject(
     store.sql('DELETE FROM manifest_hashes WHERE project_id = ?', projectId);
     store.sql('DELETE FROM dependency_caches WHERE project_id = ?', projectId);
     store.sql("DELETE FROM review_settings WHERE scope = 'project' AND scope_id = ?", projectId);
+    clearWizardCheckpoints(store, projectId);
     store.sql('DELETE FROM import_wizards WHERE project_id = ?', projectId);
     store.sql('DELETE FROM project_rules WHERE project_id = ?', projectId);
     store.sql('DELETE FROM project_jobs WHERE project_id = ?', projectId);

@@ -71,6 +71,7 @@ import { fleetAgents } from './fleet.js';
 import { recoveryHandlers } from './resolve-action.js';
 import { bindRecovery } from './recovery-bridge.js';
 import { bindInspections, guardInspectionTarget } from './inspections.js';
+import { withFirstGoal } from './wizard-first-handlers.js';
 import { createInspectionProvider } from '../workflow/inspection.js';
 import { cancelInspection } from '../store/inspections.js';
 import { recoveryInFlight } from '../store/recovery.js';
@@ -487,7 +488,18 @@ export class App {
     );
     const { inspections = createInspectionProvider(store, directory, drivers) } = options;
     this.inspections = bindInspections(this, inspections ?? undefined);
-    this.registerAll(this.inspections.handlers);
+    this.registerAll(
+      withFirstGoal(this, this.inspections.handlers, (task, principal) => {
+        const gates = this.startGates(task.projectId, task, principal);
+        return {
+          task,
+          handoff: draftHandoff(this.store, task, gates.facts),
+          facts: gates.facts,
+          repairReason: gates.repairReason,
+          availability: this.contracts.availability(task.id, gates),
+        };
+      }),
+    );
     this.registerAll(checkHandlers(this));
     this.registerAll(this.systemHandlers());
     this.registerAll(this.projectHandlers());
@@ -1283,6 +1295,7 @@ export class App {
         'integrations_certify',
         'repo_pick_folder',
         'wizard_session_open',
+        'wizard_first_set',
         'repo_scan_recent',
         'projects_add',
         'import_setup_confirm',

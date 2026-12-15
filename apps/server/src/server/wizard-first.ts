@@ -7,7 +7,7 @@ import type {
 import { requireDraftReadiness, type DraftAvailability } from './draft-handoff.js';
 import type { DraftHandoff, InspectionSources, InspectionView, WizardFirstView } from './types.js';
 
-interface FirstGoalFacts {
+export interface FirstGoalFacts {
   projectId: string;
   saved: WizardCheckpointRead;
   preparation: WizardPreparation | null;

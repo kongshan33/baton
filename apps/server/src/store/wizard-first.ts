@@ -22,6 +22,15 @@ export function wizardReceiptKey(
   return 'wizard-first-write:' + projectId + ':' + hash(JSON.stringify([ownerId, generation, key]));
 }
 
+/** Clear only the current project's two key namespaces, including all owners and generations. */
+export function clearWizardCheckpoints(store: Store, projectId: string) {
+  store.sql(
+    "DELETE FROM service_meta WHERE substr(id,1,length(id)-64) IN (?,?) AND substr(id,-64) NOT GLOB '*[^0-9a-f]*'",
+    'wizard-first:' + projectId + ':',
+    'wizard-first-write:' + projectId + ':',
+  );
+}
+
 function object(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
