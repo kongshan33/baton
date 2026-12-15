@@ -662,7 +662,7 @@
   - 2026-12-02 实现并通过自动测试（`prop-17/18/19/20/47/48/49/50/52`、`p6-revision.test.ts`）；R6.15/R6.17 真实 harness 模型覆写探测未运行。
   - [x] 18.1 实现 Contract_Builder
     - 新建 `apps/server/src/workflow/contract.ts`：`tasks_submit` 创建 DRAFT；`draft_import`（保存 `content_ref` 与 sha256，只提取结论为 imported 字段，列出 `ignored_instructions`，只绑定当前草稿）；`draft_answer`（identity=user、任意 via，写不可改写 Decision、字段来源改为 user、返回下一个阻断问题）；`draft_developer_preference_set`（`channel_only`，仅 DRAFT 可改，验证开发角色已认证与 `validateModelId` 白名单正则，不计介入、不触发重测）与只读 `integration_models_list`（读缓存的 ACP `configOptions` 与本地配置/预设，不调用推理）；阻断问题一次只展示一个、2～4 个选项且恰好一个推荐、另有 `coordinator_decides`；`tasks_draft_start{mode}`（HIGH_RISK `confirm_start`，事务内先 `checkSetGate`，再校验完整性、defaults 时置 defaulted、写 Decision、绑定 check_set_version 与 `developerPreference` 快照、写 authorizations、计介入、DRAFT→QUEUED）；纯函数 `startAvailability(draft, gates)`（草稿、`checkSetGate`、`agentGate`、`gitIdentityGate`）
-    - worktree 从 `App.submit` 移到 Router 派工时创建
+    - worktree 从 `App.submit` 移到 Router 派工时创建。新普通任务的派工入口共用按标题与范围分配的工作树名和本地分支名，保留重试与历史工作树。
     - _Requirements: R6.2, R6.3, R6.4, R6.5, R6.7, R6.9, R6.10, R6.11, R6.13, R6.14, R6.15, R6.16, R6.17, R20.35, R20.36_
   - [x]* 18.2 编写 DRAFT 不执行性质测试
     - **Property 17: DRAFT 不执行**
@@ -815,6 +815,7 @@
   - [x] 22.4 实现 Agent 发现与认证沿用
     - 新建 `apps/server/src/projects/discover.ts`：纯函数 `discoverHarnesses(pathDirs, stat)`（PATH 加 `~/.local/bin`、`/opt/homebrew/bin`、`/usr/local/bin`，不经 shell）；`--version` 探测（新进程组、10 秒后 SIGTERM、2 秒后 SIGKILL）；指纹相同则沿用认证；`agentGate`：无已验证开发角色时全部项目启动按钮不可用
     - _Requirements: R24.12, R24.13, R24.14_
+  - [ ] 已启用项目在 Agent 舰队自动发现本机工具（R24.12a）。核对空舰队、只读发现、显式接入、认证与派工隔离，并从原草稿真人复验。见[真人流程 F02](../../../reports/p6/42-human-flow-0c52.md)。
   - [x]* 22.5 编写 Agent 发现性质测试
     - **Property 73: Agent 发现与认证沿用**
     - 测试文件 `apps/server/tests/unit/prop-73.test.ts`
@@ -1409,7 +1410,7 @@
 
 - [ ] **42.4 今天、后台进度与验收** · R39 · 屏 06、11、12、17～22、27
   - **42.4.1** 先做投影表测。混合草稿、阻塞、已完成未处置、已入队、退回、已撤回与抽检，跨页去重。授权收窄、SSE 补齐、重启、稍后、暂存、恢复与新候选逐项测试。
-  - **42.4.2** 更新 Console、NeedsYou、RunningTasks 与菜单计数。验证当前项目和跨项目数字的不同口径、同一阻塞只有一次提醒、断开连接不误报无事项。
+  - **42.4.2** 更新 Console、NeedsYou、RunningTasks 与菜单计数。验证当前项目和跨项目数字的不同口径、同一阻塞只有一次提醒、断开连接不误报无事项。刷新首屏覆盖慢响应、读取失败与旧格式兼容，检查输入框焦点。
   - **42.4.3** 串联 ReportView 与队列，保留历史证据与现有服务端写入判定。测 L3 要求仅有 L2、缺证、基线失败、豁免、只可退回、授权被收回及目标再次前进。
   - **出口**　从通知或首页可直接找到上一笔待处置结果。打开不消费，接受、入队、本地及远端状态不互相代替。
 
@@ -1430,10 +1431,10 @@
 
 <a id="task-42-7"></a>
 
-- [ ] **42.7 从第一件事开始导入项目** · R42 · 屏 10、18、34～36
-  - **42.7.1** OnboardingWizard 复用项目发现、选择器与检查点。选仓库即可写目标，后台做只读发现。测无提交、重复仓库、TCC 拒绝、无已认证角色、目标有歧义和中途刷新。
-  - **42.7.2** 按本次意图展开必要确认。测跳过、部分准备失败、检查版本变化、指纹升级、返回同一草稿。以全新本机状态分别验证先检查、直接委托和恢复旧向导。
-  - **出口**　无隐式试跑、联网、模型消耗或授权，首次成功和仅能保存草稿可区分。可选知识与偏好不拦住首个结果。
+- [ ] **42.7 添加项目与交代任务分开** · R42 · 屏 10、18、34～36
+  - **42.7.1** 复用项目发现、选择器与检查点。选仓库后只处理项目配置。测无提交、重复仓库、TCC 拒绝、中途刷新和「仅添加项目」。
+  - **42.7.2** 空项目与已有项目共用普通委托和只读检查入口，保留已保存记录的旧链接恢复。测跳过、部分准备失败和权限变化。
+  - **出口**　添加项目无需任务意图，不隐式起草、试跑、联网、调用模型或授权。配置与启动就绪分别判断，旧数据保留。
 
 <a id="task-42-8"></a>
 
@@ -1446,3 +1447,7 @@
 **验证安排**　连续并行开发整项 42 时，各线编写用例，开发轮次只做必要的定向验证。所有计划内实现和用例接入同一版本后，由 A 在阶段末统一运行一次 `npm run check` 和一次 `npm test`，逐项关联结果。若明确单独验收某阶段，按点名范围收齐后统一验收。跨会话复用同版同范围结果。失败只补受影响项和未执行段。原生、真实模型、真人和日常样本另列。没有证据的出口保持未勾选。
 
 **交接与回退**　每阶段按编号记录变更、入口、命令、版本、正常及反例、未测项和恢复步骤。服务端与 Web 证据归 [P6](../../../reports/p6/)，原生演练归 [P7](../../../reports/p7/)。保留旧路由和向导读取，撤回新增入口时不删除用户数据，不降级正在执行的任务。停止新领取、对账在途操作、核对快照与写入后再切回兼容版本。不得回退已有的交付保护。
+
+### 42 真人流程 · 执行次数
+
+- [ ] 验证分账、修复后复审预留、追加一次的授权与防重、启动前及执行中展示，保留旧任务真人复验。

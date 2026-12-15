@@ -41,7 +41,8 @@ Running one coding agent in a terminal is easy. Trusting autonomous code changes
 - **Multi-Agent Fleet & ACP Onboarding** — Built-in adapters for Claude Code and Codex, plus generic ACP agent registration with fingerprint-bound capability certification and explicit role qualification. In **Agent Fleet**, open the agent’s card and select **Certify QA Author** to verify test-file write scope. For Codex QA, set project `acceptanceTestPaths` to exact files or a directory subtree such as `tests/acceptance/**`. New and resumed QA threads use the same task-specific native sandbox. Codex reads its provider configuration from `<service-state>/native/role-homes/by-integration/<id>/qa_author/.codex/`. Claude QA uses the same configured provider as regular Claude runs, including Magpie. If role sign-in is required, authorize the displayed QA HOME and select **Retry QA Author**.
 - **Three-Stage Anti-Minefield Gates** — Programmatic Gate 1/2/3 verification covering diff scope boundaries, required host checks, tamper recovery, hunk-bound waivers, optional `snapshot_replay` / `sql_explain` plugins, and high-risk red-test locking (`AUTHOR_TESTS`) with host blind-check support (gated behind sandbox certification).
 - **Independent Cross-Harness Review** — Excludes the author's harness from reviewing its own candidate (`L0`–`L3` independence), enforces read-only boundaries and structured review contracts, triggers second-repair reassignment, and stops runaway loops with a three-strike circuit breaker.
-- **Review limits and Gate upgrades** — High-risk delivery requires two distinct runtime model families. Split candidates exceeding 400 changed lines or 65,536 patch bytes. Project owners can list affected completions and append a versioned assessment. [Operations and calibration results](docs/reports/p6/review-calibration-20261211.md)
+- **System pauses** — If workspace setup or background execution fails, open the paused task under **Today → In progress**. After resolving the fault, choose **Retry** or **Retry review**. No written response is required.
+- **Review limits and Gate upgrades** — High-risk delivery requires two distinct runtime model families. For changes exceeding 400 changed lines or 65,536 patch bytes, the local project owner can open **Today → Review split**, group requirements and mark shared criteria. Confirming pauses the original task and preserves its work. Each linked draft requires a separate start. Project owners can list affected completions and append a versioned assessment. [Operations and calibration results](docs/reports/p6/review-calibration-20261211.md)
 - **Evidence Chain & Offline Verification** — Anchors repo policies to `base` `.baton/policy.json`, builds a SHA-256 evidence chain, writes structured Git commit trailers, and verifies commits offline with `baton verify <commit>` (no daemon required).
 - **Safe Delivery Loop** — Isolates every attempt in a Git worktree, supports turn checkpoints and rollback, serializes merges through a dry-run merge queue, formats Conventional Commits, runs Git hooks without bypassing them, supports non-interactive GPG signing (`gpg-nopin`), and pushes fast-forward only.
 - **Unified Local Command Center** — React Web Command Center (resumable onboarding, Agent Fleet, Policy & Checks settings, live SSE task stream, and Merge Queue), operational CLI (`baton`), MCP gateway, and a native Swift macOS Menu Bar app with desktop notifications. Open **All Tasks → Statistics and CSV export** to view or download the current project’s results for the last 7, 30, or 90 days.
@@ -62,7 +63,7 @@ flowchart LR
 ```
 
 1. **Form the Contract**: Define what changes are allowed (`scope_paths`) and how success is measured (acceptance criteria & required checks).
-2. **Execute in Isolation**: A supervised Python worker runs the assigned agent in a dedicated Git worktree with process-tree tracking and verified stop quiescence.
+2. **Execute in Isolation**: A supervised Python worker runs the assigned agent in a dedicated Git worktree with process-tree tracking and verified stop quiescence. For a new development task, Baton gives the worktree and its local branch matching names such as `simplify-task-report` and `baton/simplify-task-report`. Duplicate names get a suffix such as `-2`. Repairs imported from existing changes keep a detached worktree to preserve the original refs.
 3. **Verify & Independently Review**: Baton freezes the candidate, runs required checks, routes to an independent certified reviewer, and manages bounded repair or reassignment on failure.
 4. **Deliver with Proof**: Only candidates that pass every programmatic gate enter the merge queue, carrying verifiable SHA-256 evidence trailers.
 
@@ -103,13 +104,15 @@ npm link -w @baton/server
 baton
 ```
 
-On first launch, open the browser as the local owner. Choose a Git repository or enter its path. Describe your first goal and choose whether to delegate work, check changes, or repair a problem. Save the goal while Baton detects the project settings. You can skip setup and return to the saved goal later.
+As the local owner, choose a Git repository or enter its path. Select **Add project only** to open **Today**. You can also configure the project now. Adding a project does not create a task.
 
-1. Enable the project separately. Review the branch and commands before authorizing a trial. Check the result before confirming the check set. Cache downloads, model certification, policy trust and importing project knowledge each require a separate decision.
-2. For a new task, create a draft and review it before starting. For a read-only check, choose changes and confirm the preview. A repair requires a fixed commit with verified authors and a separate linked draft.
-3. Reopen setup to resume the saved goal, inspection or draft. If you started with the previous four-step wizard, you can continue from its saved step.
+When you are ready to configure the project, review the branch and commands before authorizing a trial. Check the results before confirming the required checks. Cache downloads, model certification, policy trust and project knowledge imports each require a separate decision.
 
 **Today** shows the current project’s action items. The bell uses the same list and includes other projects when your account has access to all projects. Open **Merge Queue** for queued changes, **Agent Fleet** in the sidebar for connected agents, or **All tasks → Done** for completed reports.
+
+As the local owner, open **Agent Fleet** to find installed Codex, Claude Code and Antigravity command-line tools. Discovery does not run the tools. Add Codex or Claude Code, then open its card to certify a role. For Antigravity, review the prefilled ACP command and roles before saving. Certification can consume model quota.
+
+If an offline trial lacked dependencies, check the current cache under **Settings**. Build it only if needed, then return to checks. The first trial covers all candidate commands, including optional checks. Retry runs only checks that still need a result. To repeat every check, choose **Rerun All Checks**. For a timed-out check, you can change its limit to 10–1800 seconds before retrying the full command. Progress updates automatically. You can leave the page and return later. Review the results before confirming the check set.
 
 On **Today**, select **+** to enter a contract manually, or enter a goal and select **Hand to Baton** for a repository investigation. The microphone fills in the goal using on-device speech recognition when supported. Review the text before submitting. Save the contract fields, review the start conditions, then select **Confirm & Start**.
 
@@ -117,9 +120,19 @@ To inspect changes, open **Today → Check changes** in the local browser as the
 
 Workspace selections stay read-only. For a fixed commit with verified authors and a matching target, you can use a failed report or describe a failure from the preview. Review the original changes and any extra files, enter the goal and acceptance criteria, then select **Save repair draft**. Only **Confirm and start repair** authorizes work in a separate workspace. The entire candidate needs fresh checks and review. The inspection grants no merge or push permissions.
 
-From an MCP conversation, use the **View draft** link returned by `baton_propose_task`. If the session has expired, open Baton from the menu and enter the four-character code in the same project. When several drafts match, check the full task ID. After an uncertain submission, use `baton_task_status` with the original project and input ID before deciding what to do.
+From an MCP conversation, use the **View draft** link returned by `baton_propose_task`. If the session has expired, open Baton from the menu, choose the original project, then enter the four-character code under **All tasks → Find a draft by short ID**. When several drafts match, check the full task ID. After an uncertain submission, use `baton_task_status` with the original project and input ID before deciding what to do.
+
+New chat proposals have a 60-minute task budget. Each development, repair or formal review attempt gets up to 30 minutes or the time left on the task, whichever is shorter. A service restart keeps the original deadline.
+
+Newly authorized chat tasks default to six regular attempts and one reserved review after a repair. Confirmed timeouts and infrastructure failures count separately but still use task time. Tasks already started keep their existing limits. If a task stops only because it ran out of attempts, the local owner can choose **Add an attempt** in the task or report to see the remaining time. Confirming queues the current phase again and may incur model usage.
+
+Today and All Tasks show the current step. Open a task to see the current attempt’s start time and deadline. Recent activity shows check results, review report corrections and repairs.
+
+If the first review times out and exhausts automatic retries, the local owner can choose **Retry review** in the task or report. Baton checks the original changes and reuses valid checks. Each click authorizes one review within the remaining budget.
 
 To review a saved draft in chat, ask “Show the checklist for this Baton draft without starting it.” With a project user connection, the client can call `baton_draft_card` using the exact `projectId`, `taskId` and `revision` from the current DRAFT receipt. In a client that renders the card, **查看草稿** expands it in place. Ticking an item marks it as read for this version only. You can undo a tick or collapse the card without losing your place. Use **在 Web 核对** for the current contract and any decision to start. If your client only shows text, use the original link or short code.
+
+If the chat client blocks the local Web link, choose **复制链接** on the card and open it in a browser on this Mac. If clipboard access is blocked, copy the selected address manually.
 
 On macOS, use **Quick Input** in the menu or press **Option+B**. Choose the project, add a goal and optionally select plain text files. Review what will be sent in the browser. You can change or disable the shortcut in the menu. [Desktop instructions](apps/macos/README.md)
 
@@ -197,6 +210,8 @@ npm run test:harness
 # Watch and rebuild the Web UI during development
 npm run dev:web
 ```
+
+When Baton checks its own repository, verify both npm and uv caches in Settings → Dependency Cache. The harness test script uses `VIRTUAL_ENV` when set and falls back to `work/p0/venv`. Offline browser tests on macOS can use a locally installed Chrome Headless Shell. During offline self-checks, Baton runs Codex QA in one sandbox with an isolated local test provider. Ordinary certification uses Codex's native sandbox. See [F06 and F07](docs/reports/p6/42-human-flow-0c52.md).
 
 > **Note**: Scripts prefixed with `live:*` invoke real models and consume quota. Run them only inside isolated `work/p0/` repositories as documented in [packages/harness/SETUP.md](packages/harness/SETUP.md).
 
