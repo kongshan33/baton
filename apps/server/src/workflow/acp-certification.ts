@@ -200,6 +200,8 @@ export async function certifyAcp(
       }
       const job = driver.job(runId)!;
       observe('probe_stop', 'pass', 'stop', 'passed');
+      if (job.error?.startsWith('SeatbeltConflict:nested_seatbelt_unsupported:'))
+        throw new CertificationError('nested_seatbelt_unsupported');
       if (role === 'qa_author' && job.role === role && job.sandboxEvidence) {
         const proof = job.sandboxEvidence;
         const inside = proof.writeDenied?.[resolve(job.workspace, '.baton-scope-canary-' + runId)];

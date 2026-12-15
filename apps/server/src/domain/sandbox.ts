@@ -1,5 +1,12 @@
 import { realpathSync } from 'node:fs';
 
+export const SEATBELT_EXEC = '/usr/bin/sandbox-exec';
+
+/** Build the supervisor payload only. check.py owns the host/peer preflight. */
+export function seatbeltCommand(profile: string, argv: string[], executable = SEATBELT_EXEC) {
+  return [executable, '-p', profile, ...argv];
+}
+
 /**
  * Escapes a filesystem path as a Darwin Seatbelt SBPL string literal (`"..."`).
  * Backslashes and double quotes are escaped; all other characters (spaces, parens, UTF-8) are kept verbatim.

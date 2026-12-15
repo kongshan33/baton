@@ -38,7 +38,7 @@ import {
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { buildProfile } from '../domain/sandbox.js';
+import { buildProfile, SEATBELT_EXEC, seatbeltCommand } from '../domain/sandbox.js';
 import { hash } from '../domain/hash.js';
 import type { Candidate } from '../domain/types.js';
 import type { Store } from '../store/store.js';
@@ -794,8 +794,11 @@ export class DependencyCaches {
     try {
       await Promise.resolve();
       const platform = this.options.platform ?? process.platform;
-      const sandboxExec = this.options.sandboxExec ?? '/usr/bin/sandbox-exec';
-      if (!this.options.runner && (platform !== 'darwin' || !existsSync(sandboxExec)))
+      const sandboxExec = this.options.sandboxExec ?? SEATBELT_EXEC;
+      if (
+        !this.options.runner &&
+        (platform !== 'darwin' || sandboxExec !== SEATBELT_EXEC || !existsSync(sandboxExec))
+      )
         return fail('sandbox_unavailable');
 
       const row = this.store.db
@@ -878,7 +881,7 @@ export class DependencyCaches {
         ecosystem,
         root,
         buildDir: dir,
-        argv: [sandboxExec, '-p', profile, ...buildCommand(ecosystem, scriptsAllowed)],
+        argv: seatbeltCommand(profile, buildCommand(ecosystem, scriptsAllowed), sandboxExec),
         env: buildEnv(root, dir, this.options.path ?? process.env.PATH ?? '/usr/bin:/bin'),
         timeoutMs: this.timeoutMs,
         maxOutputBytes: BUILD_LOG_LIMIT_BYTES,

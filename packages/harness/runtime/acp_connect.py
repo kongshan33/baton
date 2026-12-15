@@ -10,7 +10,7 @@ import psutil
 
 from worker import BoundedRpc
 from sandbox import write_deny_profile
-from supervisor import PeerStopUnconfirmed, TreeGuard
+from supervisor import PeerStopUnconfirmed, TreeGuard, SeatbeltConflict, seatbelt_command
 
 
 stopping = False
@@ -31,7 +31,7 @@ def connect(request):
     env = {key: os.environ[key] for key in
            ["PATH", "HOME", "LANG", "LC_ALL", *request["envNames"]] if key in os.environ}
     env["TMPDIR"] = str(cwd)
-    argv = ["/usr/bin/sandbox-exec", "-p", write_deny_profile([cwd]), binary, *command[1:]]
+    argv = seatbelt_command(write_deny_profile([cwd]), [binary, *command[1:]])
     client = None
     result = {"error": "contract_mismatch"}
     try:
@@ -51,6 +51,8 @@ def connect(request):
         if reply.get("jsonrpc") == "2.0" and type(info.get("protocolVersion")) is int and info["protocolVersion"] == 1:
             agent = info.get("agentInfo", {})
             result = {"binary": binary, "name": agent.get("name"), "version": agent.get("version")}
+    except SeatbeltConflict:
+        result = {"error": "nested_seatbelt_unsupported"}
     except PeerStopUnconfirmed:
         result = {"error": "cleanup_unconfirmed"}
     except (EOFError, TimeoutError, BrokenPipeError):

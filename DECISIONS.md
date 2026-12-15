@@ -30,6 +30,7 @@
 | [0026：v0.9 架构与性能/冗余计算门禁边界](docs/decisions/0026-v09-architecture-and-performance-gates.md) | proposed（planned） | 确立“运行期测量发现、审查者解释分诊”原则，补充 preload 探针与观测覆盖率、审查轮拆分+覆盖回执、`advisory` 证据门槛与不可解决边界，归入 v0.9 分四期推进 |
 | [0027：先验证日常交付，再扩大编排能力](docs/decisions/0027-delivery-first.md) | accepted | 优先保证最终写入与派工可信，按真实任务的人工成本和交付质量决定后续投入，任务 41 分阶段验收 |
 | [0028：从日常对话和桌面委托开发工作](docs/decisions/0028-everyday-handoff.md) | proposed | 任务 42 规划快捷委托、原事项处理、已有改动只读检查与独立授权修复，保留 Web 决策边界 |
+| [0029：macOS 单层沙箱](docs/decisions/0029-single-seatbelt.md) | accepted | 全进程链只施加一层 Seatbelt，受控同级执行、第三方原生探针预检与离线回归 |
 
 新增记录使用 `docs/decisions/NNNN-short-title.md`，写明背景、选择、影响、验证与状态
 （proposed / accepted / superseded）。替代旧决策时保留原因并链接新记录；不把未决定的方案写成现状。

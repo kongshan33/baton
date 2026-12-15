@@ -6,7 +6,8 @@ import psutil
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 import adapters as adapter
 from sandbox import codex_qa_filesystem,writer_role_home,writer_role_profile,developer_sandbox_profile,run_sandbox_canary
-from supervisor import Rpc,Claude,sandbox_run,PeerStopUnconfirmed
+from supervisor import (Rpc, Claude, sandbox_run, PeerStopUnconfirmed, seatbelt_command,
+                        seatbelt_route, codex_readonly_command)
 from sandbox import write_deny_profile, offline_codex_qa_profile
 import tomllib
 from errors import classify
@@ -88,6 +89,7 @@ def offline_codex_home(state, temp):
 
 
 def start_codex_qa(root, runtime, job, cfg, run_id):
+    peer = seatbelt_route('codex-qa-without-peer', peer_allowed=True) == 'peer'
     workspace = Path(job['workspace']).resolve(strict=True)
     options = job['sandbox']
     temp = runtime / run_id
@@ -104,13 +106,12 @@ def start_codex_qa(root, runtime, job, cfg, run_id):
     fs = codex_qa_filesystem(workspace, options.get('acceptanceTestPaths'), [*private, home, *read_targets])
     cmd = adapter.command('codex', 'qa_author', codex_home=state)
     cmd[0] = cfg['command'][0]
-    peer = bool(os.environ.get(adapter.ENDPOINT) and adapter.confined())
     if peer:
         env['CODEX_HOME'] = str(offline_codex_home(state, temp))
         read_targets.append(state / 'config.toml')
         profile = offline_codex_qa_profile(workspace, options.get('acceptanceTestPaths'), temp,
                                            [*private, home, *read_targets], cmd[0])
-        cmd = ['/usr/bin/sandbox-exec', '-p', profile, *cmd]
+        cmd = seatbelt_command(profile, cmd)
     client, sid = adapter.start('codex', workspace, 'qa_author', session=job.get('sessionId'),
                                 prepared=(cmd, env), qa_filesystem=fs)
     try:
@@ -154,7 +155,7 @@ CANARY_PROBE="from pathlib import Path\ntry: Path('.baton-readonly-canary').writ
 def readonly_probe(kind,cfg,workspace,role):
     """Builds the write-denial canary command and profile label for a reviewer harness."""
     if kind=='codex':
-        return [cfg['command'][0],'sandbox','--',sys.executable,'-c',CANARY_PROBE],adapter.env_for('codex',role),'codex-native-read-only'
+        return codex_readonly_command(cfg['command'][0], CANARY_PROBE),adapter.env_for('codex',role),'codex-native-read-only'
     argv,probe_env=adapter.guarded_command(kind,[sys.executable,'-c',CANARY_PROBE],Path(workspace),role)
     profile='claude-read-tools+macos-write-deny'
     return argv,probe_env,profile
@@ -220,6 +221,10 @@ def main(directory,run_id):
     signal.signal(signal.SIGTERM,stop_signal);signal.signal(signal.SIGINT,stop_signal)
     try:
         if cancelled():job['cancelled']=True;job['success']=False;return
+        # Registered commands may use a custom name. Check the declared integration
+        # before the first native canary or session, even when a peer is present.
+        if kind == 'codex' and role != 'qa_author':
+            seatbelt_route('codex-review-probe' if role == 'reviewer' else 'codex-native')
         if kind=='acp' or (kind=='claude' and role=='qa_author'):
             env={k:v for k,v in os.environ.items() if k in ('PATH','HOME','LANG','LC_ALL')}
             for key in cfg.get('envRefs',[]):
@@ -250,10 +255,10 @@ def main(directory,run_id):
                 writable=(temp,) if role=='reviewer' else (Path(job['workspace']),temp)
                 profile=write_deny_profile(writable)
                 if role=='reviewer':
-                    tested=sandbox_run(['/usr/bin/sandbox-exec','-p',profile,sys.executable,'-c',CANARY_PROBE],cwd=job['workspace'],env=env,capture_output=True,text=True,timeout=15)
+                    tested=sandbox_run(seatbelt_command(profile, [sys.executable, '-c', CANARY_PROBE]),cwd=job['workspace'],env=env,capture_output=True,text=True,timeout=15)
                     job['readonlyEvidence']={'profile':'acp-macos-write-deny','denied':tested.returncode==0 and tested.stdout.strip()=='DENIED'}
                     if not job['readonlyEvidence']['denied']:raise RuntimeError('readonly_boundary_failed')
-            cmd=['/usr/bin/sandbox-exec','-p',profile]+cmd
+            cmd=seatbelt_command(profile, cmd)
         if kind!='acp':
             version_env=env if role=='qa_author' and kind=='claude' else adapter.env_for(kind)
             version=subprocess.run([cfg['command'][0],'--version'],env=version_env,cwd=job['workspace'],capture_output=True,text=True,timeout=10)

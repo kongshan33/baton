@@ -23,6 +23,7 @@ sys.path.insert(0, str(HARNESS_DIR / 'runtime'))
 import adapters
 import probe
 import sandbox
+from supervisor import SEATBELT_EXEC, codex_readonly_command, seatbelt_command, seatbelt_route, check_inner_layer, SeatbeltConflict
 import worker
 from errors import classify
 
@@ -85,7 +86,7 @@ def start_acp_agy(ws: Path, role: str, sb_opts: dict, runtime_dir: Path, run_id:
     canary = sandbox.run_sandbox_canary(profile, ws, env, deny_paths, forbidden_writes)
     if not canary['passed']:
         return None, None, canary, None, None
-    cmd = ['/usr/bin/sandbox-exec', '-p', profile, agy, 'acp']
+    cmd = seatbelt_command(profile, [agy, 'acp'])
     c = worker.BoundedRpc(cmd, ws, env, allow_dev_permissions=True)
     try:
         init = c.call('initialize', {'protocolVersion': 1, 'clientCapabilities': {}}, timeout=30)
@@ -122,13 +123,13 @@ def probe_nested_unsupported(harness: str, capability: str, stage: Path, fp: str
     nested_probe = None
     if harness == 'codex':
         codex_bin = os.environ.get('BATON_CODEX', shutil.which('codex') or 'codex')
-        r = subprocess.run(
-            ['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)', codex_bin, 'sandbox', '--', sys.executable, '-c', 'print("OK")'],
-            capture_output=True,
-            text=True,
-            timeout=15,
-        )
-        nested_probe = {'returncode': r.returncode, 'stderr': r.stderr.strip()[:200]}
+        # Test the refusal without attempting to apply an unsupported second layer.
+        try:
+            check_inner_layer(codex_readonly_command(codex_bin, 'print("OK")'))
+        except SeatbeltConflict as conflict:
+            nested_probe = {'stage': 'preflight', 'reason': str(conflict), 'launched': False}
+        else:
+            raise RuntimeError('missing_nested_seatbelt_preflight')
         version = get_version([codex_bin, '--version'])
     else:
         dsh_bin = adapters.command('dsh')[0]
@@ -149,7 +150,7 @@ def probe_nested_unsupported(harness: str, capability: str, stage: Path, fp: str
         'failClosedError': blocked_err,
         'nestedSeatbeltProbe': nested_probe,
         'reason': (
-            'Darwin Seatbelt forbids nested sandbox_apply (EPERM/rc=71); '
+            'Nested Darwin Seatbelt is unsupported (decision 0029). '
             'native sandbox cannot deny reading Baton state/blind-check dirs or restrict writes to scope_paths/acceptanceTestPaths without bypassing native sandbox.'
         ),
         'cleanupQuiescent': True,
@@ -448,7 +449,8 @@ def main() -> int:
     ap.add_argument('--timeout', type=int, default=120, help='Per-probe live timeout in seconds.')
     args = ap.parse_args()
 
-    if sys.platform != 'darwin' or not Path('/usr/bin/sandbox-exec').is_file():
+    seatbelt_route('lab-certification')
+    if sys.platform != 'darwin' or not Path(SEATBELT_EXEC).is_file():
         raise SystemExit('blocked: macOS sandbox-exec required')
 
     ts = time.strftime('%Y%m%dT%H%M%SZ', time.gmtime())

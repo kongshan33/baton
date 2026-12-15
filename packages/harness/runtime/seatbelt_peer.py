@@ -15,7 +15,7 @@ import threading
 import time
 
 from sandbox import role_rules
-from supervisor import MAX_OUTPUT, _send, _receive
+from supervisor import SEATBELT_EXEC, MAX_OUTPUT, _send, _receive, check_inner_layer, SeatbeltConflict
 
 MAX_CLIENTS = 32
 
@@ -33,7 +33,7 @@ _ALLOWED_ENV = frozenset("""
 """.split())
 
 
-def _command(request, outer_profile, outer_writes, pipe):
+def _command(request, outer_profile, outer_writes, pipe, *, interactive=False):
     if set(request) != {'scope', 'argv', 'cwd', 'env', 'timeout', 'maxOutputBytes'}:
         raise ValueError('invalid sibling fields')
     argv, cwd, env = request['argv'], request['cwd'], request['env']
@@ -54,7 +54,9 @@ def _command(request, outer_profile, outer_writes, pipe):
     scope = request['scope']
     if not isinstance(scope, dict):
         raise ValueError('invalid sibling scope')
-    args = ['/usr/bin/sandbox-exec', '-D', 'CHANNEL=' + pipe]
+    check_inner_layer(argv, external_qa=bool(interactive and scope['kind'] == 'role'
+                                            and scope.get('readable') and env.get('CODEX_HOME')))
+    args = [SEATBELT_EXEC, '-D', 'CHANNEL=' + pipe]
 
     def term(kind, path):
         if not isinstance(path, str) or '\0' in path or len(path) > 4096 or len(args) > 512:
@@ -113,7 +115,7 @@ class Peers:
     def __init__(self, payload, deadline, execute):
         self.execute = execute
         self.deadline = deadline
-        if payload['argv'][:2] != ['/usr/bin/sandbox-exec', '-p']:
+        if payload['argv'][:2] != [SEATBELT_EXEC, '-p']:
             raise ValueError('expected a Seatbelt parent')
         self.profile = payload['peerBases']
         self.writes = payload['scope']['writable']
@@ -179,7 +181,7 @@ class Peers:
                 interactive = request.pop('interactive', False)
                 if type(interactive) is not bool or (interactive and request['scope']['kind'] != 'role'):
                     return
-                argv = _command(request, self.profile, self.writes, self.pipe)
+                argv = _command(request, self.profile, self.writes, self.pipe, interactive=interactive)
                 deadline = min(self.deadline, time.monotonic() + request['timeout'] / 1000)
                 if self.stopping.is_set() or time.monotonic() >= deadline:
                     return
@@ -203,7 +205,7 @@ class Peers:
                 with self.lock:
                     self.tracked.extend(cleanup['tracked'])
                 _send(conn, b'R', json.dumps(result).encode())
-        except (OSError, EOFError, ValueError, TypeError, KeyError, IndexError, RecursionError):
+        except (OSError, EOFError, ValueError, TypeError, KeyError, IndexError, RecursionError, SeatbeltConflict):
             # An invalid request never runs. A broken connection never gets a receipt.
             pass
         finally:

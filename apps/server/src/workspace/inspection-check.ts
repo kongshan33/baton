@@ -16,7 +16,7 @@ import {
 import { dirname, isAbsolute, join } from 'node:path';
 import type { Readable } from 'node:stream';
 import { hash } from '../domain/hash.js';
-import { checkProfile, sbplString } from '../domain/sandbox.js';
+import { checkProfile, sbplString, seatbeltCommand, SEATBELT_EXEC } from '../domain/sandbox.js';
 import type { InspectionEvidence, InspectionPlan, InspectionTicket } from '../domain/types.js';
 import type { Store } from '../store/store.js';
 import {
@@ -353,7 +353,7 @@ export async function runInspectionCheck(job: Job): Promise<Result> {
       denied,
       temp,
     );
-    const argv = ['/usr/bin/sandbox-exec', '-p', policy, '/bin/sh', '-c'];
+    const shell = ['/bin/sh', '-c'];
     const runtime = checkerRuntime();
     const clean = { PATH: '/usr/bin:/bin', HOME: temp, TMPDIR: temp };
     if (
@@ -369,11 +369,11 @@ export async function runInspectionCheck(job: Job): Promise<Result> {
       return skip('checker_runtime_unavailable');
     if (
       sandboxProbe(
-        argv[0],
+        SEATBELT_EXEC,
         policy,
         scope,
         [
-          ...argv.slice(3),
+          ...shell,
           'test -r . && ! test -r ../control && ! test -r "$1" && ! test -r "$2"',
           'inspection-probe',
           ...denied,
@@ -398,7 +398,7 @@ export async function runInspectionCheck(job: Job): Promise<Result> {
       logDir,
       cwd: tree,
       temp,
-      argv: [...argv, command],
+      argv: seatbeltCommand(policy, [...shell, command]),
       env,
       timeout,
       maxOutputBytes: R20_OUTPUT_LIMIT,

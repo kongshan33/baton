@@ -13,8 +13,8 @@ import tomllib
 import uuid
 
 from probe import fixture, environment, WORK, ROOT
-from sandbox import developer_sandbox_profile, qa_write_scope_profile, write_deny_profile
-from supervisor import Rpc, Claude, ENDPOINT, PeerAgent, confined
+from sandbox import codex_app_server, developer_sandbox_profile, qa_write_scope_profile, write_deny_profile
+from supervisor import Rpc, Claude, ENDPOINT, PeerAgent, confined, seatbelt_command
 from errors import classify
 
 PROVIDER_KEYS={'ANTHROPIC_BASE_URL','ANTHROPIC_AUTH_TOKEN','ANTHROPIC_API_KEY','ANTHROPIC_MODEL',
@@ -49,7 +49,7 @@ def command(name,role='developer',codex_home=None,review_schema=None):
             '--allowedTools',('Read,StructuredOutput' if structured else 'Read') if role=='reviewer' else 'Read,Edit,Write,Bash(python3:*)',
             '--permission-mode','dontAsk']
     if name=='codex':
-        cmd=[os.environ.get('BATON_CODEX','codex'),'app-server']
+        cmd=codex_app_server(os.environ.get('BATON_CODEX','codex'))
         for field in ('plugins','apps','remote_plugin','multi_agent','in_app_browser','in_app_chat'):
             cmd.extend(['-c',f'features.{field}=false'])
         config=(codex_home or Path.home()/'.codex')/'config.toml'
@@ -86,12 +86,12 @@ def guarded_command(name,cmd,cwd,role,sandbox=None):
             profile=qa_write_scope_profile(cwd,(sandbox or {}).get('acceptanceTestPaths'),runtime_dirs,deny_read)
         else:
             profile=developer_sandbox_profile(cwd,(sandbox or {}).get('scopePaths'),runtime_dirs,deny_read)
-        return ['/usr/bin/sandbox-exec','-p',profile]+cmd,env
+        return seatbelt_command(profile, cmd),env
     dirs=[temp]
     if role!='reviewer':dirs.append(cwd)
     dirs.append(Path(env['CLAUDE_CONFIG_DIR']))
     profile=write_deny_profile(dirs)
-    return ['/usr/bin/sandbox-exec','-p',profile]+cmd,env
+    return seatbelt_command(profile, cmd),env
 
 def start(name,cwd,role='developer',session=None,sandbox=None,prepared=None,qa_filesystem=None,review_schema=None):
     permissions = None

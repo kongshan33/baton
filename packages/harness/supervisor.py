@@ -5,6 +5,7 @@ outside this polling guard's guarantee; callers must fail closed on uncertainty.
 """
 import ctypes
 import selectors
+import shlex
 import socket
 import stat
 import struct
@@ -19,6 +20,8 @@ import threading
 import time
 
 import psutil
+
+from sandbox import SEATBELT_EXEC, confined, is_seatbelt_command, seatbelt_command
 
 if sys.platform == 'darwin':
     LIBPROC=ctypes.CDLL('/usr/lib/libproc.dylib',use_errno=True)
@@ -129,13 +132,65 @@ class PeerStopUnconfirmed(RuntimeError):
     """A sibling may have started. Only an explicit cleanup receipt proves it stopped."""
 
 
-def confined():
-    if sys.platform != 'darwin':
-        return False
-    value = ctypes.CDLL('/usr/lib/libsandbox.dylib').sandbox_check(os.getpid(), None, 0)
-    if value not in (0, 1):
-        raise RuntimeError('unknown Seatbelt state')
-    return value == 1
+class SeatbeltConflict(RuntimeError):
+    """A deterministic pre-launch refusal. Never retry with broader permissions."""
+
+    def __init__(self, source):
+        super().__init__('nested_seatbelt_unsupported:' + source)
+
+
+def seatbelt_route(source, *, peer_allowed=False):
+    """The OS decides confinement. An endpoint still needs its per-job handshake."""
+    if not confined():
+        return 'host'
+    if peer_allowed and os.environ.get(ENDPOINT):
+        return 'peer'
+    raise SeatbeltConflict(source)
+
+
+def codex_readonly_command(executable, probe):
+    return [executable, 'sandbox', '--', sys.executable, '-c', probe]
+
+
+def native_layer(argv):
+    """Known direct tools and a simple shell entry. Never execute or expand shell text."""
+    if not argv:
+        return None
+    argv = list(argv)
+    for _ in range(4):  # Handle simple env/sh wrappers without evaluating scripts.
+        if not argv:
+            return None
+        tool = os.path.basename(argv[0])
+        if tool == 'env':
+            argv = argv[1:]
+            while argv and ('=' in argv[0] or argv[0] in ('--', '-i')):
+                argv = argv[1:]
+        elif tool in ('sh', 'bash', 'zsh') and len(argv) >= 3 and argv[1] in ('-c', '-ec', '-lc'):
+            try:
+                argv = shlex.split(argv[2])
+            except ValueError:
+                return None
+            if argv and argv[0] == 'exec':
+                argv = argv[1:]
+        else:
+            break
+    if not argv:
+        return None
+    tool = os.path.basename(argv[0])
+    if tool == os.path.basename(SEATBELT_EXEC):
+        return 'system-launcher'
+    if argv[1:3] == ['sandbox', '--']:
+        return 'codex-probe'
+    if tool in ('codex', 'dsh') and argv[1:2] not in (['--version'], ['--help'], ['-V']):
+        return tool + ('-probe' if argv[1:2] == ['sandbox'] else '-native')
+    return None
+
+
+def check_inner_layer(argv, *, external_qa=False):
+    source = native_layer(argv)
+    if source and not (external_qa and os.path.basename(argv[0]) == 'codex'
+                       and argv[1:2] == ['app-server']):
+        raise SeatbeltConflict(source)
 
 
 def _read(sock, size):
@@ -204,13 +259,17 @@ def request_run(endpoint, request, output, cancelled):
     raise TimeoutError('missing sibling receipt')
 
 
-def peer_scope(command):
-    if (command[:2] != ['/usr/bin/sandbox-exec', '-p'] or not os.environ.get(ENDPOINT)
-            or not confined()):
+def peer_scope(command, *, interactive=False):
+    if not is_seatbelt_command(command):
+        native = native_layer(command)
+        if native:
+            seatbelt_route(native)
         return None
     scope = getattr(command[2], 'scope', None)
-    if not scope:
-        raise ValueError('unsupported sibling policy')
+    peer = seatbelt_route('role-without-peer', peer_allowed=bool(scope)) == 'peer'
+    check_inner_layer(command[3:], external_qa=bool(peer and interactive and scope.get('readable')))
+    if not peer:
+        return None
     return scope
 
 
@@ -323,7 +382,7 @@ class PeerAgent:
 
 class JsonProcess:
     def __init__(self,command,cwd,env):
-        scope = peer_scope(command)
+        scope = peer_scope(command, interactive=True)
         if scope:
             self.p = self.guard = PeerAgent(command, cwd, env, scope)
         else:

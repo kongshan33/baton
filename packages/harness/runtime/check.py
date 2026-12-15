@@ -8,7 +8,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from supervisor import TreeGuard, ENDPOINT, confined, request_run
+from supervisor import (TreeGuard, ENDPOINT, is_seatbelt_command, SeatbeltConflict, seatbelt_command,
+                        seatbelt_route, check_inner_layer, request_run)
 from runtime.seatbelt_peer import Peers
 
 
@@ -99,15 +100,27 @@ def supervise(p, output, cancelled):
     limit = int(p.get('maxOutputBytes', 1048576))
     deadline = time.monotonic() + p['timeout'] / 1000
     scope = p.get('scope')
-    if scope and os.environ.get(ENDPOINT) and confined():
-        if p['argv'][:2] != ['/usr/bin/sandbox-exec', '-p']:
-            raise ValueError('invalid sibling launcher')
+    wrapped = is_seatbelt_command(p['argv'])
+    if scope and not wrapped:
+        raise ValueError('invalid sandbox launcher')
+    route = 'host'
+    if wrapped:
+        try:
+            route = seatbelt_route('check-without-peer' if scope else 'dependency-build',
+                                   peer_allowed=bool(scope))
+            check_inner_layer(p['argv'][3:])
+        except SeatbeltConflict as exc:
+            # No subprocess or sibling request exists yet. Preserve the normal control receipt.
+            output(b'E', (str(exc) + '\n').encode())
+            return dict(exitCode=None, error='nested_seatbelt_unsupported', detail=str(exc),
+                        cleanup=dict(quiescent=True, tracked=[], remaining=[], errors=[]))
+    if route == 'peer':
         request = dict(scope=scope, argv=p['argv'][3:], cwd=p['cwd'], env=p['env'],
                        timeout=p['timeout'], maxOutputBytes=limit)
         return request_run(os.environ[ENDPOINT], request, output, cancelled)
     peers = None
     env = dict(p['env'])
-    if p.get('hostPeers') and scope and scope['kind'] == 'offline' and not confined():
+    if p.get('hostPeers') and scope and scope['kind'] == 'offline' and wrapped:
         peers = Peers(p, deadline, execute)
         env[ENDPOINT] = peers.endpoint
     result = None
@@ -145,13 +158,26 @@ def run(p):
 
 if __name__ == '__main__':
     if sys.argv[1] == '--probe':
-        # A failed probe can never authorize a check. Do not expose a standalone
-        # host execution mode through the client protocol.
-        if not confined():
+        # A host probe always applies the system profile. A confined probe can
+        # only send the declarative scope to its already-authorized supervisor.
+        spec = json.load(sys.stdin)
+        profile = spec.pop('profile', None)
+        try:
+            route = seatbelt_route('probe-without-peer', peer_allowed=True)
+            check_inner_layer(spec['argv'])
+        except SeatbeltConflict as exc:
+            print(str(exc), file=sys.stderr)
             raise SystemExit(1)
-        result = request_run(os.environ[ENDPOINT], json.load(sys.stdin),
-                             lambda tag, chunk: (sys.stdout if tag == b'O' else sys.stderr).buffer.write(chunk),
-                             lambda: False)
+        def output(tag, chunk):
+            (sys.stdout if tag == b'O' else sys.stderr).buffer.write(chunk)
+        if route == 'peer':
+            result = request_run(os.environ[ENDPOINT], spec, output, lambda: False)
+        else:
+            if not profile:
+                raise SystemExit(1)
+            result = execute(seatbelt_command(profile, spec['argv']), spec['cwd'], spec['env'],
+                             time.monotonic() + spec['timeout'] / 1000, spec['maxOutputBytes'],
+                             lambda: False, output)
         if result['error'] or not result['cleanup']['quiescent'] or result['exitCode'] != 0:
             raise SystemExit(1)
     else:

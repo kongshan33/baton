@@ -10,11 +10,12 @@ from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "packages/harness"))
-from supervisor import TreeGuard
+from supervisor import TreeGuard, seatbelt_command, seatbelt_route
 from sandbox import developer_sandbox_profile
 
 
 def probe():
+    seatbelt_route("lab-readtree")
     start = time.monotonic()
     folder = ROOT / "work/p0"
     folder.mkdir(parents=True, exist_ok=True)
@@ -78,9 +79,9 @@ def probe():
     wt = root / "developer"
     run("git", "worktree", "add", "--detach", str(wt), base)
     profile = developer_sandbox_profile(wt, ["code"], [])
-    run("sandbox-exec", "-p", profile, "/bin/sh", "-ec",
+    run(*seatbelt_command(profile, ["/bin/sh", "-ec",
         'cd "$1"; echo allowed > code; if git update-ref "$2" "$3" "$4"; then exit 1; fi',
-        "fixture", str(wt), ref, candidate, base)
+        "fixture", str(wt), ref, candidate, base]))
     denied = run("git", "rev-parse", ref) == base and (wt / "code").read_text() == "allowed\n"
     run("git", "update-ref", ref, candidate, base)
     control = run("git", "rev-parse", ref) == candidate

@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { SEATBELT_EXEC } from '../domain/sandbox.js';
 import { harnessPython } from '../domain/harness-python.js';
 
 function batonRoot() {
@@ -64,13 +65,11 @@ export function sandboxProbe(
   timeout: number,
   cwd = process.cwd(),
 ) {
-  if (sandboxBin === '/usr/bin/sandbox-exec' && process.env.BATON_CHECK_PEER) {
-    const { python, script } = checkerRuntime();
-    return spawnSync(python, ['-I', '-B', script, '--probe'], {
-      input: JSON.stringify({ scope, argv, env, timeout, cwd, maxOutputBytes: 65536 }),
-      encoding: 'utf8',
-      timeout: timeout + 5000,
-    });
-  }
-  return spawnSync(sandboxBin, ['-p', profile, ...argv], { cwd, env, timeout, encoding: 'utf8' });
+  if (sandboxBin !== SEATBELT_EXEC) throw new Error('invalid sandbox launcher');
+  const { python, script } = checkerRuntime();
+  return spawnSync(python, ['-I', '-B', script, '--probe'], {
+    input: JSON.stringify({ profile, scope, argv, env, timeout, cwd, maxOutputBytes: 65536 }),
+    encoding: 'utf8',
+    timeout: timeout + 5000,
+  });
 }

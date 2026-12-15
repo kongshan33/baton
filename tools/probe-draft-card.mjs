@@ -6,6 +6,7 @@ import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as wait } from 'node:timers/promises';
 import { chromium } from 'playwright-core';
+import { cardProbeCommand } from './host-sandbox.mjs';
 import { App } from '../apps/server/dist/server/app.js';
 import { Store } from '../apps/server/dist/store/store.js';
 import { Auth, provision } from '../apps/server/dist/server/auth.js';
@@ -71,6 +72,7 @@ async function verifyView(host, owner, snapshot) {
 }
 
 async function viaCodex(dir, repo, host, tokenFile) {
+  const [binary, ...args] = cardProbeCommand();
   const home = join(dir, 'codex');
   mkdirSync(home);
   const env = { HOME: dir, CODEX_HOME: home, PATH: process.env.PATH, LANG: 'en_US.UTF-8' };
@@ -80,9 +82,9 @@ async function viaCodex(dir, repo, host, tokenFile) {
   const server = 'baton_card';
   const config = 'mcp_servers.' + server;
   const codex = spawn(
-    'codex',
+    binary,
     [
-      'app-server',
+      ...args,
       '-c',
       config + '.command=' + v(process.execPath),
       '-c',

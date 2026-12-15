@@ -10,7 +10,7 @@ import {
 } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { sandboxProbe } from './checker-runtime.js';
-import { checkProfile } from '../domain/sandbox.js';
+import { checkProfile, SEATBELT_EXEC } from '../domain/sandbox.js';
 
 export interface SandboxSelftestRecord {
   ok: boolean;
@@ -134,7 +134,7 @@ export function ensureSandboxSelftest(
 ): SandboxSelftestRecord {
   const now = options.now ?? Date.now;
   const platform = options.platform ?? process.platform;
-  const sandboxBin = options.sandboxExecPath ?? '/usr/bin/sandbox-exec';
+  const sandboxBin = options.sandboxExecPath ?? SEATBELT_EXEC;
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const canonicalState = realpathSync(stateDir);
   const recordPath = resolve(canonicalState, 'sandbox-selftest.json');
@@ -164,6 +164,7 @@ export function ensureSandboxSelftest(
   }
 
   try {
+    if (sandboxBin !== SEATBELT_EXEC) throw new Error('invalid sandbox launcher');
     accessSync(sandboxBin, constants.X_OK);
   } catch {
     const rec: SandboxSelftestRecord = {

@@ -18,7 +18,7 @@ import { checkerRuntime, isBatonSource } from './checker-runtime.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, openSync, readSync, closeSync, realpathSync } from 'node:fs';
 import { dirname, isAbsolute, relative, resolve } from 'node:path';
-import { checkProfile } from '../domain/sandbox.js';
+import { checkProfile, seatbeltCommand } from '../domain/sandbox.js';
 import type { InfraReason, ReportFormat } from '../domain/types.js';
 import { ensureSandboxSelftest } from './selftest.js';
 
@@ -147,7 +147,7 @@ function prepare(o: OfflineCheckOptions): Prepared | OfflineCheckResult {
       private: checkProfile({ writable: [], denyLoopback: true }),
     },
     hostPeers: isBatonSource(o.sourceRepo),
-    argv: ['/usr/bin/sandbox-exec', '-p', checkProfile({ writable }), ...o.argv],
+    argv: seatbeltCommand(checkProfile({ writable }), o.argv),
     cwd,
     temp,
     logDir,
@@ -170,6 +170,8 @@ function parse(stdout: string, tapPath?: string): OfflineCheckResult {
       OfflineCheckResult,
       'failureClass' | 'infraReason' | 'tapPath'
     >;
+    if (observed.error === 'nested_seatbelt_unsupported')
+      return { ...observed, failureClass: 'infra', infraReason: 'sandbox_unavailable' };
     return { failureClass: null, infraReason: null, ...observed, ...(tapPath ? { tapPath } : {}) };
   } catch {
     return {

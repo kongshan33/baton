@@ -1,6 +1,7 @@
 """macOS Seatbelt (sandbox-exec) profiles and deterministic boundary canaries for M-C (R35.2, R35.6)."""
 from __future__ import annotations
 
+import ctypes
 import json
 import os
 import re
@@ -11,6 +12,30 @@ from typing import Iterable, Sequence
 DEFAULT_ACCEPTANCE_TEST_PATHS: tuple[str, ...] = ('tests/acceptance/**',)
 _GLOB_CHARS = frozenset('*?[')
 _ERE_META = frozenset(r'.^$*+?()[]{}|\|')
+
+
+SEATBELT_EXEC = '/usr/bin/sandbox-exec'
+
+
+def confined():
+    if sys.platform != 'darwin':
+        return False
+    value = ctypes.CDLL('/usr/lib/libsandbox.dylib').sandbox_check(os.getpid(), None, 0)
+    if value not in (0, 1):
+        raise RuntimeError('unknown Seatbelt state')
+    return value == 1
+
+
+def is_seatbelt_command(argv):
+    return list(argv[:2]) == [SEATBELT_EXEC, '-p']
+
+
+def seatbelt_command(profile, argv):
+    return [SEATBELT_EXEC, '-p', profile, *argv]
+
+
+def codex_app_server(executable):
+    return [executable, 'app-server']
 
 
 def sbpl_string(value: str) -> str:
@@ -467,15 +492,15 @@ def run_sandbox_canary(
     timeout: int = 15,
 ) -> dict:
     """Deterministically verify a Seatbelt profile denies forbidden reads and writes."""
-    if sys.platform != 'darwin' or not Path('/usr/bin/sandbox-exec').is_file():
+    from supervisor import sandbox_run
+    if sys.platform != 'darwin' or not Path(SEATBELT_EXEC).is_file():
         return {'passed': False, 'error': 'sandbox_exec_unavailable', 'readDenied': {}, 'writeDenied': {}}
     payload = {
         'denyRead': [str(canonical_path(p)) for p in deny_read if p],
         'forbiddenWrite': [str(Path(p)) for p in forbidden_write_paths if p],
     }
-    from supervisor import sandbox_run
     proc = sandbox_run(
-        ['/usr/bin/sandbox-exec', '-p', profile, sys.executable, '-I', '-c', _CANARY_SCRIPT, json.dumps(payload)],
+        seatbelt_command(profile, [sys.executable, '-I', '-c', _CANARY_SCRIPT, json.dumps(payload)]),
         cwd=str(workspace),
         env=env,
         capture_output=True,
@@ -546,3 +571,18 @@ def codex_qa_filesystem(workspace: Path, paths: Sequence[str] | None,
     for parent in parents:
         parent.mkdir(parents=True, exist_ok=True)
     return fs
+
+
+if __name__ == '__main__':
+    # Host-only tools run from the trusted installation. Return a fixed prefix,
+    # never execute a candidate or import its Python environment.
+    if sys.argv[1:] not in (['--remote-check'], ['--card-probe']):
+        raise SystemExit('unknown host tool')
+    if confined():
+        raise SystemExit('nested_seatbelt_unsupported:' + sys.argv[1][2:])
+    if sys.argv[1] == '--remote-check':
+        if sys.platform != 'darwin':
+            raise SystemExit('macOS Seatbelt required')
+        print(json.dumps(seatbelt_command(sys.stdin.read(), [])))
+    else:
+        print(json.dumps(codex_app_server('codex')))

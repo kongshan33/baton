@@ -9,6 +9,8 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'packages/harness'))
+from supervisor import SEATBELT_EXEC, seatbelt_command, seatbelt_route
 CHECK = ROOT / 'packages/harness/runtime/check.py'
 PROFILE = ROOT / 'apps/server/dist/domain/sandbox.js'
 NODE = shutil.which('node')
@@ -28,8 +30,8 @@ def postinstall_probe():
         "try { fs.writeFileSync(p.join(process.env.HOME,'marker'),'x'); } catch(e) {result=e.code;}"
         "fs.writeFileSync('observed',result);process.exitCode=+(result!=='EPERM');")
     args = json.loads(subprocess.check_output([NODE, '--input-type=module', '-e',
-        "const {buildProfile}=await import(process.argv[1]); const {buildCommand}=await import(process.argv[2]);"
-        "console.log(JSON.stringify(['/usr/bin/sandbox-exec','-p',buildProfile(process.argv[3]),...buildCommand('npm',true)]))",
+        "const {buildProfile,seatbeltCommand}=await import(process.argv[1]); const {buildCommand}=await import(process.argv[2]);"
+        "console.log(JSON.stringify(seatbeltCommand(buildProfile(process.argv[3]),buildCommand('npm',true))))",
         PROFILE.as_uri(), (PROFILE.parents[1] / 'checks/deps.js').as_uri(), str(cache)], timeout=8))
     env = dict(PATH=os.environ['PATH'], HOME=str(home), TMPDIR=str(cache), npm_config_cache=str(cache/'downloads'), npm_config_offline='true')
     payload = dict(argv=args, cwd=str(cache), env=env, temp=str(control), controlDir=str(control), jobId='postinstall', timeout=30000, maxOutputBytes=65536)
@@ -46,7 +48,8 @@ def postinstall_probe():
 
 
 def main():
-    if sys.platform != 'darwin' or not Path('/usr/bin/sandbox-exec').is_file():
+    seatbelt_route('lab-sandbox-probe')
+    if sys.platform != 'darwin' or not Path(SEATBELT_EXEC).is_file():
         raise SystemExit('blocked: Darwin sandbox-exec required')
     if not PROFILE.exists():
         raise SystemExit('blocked: run npm run build first')
@@ -66,7 +69,7 @@ def main():
     def probe(name, policy, command):
         log = stage / name
         log.mkdir()
-        argv = (['/usr/bin/sandbox-exec', '-p', profiles[policy]] if policy else []) + command
+        argv = seatbelt_command(profiles[policy], command) if policy else command
         payload = dict(argv=argv, cwd=str(stage), temp=str(tmp), logDir=str(log), env=env,
                        timeout=8000, maxOutputBytes=65536)
         proc = subprocess.run([sys.executable, '-I', str(CHECK), json.dumps(payload)],

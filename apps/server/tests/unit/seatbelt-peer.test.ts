@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import {
@@ -98,6 +98,71 @@ async function exercise() {
     assert.equal(bounds.exitCode, 0, bounds.stderr || bounds.detail);
     assert.equal(bounds.cleanup?.quiescent, true);
     assert.equal(readFileSync(join(f.temp, 'ok'), 'utf8'), 'ok');
+
+    // These are genuine requests inside an offline job. The command must never
+    // reach its first instruction, even if an authenticated sibling is available.
+    for (const [name, argv, reason] of [
+      [
+        'nested',
+        ['/usr/bin/sandbox-exec', '-p', '(version 1)(allow default)', '/usr/bin/true'],
+        'system-launcher',
+      ],
+      ['native', ['/bin/sh', '-c', 'codex sandbox -- /usr/bin/true'], 'codex-probe'],
+      ['agent', ['/usr/bin/env', 'codex', 'app-server'], 'codex-native'],
+      [
+        'wrapped',
+        ['/usr/bin/env', '-i', 'bash', '-lc', 'exec codex sandbox -- true'],
+        'codex-probe',
+      ],
+      ['dsh', ['dsh', 'acp'], 'dsh-native'],
+    ] as const) {
+      const refused = await runOfflineCheckAsync({
+        ...f,
+        logDir: f.dir('refused-' + name),
+        argv: [...argv],
+        control: { controlDir: f.dir('control-' + name), jobId: name },
+      });
+      assert.equal(refused.infraReason, 'sandbox_unavailable');
+      assert.equal(refused.detail, 'nested_seatbelt_unsupported:' + reason);
+      assert.equal(refused.exitCode, null);
+      assert.deepEqual(refused.cleanup?.tracked, []);
+      assert.equal(refused.cleanup?.quiescent, true);
+      const receipt = JSON.parse(
+        readFileSync(join(f.root, 'control-' + name, 'receipt.json'), 'utf8'),
+      );
+      assert.equal(receipt.jobId, name);
+      assert.deepEqual(receipt.cleanup, refused.cleanup);
+    }
+    // Standalone controller tools need an unconfined host even with a peer.
+    // No remote judge or live agent runs while requesting the command prefixes.
+    const hostOnly = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        "import {cardProbeCommand,remoteCheckCommand} from './tools/host-sandbox.mjs';" +
+          "import assert from 'node:assert/strict';" +
+          'assert.throws(cardProbeCommand, /nested_seatbelt_unsupported:card-probe/);' +
+          "assert.throws(() => remoteCheckCommand('test'), /nested_seatbelt_unsupported:remote-check/);",
+      ],
+      { encoding: 'utf8', timeout: 10000 },
+    );
+    assert.equal(hostOnly.status, 0, hostOnly.stderr);
+    // A confined process cannot fall back to a second local sandbox when
+    // discovery is missing. Test the system check even with a warm self-test.
+    try {
+      delete process.env.BATON_CHECK_PEER;
+      const noPeer = runOfflineCheck({
+        ...f,
+        logDir: f.dir('without-peer'),
+        argv: ['/usr/bin/touch', join(f.temp, 'leak')],
+      });
+      assert.equal(noPeer.infraReason, 'sandbox_unavailable');
+      assert.match(noPeer.detail ?? '', /nested_seatbelt_unsupported:(check|probe)-without-peer/);
+      assert.equal(existsSync(join(f.temp, 'leak')), false);
+    } finally {
+      process.env.BATON_CHECK_PEER = endpoint;
+    }
 
     // The client requests a grant that includes the outer logs and channel.
     // The host must intersect it with the original job and reserve the FIFO.

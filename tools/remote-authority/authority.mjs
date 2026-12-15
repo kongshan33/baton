@@ -13,6 +13,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { remoteCheckCommand } from '../host-sandbox.mjs';
 
 const [operation, state, repo, ...args] = process.argv.slice(2);
 const config = JSON.parse(readFileSync(join(state, 'authority.json')));
@@ -154,6 +155,7 @@ async function judge(base, commit, evidenceFile) {
         JSON.stringify(program) +
         '))',
     ].join('\n');
+    const [binary, ...args] = remoteCheckCommand(profile);
     const results = contract.checks.map((c) =>
       runGate3Check({
         ctx: {
@@ -172,8 +174,8 @@ async function judge(base, commit, evidenceFile) {
         runOnce: () => {
           const start = Date.now();
           const child = spawnSync(
-            '/usr/bin/sandbox-exec',
-            ['-p', profile, '/bin/bash', '--noprofile', '--norc', program, ...c.args],
+            binary,
+            [...args, '/bin/bash', '--noprofile', '--norc', program, ...c.args],
             {
               cwd: stage,
               encoding: 'utf8',
