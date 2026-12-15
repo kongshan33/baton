@@ -65,6 +65,7 @@ export interface CheckTrialView {
   lockfile_hash?: string | null;
   duration_ms?: number | null;
   timeout_ms?: number;
+  nextTimeoutMs?: number;
   actions?: string[];
   stale?: boolean;
 }
@@ -383,7 +384,7 @@ interface DraftSelection {
 function trialTimeout(trial: CheckTrialView | undefined, selection: DraftSelection | undefined) {
   if (trial?.stale) return undefined;
   if (trial?.result !== 'timeout' || selection?.timeoutSeconds === undefined)
-    return trial?.timeout_ms;
+    return trial?.nextTimeoutMs ?? trial?.timeout_ms;
   const seconds = Number(selection.timeoutSeconds);
   return Number.isInteger(seconds) && seconds >= 10 && seconds <= 1800 ? seconds * 1000 : null;
 }
@@ -1642,7 +1643,11 @@ export function SettingsView({
                               aria-invalid={trialTimeout(trial, sel) === null}
                               value={
                                 sel.timeoutSeconds ??
-                                (trial.timeout_ms ? trial.timeout_ms / 1000 : '')
+                                (trial.nextTimeoutMs
+                                  ? trial.nextTimeoutMs / 1000
+                                  : trial.timeout_ms
+                                    ? trial.timeout_ms / 1000
+                                    : '')
                               }
                               onChange={(e) => {
                                 const timeoutSeconds = e.currentTarget.value;

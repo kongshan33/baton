@@ -1,5 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { hash } from '../domain/hash.js';
 import type { Store } from '../store/store.js';
 import type { TrialJob } from './trial.js';
@@ -237,8 +238,40 @@ function requireLocal(actor: Actor) {
 export class CheckSets {
   constructor(
     private readonly store: Store,
-    private readonly options: { harnessExecutables?: () => string[]; now?: () => number } = {},
+    private readonly options: {
+      harnessExecutables?: () => string[];
+      now?: () => number;
+      trialTimeoutFile?: string;
+    } = {},
   ) {}
+  // Local defaults only. Never read timeout policy from a trial checkout or
+  // rewrite the measured timeout on a job, receipt or confirmed check.
+  private trialDefaults(projectId: string, confirmed: SetItem[]) {
+    const file = this.options.trialTimeoutFile;
+    const defaults = new Map<string, number>();
+    if (!file) return defaults;
+    try {
+      const data = JSON.parse(readFileSync(file, 'utf8'));
+      if (!data || !Object.hasOwn(data, projectId)) return defaults;
+      const section = data[projectId];
+      if (!section || typeof section !== 'object' || Array.isArray(section)) throw new Error();
+      for (const [key, seconds] of Object.entries(section)) {
+        if (confirmed.some((item) => item.key === key)) continue;
+        if (
+          typeof seconds !== 'number' ||
+          !Number.isInteger(seconds) ||
+          seconds < 10 ||
+          seconds > 1800
+        )
+          throw new Error();
+        defaults.set(key, seconds * 1000);
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT')
+        throw new CheckSetError(400, 'invalid_trial_timeouts');
+    }
+    return defaults;
+  }
   private readonly manifests = new Map<
     string,
     { revision: string; repo: string; hashes: Record<string, string> }
@@ -383,6 +416,7 @@ export class CheckSets {
     );
     const now = this.now();
     const seen = new Set<string>();
+    const defaults = this.trialDefaults(projectId, currentItems);
     const trials = this.trials(projectId)
       .filter((t) => {
         if (seen.has(t.item_key)) return false;
@@ -392,6 +426,7 @@ export class CheckSets {
       .map((t) => ({
         ...t,
         actions: trialActions(t),
+        ...(defaults.has(t.item_key) ? { nextTimeoutMs: defaults.get(t.item_key) } : {}),
         stale: currentTarget
           ? this.isTrialStale(
               t,
@@ -668,11 +703,13 @@ export class CheckSets {
       throw new CheckSetError(409, 'target_revision_changed');
     if (!Array.isArray(selections) || !selections.length)
       throw new CheckSetError(400, 'empty_trial');
+    const current = this.items(projectId, checkSetState(this.store, projectId).currentVersion);
+    const defaults = this.trialDefaults(projectId, current);
     const items = this.resolve(
       projectId,
-      selections,
+      selections.map((s) => ({ ...s, timeoutMs: s.timeoutMs ?? defaults.get(s.key) })),
       JSON.parse(p.detection) as Detection,
-      this.items(projectId, checkSetState(this.store, projectId).currentVersion),
+      current,
     );
     return { ...target, manifestDigest: digest, items };
   }

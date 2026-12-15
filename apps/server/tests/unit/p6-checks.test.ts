@@ -394,7 +394,21 @@ test('retrying one timed out check keeps the other receipts and confirms the ful
     assert.equal(timedOut.result, 'timeout');
     assert.notEqual(timedOut.suggestion, 'vitest run');
     assert.throws(() => checks.preview('p', 0, items), /trial_not_eligible/);
-    const retry = await checks.trialPlan('p', [{ key: 'npm:test', timeoutMs: 1800000 }]);
+    const prefs = join(f.state, 'trial-timeouts.json');
+    writeFileSync(prefs, JSON.stringify({ p: { 'npm:test': 1801 } }));
+    await assert.rejects(checks.trialPlan('p', items), /invalid_trial_timeouts/);
+    writeFileSync(prefs, JSON.stringify({ p: { 'npm:test': 1800 }, other: { 'npm:build': 30 } }));
+    const last = checks.get('p').trials.find((t) => t.item_key === 'npm:test')!;
+    assert.equal(last.timeout_ms, 600000);
+    assert.equal(last.nextTimeoutMs, 1800000);
+    const plan = await checks.trialPlan('p', items);
+    assert.deepEqual(
+      plan.items.map((i) => i.timeoutMs),
+      [600000, 600000, 600000, 600000, 1800000],
+    );
+    const edited = await checks.trialPlan('p', [{ key: 'npm:test', timeoutMs: 1200000 }]);
+    assert.equal(edited.items[0]?.timeoutMs, 1200000);
+    const retry = await checks.trialPlan('p', [{ key: 'npm:test' }]);
     await trials.wait(trials.start('p', retry, retry.items).id);
     assert.deepEqual(commands.slice(5), ['node --test && vitest run']);
     const after = checks.get('p').trials;
@@ -413,6 +427,8 @@ test('retrying one timed out check keeps the other receipts and confirms the ful
     checks.confirm('p', 0, items, previewDigest, { by: 'owner', via: 'command_center' });
     const confirmed = checks.get('p').items;
     assert.equal(confirmed.filter((item) => item.required).length, 5);
+    writeFileSync(prefs, JSON.stringify({ p: { 'npm:test': 60 } }));
+    assert.equal((await checks.trialPlan('p', [{ key: 'npm:test' }])).items[0]?.timeoutMs, 1800000);
     assert.equal(confirmed.find((item) => item.key === 'npm:test')?.timeoutMs, 1800000);
   } finally {
     await trials.drain();

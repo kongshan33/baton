@@ -452,6 +452,7 @@ export class App {
     this.revisions = new Revisions(store);
     this.memories = new MemoryAdmin(store, directory, drivers);
     this.checks = new CheckSets(store, {
+      trialTimeoutFile: resolve(directory, 'trial-timeouts.json'),
       harnessExecutables: () =>
         store
           .all<Integration>('integrations')

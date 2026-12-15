@@ -404,6 +404,7 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
       result: 'timeout',
       timeout_ms: 600000,
       suggestion: 'vitest run',
+      nextTimeoutMs: 1800000,
       actions: ['retry', 'not_required'],
     };
     for (const key of ['npm:lint', 'npm:check', 'npm:build:web']) {
@@ -428,7 +429,7 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     expect(screen.getByText(/上次时限 600 秒/)).toBeVisible();
     expect(screen.queryByText(/vitest run/)).toBeNull();
     expect(screen.getByText(command)).toBeVisible();
-    expect(input).toHaveValue(600);
+    expect(input).toHaveValue(1800);
     expect(confirm).toBeDisabled();
     const checkbox = within(screen.getByTestId('check-item-npm:test')).getByRole('checkbox');
     fireEvent.click(checkbox);
