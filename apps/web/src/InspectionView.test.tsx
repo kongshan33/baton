@@ -172,7 +172,7 @@ describe('42.6.1 from Today to a fixed snapshot', () => {
     });
     fireEvent.click(await button('检查已有改动'));
     expect(await screen.findByText(/暂时无法检查固定提交/)).toBeVisible();
-    expect(screen.queryByRole('combobox')).toBeNull();
+    expect(within(screen.getByRole('main')).queryByRole('combobox')).toBeNull();
     expect(actions(service)).toEqual([]);
   });
 

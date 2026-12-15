@@ -227,6 +227,17 @@ describe('OnboardingWizard (Task 29.9)', () => {
           setup: baseSetup,
         };
       },
+      // The four-step compatibility flow reads the saved project after selection.
+      wizard_get: () => ({
+        projectId: 'proj-1',
+        name: 'shop-web',
+        root: '/Users/river/Code/shop-web',
+        step: 'setup',
+        completed: [],
+        decision: null,
+        kinds: null,
+        setup: baseSetup,
+      }),
       wizard_detect: () => baseDetect,
       import_setup_confirm: () => {
         projectsList = [
@@ -342,7 +353,8 @@ describe('OnboardingWizard (Task 29.9)', () => {
     expect(screen.getByText(CHECK_PRIVILEGE_NOTICE)).toBeInTheDocument();
     expect(screen.getByText(NO_TEST_CHECK_WARNING)).toBeInTheDocument();
 
-    // Confirm setup
+    // This older service has no channelClass. Selection alone cannot submit setup.
+    expect(service.calls.some((c) => c.method === 'import_setup_confirm')).toBe(false);
     await user.click(screen.getByRole('button', { name: '确认，开始准备' }));
 
     // Step 3: Agent
@@ -361,6 +373,7 @@ describe('OnboardingWizard (Task 29.9)', () => {
     expect(await screen.findByRole('heading', { name: 'Agent' })).toBeInTheDocument();
 
     // Confirm Agent
+    expect(service.calls.some((c) => c.method === 'wizard_agents_confirm')).toBe(false);
     await user.click(screen.getByRole('button', { name: '确认并继续' }));
 
     // Step 4: 知识

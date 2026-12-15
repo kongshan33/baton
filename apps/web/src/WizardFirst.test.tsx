@@ -675,17 +675,34 @@ describe('42.7.2 explicit check setup', () => {
   );
   it('35 keeps ambiguous branches unselected and separates the baseline from detection', async () => {
     let configured = false;
-    const { calls } = open(pendingChecks, {
-      wizard_get: () =>
-        configured ? existing : { ...existing, setup: { ...setup, branch: null, ambiguous: true } },
-      checks_get: () =>
-        configured ? checks : { ...checks, targetBranch: null, openProposal: null },
-      target_branch_set: () => {
-        configured = true;
-        return { branch: 'main' };
+    const { calls } = open(
+      () => {
+        const view = pendingChecks();
+        if (!configured) {
+          view.preparation = {
+            ...view.preparation!,
+            branch: null,
+            revision: null,
+            openProposalId: null,
+            digest: 'b'.repeat(64),
+          };
+        }
+        return view;
       },
-      wizard_detect: () => ({ branch: 'main', proposal }),
-    });
+      {
+        wizard_get: () =>
+          configured
+            ? existing
+            : { ...existing, setup: { ...setup, branch: null, ambiguous: true } },
+        checks_get: () =>
+          configured ? checks : { ...checks, targetBranch: null, openProposal: null },
+        target_branch_set: () => {
+          configured = true;
+          return { branch: 'main' };
+        },
+        wizard_detect: () => ({ branch: 'main', proposal }),
+      },
+    );
     const set = await button('确认设置检查基线');
     expect(set).toBeDisabled();
     const user = userEvent.setup();
