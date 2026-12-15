@@ -831,15 +831,18 @@ function decisionChecks() {
       await page.goto(url + '/?project=p&running=' + taskId);
       const cancel = button(page, '取消任务');
       await cancel.click();
-      const response = page.waitForResponse(responseFor('tasks_cancel'));
+      const response = page.waitForResponse(responseFor('task_stop_request'));
       await button(page, '确定取消').click();
       const receipt = await (await response).json();
-      assert.equal(receipt.stopRequested, 'cancel');
+      assert.equal(receipt.accepted, true);
+      assert.equal(receipt.executionHeld, true);
+      assert.equal(receipt.stopConfirmed, false);
+      assert.equal(receipt.attemptId, run);
       for (const reload of [false, true]) {
         if (reload) await page.reload();
         await page
-          .getByRole('status')
-          .filter({ hasText: /已请求停止.*(等待停写确认|仍保留占用)/ })
+          .getByRole('region', { name: '停写进度' })
+          .filter({ hasText: /已收到取消请求.*(等待停写确认|等待核对停写)/ })
           .first()
           .waitFor();
         assert.equal(await cancel.count(), 0);

@@ -78,6 +78,30 @@ export class Auth {
     if (!found) throw new ApiError(401, 'credential revoked');
     return found;
   }
+  /** Re-read the exact human who opted in. A replacement credential cannot inherit an intent. */
+  recoveryOwner(
+    actor: { id: string; generation: number },
+    projectId: string,
+    taskId: string,
+  ): Principal | null {
+    try {
+      const rows = JSON.parse(
+        readFileSync(resolve(this.directory, 'auth.json'), 'utf8'),
+      ) as Principal[];
+      const p = rows.find((row) => row.id === actor.id);
+      return p &&
+        (p.generation ?? 0) === actor.generation &&
+        p.role === 'owner' &&
+        identityOf(p) === 'user' &&
+        channelOf(p) === 'local' &&
+        hasProjectAccess(p, projectId) &&
+        (!p.taskIds || p.taskIds.includes(taskId))
+        ? p
+        : null;
+    } catch {
+      return null;
+    }
+  }
   /** Local human owner credential used for direct loopback browser sessions. */
   localOwner(): Principal | null {
     const rows = JSON.parse(

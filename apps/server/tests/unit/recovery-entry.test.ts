@@ -400,6 +400,16 @@ test('42.5.2 declining the proposed dependency never starts a build, even after 
   const rejected: ResolveReceipt = f.rpc('resolve_action_set', command);
   assert.equal(rejected.dependency, 'rejected');
   assert.equal(rejected.buildJobId, null);
+  assert.throws(
+    () =>
+      f.rpc('deps_cache_build', {
+        projectId: 'p',
+        ecosystem: 'npm',
+        lockfileHash: f.lockfileHash,
+        idempotencyKey: 'unscoped',
+      }),
+    { status: 409 },
+  );
   f.tick();
   f.noBuild();
   await f.restart();
@@ -408,6 +418,33 @@ test('42.5.2 declining the proposed dependency never starts a build, even after 
   assert.throws(() => f.rpc('resolve_action_set', approve), { status: 409 });
   f.tick();
   f.noBuild();
+});
+
+test('42.5.2 a scoped build resumes only its original request across restart', async (t) => {
+  const f = missingDependency(t, true);
+  const peer = f.peer();
+  const card = recoveryCard(f.rpc, f.original);
+  assert.ok(card.dependency);
+  const command = {
+    ...f.original,
+    version: card.version,
+    action: 'approve_dependency',
+    previewDigest: card.dependency.digest,
+    idempotencyKey: 'allow-one',
+  } satisfies ResolveCommand;
+  const accepted: ResolveReceipt = f.rpc('resolve_action_set', command);
+  assert.equal(accepted.dependency, 'approved');
+  assert.equal(accepted.buildJobId, null);
+  f.tick();
+  assert.equal(await f.drainBuild(), 1);
+  const job = readReceipt(f.rpc, command).buildJobId;
+  assert.ok(job);
+  assert.equal(f.answer(f.original.requestId), job);
+  assert.equal(f.answer(peer.requestId), null);
+  await f.restart();
+  assert.equal(readReceipt(f.rpc, command).buildJobId, job);
+  assert.equal(f.answer(peer.requestId), null);
+  assert.equal(await f.drainBuild(), 1);
 });
 
 test('42.5.2 a generic answer cannot authorize or consume a dependency decision', (t) => {

@@ -51,7 +51,7 @@ test('42.5.1 same-item Web commands persist a single manual probe and reject mix
     app.dispatch(owner, method, args, 'command_center', 'session');
   const view: ResolveAction = web('resolve_action_get', original);
   assert.equal(view.roles[0].canRetry, true);
-  assert.equal(view.canContinueAfterPass, false);
+  assert.equal(view.canContinueAfterPass, true);
   assert.equal(JSON.stringify(view).includes(config.fingerprint), false);
   const cmd = {
     ...original,

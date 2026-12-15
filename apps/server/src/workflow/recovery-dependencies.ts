@@ -19,7 +19,7 @@ import { readRecovery, recordDependencyBuild } from '../store/recovery.js';
 import type { Store } from '../store/store.js';
 import { LOCKFILE_OF, MANIFEST_OF, npmLinkedPackages } from '../workspace/check-deps.js';
 
-interface Decision extends Pick<RecoveryIntent, 'actor' | 'binding'> {
+export interface DependencyDecision extends Pick<RecoveryIntent, 'actor' | 'binding'> {
   taskId: string;
   ticket: string;
   digest: string;
@@ -30,8 +30,9 @@ interface Decision extends Pick<RecoveryIntent, 'actor' | 'binding'> {
 }
 
 // A different browser key or owner cannot reopen a decided request.
-const decisionId = (b: ResolveBinding) =>
-  'dependency-decision:' + hash(JSON.stringify([b.projectId, b.taskId, b.requestId]));
+export const dependencyDecisionId = (
+  b: Pick<ResolveBinding, 'projectId' | 'taskId' | 'requestId'>,
+) => 'dependency-decision:' + hash(JSON.stringify([b.projectId, b.taskId, b.requestId]));
 
 function versions(file: string, text?: string) {
   const entries = new Map<string, Map<string, string>>();
@@ -194,12 +195,12 @@ export function createDependencyRecovery(
 ): RecoveryWorkflow {
   let advancing = false;
   function preview(binding: ResolveBinding) {
-    return current(binding) && !store.get('submissions', decisionId(binding))
+    return current(binding) && !store.get('submissions', dependencyDecisionId(binding))
       ? inspect(store, binding)
       : null;
   }
 
-  function advanceOne(id: string, d: Decision) {
+  function advanceOne(id: string, d: DependencyDecision) {
     const { binding, actor, ticket } = d;
     const { projectId, taskId, itemId, requestId } = binding;
     const row = readRecovery(store, ticket);
@@ -211,7 +212,7 @@ export function createDependencyRecovery(
       });
     }
     if (
-      decisionId(binding) !== id ||
+      dependencyDecisionId(binding) !== id ||
       !r ||
       row.taskId !== taskId ||
       r.ticket !== ticket ||
@@ -290,7 +291,7 @@ export function createDependencyRecovery(
         throw new Conflict('dependency decision no longer authorized');
       const plan = preview(binding);
       if (!plan || plan.digest !== digest) throw new Conflict('stale dependency preview');
-      const decision: Decision = {
+      const decision: DependencyDecision = {
         taskId: binding.taskId,
         binding,
         actor,
@@ -301,7 +302,7 @@ export function createDependencyRecovery(
         scripts: plan.scripts,
         state: approve ? 'pending' : 'rejected',
       };
-      store.put('submissions', decisionId(binding), decision);
+      store.put('submissions', dependencyDecisionId(binding), decision);
     },
     advance() {
       if (advancing || store.inTransaction) return;

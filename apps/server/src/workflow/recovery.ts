@@ -97,7 +97,7 @@ function matchingTask(store: Store, task: Task, b: ResolveBinding, p?: Pipeline)
   );
 }
 
-function currentBinding(store: Store, b: ResolveBinding) {
+export function currentBinding(store: Store, b: ResolveBinding) {
   const t = store.get<Task>('tasks', b.taskId);
   const p = store.get<Pipeline>('pipelines', b.taskId);
   const policy = store.get<Policy>('policies', b.projectId);

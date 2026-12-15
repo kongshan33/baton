@@ -37,7 +37,12 @@ import { serve } from '../../src/server/server.js';
 import { provision } from '../../src/server/auth.js';
 import { writeDiscovery, PROTOCOL_VERSION } from '../../src/server/discovery.js';
 import { menubarStatus } from '../../src/server/menubar-status.js';
-import type { AgentView, NeedsYouListView, Principal } from '../../src/server/types.js';
+import type {
+  AgentView,
+  NeedsYouListView,
+  Principal,
+  ResolveAction,
+} from '../../src/server/types.js';
 import type { InputRequest } from '../../src/domain/types.js';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
 import { startWebFixture, type Scenario } from '../fixtures/web-fixture.js';
@@ -1444,11 +1449,25 @@ for (const reason of [
         assert.equal(pending.length, 1);
         assert.equal(pending[0].retry?.decisionId, refusal.id);
         assert.equal(pending[0].retry?.requestId, openRequests[0].id);
-        await page.goto(host.url + '/?project=p&running=' + task.id);
+        await page.goto(host.url + pending[0].link);
         const blocked = page.getByRole('region', { name: '派工受阻' });
         await blocked.getByText(/review_contract/).waitFor();
         assert.equal(await blocked.getAttribute('data-request-id'), openRequests[0].id);
-        assert.equal(await blocked.getByRole('button', { name: '重试派工' }).isEnabled(), true);
+        await blocked.getByRole('button', { name: '前往 Agent 舰队' }).waitFor();
+        assert.equal(await blocked.getByRole('button', { name: '重试派工' }).count(), 0);
+        const action: ResolveAction = app.dispatch(
+          owner,
+          'resolve_action_get',
+          {
+            projectId: 'p',
+            taskId: task.id,
+            itemId: pending[0].itemId,
+            requestId: openRequests[0].id,
+          },
+          'command_center',
+          'fixture-session',
+        );
+        assert.equal(action.canRetryRouting, false);
         const attempts = h.store
           .all<{ taskId: string; driver: { name: string } }>('attempts')
           .filter((a) => a.taskId === task.id);
@@ -2141,7 +2160,8 @@ test(
       assert.deepEqual(agent().routing.rejected, ['no_slot']);
       await page.keyboard.press('Escape');
       await page.getByRole('button', { name: /返回任务/ }).click();
-      await card.getByRole('button', { name: '重试派工' }).click();
+      await card.getByRole('button', { name: '重新排队', exact: true }).click();
+      await page.getByRole('button', { name: '查看任务进度' }).click();
       const busy = page.getByText(/合格的 Agent 正忙/);
       await busy.waitFor();
       assert.equal(view().queueWait.reason, 'no_slot');

@@ -31,7 +31,7 @@ export const expiredRole: ResolveAction = {
   blockedBy: null,
   canRetryRouting: false,
   queueOnly: false,
-  canContinueAfterPass: false,
+  canContinueAfterPass: true,
   dependency: null,
 };
 export const reverify: ResolveCommand = {
@@ -44,7 +44,7 @@ export const reverify: ResolveCommand = {
 };
 // Apply these single-field changes to a valid reverify command.
 export const rejectedCommands = [
-  [{ continueAfterPass: true }, 409, 'continuation not enabled'],
+  [{ continueAfterPass: 'true' }, 400, 'explicit boolean required'],
   [{ roleKey: 'different-role' }, 409, 'different role'],
   [{ requestId: 'replacement' }, 409, 'different request'],
   [{ projectId: 'other' }, 403, 'different project'],

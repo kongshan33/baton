@@ -68,6 +68,7 @@ import { DependencyCaches, type DependencyCachesOptions } from '../checks/deps.j
 import type { Integration } from '../domain/types.js';
 import { fleetAgents } from './fleet.js';
 import { recoveryHandlers } from './resolve-action.js';
+import { bindRecovery } from './recovery-bridge.js';
 import { recoveryInFlight } from '../store/recovery.js';
 import { taskStopReceipt } from './task-stop.js';
 import { checkHandlers } from './check-handlers.js';
@@ -389,6 +390,7 @@ export class App {
   readonly checks: CheckSets;
   readonly trials: CheckTrials;
   readonly caches: DependencyCaches;
+  private readonly recovery: ReturnType<typeof bindRecovery>;
   readonly wizard: ImportWizard;
   readonly notifier: Notifier;
   private readonly observationClock: () => number;
@@ -469,16 +471,17 @@ export class App {
         ((dir, projectId) => issueProjectMcpCredentials(dir, projectId)),
     });
     this.notifier = new Notifier(store, () => this.flow.now(), todayNotice);
+    this.recovery = bindRecovery(this, (user, taskId, requestId) =>
+      this.resumeTask(user, taskId, requestId),
+    );
     this.caches.onReady(({ projectId, lockfileHash, jobId }) =>
-      this.withCore(projectId, (core) =>
-        core.resolveDependencyRequests(projectId, lockfileHash, jobId),
-      ),
+      this.recovery.ready(projectId, lockfileHash, jobId),
     );
     this.registerAll(checkHandlers(this));
     this.registerAll(this.systemHandlers());
     this.registerAll(this.projectHandlers());
     this.registerAll(this.taskHandlers());
-    this.registerAll(recoveryHandlers(this));
+    this.registerAll(recoveryHandlers(this, this.recovery.workflow));
     this.registerAll(this.contractRevisionHandlers());
     this.registerAll(this.messageHandlers());
     this.registerAll(this.contextHandlers());
@@ -2390,6 +2393,61 @@ export class App {
       },
     };
   }
+  private resumeTask(p: Principal, taskId: string, requestId?: string) {
+    manage(p);
+    const t = this.task(p, taskId);
+    const resume = () => {
+      if (!this.store.get('pipelines', t.id))
+        this.withCore(t.projectId, (core) => core.resumeBeforeDispatch(t.id));
+      else this.flow.resume(t.id);
+      return { resumed: true };
+    };
+    if (requestId === undefined) return resume();
+    // Closing a routing request and requeueing it is a single owner action.
+
+    owner(p);
+    return this.store.tx(() => {
+      const request = this.store.get<InputRequest>('requests', text(requestId, 'requestId', 200));
+      if (!request || request.taskId !== t.id || request.meta?.action !== 'retry_routing')
+        throw new ApiError(409, 'routing request not found');
+      if (request.status === 'answered' && request.answer === 'retry_routing')
+        return { resumed: true, duplicate: true };
+      const task = this.task(p, t.id);
+      const pipeline = this.store.get<Pipeline>('pipelines', t.id);
+      if (
+        request.status !== 'open' ||
+        this.draining ||
+        !isProjectSchedulable(this.store, task.projectId) ||
+        this.store.db
+          .prepare('SELECT id FROM routing_decisions WHERE task_id=? ORDER BY rowid DESC LIMIT 1')
+          .get(task.id)?.id !== request.meta.decisionId ||
+        task.status !== 'WAITING_INPUT' ||
+        task.activeRun ||
+        task.stopRequested ||
+        task.specVersion !== request.specVersion ||
+        task.phase !== request.meta.phase ||
+        task.inputSeq !== request.meta.inputSeq ||
+        (pipeline?.candidateId ?? null) !== request.meta.candidateId ||
+        pipeline?.policyVersion !== request.meta.policyVersion ||
+        taskStopReceipt(this.store, task, false).executionHeld ||
+        recoveryInFlight(this.store, task.id, request.id)
+      )
+        throw new ApiError(409, 'routing request is stale or execution is still active');
+      const reason = routeBlock(previewRouting(this.store, task));
+      if (reason && reason !== 'no_slot')
+        throw new ApiError(
+          409,
+          tr(
+            '仍无合格的 Agent，请检查认证和额度。',
+            'No qualified agent. Check certification and quota.',
+          ),
+          reason,
+        );
+      this.withCore(t.projectId, (core) => core.answer(request.id, 'retry_routing'));
+      return resume();
+    });
+  }
+
   private taskHandlers(): RpcHandlerMap {
     const denyDone: RpcHandler = ({ principal: p, via, method }, a) => {
       // Only the workflow's gate can finish a task; a request to mark it DONE is recorded and refused.
@@ -2889,8 +2947,17 @@ export class App {
       tasks_answer: ({ principal: p }, a) => {
         const t = this.task(p, a.taskId);
         return this.withCore(t.projectId, (c) => {
-          if (!c.facts(t.id).requests.some((r) => r.id === a.requestId))
-            throw new ApiError(403, 'request access denied');
+          const request = c.facts(t.id).requests.find((r) => r.id === a.requestId);
+          if (!request) throw new ApiError(403, 'request access denied');
+          if (
+            request.kind === 'dependency_cache_missing' ||
+            request.meta?.action === 'retry_routing'
+          )
+            throw new ApiError(
+              409,
+              'use the original request decision',
+              'dedicated_action_required',
+            );
           c.answer(a.requestId, text(a.text, 'text'));
           return { answered: true };
         });
@@ -2945,57 +3012,11 @@ export class App {
         });
       },
       tasks_resume: (ctx, a) => {
-        const p = ctx.principal;
-        manage(p);
-        const t = this.task(p, a.taskId);
-        const resume = () => {
-          if (!this.store.get('pipelines', t.id))
-            this.withCore(t.projectId, (core) => core.resumeBeforeDispatch(t.id));
-          else this.flow.resume(t.id);
-          return { resumed: true };
-        };
-        if (a.requestId === undefined) return resume();
-        // Closing a routing request and requeueing it is a single owner action.
-        if (!isCommandCenterUser(ctx)) throw new ApiError(403, 'Command Center user required');
-        owner(p);
-        return this.store.tx(() => {
-          const request = this.store.get<InputRequest>(
-            'requests',
-            text(a.requestId, 'requestId', 200),
-          );
-          if (!request || request.taskId !== t.id || request.meta?.action !== 'retry_routing')
-            throw new ApiError(409, 'routing request not found');
-          if (request.status === 'answered' && request.answer === 'retry_routing')
-            return { resumed: true, duplicate: true };
-          const task = this.task(p, t.id);
-          const pipeline = this.store.get<Pipeline>('pipelines', t.id);
-          if (
-            request.status !== 'open' ||
-            task.status !== 'WAITING_INPUT' ||
-            task.activeRun ||
-            task.stopRequested ||
-            task.specVersion !== request.specVersion ||
-            task.phase !== request.meta.phase ||
-            task.inputSeq !== request.meta.inputSeq ||
-            (pipeline?.candidateId ?? null) !== request.meta.candidateId ||
-            pipeline?.policyVersion !== request.meta.policyVersion ||
-            taskStopReceipt(this.store, task, false).executionHeld ||
-            recoveryInFlight(this.store, task.id, request.id)
-          )
-            throw new ApiError(409, 'routing request is stale or execution is still active');
-          const reason = routeBlock(previewRouting(this.store, task));
-          if (reason && reason !== 'no_slot')
-            throw new ApiError(
-              409,
-              tr(
-                '仍无合格的 Agent，请检查认证和额度。',
-                'No qualified agent. Check certification and quota.',
-              ),
-              reason,
-            );
-          this.withCore(t.projectId, (core) => core.answer(request.id, 'retry_routing'));
-          return resume();
-        });
+        if (a.requestId !== undefined) {
+          if (!isCommandCenterUser(ctx)) throw new ApiError(403, 'Command Center user required');
+          requireCookieSession(ctx.cookieSession);
+        }
+        return this.resumeTask(ctx.principal, a.taskId, a.requestId);
       },
       tasks_approve: ({ principal: p }, a) => {
         owner(p);
@@ -3836,13 +3857,7 @@ export class App {
         "SELECT DISTINCT p.id AS projectId, d.lockfile_hash AS lockfileHash,d.job_id AS jobId FROM requests r JOIN tasks t ON t.id=json_extract(r.doc,'$.taskId') JOIN projects p ON p.id=json_extract(t.doc,'$.projectId') JOIN dependency_caches d ON d.project_id=p.id AND d.lockfile_hash=json_extract(r.doc,'$.lockfileHash') WHERE json_extract(r.doc,'$.status')='open' AND json_extract(r.doc,'$.kind')='dependency_cache_missing' AND d.state='ready'",
       )
       .all()) {
-      this.withCore(String(row.projectId), (core) =>
-        core.resolveDependencyRequests(
-          String(row.projectId),
-          String(row.lockfileHash),
-          String(row.jobId),
-        ),
-      );
+      this.recovery.ready(String(row.projectId), String(row.lockfileHash), String(row.jobId));
     }
   }
   async finishManifestWatch() {
@@ -3938,6 +3953,7 @@ export class App {
         }>
       ).map((r) => r.id),
     );
+    if (!this.draining) this.recovery.workflow.advance();
     const scheduler = new Scheduler(this.store);
     const schedulePlan = this.draining ? null : scheduler.evaluate();
     const allowedQueued = new Map(schedulePlan?.dispatches.map((d) => [d.taskId, d]));

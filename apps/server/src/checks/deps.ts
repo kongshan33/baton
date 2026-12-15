@@ -237,6 +237,14 @@ const view = (r: CacheRowRaw): DependencyCacheView => ({
   updatedAt: r.updated_at,
 });
 
+/** Only the recovery workflow can supply this checked, in-process grant. */
+interface CandidateBuild {
+  candidateId: string;
+  archiveDigest: string;
+  scripts: boolean;
+  current: () => boolean;
+}
+
 export class DependencyCaches {
   private readonly now: () => number;
   private readonly timeoutMs: number;
@@ -396,6 +404,37 @@ export class DependencyCaches {
     return this.git(repo, ['show', `${sourceRef}:${path}`]);
   }
 
+  /** An unchanged dependency set may still use the existing project cache controls. */
+  matchesBase(
+    projectId: string,
+    candidateId: string,
+    ecosystem: DependencyEcosystem,
+    lockHash: string,
+  ) {
+    const c = this.store.get<Candidate>('candidates', candidateId);
+    if (!c || c.projectId !== projectId) return false;
+    try {
+      const repo = this.project(projectId).repo;
+      const from = 'candidate:' + candidateId;
+      const lock = this.readSource(projectId, repo, from, LOCKFILE_OF[ecosystem]);
+      if (!lock || hash(lock) !== lockHash) return false;
+      const files = [
+        LOCKFILE_OF[ecosystem],
+        MANIFEST_OF[ecosystem],
+        ...(ecosystem === 'npm'
+          ? npmLinkedPackages(lock.toString('utf8')).map((p) => p + '/package.json')
+          : []),
+      ];
+      return files.every((file) => {
+        const frozen = this.readSource(projectId, repo, from, file);
+        const base = this.readSource(projectId, repo, c.base, file);
+        return !!frozen && !!base && frozen.equals(base);
+      });
+    } catch {
+      return false;
+    }
+  }
+
   /** deps_get: current lockfile hashes on the target branch, cache rows, proposals, switch value. */
   get(projectId: string, previewBranch?: string): DependencyStatus {
     const p = this.project(projectId);
@@ -484,6 +523,7 @@ export class DependencyCaches {
     },
     actor: DependencyActor,
     queuedJobId?: string,
+    grant?: CandidateBuild,
   ): {
     jobId: string;
     existing: boolean;
@@ -517,7 +557,7 @@ export class DependencyCaches {
             )
             .get(projectId, ecosystem, lockfileHash) as CacheRowRaw | undefined)
         : undefined;
-    revision = p.repo ? this.targetRevision(p.repo, p.targetBranch) : undefined;
+    revision = !grant && p.repo ? this.targetRevision(p.repo, p.targetBranch) : undefined;
     if (!lockfileHash || !existingRow()) {
       if (!revision)
         throw new DependencyCacheError('conflict', 'target branch revision unavailable');
@@ -534,11 +574,36 @@ export class DependencyCaches {
     const key = lockfileHash;
 
     const started = this.store.tx(() => {
+      const row = existingRow();
+      const scripts = this.project(projectId).allowScripts;
+      if (grant) {
+        if (
+          queuedJobId ||
+          !grant.current() ||
+          row?.source_ref !== 'candidate:' + grant.candidateId ||
+          row.state !== 'proposed' ||
+          row.trigger !== 'cache_miss' ||
+          row.job_id ||
+          scripts !== grant.scripts ||
+          this.store.get<Candidate>('candidates', grant.candidateId)?.sha256 !== grant.archiveDigest
+        )
+          throw new DependencyCacheError('conflict', 'dependency authorization changed');
+      } else if (
+        row?.source_ref.startsWith('candidate:') &&
+        !this.matchesBase(projectId, row.source_ref.slice('candidate:'.length), ecosystem, key)
+      ) {
+        throw new DependencyCacheError(
+          'conflict',
+          'confirm changed dependencies on the original request',
+        );
+      }
       const prior = this.store.db
         .prepare(
           "SELECT id, ref_id FROM project_jobs WHERE project_id=? AND kind='deps_build' AND json_extract(progress,'$.idempotencyKey')=?",
         )
         .get(projectId, idempotencyKey) as { id: string; ref_id: string } | undefined;
+      if (prior && grant)
+        throw new DependencyCacheError('conflict', 'dependency ticket already used');
       if (prior && prior.id !== queuedJobId) {
         const r = this.store.db
           .prepare('SELECT * FROM dependency_caches WHERE job_id=?')
@@ -555,6 +620,8 @@ export class DependencyCaches {
       const building = this.store.db
         .prepare("SELECT * FROM dependency_caches WHERE project_id=? AND state='building'")
         .get(projectId) as CacheRowRaw | undefined;
+      if (building && grant)
+        throw new DependencyCacheError('conflict', 'dependency build in progress');
       if (building)
         return {
           jobId: building.job_id!,
@@ -563,10 +630,8 @@ export class DependencyCaches {
           scriptsAllowed: building.scripts_allowed === 1,
           ecosystem: building.ecosystem,
         };
-      const scripts = this.project(projectId).allowScripts;
       const jobId = queuedJobId ?? randomUUID();
       const now = this.now();
-      const row = existingRow();
       if (!row) {
         this.store.sql(
           `INSERT INTO dependency_caches(project_id, lockfile_hash, ecosystem, scripts_allowed, state, trigger, source_ref,
@@ -635,7 +700,8 @@ export class DependencyCaches {
         started.lockfileHash,
         started.jobId,
         started.scriptsAllowed,
-        revision,
+        grant ? undefined : revision,
+        grant,
       );
       this.running.set(started.jobId, promise);
       void promise.finally(() => {
@@ -659,6 +725,7 @@ export class DependencyCaches {
     jobId: string,
     scriptsAllowed: boolean,
     fallbackRevision: string | undefined,
+    grant?: CandidateBuild,
   ): Promise<BuildOutcome> {
     const startedAt = this.now();
     const logsDir = join(this.stateDir, 'logs', 'deps', projectId);
@@ -735,6 +802,19 @@ export class DependencyCaches {
         .get(jobId) as unknown as CacheRowRaw | undefined;
       if (!row) return fail('job_missing');
       const p = this.project(projectId);
+      if (
+        grant &&
+        (!grant.current() ||
+          row.source_ref !== 'candidate:' + grant.candidateId ||
+          row.state !== 'building' ||
+          row.lockfile_hash !== lockfileHash ||
+          row.ecosystem !== ecosystem ||
+          row.scripts_allowed !== Number(grant.scripts) ||
+          p.allowScripts !== grant.scripts ||
+          this.store.get<Candidate>('candidates', grant.candidateId)?.sha256 !==
+            grant.archiveDigest)
+      )
+        return fail('dependency_authorization_changed');
       const rootPath = dependencyRoot(this.stateDir, projectId);
       for (const d of ['_home', '_tmp', join('_downloads', 'npm'), join('_downloads', 'uv')])
         mkdirSync(join(rootPath, d), { recursive: true, mode: 0o700 });
@@ -749,7 +829,11 @@ export class DependencyCaches {
       // The row's source_ref first (the Candidate or revision that proposed it), then the current target revision.
       const sources = [
         row.source_ref,
-        ...(fallbackRevision && fallbackRevision !== row.source_ref ? [fallbackRevision] : []),
+        ...(!row.source_ref.startsWith('candidate:') &&
+        fallbackRevision &&
+        fallbackRevision !== row.source_ref
+          ? [fallbackRevision]
+          : []),
       ];
       let mismatch = false;
       let picked: { ref: string; manifest: Buffer; lock: Buffer } | undefined;

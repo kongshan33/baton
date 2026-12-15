@@ -1,13 +1,13 @@
 // R40 / A0 path A. Isolated repositories, scripted agents and synthetic probe evidence.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TestContext } from 'node:test';
 import { CertificationError } from '../../src/agents/certification-error.js';
 import { Integrations } from '../../src/agents/integrations.js';
 import { Registry } from '../../src/agents/registry.js';
-import { REQUIRED_CAPABILITIES } from '../../src/domain/integration.js';
+import { CERTIFICATION_CAPABILITY, REQUIRED_CAPABILITIES } from '../../src/domain/integration.js';
 import type {
   Attempt,
   CheckRun,
@@ -150,6 +150,19 @@ export async function recoveryEntry(t: TestContext) {
         await verify!();
         const probeId = randomUUID();
         registry.store.tx(() => {
+          appendObservation(registry.store, config, {
+            capability: CERTIFICATION_CAPABILITY[role],
+            evidenceLevel: 'unknown',
+            result: 'inconclusive',
+            evidenceRef: 'synthetic:' + probeId,
+            certification: {
+              probeId,
+              role,
+              stage: 'prerequisite',
+              status: 'started',
+              actorIntegrationId: config.id,
+            },
+          });
           for (const capability of REQUIRED_CAPABILITIES[role]) {
             appendObservation(registry.store, config, {
               capability,
@@ -224,7 +237,7 @@ export async function blockedReview(t: TestContext) {
 
 // Seed the upstream candidate and cache miss in an isolated repository. This tests
 // the recovery decision, without claiming evidence for the separate Gate 1 path.
-export function missingDependency(t: TestContext) {
+export function missingDependency(t: TestContext, allowBuild = false) {
   const h = scenario('normal', { soloDeveloper: true });
   t.after(() => h.close());
   const { id: taskId, workspace, dir } = h;
@@ -293,9 +306,11 @@ export function missingDependency(t: TestContext) {
   const open = () =>
     new App(h.store, dir, h.factory, {
       cacheOptions: {
-        runner: async () => {
+        runner: async ({ buildDir }) => {
           builds++;
-          throw Error('unexpected cache build');
+          if (!allowBuild) throw Error('unexpected cache build');
+          mkdirSync(join(buildDir, 'node_modules'));
+          return { exitCode: 0, error: null, quiescent: true };
         },
       },
     });
@@ -334,6 +349,29 @@ export function missingDependency(t: TestContext) {
     original,
     lockfileHash,
     noBuild,
+    peer() {
+      const { core, driver } = h.core();
+      try {
+        const peer = core.create({
+          projectId: 'p',
+          goal: 'Unrelated check',
+          scope: 'read',
+          acceptance: ['check'],
+          workspace,
+        });
+        core.ask(peer.id, 'Another cache request', 'dependency_cache_missing', { lockfileHash });
+        return originalItem(rpc, peer.id);
+      } finally {
+        driver.close();
+      }
+    },
+    async drainBuild() {
+      await app.caches.drain();
+      return builds;
+    },
+    answer(id: string) {
+      return h.store.get<{ answer: string | null }>('requests', id)?.answer;
+    },
     tick: () => app.tick(),
     async restart() {
       h.restart();

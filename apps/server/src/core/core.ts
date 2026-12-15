@@ -675,7 +675,12 @@ export class Core {
    * written. Tasks left without open requests are queued again; the workflow then reruns the
    * check that recorded infra. Returns the affected task ids.
    */
-  resolveDependencyRequests(projectId: string, lockfileHash: string, evidence: string): string[] {
+  resolveDependencyRequests(
+    projectId: string,
+    lockfileHash: string,
+    evidence: string,
+    approved?: (request: InputRequest, task: Task) => boolean,
+  ): string[] {
     return this.store.tx(() => {
       const touched = new Set<string>();
       for (const r of this.store.all<InputRequest>('requests')) {
@@ -686,17 +691,33 @@ export class Core {
           this.task(r.taskId).projectId !== projectId
         )
           continue;
+        const task = this.task(r.taskId);
+        const pipeline = this.store.get<Pipeline>('pipelines', task.id);
+        // A shared cache hit alone cannot answer a candidate's authorization request.
+        if (
+          task.status !== 'WAITING_INPUT' ||
+          task.activeRun ||
+          task.stopRequested ||
+          task.specVersion !== r.specVersion ||
+          activeOperation(this.store, 'task:' + task.id) ||
+          this.store.db.prepare('SELECT 1 FROM ownership WHERE task_id=?').get(task.id) ||
+          (approved ? !approved(r, task) : pipeline?.candidateId)
+        )
+          continue;
         r.status = 'answered';
         r.answer = evidence;
         this.store.put('requests', r.id, r);
-        const t = this.task(r.taskId);
-        this.change(t, t.status, 'input.resolved', { requestId: r.id, evidence });
-        touched.add(t.id);
+        this.change(task, task.status, 'input.resolved', { requestId: r.id, evidence });
+        touched.add(task.id);
       }
       for (const id of touched) {
         const t = this.task(id);
-        if (t.status === 'WAITING_INPUT' && !t.activeRun && !this.unresolvedRequests(t).length)
+        if (t.status === 'WAITING_INPUT' && !t.activeRun && !this.unresolvedRequests(t).length) {
           this.queue(id);
+          // A suspended candidate check resumes on the system lane without leasing an agent.
+          if (t.phase === 'VERIFY' && this.store.get<Pipeline>('pipelines', id)?.stage === 'check')
+            this.systemReady(id);
+        }
       }
       return [...touched];
     });
@@ -705,6 +726,7 @@ export class Core {
     this.store.tx(() => {
       const r = this.store.get<InputRequest>('requests', requestId);
       if (!r || !text.trim() || r.status !== 'open') throw new Conflict('invalid answer');
+      if (r.kind === 'dependency_cache_missing') throw new Conflict('use the dependency decision');
       const t = this.task(r.taskId);
       this.active(t);
       if (r.specVersion !== t.specVersion) throw new Conflict('stale input request');
