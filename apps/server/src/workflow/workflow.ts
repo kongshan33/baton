@@ -361,6 +361,22 @@ export class Workflow {
   private failure(core: Core, p: Pipeline, reason: string, failureKind?: FailureKind) {
     const key = p.stage + ':' + (p.candidateId ?? 'initial');
     this.store.tx(() => {
+      if (
+        p.runId &&
+        (failureKind === 'timeout' || failureKind === 'infra') &&
+        core.task(p.id).separateAttemptBudget
+      ) {
+        const attempt = this.store.get<Attempt>('attempts', p.runId);
+        if (
+          attempt?.taskId === p.id &&
+          attempt.status === 'stopped' &&
+          attempt.specVersion === p.specVersion
+        )
+          this.store.put('attempts', attempt.runId, {
+            ...attempt,
+            infrastructureCharge: failureKind,
+          });
+      }
       p.failures.push({
         at: this.now(),
         stage: p.stage,
@@ -1121,7 +1137,12 @@ export class Workflow {
     const quiescentConfirmed =
       driver.inspect(p.qaRunId) === 'stopped' && Boolean(j?.success) && !j?.cancelled;
     if (!quiescentConfirmed) {
-      this.failure(core, p, j?.error ?? 'QA_Author execution failed or stop unconfirmed');
+      this.failure(
+        core,
+        p,
+        j?.error ?? 'QA_Author execution failed or stop unconfirmed',
+        j?.failureKind,
+      );
       return core.task(taskId);
     }
     let changedPaths: string[] = [];
@@ -1322,7 +1343,7 @@ export class Workflow {
     }
     const j = driver.job(p.runId);
     if (!j?.success || j.cancelled || driver.inspect(p.runId) !== 'stopped') {
-      this.failure(core, p, j?.error ?? 'developer execution failed');
+      this.failure(core, p, j?.error ?? 'developer execution failed', j?.failureKind);
       return core.task(taskId);
     }
     const base =

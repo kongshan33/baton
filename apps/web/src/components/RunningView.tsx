@@ -1,3 +1,4 @@
+import { AttemptBudget, AttemptExtension, type BudgetDetail } from './AttemptBudget';
 import { needHref } from '../model';
 import { readConsolePage, type ConsolePage } from '../navigate';
 import { ReviewSplit } from './ReviewSplit';
@@ -131,7 +132,7 @@ export interface RevisionPreviewData {
   previewDigest: string;
 }
 
-export interface RunningTaskDetail {
+export interface RunningTaskDetail extends BudgetDetail {
   progress?: TaskStageProgress;
   activity?: Array<{ at: number; label: string }>;
   reviewSplit?: ReviewSplitView;
@@ -1601,11 +1602,25 @@ function RunningTask({
       <div className={s.layout}>
         <div className={s.primary}>
           <TaskStopProgress stop={stop} />
-          {!waitingForStop && task.status === 'FAILED' && progress?.failure && (
-            <section className={s.needCard} role="status">
-              <strong>{progress.summary}</strong>
-            </section>
-          )}
+          {!waitingForStop &&
+            task.status === 'FAILED' &&
+            (progress?.failure || detail.attemptExtension) && (
+              <section className={s.needCard} role="status">
+                <strong>
+                  {progress?.failure
+                    ? progress.summary
+                    : tr('执行次数已用完', 'Attempt limit reached')}
+                </strong>
+                {detail.attemptExtension && (
+                  <AttemptExtension
+                    key={detail.attemptExtension.revision}
+                    taskId={taskId}
+                    projectId={project.id}
+                    offer={detail.attemptExtension}
+                  />
+                )}
+              </section>
+            )}
           {!waitingForStop &&
             (detail.reviewTimeoutRetries != null || retryControl) &&
             (task.status === 'FAILED' || task.status === 'RUNNING') &&
@@ -2870,6 +2885,7 @@ function RunningTask({
           </details>
 
           <div className={s.stats}>
+            {detail.attemptBudget && <AttemptBudget budget={detail.attemptBudget} />}
             <span>
               {tr('用时 ', 'Elapsed ')}
               <b>{tr(`${spentMin} 分钟`, `${spentMin} min`)}</b>

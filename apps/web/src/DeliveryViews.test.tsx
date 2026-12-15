@@ -760,6 +760,23 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     await userEvent.setup().click(screen.getByText('技术详情'));
     expect(screen.getByText(/本次操作已确认停写/)).toBeVisible();
   });
+  it('offers an attempt extension from the failed report without auto-submitting', async () => {
+    const add = vi.fn();
+    installService({
+      tasks_get: () => ({
+        task: { id: 't-101', projectId: 'p', status: 'FAILED', phase: 'REVIEW', specVersion: 1 },
+        attemptExtension: { revision: 'bound', remainingMs: 43000 },
+      }),
+      task_report_get: () => baseReport({ l0: '已失败', canEnqueue: false }),
+      task_attempt_extend: add,
+    });
+    renderWithQuery(<ReportView taskId="t-101" project={project} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: '追加执行次数' }));
+    expect(screen.getByText(/剩余不足 1 分钟/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    expect(add).not.toHaveBeenCalled();
+  });
   it('links directly to the running task after a confirmed manual review retry', async () => {
     const retry = vi.fn(() => ({ taskId: 't-101', status: 'QUEUED' }));
     const service = installService({

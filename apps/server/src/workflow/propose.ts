@@ -1169,6 +1169,7 @@ export function proposeTask(
     developerAttemptMs: MAX_DEVELOPER_ATTEMPT_MS,
     reviewAttemptMs: MAX_REVIEW_ATTEMPT_MS,
     maxAttempts: 6,
+    separateAttemptBudget: true,
     repairRounds: 0,
     maxRepairs: 2,
     maxUnits: null,

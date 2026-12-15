@@ -1,3 +1,4 @@
+import { attemptBudget } from '../domain/attempt-budget.js';
 import { activeOperation, intentOf } from '../core/operations.js';
 import { tr } from '../domain/i18n.js';
 import type { Attempt, GateCheckResult, Phase, Pipeline, Review, Task } from '../domain/types.js';
@@ -113,16 +114,20 @@ function budgetFailure(store: Store, t: Task, attempts?: Attempt[]) {
   if (t.maxUnits !== null && t.units >= t.maxUnits)
     return tr(`任务用量已达上限，${phase}未完成`, `Usage limit reached during ${phase}`);
   if (t.error !== 'attempt or time budget exhausted') return;
-  const count =
-    attempts?.length ??
-    (
-      store.db
-        .prepare("SELECT count(*) AS n FROM attempts WHERE json_extract(doc,'$.taskId')=?")
-        .get(t.id) as { n: number }
-    ).n;
-  if (count >= t.maxAttempts) {
+  const records =
+    attempts ??
+    store.db
+      .prepare("SELECT doc FROM attempts WHERE json_extract(doc,'$.taskId')=?")
+      .all(t.id)
+      .map((row) => JSON.parse(String(row.doc)) as Attempt);
+  if (attemptBudget(t, records, store.get<Pipeline>('pipelines', t.id)).exhausted) {
     const next =
       t.phase === 'REVIEW' && t.repairRounds > 0 ? tr('修复后复审', 'post-repair review') : phase;
+    if (t.separateAttemptBudget)
+      return tr(
+        `常规执行次数已用完，未能启动${next}`,
+        `Regular attempt limit reached. Could not start ${next}.`,
+      );
     return tr(
       `已用完 ${t.maxAttempts} 次执行额度，未能启动${next}`,
       `All ${t.maxAttempts} attempts used. Could not start ${next}.`,

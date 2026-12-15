@@ -1,3 +1,4 @@
+import { attemptBudget } from '../domain/attempt-budget.js';
 import { randomUUID } from 'node:crypto';
 import { chmodSync, existsSync, realpathSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -263,7 +264,8 @@ export class Core {
       t.status === 'FAILED' &&
       status === 'QUEUED' &&
       t.phase === 'REVIEW';
-    if (!manualReview && status !== t.status && !transitions[t.status].includes(status))
+    const extend = kind === 'budget.attempt_added' && t.status === 'FAILED' && status === 'QUEUED';
+    if (!manualReview && !extend && status !== t.status && !transitions[t.status].includes(status))
       throw new Conflict(`invalid transition ${t.status} -> ${status}`);
     if (status !== t.status) {
       const now = this.now();
@@ -469,6 +471,52 @@ export class Core {
     });
     return t;
   }
+  extendAttemptBudget(id: string, actor: string, revision: string) {
+    this.store.tx(() => {
+      const t = this.task(id),
+        p = this.store.get<Pipeline>('pipelines', id);
+      const attempts = this.facts(id).attempts;
+      if (
+        !p ||
+        t.status !== 'FAILED' ||
+        t.error !== 'attempt or time budget exhausted' ||
+        t.activeRun ||
+        t.stopRequested ||
+        t.handedOffBranch ||
+        t.pendingReassign ||
+        p.runId ||
+        t.maxMs <= t.spentMs ||
+        (t.maxUnits !== null && t.units >= t.maxUnits) ||
+        !attemptBudget(t, attempts, p).exhausted ||
+        attempts.some((a) => a.status !== 'stopped') ||
+        this.unresolvedRequests(t).length ||
+        !this.allowed(t, 'launch') ||
+        !this.allowed(t, 'deliver')
+      )
+        throw new Conflict('attempt extension unavailable');
+      requireRepairAuthorization(this.store, t);
+      t.maxAttempts++;
+      t.error = null;
+      this.store.sql('DELETE FROM task_metrics WHERE id=?', id);
+      recordIntervention(this.store, {
+        taskId: id,
+        projectId: t.projectId,
+        kind: 'unblock',
+        phase: t.phase,
+        causeRef: 'budget:' + t.version,
+        idempotencyKey: 'extend-attempt:' + revision,
+        at: this.now(),
+      });
+      this.change(t, 'QUEUED', 'budget.attempt_added', {
+        actor,
+        revision,
+        phase: t.phase,
+        maxAttempts: t.maxAttempts,
+        candidateId: p.candidateId,
+        checkIds: p.checkIds,
+      });
+    });
+  }
   /** Only the version-checked review command can resume this exact stopped failure. */
   retryTimedOutReview(
     id: string,
@@ -592,9 +640,13 @@ export class Core {
           )
       )
         throw new Conflict('prior consumption must be reconciled');
+      const pipeline = this.store.get<Pipeline>('pipelines', id);
+      const budgetState = attemptBudget(t, this.store.all<Attempt>('attempts'), pipeline);
       if (
         t.spentMs >= t.maxMs ||
-        this.store.all<Attempt>('attempts').filter((a) => a.taskId === id).length >= t.maxAttempts
+        budgetState.exhausted ||
+        (budgetState.useReserve &&
+          !taskReviewCandidate(this.driver.execution?.role, taskBinding(this.store, t)))
       ) {
         this.fail(t, 'attempt or time budget exhausted');
         return;
@@ -649,6 +701,7 @@ export class Core {
         ...(routing ? { routingDecisionId: routing.decisionId } : {}),
         deadline,
         ...(reviewCandidate ? { candidateId: reviewCandidate } : {}),
+        ...(budgetState.useReserve ? { postRepairReserve: true } : {}),
         units: 0,
         sessionId: null,
       } satisfies Attempt);

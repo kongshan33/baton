@@ -257,6 +257,27 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     );
   });
 
+  it('shows the attempt budget before start', async () => {
+    const draft = baseDraft();
+    draft.attemptBudget = {
+      infraRetries: 1,
+      limit: 6,
+      remaining: 6,
+      used: 0,
+      separate: true,
+      infrastructure: 0,
+      reserved: true,
+      useReserve: false,
+      exhausted: false,
+    };
+    service = installService({
+      draft_get: () => draft,
+      integration_models_list: () => ({ integrations: defaultIntegrations }),
+    });
+    renderApp();
+    expect(await screen.findByText(/常规执行 6 次/)).toHaveTextContent('另留 1 次修复后复审');
+    expect(calls('tasks_draft_start')).toEqual([]);
+  });
   it('renders field source tags, round highlights, suggestions, imported discussion, progress summary, and blocking question', async () => {
     const draft = baseDraft();
     service = installService({

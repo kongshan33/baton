@@ -228,6 +228,7 @@ export function splitReview(
     const current = store.get<Task>('tasks', draft.id)!;
     store.put('tasks', draft.id, {
       ...current,
+      separateAttemptBudget: task.separateAttemptBudget,
       developerAttemptMs: task.developerAttemptMs,
       reviewAttemptMs: task.reviewAttemptMs,
       draftNotes: [

@@ -20,6 +20,9 @@ for (const mode of [
   'same family',
   'oversized diff',
   'review retry',
+  'attempt extension',
+  'reserved review',
+  'infra budget',
   'docs',
   'base failure',
   'accepted baseline',
@@ -114,7 +117,7 @@ for (const mode of [
             );
           }
           if (
-            mode === 'review retry' &&
+            (mode === 'review retry' || mode === 'infra budget') &&
             !previous &&
             e.kind === 'launch' &&
             run?.role === 'reviewer' &&
@@ -134,7 +137,8 @@ for (const mode of [
           }
           if (!previous && e.kind === 'launch' && run?.role === 'developer') {
             round++;
-            const failing = mode === 'raise risk' && round < 3;
+            const failing =
+              (mode === 'raise risk' && round < 3) || (mode === 'reserved review' && round === 1);
             writeFileSync(
               join(run.workspace, 'notes.md'),
               failing ? 'needs revision\n' : 'ready\n',
@@ -214,6 +218,14 @@ for (const mode of [
           mode === 'oversized diff' ? ['failure', 'success', 'details', 'style'] : ['multiplies'],
         start: false,
       }).id;
+      if (mode === 'reserved review' || mode === 'infra budget') {
+        const task = h.store.get<Task>('tasks', taskId)!;
+        h.store.put('tasks', taskId, { ...task, maxAttempts: 2, separateAttemptBudget: true });
+      }
+      if (mode === 'attempt extension') {
+        const task = h.store.get<Task>('tasks', taskId)!;
+        h.store.put('tasks', taskId, { ...task, maxAttempts: 1 });
+      }
       rpc('tasks_draft_start', { taskId, mode: 'confirm' });
       let oldCandidateId: string | undefined;
       for (let i = 0; i < 100; i++) {
@@ -243,6 +255,76 @@ for (const mode of [
         const candidates = h.store
           .all<Candidate>('candidates')
           .filter((c) => c.taskId === taskId && c.purpose === 'implementation');
+        if (mode === 'reserved review') {
+          assert.equal(round, 2);
+          assert.equal(view.attemptBudget.used, 2);
+          assert.equal(view.attemptBudget.remaining, 0);
+          assert.equal(view.attemptBudget.reserved, false);
+          assert.equal(view.reviews.length, 1);
+          assert.notEqual(view.task.status, 'FAILED');
+          return;
+        }
+        if (mode === 'infra budget') {
+          assert.equal(reviewerRuns, 2);
+          assert.equal(view.task.status, 'FAILED');
+          assert.equal(view.attemptBudget.used, 1);
+          assert.equal(view.attemptBudget.remaining, 1);
+          assert.equal(view.attemptBudget.infrastructure, 2);
+          assert.ok(view.reviewRetry);
+          assert.equal(view.attemptExtension, undefined);
+          return;
+        }
+        if (mode === 'attempt extension') {
+          const read = () => rpc('tasks_get', { taskId });
+          const p = app.flow.get(taskId);
+          assert.equal(view.task.status, 'FAILED');
+          assert.equal(view.task.phase, 'REVIEW');
+          assert.equal(view.attemptBudget.remaining, 0);
+          assert.ok(view.attemptExtension);
+          const args = { taskId, revision: view.attemptExtension.revision };
+          const extend = () => rpc('task_attempt_extend', args);
+          assert.throws(() => app.dispatch(owner, 'task_attempt_extend', args, 'cli'));
+          assert.throws(() =>
+            app.dispatch(
+              { ...owner, role: 'coordinator' },
+              'task_attempt_extend',
+              args,
+              'command_center',
+              'local',
+            ),
+          );
+          assert.throws(() => rpc('task_attempt_extend', { ...args, revision: 'stale' }));
+          for (const patch of [
+            { spentMs: view.task.maxMs },
+            { stopRequested: 'cancel' },
+            { inputSeq: view.task.inputSeq + 1 },
+            { error: 'execution budget exhausted' },
+          ]) {
+            h.store.put('tasks', taskId, { ...view.task, ...patch });
+            assert.equal(read().attemptExtension, undefined);
+            assert.throws(extend);
+          }
+          h.store.put('tasks', taskId, view.task);
+          const check = h.store.get<CheckRun>('checks', p.checkIds[0])!;
+          h.store.put('checks', check.id, { ...check, ineligibleAt: Date.now() });
+          assert.throws(extend);
+          h.store.put('checks', check.id, check);
+          writeFileSync(join(view.task.workspace, 'changed.md'), 'changed');
+          assert.throws(extend);
+          rmSync(join(view.task.workspace, 'changed.md'));
+          assert.deepEqual(extend(), { taskId, status: 'QUEUED' });
+          assert.throws(extend);
+          assert.equal(read().task.spentMs, view.task.spentMs);
+          assert.equal(read().task.maxAttempts, 2);
+          assert.equal(read().attemptBudget.remaining, 1);
+          for (let i = 0; i < 12 && !read().reviews.length; i++) await tickAndWait(app);
+          assert.equal(read().reviews.length, 1);
+          assert.equal(round, 1);
+          assert.equal(app.flow.get(taskId).candidateId, p.candidateId);
+          assert.deepEqual(app.flow.get(taskId).checkIds, p.checkIds);
+          assert.equal(read().attemptBudget.used, 2);
+          return;
+        }
         if (mode === 'review retry') {
           assert.equal(view.task.status, 'FAILED');
           assert.equal(view.reviewTimeoutRetries, 1);

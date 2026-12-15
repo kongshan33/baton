@@ -1,3 +1,4 @@
+import { splitBudget } from '../domain/attempt-budget.js';
 import { validateChangePlan, type ChangePlan } from '../domain/change-trace.js';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -2345,6 +2346,7 @@ export class ContractBuilder {
         });
       }
 
+      if (splitBudget(task)) task.separateAttemptBudget = true;
       // F10 chat drafts (including split drafts) only had a developer override.
       // Apply the new review default once, at first authorization, never on resume.
       if (

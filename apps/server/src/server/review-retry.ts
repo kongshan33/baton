@@ -1,3 +1,4 @@
+import { attemptBudget } from '../domain/attempt-budget.js';
 import type { Core } from '../core/core.js';
 import { collectGateFacts, evaluateGate } from '../core/gate.js';
 import { hash } from '../domain/hash.js';
@@ -21,7 +22,7 @@ export function reviewRetryView(
   t: Task,
   p: Pipeline | undefined,
   retries: number | undefined,
-  attemptCount: number,
+  exhausted: boolean,
 ) {
   if (
     retries === undefined ||
@@ -52,7 +53,7 @@ export function reviewRetryView(
         "SELECT 1 FROM authorizations WHERE task_id=? AND spec_version=? AND json_extract(doc,'$.checkSetVersion') IS ?",
       )
       .get(t.id, t.specVersion, p.checkSetVersion ?? null) ||
-    attemptCount >= t.maxAttempts ||
+    exhausted ||
     (t.maxUnits !== null && t.units >= t.maxUnits) ||
     !p.checkIds.length ||
     p.checkIds.length !== p.checks.length ||
@@ -113,7 +114,7 @@ export function retryReview(
   const p = store.get<Pipeline>('pipelines', t.id);
   const attempts = core.facts(t.id).attempts;
   const retries = reviewTimeoutRetries(directory, t, p, attempts);
-  const offer = reviewRetryView(store, t, p, retries, attempts.length);
+  const offer = reviewRetryView(store, t, p, retries, attemptBudget(t, attempts, p).exhausted);
   const stale = () =>
     new ApiError(
       409,

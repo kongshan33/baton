@@ -673,6 +673,7 @@ export interface Task {
   /** Formal task reviews only. Without this override phaseMs remains the authorized limit. */
   reviewAttemptMs?: number;
   maxAttempts: number;
+  separateAttemptBudget?: boolean;
   repairRounds: number;
   maxRepairs: number;
   maxUnits: number | null;
@@ -776,6 +777,9 @@ export interface Attempt {
   units: number;
   sessionId: string | null;
   failureKind?: FailureKind;
+  /** Set by the controller after a classified, stopped failure. Survives pipeline revisions. */
+  infrastructureCharge?: 'timeout' | 'infra';
+  postRepairReserve?: boolean;
   /** Frozen candidate for a formal review, absent on probes and legacy attempts. */
   candidateId?: string;
   /** Inputs the executor was chosen from (R4.2); routingDecisionId arrives with P6-c. */

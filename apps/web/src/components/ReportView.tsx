@@ -1,3 +1,4 @@
+import { AttemptExtension, type BudgetDetail } from './AttemptBudget';
 import { ReportDecision, decisionLabel } from './ReportDecision';
 import { ReportReview } from './ReportReview';
 import { INDEPENDENCE_LABELS } from './gateLabels';
@@ -512,22 +513,24 @@ function ReportScreen({
     gcTime: 0,
     retry: false,
     queryFn: ({ signal }) =>
-      api<{
-        task?: Task;
-        execution?: ExecutionView | null;
-        progress?: TaskStageProgress;
-        activity?: Array<{ at: number; label: string }>;
-        reviewTimeoutRetries?: number;
-        reviewRetry?: ReviewRetryOffer;
-        requests?: Array<{
-          id: string;
-          taskId: string;
-          kind?: string;
-          status: string;
-          specVersion: number;
-        }>;
-        humanAcceptance?: { required: boolean; candidateId: string | null; approved: boolean };
-      }>('tasks_get', { taskId }, signal),
+      api<
+        BudgetDetail & {
+          task?: Task;
+          execution?: ExecutionView | null;
+          progress?: TaskStageProgress;
+          activity?: Array<{ at: number; label: string }>;
+          reviewTimeoutRetries?: number;
+          reviewRetry?: ReviewRetryOffer;
+          requests?: Array<{
+            id: string;
+            taskId: string;
+            kind?: string;
+            status: string;
+            specVersion: number;
+          }>;
+          humanAcceptance?: { required: boolean; candidateId: string | null; approved: boolean };
+        }
+      >('tasks_get', { taskId }, signal),
     refetchInterval: (q) =>
       isExecuting(q.state.data?.execution) || q.state.data?.task?.stopRequested === 'cancel'
         ? 2000
@@ -1012,6 +1015,16 @@ function ReportScreen({
                   </p>
                 )}
                 {errorSummary && <p className={s.failure}>{errorSummary}</p>}
+                {!waitingForStop &&
+                  task?.status === 'FAILED' &&
+                  taskDetailQuery.data?.attemptExtension && (
+                    <AttemptExtension
+                      key={taskDetailQuery.data.attemptExtension.revision}
+                      taskId={taskId}
+                      projectId={project.id}
+                      offer={taskDetailQuery.data.attemptExtension}
+                    />
+                  )}
                 {progressFailure && !!taskDetailQuery.data?.activity?.length && (
                   <p className={s.needLine}>
                     {taskDetailQuery.data.activity

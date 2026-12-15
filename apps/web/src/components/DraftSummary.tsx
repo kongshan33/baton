@@ -1,3 +1,4 @@
+import { AttemptBudget } from './AttemptBudget';
 import { useId, useRef, type ReactNode } from 'react';
 import { cx } from '../cx';
 import { fieldSourceLabel, riskLevelLabel } from '../draft-model';
@@ -363,6 +364,14 @@ function Preflight({
             {risk} <Source source={draft.fieldSources?.riskLevel} />
           </dd>
         </div>
+        {draft.attemptBudget && (
+          <div>
+            <dt>{tr('执行预算', 'Attempts')}</dt>
+            <dd>
+              <AttemptBudget budget={draft.attemptBudget} draft />
+            </dd>
+          </div>
+        )}
         {checks.filter(prominent).map(renderCheck)}
         <div>
           <dt>{tr('交付目标', 'Delivery')}</dt>

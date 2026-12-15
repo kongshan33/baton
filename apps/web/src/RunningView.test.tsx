@@ -145,6 +145,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it('shows the remaining attempt budget while running', async () => {
+  renderRunning(
+    makeDetail({
+      attemptBudget: {
+        infraRetries: 1,
+        limit: 6,
+        used: 2,
+        remaining: 4,
+        separate: true,
+        infrastructure: 1,
+        reserved: true,
+        useReserve: false,
+        exhausted: false,
+      },
+    }),
+  );
+  expect(await screen.findByText(/常规执行剩余 4\/6 次/)).toHaveTextContent(
+    '超时及基础设施故障 1 次',
+  );
+});
+it('requires confirmation before adding an attempt', async () => {
+  const add = vi.fn(() => ({ taskId: 't-42', status: 'QUEUED' }));
+  renderRunning(
+    makeDetail({
+      task: makeTask({ status: 'FAILED', phase: 'REVIEW', activeRun: null }),
+      attemptExtension: { revision: 'bound', remainingMs: 1020000 },
+    }),
+    [],
+    { task_attempt_extend: add },
+  );
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole('button', { name: '追加执行次数' }));
+  expect(screen.getByText(/剩余约 17 分钟/)).toBeVisible();
+  expect(add).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: '确认追加 1 次并继续' }));
+  expect(add).toHaveBeenCalledExactlyOnceWith({ taskId: 't-42', revision: 'bound' });
+  expect(await screen.findByText(/已追加 1 次/)).toBeVisible();
+});
 describe('42.4.2 original decision', () => {
   const item: NeedsYouItem = {
     projectId: project.id,

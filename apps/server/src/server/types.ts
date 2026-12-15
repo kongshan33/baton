@@ -654,7 +654,11 @@ export interface DraftCapabilities {
   draftPrefillVersion: 1;
   draftIntents: DraftIntent[];
 }
+export type AttemptBudgetView = ReturnType<
+  typeof import('../domain/attempt-budget.js').attemptBudget
+>;
 export interface DraftView extends Partial<DraftAssessment> {
+  attemptBudget?: AttemptBudgetView;
   /** Present only for linked drafts. A null reason allows explicit confirmation. */
   repairReason?: string | null;
   revision?: string;

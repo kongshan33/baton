@@ -195,6 +195,8 @@ import {
   tickProjectMergeQueue,
 } from '../workflow/merge.js';
 import { reportActions, requireReportAction } from '../workflow/report-actions.js';
+import { attemptBudget } from '../domain/attempt-budget.js';
+import { extendAttempt, extensionOffer } from './attempt-extension.js';
 import { retryReview, reviewRetryView } from './review-retry.js';
 import { taskProgress, taskActivity } from './task-progress.js';
 import { reviewTimeoutRetries } from './review-timeout.js';
@@ -1325,6 +1327,7 @@ export class App {
         'merge_recover',
         'task_review_split',
         'task_review_retry',
+        'task_attempt_extend',
       ].includes(method)
     )
       throw new ApiError(409, 'service is draining');
@@ -2892,13 +2895,18 @@ export class App {
             p.role === 'owner' &&
             !p.taskIds &&
             channelOf(p) === 'local';
+          const budget = attemptBudget(t, f.attempts, pipeline);
           const reviews = this.store.all<Review>('reviews').filter((r) => r.taskId === t.id);
           const retries = reviewTimeoutRetries(this.directory, t, pipeline, f.attempts);
           return {
             task: linkedRepair && !canReadEvidence ? summary : t,
+            attemptBudget: budget,
+            attemptExtension: canReadEvidence
+              ? extensionOffer(this.store, t, pipeline, f.attempts)
+              : undefined,
             reviewTimeoutRetries: retries,
             reviewRetry: canReadEvidence
-              ? reviewRetryView(this.store, t, pipeline, retries, f.attempts.length)
+              ? reviewRetryView(this.store, t, pipeline, retries, budget.exhausted)
               : undefined,
             reviewSplit: reviewSplitView(
               this.store,
@@ -3148,6 +3156,22 @@ export class App {
         }
         this.flow.approve(a.taskId, a.candidateId, text(a.source, 'source'));
         return { approved: true };
+      },
+      task_attempt_extend: (ctx, a) => {
+        owner(ctx.principal);
+        requireCookieSession(ctx.cookieSession);
+        if (
+          !isCommandCenterUser(ctx) ||
+          ctx.principal.taskIds ||
+          channelOf(ctx.principal) !== 'local'
+        )
+          throw new ApiError(403, 'local project owner required');
+        return this.store.tx(() => {
+          const task = this.task(ctx.principal, text(a.taskId, 'taskId', 200));
+          return this.withCore(task.projectId, (core) =>
+            extendAttempt(core, task, ctx.principal.id, a.revision),
+          );
+        });
       },
       task_review_retry: (ctx, a) => {
         owner(ctx.principal);
@@ -3492,6 +3516,7 @@ export class App {
                 handoff,
                 revision: handoff.revision,
                 startFacts: gates.facts,
+                attemptBudget: attemptBudget(t, []),
                 ...(t.linkedRepair && { repairReason: gates.repairReason }),
                 ...(assessment
                   ? { summary: assessment.summary, readiness: assessment.readiness }
