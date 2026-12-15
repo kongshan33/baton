@@ -7,7 +7,6 @@ import type {
   ReportLocator,
   ResolveTarget,
   TaskStatusFilter,
-  WizardFirstInput,
 } from './types';
 /** Only the local user's choice is remembered as the last project (`project_select`). */
 export interface Remember {
@@ -74,7 +73,7 @@ type Page =
       first?: true;
     }
   // Memory only. Neither the owner nor this input goes in the URL or history state.
-  | { kind: 'onboarding'; projectId?: string; seed?: { owner: string; input: WizardFirstInput } }
+  | { kind: 'onboarding'; projectId?: string }
   | { kind: 'all-tasks'; filter?: TaskStatusFilter }
   | {
       kind: 'settings';

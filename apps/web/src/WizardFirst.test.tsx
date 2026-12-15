@@ -140,7 +140,7 @@ function open(
   };
 }
 const button = (name: string) => screen.findByRole('button', { name });
-const goal = () => screen.findByRole('textbox', { name: '第一件事的目标' });
+const goal = () => screen.findByRole('textbox', { name: '已保存的目标' });
 const receipt = (revision: number) => ({ projectId: 'p', revision, duplicate: false });
 const changes = { kind: 'changes' } as const;
 const inspection = { kind: 'inspection', inspectionId: prepared.inspectionId } as const;
@@ -156,7 +156,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe('42.7.1 first goal and recovery', () => {
+describe('42.7.1 project setup and saved goal recovery', () => {
   it('ignores a slow project response after switching to another permitted project', async () => {
     let release!: (view: WizardFirstView) => void;
     const slow = new Promise<WizardFirstView>((resolve) => {
@@ -173,23 +173,24 @@ describe('42.7.1 first goal and recovery', () => {
       history.replaceState(null, '', '/?onboarding=1&wizardProject=other');
       window.dispatchEvent(new PopStateEvent('popstate'));
     });
-    await button('保存目标并继续');
-    fireEvent.change(await goal(), { target: { value: 'second input' } });
+    await screen.findByRole('heading', { name: '项目设置' });
     await act(async () => {
       release(saved());
       await slow;
     });
-    expect(await goal()).toHaveValue('second input');
+    expect(screen.queryByText('Fix addition')).toBeNull();
+    expect(screen.queryByText('保存目标并继续')).toBeNull();
     expect(calls('wizard_get')).toEqual([{ projectId: 'other' }]);
     expect(calls('wizard_first_set')).toEqual([]);
   });
 
   it('closes the write controls when project access narrows during save', async () => {
-    const { calls } = open(() => noGoal, {
+    const { calls } = open(() => saved(), {
       wizard_first_set: () => {
         throw httpError(403, 'denied');
       },
     });
+    fireEvent.click(await button('编辑目标'));
     const save = await button('保存目标并继续');
     fireEvent.change(await goal(), { target: { value: 'unsaved' } });
     fireEvent.click(save);
@@ -199,7 +200,7 @@ describe('42.7.1 first goal and recovery', () => {
     expect(calls('wizard_get')).toHaveLength(1);
     expect(calls('wizard_first_set')).toHaveLength(1);
   });
-  it('18 → 34 keeps a keyboard choice in memory on a narrow reduced-motion console', async () => {
+  it('creates an ordinary draft from an empty Today without detouring through setup', async () => {
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: query === '(width < 1024px)' || query === '(prefers-reduced-motion: reduce)',
       addEventListener: vi.fn(),
@@ -210,25 +211,29 @@ describe('42.7.1 first goal and recovery', () => {
     projection.sections.acceptance!.items = [];
     const { calls } = open(
       () => noGoal,
-      { today_get: () => ({ ...empty, projection }) },
+      { today_get: () => ({ ...empty, projection }), tasks_submit: () => ({ id: 'new-draft' }) },
       '/?project=p',
     );
     const user = userEvent.setup();
-    const mode = await button('帮我修好');
-    mode.focus();
-    await user.keyboard('{Enter}');
-    expect(mode).toHaveAttribute('aria-pressed', 'true');
-    await user.type(screen.getByRole('textbox', { name: '用一句话描述目标' }), 'secret-free goal');
-    await user.click(await button('继续准备'));
-    await button('保存目标并继续');
-    expect(await goal()).toHaveValue('secret-free goal');
-    expect(screen.getByRole('radio', { name: '帮我修好' })).toBeChecked();
-    expect(readConsolePage()).toEqual({ kind: 'onboarding', projectId: 'p' });
-    expect(location.href).not.toContain('secret');
-    expect(history.state).toBeNull();
+    const send = await button('交给 Baton');
+    expect(send).toBeDisabled();
+    expect(screen.queryByText(/第一件事|继续准备/)).toBeNull();
+    expect(await button('帮我检查')).toBeEnabled();
+    await user.type(
+      screen.getByRole('textbox', { name: '用一句话描述目标' }),
+      'secret-free goal{Enter}',
+    );
+    await waitFor(() =>
+      expect(calls('tasks_submit')).toEqual([
+        { projectId: 'p', goal: 'secret-free goal', start: false, inputId: expect.any(String) },
+      ]),
+    );
+    expect(calls('wizard_first_get')).toEqual([]);
     expect(calls('wizard_first_set')).toEqual([]);
+    expect(calls('tasks_draft_start')).toEqual([]);
+    expect(location.href).not.toContain('secret');
   });
-  it('36 keeps form input across cancellation, TCC refusal and a manual path without auto-saving', async () => {
+  it('36 goes from picker cancellation and access refusal to manual repo setup without a goal', async () => {
     let attempts = 0;
     const { calls } = open(
       () => noGoal,
@@ -248,18 +253,71 @@ describe('42.7.1 first goal and recovery', () => {
       '/?onboarding=1',
     );
     const user = userEvent.setup();
-    await user.type(await goal(), 'keep');
+    await screen.findByRole('heading', { name: '选一个 Git 仓库' });
+    expect(screen.queryByRole('radio')).toBeNull();
     await user.click(await button('选择文件夹…'));
     expect(await screen.findByRole('alert')).toHaveTextContent('取消');
     await user.click(await button('选择文件夹…'));
     await screen.findByText(/无法打开或访问/);
-    expect(await goal()).toHaveValue('keep');
+    expect(screen.queryByText(/目标仍在|第一件事/)).toBeNull();
     expect(calls('projects_add')).toEqual([]);
     await user.type(screen.getByRole('textbox', { name: '仓库路径' }), '/mock{Enter}');
-    await button('保存目标并继续');
-    expect(await goal()).toHaveValue('keep');
+    await screen.findByRole('heading', { name: '项目设置' });
+    expect(calls('wizard_first_get')).toEqual([]);
+    expect(calls('tasks_submit')).toEqual([]);
     expect(calls('projects_add')).toEqual([{ path: '/mock', wizardSessionId: 's' }]);
     expect(calls('wizard_first_set')).toEqual([]);
+  });
+  it('adds only the project, rejects a mismatched receipt and safely retries without setup jobs', async () => {
+    let wrong = true;
+    const { calls, service } = open(
+      () => noGoal,
+      {
+        wizard_session_open: () => ({ wizardSessionId: 's', pickerAvailable: false, macOS: false }),
+        repo_scan_recent: () => ({
+          listed: 0,
+          items: [],
+          skippedRoots: [],
+          unreadable: 0,
+          limitHit: null,
+        }),
+        projects_add: () => existing,
+        wizard_advance: ({ from, action, projectId }) => {
+          if (from === 'agents' && wrong) {
+            wrong = false;
+            return { projectId: 'other', from, to: 'knowledge', action };
+          }
+          return {
+            projectId,
+            from,
+            to: from === 'setup' ? 'agents' : from === 'agents' ? 'knowledge' : 'done',
+            action,
+          };
+        },
+      },
+      '/?onboarding=1',
+    );
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole('textbox', { name: '仓库路径' }), '/mock{Enter}');
+    const only = await button('仅添加项目');
+    fireEvent.click(only);
+    fireEvent.click(only);
+    await screen.findByText('项目进度已变化，请刷新后核对。');
+    const first = calls('wizard_advance');
+    expect(first.map((c) => c.from)).toEqual(['setup', 'agents']);
+    expect(await button('跳过，继续配置 Agent')).toBeDisabled();
+    await user.click(only);
+    await screen.findByRole('textbox', { name: '用一句话描述目标' });
+    const advances = calls('wizard_advance');
+    expect(advances.slice(2, 4)).toEqual(first);
+    expect(advances.slice(2).map((c) => c.from)).toEqual(['setup', 'agents', 'knowledge']);
+    expect(advances.every((c) => c.projectId === 'p' && c.action === 'skip')).toBe(true);
+    expect(new Set(advances.map((c) => c.idempotencyKey)).size).toBe(3);
+    expect(calls('projects_add')).toHaveLength(1);
+    expect(calls('wizard_first_get')).toEqual([]);
+    expect(calls('wizard_first_set')).toEqual([]);
+    expect(calls('tasks_submit')).toEqual([]);
+    expect(executions(service).filter((c) => c.method !== 'wizard_advance')).toEqual([]);
   });
   it('34 follows the existing project in an already_added receipt without a second add', async () => {
     const { calls } = open(
@@ -277,7 +335,7 @@ describe('42.7.1 first goal and recovery', () => {
       '/?onboarding=1',
     );
     const user = userEvent.setup();
-    await user.type(await goal(), 'keep this goal');
+    await screen.findByRole('heading', { name: '选一个 Git 仓库' });
     const send = window.fetch;
     let adds = 0;
     vi.stubGlobal('fetch', (path: string, init?: RequestInit) => {
@@ -293,16 +351,15 @@ describe('42.7.1 first goal and recovery', () => {
     });
     await user.type(screen.getByRole('textbox', { name: '仓库路径' }), '/duplicate{Enter}');
     await user.click(await button('切换到已有项目'));
-    await button('保存目标并继续');
-    expect(await goal()).toHaveValue('keep this goal');
-    expect(calls('wizard_first_get')).toEqual([{ projectId: 'p' }]);
+    await screen.findByRole('textbox', { name: '用一句话描述目标' });
+    expect(calls('wizard_first_get')).toEqual([]);
     expect(adds).toBe(1);
     expect(calls('wizard_first_set')).toEqual([]);
   });
   it.each(['save', 'skip'])(
     '34 → 35 waits for the %s receipt and does not start jobs',
     async (action) => {
-      let current = noGoal;
+      let current = saved({ intent: 'complete', goal: 'existing goal' });
       let release!: () => void;
       const wait = new Promise<void>((done) => {
         release = done;
@@ -310,11 +367,12 @@ describe('42.7.1 first goal and recovery', () => {
       const { calls, service } = open(() => current, {
         wizard_first_set: async () => {
           await wait;
-          current = saved(original, 1, null, action === 'skip');
-          return receipt(1);
+          current = saved(original, 2, null, action === 'skip');
+          return receipt(2);
         },
         project_jobs_list: () => [{ id: 'j', kind: 'trial', projectId: 'p', state: 'interrupted' }],
       });
+      fireEvent.click(await button('编辑目标'));
       const send = await button(action === 'save' ? '保存目标并继续' : '跳过，保存草稿');
       fireEvent.click(screen.getByRole('radio', { name: '帮我修好' }));
       fireEvent.change(await goal(), { target: { value: original.goal } });
@@ -326,7 +384,7 @@ describe('42.7.1 first goal and recovery', () => {
           projectId: 'p',
           input: original,
           action,
-          expectedRevision: 0,
+          expectedRevision: 1,
           idempotencyKey: expect.any(String),
         },
       ]);
@@ -344,14 +402,16 @@ describe('42.7.1 first goal and recovery', () => {
   );
   it('rereads a lost receipt before allowing an explicit identical retry', async () => {
     let count = 0;
-    let current = noGoal;
+    let current = saved({ intent: 'complete', goal: 'old' });
     const { calls } = open(() => current, {
       wizard_first_set: () => {
-        current = saved({ intent: 'complete', goal: '' });
+        current = saved({ intent: 'complete', goal: '' }, 2);
         if (!count++) throw httpError(503, 'unconfirmed');
-        return { ...receipt(1), duplicate: true };
+        return { ...receipt(2), duplicate: true };
       },
     });
+    fireEvent.click(await button('编辑目标'));
+    fireEvent.change(await goal(), { target: { value: '' } });
     fireEvent.click(await button('保存目标并继续'));
     const retry = await button('按原请求重试');
     expect(calls('wizard_first_get')).toHaveLength(2);

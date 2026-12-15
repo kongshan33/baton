@@ -3,7 +3,6 @@ import { cx } from '../cx';
 import { useMotion } from '../hooks/useMotion';
 import { useI18n } from '../i18n';
 import type { Mood } from '../model';
-import type { DraftIntent } from '../types';
 import { GoalOrb } from './GoalOrb';
 import { DictationButton } from './DictationButton';
 import { Mascot } from './Mascot';
@@ -11,7 +10,6 @@ import s from './Hero.module.css';
 interface Props {
   mood: Mood;
   projected?: boolean;
-  empty?: boolean;
   disabled?: boolean;
   celebrating?: boolean;
   startedGoal?: string;
@@ -25,7 +23,6 @@ interface Props {
   onManual: () => void;
   onImport?: () => void;
   onInspect?: () => void;
-  onFirst?: (intent: DraftIntent) => void;
 }
 
 /** Only confirmed starts land in the running list. The actual row is never hidden or delayed. */
@@ -141,7 +138,6 @@ function GoalInput({
 export function Hero({
   mood,
   projected,
-  empty,
   disabled,
   celebrating,
   startedGoal,
@@ -152,7 +148,6 @@ export function Hero({
   onAsk,
   onImport,
   onInspect,
-  onFirst,
   busy,
   onManual,
 }: Props) {
@@ -160,14 +155,9 @@ export function Hero({
   const input = useRef<HTMLInputElement>(null);
   const manualLabel = tr('手工填写契约', 'Enter contract manually');
   const importLabel = tr('导入讨论', 'Import discussion');
-  const [intent, setIntent] = useState<DraftIntent>('complete');
-  const sendLabel = onFirst ? tr('继续准备', 'Continue setup') : tr('交给 Baton', 'Hand to Baton');
+  const sendLabel = tr('交给 Baton', 'Hand to Baton');
   const headline =
-    projected && canAsk
-      ? empty
-        ? tr('第一件事，想交给我做什么？', 'What should we start with?')
-        : tr('今天想完成什么？', 'What would you like to do today?')
-      : greeting;
+    projected && canAsk ? tr('今天想完成什么？', 'What would you like to do today?') : greeting;
   const blocked = busy || disabled;
   const manual = (
     <button
@@ -185,8 +175,7 @@ export function Hero({
   );
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!blocked && onFirst) onFirst(intent);
-    else if (!blocked && goal.trim()) onAsk();
+    if (!blocked && goal.trim()) onAsk();
   };
   return (
     <section className={cx(s.hero, projected && s.projected)}>
@@ -204,28 +193,8 @@ export function Hero({
         <form className={s.ask} autoComplete="off" onSubmit={submit}>
           {projected ? (
             <div className={s.mode}>
-              {onFirst ? (
-                (['complete', 'inspect', 'repair'] as const).map((choice, i) => (
-                  <button
-                    key={choice}
-                    type="button"
-                    disabled={blocked}
-                    aria-pressed={choice === intent}
-                    onClick={() => setIntent(choice)}
-                  >
-                    {
-                      [
-                        tr('帮我完成', 'Complete'),
-                        tr('帮我检查', 'Inspect'),
-                        tr('帮我修好', 'Repair'),
-                      ][i]
-                    }
-                  </button>
-                ))
-              ) : (
-                <strong>{tr('帮我完成', 'Complete a task')}</strong>
-              )}
-              {!onFirst && onInspect && (
+              <strong>{tr('帮我完成', 'Complete a task')}</strong>
+              {onInspect && (
                 <button type="button" onClick={onInspect} disabled={blocked}>
                   {tr('帮我检查', 'Check changes')}
                 </button>
@@ -264,7 +233,7 @@ export function Hero({
           <button
             className={s.send}
             type="submit"
-            disabled={blocked || (!onFirst && !goal.trim())}
+            disabled={blocked || !goal.trim()}
             aria-label={sendLabel}
             title={sendLabel}
           >

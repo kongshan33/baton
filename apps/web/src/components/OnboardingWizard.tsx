@@ -1,12 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { cx } from '../cx';
-import { useAction } from '../hooks/useAction';
+import { ACTION_TIMEOUT_MS, useAction } from '../hooks/useAction';
 import { tr as trLocale, useI18n, type Locale } from '../i18n';
 import b from '../styles/button.module.css';
-import type { AgentView, WizardFirstInput } from '../types';
-import { useConfirmLeave } from '../hooks/useConsolePage';
-import { FirstProject, GoalFields, type FirstContext } from './FirstProject';
+import type { AgentView } from '../types';
+import { FirstProject, type FirstContext } from './FirstProject';
 import { request } from './resolveRequest';
 import { ActionButton } from './ActionButton';
 import {
@@ -189,12 +188,14 @@ export interface ProjectJobItem {
 }
 
 export interface OnboardingWizardProps {
-  first?: FirstContext;
+  /** Only for old wizardProject links that may still own a saved goal. */
+  savedGoal?: FirstContext;
+  manualChoices?: boolean;
   /** Resume an existing incomplete wizard for this projectId. */
   initialProjectId?: string | null;
   /** Optional back/close callback when user already has active projects. */
   onClose?: () => void;
-  /** Called when finishing ("交代第一个任务") or switching to an already-added project. */
+  /** Called when finishing setup or switching to an already-added project. */
   onSelectProject: (projectId: string) => void;
   /** Optional link to open the Agent fleet view. */
   onOpenAgents?: () => void;
@@ -390,22 +391,21 @@ function formatJobProgress(job: ProjectJobItem): string | null {
 }
 
 export function OnboardingWizard(props: OnboardingWizardProps) {
-  const { first, initialProjectId } = props;
-  if (first && initialProjectId)
+  const { savedGoal, initialProjectId } = props;
+  if (savedGoal && initialProjectId)
     return (
       <FirstProject
         key={initialProjectId}
         projectId={initialProjectId}
-        context={first}
+        context={savedGoal}
         onClose={props.onClose}
-        legacy={<FourSteps {...props} first={undefined} manualChoices />}
+        legacy={<FourSteps {...props} />}
       />
     );
   return <FourSteps key={initialProjectId ?? ''} {...props} />;
 }
 
 function FourSteps({
-  first,
   manualChoices,
   initialProjectId = null,
   onClose,
@@ -413,17 +413,8 @@ function FourSteps({
   onOpenAgents,
   onOpenSettings,
   onProjectsChanged,
-}: OnboardingWizardProps & { manualChoices?: boolean }) {
+}: OnboardingWizardProps) {
   const { locale, tr } = useI18n();
-  const [input, setInput] = useState<WizardFirstInput>(
-    first?.seed ?? { intent: 'complete', goal: '' },
-  );
-  const inputRef = useRef(input);
-  inputRef.current = input;
-  const leave = useConfirmLeave(
-    !!first && !!input.goal,
-    tr('目标只保留在当前页面，确定离开？', 'Leave without saving the goal?'),
-  );
   const visit = useRef<AbortController | null>(null);
   useEffect(() => {
     visit.current = new AbortController();
@@ -432,19 +423,6 @@ function FourSteps({
       visit.current = null;
     };
   }, []);
-  function picked(pid: string) {
-    if (!first || !visit.current) return;
-    leave.current = false;
-    first.openPage(
-      {
-        kind: 'onboarding',
-        projectId: pid,
-        seed: { owner: first.identity.id, input: inputRef.current },
-      },
-      true,
-    );
-    onProjectsChanged?.();
-  }
   const [persistedStep, setPersistedStep] = useState<'repo' | WizardPersistedStep>(
     initialProjectId ? 'setup' : 'repo',
   );
@@ -507,6 +485,7 @@ function FourSteps({
   const [jobRetryError, setJobRetryError] = useState<string | null>(null);
 
   // Stable idempotency keys per payload
+  const addOnlyKeyRef = useRef<{ sig: string; key: string } | null>(null);
   const setupKeyRef = useRef<{ sig: string; key: string } | null>(null);
   const agentsKeyRef = useRef<{ sig: string; key: string } | null>(null);
   const advanceKeyRef = useRef<{ sig: string; key: string } | null>(null);
@@ -521,12 +500,15 @@ function FourSteps({
     return ref.current.key;
   };
 
-  const applySetupDefaults = useCallback((setup: RepoSetupInfo) => {
-    setSetupInfo(setup);
-    setSelectedBranch(setup.branch ?? '');
-    setPushAfterMerge(Boolean(setup.remote));
-    setRequireSigning(Boolean(setup.signing.required || setup.signing.hasSigningKey));
-  }, []);
+  const applySetupDefaults = useCallback(
+    (setup: RepoSetupInfo) => {
+      setSetupInfo(setup);
+      setSelectedBranch(setup.branch ?? '');
+      setPushAfterMerge(!manualChoices && Boolean(setup.remote));
+      setRequireSigning(Boolean(setup.signing.required || setup.signing.hasSigningKey));
+    },
+    [manualChoices],
+  );
 
   const refreshJobs = useCallback(async (pid: string) => {
     try {
@@ -820,7 +802,6 @@ function FourSteps({
         throw new Error(tr('没有收到有效的项目回执。', 'No valid project receipt.'));
       // Backend closes wizardSessionId when projects_add succeeds.
       sessionIdRef.current = null;
-      if (first) return picked(res.projectId);
       loadedProjectIdRef.current = res.projectId;
       setProjectId(res.projectId);
       setProjectRoot(res.root);
@@ -875,21 +856,21 @@ function FourSteps({
         await addRepoAction.run(res.root);
       } else if (res.status === 'not_git_repo') {
         setStep1Error(tr('该文件夹不是 Git 仓库。', 'This folder is not a Git repository.'));
-      } else if (first && (res.status === 'cancelled' || res.status === 'timeout')) {
+      } else if (res.status === 'cancelled' && !manualChoices) {
+        setStep1Error(null);
+      } else if (res.status === 'cancelled' || res.status === 'timeout') {
         setStep1Error(
           tr(
-            '选择已取消或超时。目标仍在本页，可以重选或手填路径。',
-            'Selection cancelled or timed out. Your goal is still here. Choose again or enter a path.',
+            '选择已取消或超时。可以重选或手填路径。',
+            'Selection cancelled or timed out. Choose again or enter a path.',
           ),
         );
       } else if (res.status === 'failed') {
         setStep1Error(
-          first
-            ? tr(
-                '无法打开或访问文件夹。目标仍在本页，请重选或手填路径。',
-                'Cannot open or access the folder. Your goal is still here. Choose again or enter a path.',
-              )
-            : res.reason || tr('打开系统文件夹选择框失败。', 'Failed to open folder picker.'),
+          tr(
+            '无法打开或访问文件夹。请重选或手填路径。',
+            'Cannot open or access the folder. Choose again or enter a path.',
+          ),
         );
       }
     } catch (e) {
@@ -974,6 +955,48 @@ function FourSteps({
     setPersistedStep('repo');
     setActiveStep(0);
   });
+
+  // One explicit choice to defer all configuration. Each skipped step has its own
+  // replayable receipt so a lost response cannot duplicate setup or run a job.
+  const addOnly = useAction(
+    async (id: string) => {
+      const visitSignal = visit.current?.signal;
+      if (!visitSignal || id !== projectId || persistedStep !== 'setup')
+        throw new Error(tr('请刷新项目状态。', 'Refresh the project status.'));
+      const key = stableKey(addOnlyKeyRef, id);
+      for (const [from, to] of [
+        ['setup', 'agents'],
+        ['agents', 'knowledge'],
+        ['knowledge', 'done'],
+      ] as const) {
+        visitSignal.throwIfAborted();
+        const receipt = await request<{
+          projectId: string;
+          from: string;
+          to: string;
+          action: string;
+        }>(
+          'wizard_advance',
+          { projectId: id, from, action: 'skip', idempotencyKey: key + '-' + from },
+          visitSignal,
+        );
+        if (
+          receipt?.projectId !== id ||
+          receipt.from !== from ||
+          receipt.to !== to ||
+          receipt.action !== 'skip'
+        )
+          throw new Error(
+            tr(
+              '项目进度已变化，请刷新后核对。',
+              'Setup progress changed. Refresh and check the project.',
+            ),
+          );
+      }
+    },
+    { timeoutMs: 3 * ACTION_TIMEOUT_MS, onSuccess: onSelectProject },
+  );
+  const addingOnly = addOnly.state === 'pending' || addOnly.state === 'ok';
 
   // Step 3 actions
   const confirmAgentsAction = useAction(async () => {
@@ -1106,16 +1129,10 @@ function FourSteps({
 
   const bubbleText = (() => {
     if (activeStep === 0) {
-      return tr(
-        '先告诉我要在哪个 Git 仓库里干活。',
-        'First, tell me which Git repository to work in.',
-      );
+      return tr('选择要添加的本地仓库。', 'Choose a local repository to add.');
     }
     if (activeStep === 1) {
-      return tr(
-        `${projectName || '项目'}的配置都按仓库读好了，你确认一次就行。`,
-        `Configuration for ${projectName || 'this project'} has been read from the repo—just confirm it once.`,
-      );
+      return tr(`项目：${projectName}`, `Project: ${projectName}`);
     }
     if (activeStep === 2) {
       return tr(
@@ -1129,7 +1146,7 @@ function FourSteps({
         'Optional final step: import project docs (marked as proposed first).',
       );
     }
-    return tr('准备好了，现在可以交代第一个任务。', 'All set! You can assign your first task now.');
+    return tr('项目已添加。', 'Project added.');
   })();
 
   if (resumeLoading) {
@@ -1171,7 +1188,7 @@ function FourSteps({
       )}
       {resumedBanner && <p className={s.note}>{resumedBanner}</p>}
 
-      {!first && activeStep <= 3 && (
+      {activeStep <= 3 && (
         <nav className={s.stepper} aria-label={tr('导入步骤', 'Import steps')}>
           {STEP_NAMES.flatMap((label, idx) => {
             const done = idx < currentPersistedIndex;
@@ -1221,12 +1238,7 @@ function FourSteps({
       {/* STEP 1: 选仓库 */}
       {activeStep === 0 && (
         <section className={s.card} aria-label={tr('第 1 步：选仓库', 'Step 1: Select Repository')}>
-          <h1>
-            {first
-              ? tr('先从一件事开始', 'Start with one goal')
-              : tr('选一个 Git 仓库', 'Select a Git repository')}
-          </h1>
-          {first && <GoalFields value={input} onChange={setInput} />}
+          <h1>{tr('选一个 Git 仓库', 'Select a Git repository')}</h1>
           <p className={s.lead}>
             {tr(
               'Baton 不会改你的主工作目录，每个任务都在独立的工作区里做。',
@@ -1281,7 +1293,7 @@ function FourSteps({
                       pendingLabel={tr('检查中', 'Checking')}
                       onClick={() => void addRepoAction.run(pathInput)}
                     >
-                      {tr('检查', 'Check')}
+                      {tr('下一步', 'Next')}
                     </ActionButton>
                   </div>
                 </div>
@@ -1332,13 +1344,13 @@ function FourSteps({
                           type="button"
                           className={s.repoBtn}
                           disabled={
-                            (item.imported && !(first && item.projectId)) ||
+                            (item.imported && !(manualChoices && item.projectId)) ||
                             pickerBusy ||
                             addRepoAction.state === 'pending'
                           }
                           onClick={() => {
-                            if (first && item.imported && item.projectId)
-                              return picked(item.projectId);
+                            if (item.imported && item.projectId)
+                              return onSelectProject(item.projectId);
                             setRelocatedRoot(null);
                             setPathInput(item.root);
                             void addRepoAction.run(item.root);
@@ -1439,7 +1451,7 @@ function FourSteps({
                         pendingLabel={tr('检查中', 'Checking')}
                         onClick={() => void addRepoAction.run(pathInput)}
                       >
-                        {tr('检查', 'Check')}
+                        {tr('下一步', 'Next')}
                       </ActionButton>
                     </div>
                   </div>
@@ -1455,9 +1467,7 @@ function FourSteps({
                     <button
                       type="button"
                       className={b.secondaryCompact}
-                      onClick={() =>
-                        first ? picked(existingProjectId) : onSelectProject(existingProjectId)
-                      }
+                      onClick={() => onSelectProject(existingProjectId)}
                     >
                       {tr('切换到已有项目', 'Switch to existing project')}
                     </button>
@@ -1474,13 +1484,35 @@ function FourSteps({
       {/* STEP 2: 项目设置 */}
       {activeStep === 1 && (
         <section className={s.card} aria-label={tr('第 2 步：项目设置', 'Step 2: Project Setup')}>
-          <h1>{tr('项目设置', 'Project setup')}</h1>
-          <p className={s.lead}>
-            {tr(
-              '都按仓库的现有配置填好了。没问题就确认一次，剩下的在后台准备。',
-              'Pre-filled from your repository settings. Confirm once and the rest will prepare in the background.',
+          <div className={s.sectionHeader}>
+            <h1>{tr('项目设置', 'Project setup')}</h1>
+            {manualChoices && projectId && !isLookBack && !resumeError && (
+              <ActionButton
+                type="button"
+                state={addOnly.state}
+                error={addOnly.error}
+                timedOut={addOnly.timedOut}
+                pendingLabel={tr('添加中', 'Adding')}
+                disabled={
+                  addingOnly ||
+                  [confirmSetupAction, skipSetupAction, cancelWizardAction].some(
+                    (action) => action.state === 'pending',
+                  )
+                }
+                onClick={() => void addOnly.run(projectId)}
+              >
+                {tr('仅添加项目', 'Add project only')}
+              </ActionButton>
             )}
-          </p>
+          </div>
+          {!isLookBack && (
+            <p className={s.lead}>
+              {tr(
+                '可以稍后配置分支、检查、Agent 和项目知识。',
+                'You can configure the branch, checks, agents and project knowledge later.',
+              )}
+            </p>
+          )}
 
           {isLookBack ? (
             <>
@@ -1724,6 +1756,7 @@ function FourSteps({
               <div className={s.acts}>
                 <ActionButton
                   type="button"
+                  disabled={addingOnly || addOnly.state === 'failed'}
                   state={confirmSetupAction.state}
                   error={confirmSetupAction.error}
                   timedOut={confirmSetupAction.timedOut}
@@ -1742,17 +1775,19 @@ function FourSteps({
                 <ActionButton
                   type="button"
                   variant="ghost"
+                  disabled={addingOnly || addOnly.state === 'failed'}
                   state={skipSetupAction.state}
                   error={skipSetupAction.error}
                   timedOut={skipSetupAction.timedOut}
                   pendingLabel={tr('跳过中', 'Skipping')}
                   onClick={() => void skipSetupAction.run()}
                 >
-                  {tr('跳过，稍后在设置里做', 'Skip for now')}
+                  {tr('跳过，继续配置 Agent', 'Skip to Agents')}
                 </ActionButton>
                 <ActionButton
                   type="button"
                   variant="ghost"
+                  disabled={addingOnly || addOnly.state === 'failed'}
                   state={cancelWizardAction.state}
                   error={cancelWizardAction.error}
                   pendingLabel={tr('取消中', 'Cancelling')}
@@ -2052,12 +2087,6 @@ function FourSteps({
             ✓
           </div>
           <h1>{tr(`${projectName || '项目'} 准备好了`, `${projectName || 'Project'} is ready`)}</h1>
-          <p className={s.lead}>
-            {tr(
-              '接下来只要一句话交代目标。合并、签名、推送都由 Baton 来，需要你决定时再叫你。',
-              'Just describe your goal in one sentence. Baton handles merging, signing, and pushing, and checks in when a decision is needed.',
-            )}
-          </p>
           {skippedSetup ? (
             <p className={cx(s.note, s.noteWarn)}>
               {tr(
@@ -2080,15 +2109,15 @@ function FourSteps({
           ) : hasActiveJobs ? (
             <p className={s.note}>
               {tr(
-                '后台仍在准备中，现在就可以交代任务，准备好之前任务会先停在草稿。',
-                'Background preparation is still running. You can assign a task now—it will stay in draft until preparation finishes.',
+                '项目仍在后台准备中，可以先进入项目。',
+                'You can open the project while setup continues in the background.',
               )}
             </p>
           ) : (
             <p className={s.note}>
               {tr(
-                '基础配置已就绪，可以开始交代第一个任务。',
-                'Basic setup is ready. You can assign your first task now.',
+                '可以随时在项目设置中调整配置。',
+                'You can change these options in Project Settings at any time.',
               )}
             </p>
           )}
@@ -2100,7 +2129,7 @@ function FourSteps({
                 if (projectId) onSelectProject(projectId);
               }}
             >
-              {tr('交代第一个任务', 'Assign first task')}
+              {tr('进入项目', 'Open project')}
             </button>
           </div>
         </section>

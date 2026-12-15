@@ -994,6 +994,75 @@ test('with reduced motion requested, nothing keeps animating', options, async ()
   });
 });
 test(
+  'project only skips optional setup without goals, jobs or task creation',
+  options,
+  async () => {
+    await withFixture('onboarding', async (f) => {
+      const context = await browser.newContext({
+        locale: 'zh-CN',
+        viewport: { width: 375, height: 812 },
+        reducedMotion: 'reduce',
+      });
+      try {
+        const { page, problems } = await open(context);
+        const methods: string[] = [];
+        page.on('request', (req) => {
+          if (req.method() === 'POST' && req.url() === f.host.url + '/api')
+            methods.push(req.postDataJSON().method);
+        });
+        await page.goto(f.link());
+        await page.getByRole('button', { name: /demo-repo/ }).click();
+        const only = page.getByRole('button', { name: '仅添加项目' });
+        await only.waitFor();
+        const box = await only.boundingBox();
+        assert.ok(box && box.x >= 0 && box.x + box.width <= 375);
+        await only.click();
+        const composer = page.getByLabel('用一句话描述目标');
+        await composer.waitFor();
+        await page.reload();
+        await composer.waitFor();
+        assert.equal(await page.getByText(/第一件事|继续准备/).count(), 0);
+        assert.equal(f.store.all('tasks').length, 0);
+        assert.equal(methods.filter((m) => m === 'projects_add').length, 1);
+        assert.equal(methods.filter((m) => m === 'wizard_advance').length, 3);
+        // Add another project from Today as an existing owner, using the path input.
+        await page.setViewportSize({ width: 1360, height: 900 });
+        const second = resolve(f.dir, 'second-project');
+        execFileSync('git', [
+          'clone',
+          '--quiet',
+          '--local',
+          resolve(f.dir, 'home', 'Code', 'demo-repo'),
+          second,
+        ]);
+        const selector = page.getByLabel('当前项目');
+        await selector.selectOption('');
+        await page.getByRole('heading', { name: '选一个 Git 仓库' }).waitFor();
+        assert.equal(await page.getByRole('radio').count(), 0);
+        await page.getByLabel('仓库路径', { exact: true }).fill(second);
+        await page.getByRole('button', { name: '下一步', exact: true }).click();
+        await only.click();
+        await composer.waitFor();
+        assert.match(await selector.locator('option:checked').innerText(), /second-project/);
+        assert.equal(f.store.all('tasks').length, 0);
+        assert.equal(methods.filter((m) => m === 'projects_add').length, 2);
+        assert.equal(methods.filter((m) => m === 'wizard_advance').length, 6);
+        assert.deepEqual(
+          methods.filter((m) =>
+            /^(wizard_first_|tasks_submit|import_setup_confirm|wizard_agents_confirm|wizard_certify_retry|wizard_trial_retry|deps_cache_build)/.test(
+              m,
+            ),
+          ),
+          [],
+        );
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  },
+);
+test(
   'onboarding wizard imports a repo end-to-end, resumes after reload, shows agent gate & quota notice, with zero CSP violations',
   options,
   async () => {
@@ -1004,41 +1073,28 @@ test(
         await page.goto(f.link());
 
         // Step 1: opens automatically for wildcard owner with 0 projects, scans immediately without consent
-        await page.getByRole('heading', { name: '先从一件事开始' }).waitFor();
+        await page.getByRole('heading', { name: '选一个 Git 仓库' }).waitFor();
         const repoBtn = page.getByRole('button', { name: /demo-repo/ });
         await repoBtn.waitFor({ timeout: 10000 });
         await page.setViewportSize({ width: 375, height: 812 });
         await page.evaluate(() => document.fonts.ready);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
-        const seed = page.getByLabel('第一件事的目标');
+        assert.equal(await page.getByRole('radio').count(), 0);
+        assert.equal(await page.getByLabel('第一件事的目标').count(), 0);
         const scan = page.getByRole('button', { name: '重新扫描' });
         const path = page.getByLabel('仓库路径', { exact: true });
-        for (const field of [seed, scan, repoBtn, path]) {
+        for (const field of [scan, repoBtn, path]) {
           const box = await field.boundingBox();
           assert.ok(box && box.x >= 0 && box.x + box.width <= 375);
         }
-        await seed.fill('核对仓库说明');
-        await seed.press('Tab');
+        await scan.focus();
         await page.keyboard.press('Tab');
         assert.ok(await repoBtn.evaluate((el) => el === document.activeElement));
         await page.keyboard.press('Enter');
-        await page.getByRole('button', { name: '保存目标并继续' }).waitFor();
-        assert.equal(await seed.inputValue(), '核对仓库说明');
+        await page.getByRole('heading', { name: '项目设置' }).waitFor();
+        assert.equal(await page.getByText('保存目标并继续').count(), 0);
         assert.equal(f.store.all('tasks').length, 0);
-
-        // Resume a four-step import confirmed through the same local Web session.
-        const projectId = new URL(page.url()).searchParams.get('wizardProject');
-        assert.ok(projectId);
-        const setup = await page.request.post(f.host.url + '/api', {
-          headers: { Origin: f.host.url },
-          data: {
-            method: 'import_setup_confirm',
-            params: { projectId, idempotencyKey: 'legacy-setup' },
-          },
-        });
-        assert.equal(setup.status(), 200);
-        await page.reload();
-        await page.getByRole('button', { name: '继续原四步向导' }).click();
+        await page.getByRole('button', { name: '跳过，继续配置 Agent' }).click();
 
         // Step 3: Agent -> shows no verified developer warning and CERTIFY_QUOTA_NOTICE
         await page.getByRole('heading', { name: 'Agent' }).waitFor();
@@ -1051,7 +1107,6 @@ test(
 
         // Reload page -> resumes at Step 3 (Agent)
         await page.reload();
-        await page.getByRole('button', { name: '继续原四步向导' }).click();
         await page.getByText('接着上次的进度：第 3 步「Agent」').waitFor({ timeout: 10000 });
         await page.getByRole('heading', { name: 'Agent' }).waitFor();
 
@@ -1064,7 +1119,7 @@ test(
         // Step 4 -> Completion ready view -> Console
         await page.getByRole('button', { name: '完成' }).click();
         await page.getByRole('heading', { name: 'demo-repo 准备好了' }).waitFor();
-        await page.getByRole('button', { name: '交代第一个任务' }).click();
+        await page.getByRole('button', { name: '进入项目' }).click();
         await page.getByRole('heading', { name: '今天想完成什么？' }).waitFor();
         await decisions(page).getByText('确认必需检查集合').waitFor();
         await page.getByLabel('用一句话描述目标').waitFor();

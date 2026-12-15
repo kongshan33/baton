@@ -386,8 +386,8 @@ describe('OnboardingWizard (Task 29.9)', () => {
     await user.click(screen.getByRole('button', { name: '完成' }));
     expect(await screen.findByRole('heading', { name: 'shop-web 准备好了' })).toBeInTheDocument();
 
-    // Click 交代第一个任务 -> transitions into Console
-    await user.click(screen.getByRole('button', { name: '交代第一个任务' }));
+    // Click 进入项目 -> transitions into Console
+    await user.click(screen.getByRole('button', { name: '进入项目' }));
     expect(await screen.findByRole('heading', { name: /今天交给 Baton 什么/ })).toBeInTheDocument();
   });
 
@@ -650,7 +650,7 @@ describe('OnboardingWizard (Task 29.9)', () => {
 
     // Paste path -> 409 already_added -> shows switch button
     await user.type(screen.getByLabelText('仓库路径'), '/Users/river/Code/existing');
-    await user.click(screen.getByRole('button', { name: '检查' }));
+    await user.click(screen.getByRole('button', { name: '下一步' }));
     expect(await screen.findByText('该仓库已作为项目添加。')).toBeInTheDocument();
 
     // Click switch button -> returns to ExistingRepo console

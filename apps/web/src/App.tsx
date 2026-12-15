@@ -202,13 +202,13 @@ export function App() {
         ? (pendingWizards.data.find((w) => w.projectId !== dismissedPendingId) ?? null)
         : null;
     const wizardId = page.kind === 'onboarding' ? page.projectId : pending?.projectId;
-    const first = localWizardOwner(user, wizardId);
+    const canConfigure = localWizardOwner(user, wizardId);
     const onboarding = page.kind === 'onboarding';
     if (
       (onboarding ||
         (!project && isWildcardOwner) ||
         (pending && !wanted && page.kind === 'home' && !needsSession)) &&
-      ((!first && user.channelClass) || identity.error || projects.error)
+      ((!canConfigure && user.channelClass) || identity.error || projects.error)
     ) {
       return (
         <main className={s.standalone}>
@@ -218,8 +218,8 @@ export function App() {
     }
     if (
       project &&
-      !(first && onboarding) &&
-      (!pending || needsSession || page.need || (first && (wanted || page.kind !== 'home')))
+      !(canConfigure && onboarding) &&
+      (!pending || needsSession || page.need || (canConfigure && (wanted || page.kind !== 'home')))
     )
       return (
         <Console
@@ -236,19 +236,19 @@ export function App() {
     const setupPage = page.kind === 'agents' || onboarding ? page : { kind: 'onboarding' as const };
     return (
       <AppShell
-        page={isWildcardOwner || first ? setupPage : page}
+        page={isWildcardOwner || canConfigure ? setupPage : page}
         project={
-          first && onboarding
+          canConfigure && onboarding
             ? wizardId
               ? activeProjects.find((p) => p.id === wizardId)
               : project
             : undefined
         }
-        projects={first && onboarding ? activeProjects : undefined}
+        projects={canConfigure && onboarding ? activeProjects : undefined}
         onNavigate={openPage}
         canSelect={isWildcardOwner}
         connection={
-          isWildcardOwner || first
+          isWildcardOwner || canConfigure
             ? { text: '', connected: true }
             : { text: tr('没有可访问的项目', 'No accessible projects'), connected: false }
         }
@@ -262,26 +262,21 @@ export function App() {
             }
           />
         ) : (
-          (isWildcardOwner || first) &&
+          (isWildcardOwner || canConfigure) &&
           (pendingWizards.isPending && isWildcardOwner && !onboarding ? (
             <p>{tr('正在加载…', 'Loading…')}</p>
           ) : (
             <OnboardingWizard
               key={scope}
               initialProjectId={wizardId ?? null}
-              first={
-                first && !identity.error && !projects.error
-                  ? {
-                      identity: user,
-                      projects: projects.data,
-                      openPage,
-                      seed:
-                        onboarding && page.seed?.owner === user.id ? page.seed.input : undefined,
-                    }
+              manualChoices={canConfigure}
+              savedGoal={
+                canConfigure && onboarding && page.projectId
+                  ? { identity: user, projects: projects.data, openPage }
                   : undefined
               }
               onClose={
-                project && first
+                project && canConfigure
                   ? () => {
                       if (wizardId) setDismissedPendingId(wizardId);
                       openPage({ kind: 'home' });

@@ -69,7 +69,7 @@ export function AppShell({
     'all-tasks': tr('全部任务', 'All tasks'),
     agents: tr('Agent 舰队', 'Agent Fleet'),
     settings: tr('设置', 'Settings'),
-    onboarding: tr('导入项目', 'Import project'),
+    onboarding: tr('添加项目', 'Add project'),
     draft: tr('任务草稿', 'Task draft'),
     task: tr('任务', 'Task'),
     running: tr('进行中', 'In progress'),

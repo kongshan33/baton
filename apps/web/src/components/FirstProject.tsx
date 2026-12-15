@@ -17,10 +17,9 @@ export interface FirstContext {
   identity: IdentityView;
   projects: ProjectView[];
   openPage: (page: ConsolePage, replace?: boolean) => void;
-  seed?: WizardFirstInput;
 }
 
-export function GoalFields({
+function GoalFields({
   value,
   onChange,
   disabled,
@@ -51,7 +50,7 @@ export function GoalFields({
         ))}
       </div>
       <label className={f.field}>
-        {tr('第一件事的目标', 'First goal')}
+        {tr('已保存的目标', 'Saved goal')}
         <textarea
           autoComplete="off"
           maxLength={8192}
@@ -137,7 +136,7 @@ export function FirstProject({
 }) {
   const { tr } = useI18n();
   const client = useQueryClient();
-  const session = useFirstGoal(projectId, context.seed);
+  const session = useFirstGoal(projectId);
   const { snapshot, busy, ack, input, blocked, editing, error, refresh, conflict, reconcile } =
     session;
   const [old, setOld] = useState(false);
@@ -245,7 +244,7 @@ export function FirstProject({
       </header>
       <h1 tabIndex={-1} ref={heading}>
         {editing || !cp
-          ? tr('先从一件事开始', 'Start with one goal')
+          ? tr('恢复已保存的目标', 'Resume saved goal')
           : tr('只准备这次需要的内容', 'Prepare only what you need')}
       </h1>
       {busy && <p role="status">{tr('正在核对项目与目标…', 'Checking project and goal…')}</p>}
@@ -289,18 +288,6 @@ export function FirstProject({
               {cp && (
                 <button className={b.ghost} disabled={busy} onClick={() => reconcile(false)}>
                   {tr('放弃修改', 'Discard changes')}
-                </button>
-              )}
-              {!cp && context.identity.projects.includes('*') && (
-                <button
-                  className={b.ghost}
-                  disabled={busy}
-                  onClick={() => {
-                    leave.current = false;
-                    openPage({ kind: 'onboarding', seed: { owner: context.identity.id, input } });
-                  }}
-                >
-                  {tr('重选仓库', 'Choose another repository')}
                 </button>
               )}
             </div>

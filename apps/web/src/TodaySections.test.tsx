@@ -279,7 +279,7 @@ it.each([401, 403])(
   },
 );
 
-it('offers a first action only on a confirmed empty snapshot and keeps the goal on disconnect', async () => {
+it('offers the standard composer on a confirmed empty snapshot and keeps the goal on disconnect', async () => {
   const user = userEvent.setup();
   const p = props();
   p.projection.sections.acceptance = { items: [], nextCursor: null };
@@ -290,7 +290,6 @@ it('offers a first action only on a confirmed empty snapshot and keeps the goal 
       <>
         <Hero
           projected
-          empty
           canAsk
           goal="写一份使用说明"
           mood="idle"

@@ -30,18 +30,18 @@ async function optional<T>(promise: Promise<T>) {
 
 // One request at a time for one mounted project. Reconciliation is always
 // read-only. Only the user can replay the exact command with its original key.
-export function useFirstGoal(projectId: string, seed?: WizardFirstInput) {
+export function useFirstGoal(projectId: string) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [legacy, setLegacy] = useState(false);
   const [forbidden, setForbidden] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState<WizardFirstCommand>();
-  const [input, setInput] = useState<WizardFirstInput>(seed ?? { intent: 'complete', goal: '' });
+  const [input, setInput] = useState<WizardFirstInput>({ intent: 'complete', goal: '' });
   const [conflict, setConflict] = useState(false);
   const [ack, setAck] = useState<WizardFirstCommand['action']>();
   const [editing, setEditing] = useState(false);
-  const dirty = useRef(!!seed && (!!seed.goal || seed.intent !== 'complete'));
+  const dirty = useRef(false);
   const controller = useRef<AbortController | null>(null);
   const cp = snapshot?.view.saved.checkpoint;
 
@@ -105,6 +105,11 @@ export function useFirstGoal(projectId: string, seed?: WizardFirstInput) {
         throw error;
       }
       if (signal.aborted) return;
+      // Bookmarks can restore an existing handoff, never start a new first-goal flow.
+      if (!cp && view.saved.status === 'empty') {
+        setLegacy(true);
+        return;
+      }
       const next = view.saved.checkpoint;
       if (view.saved.status === 'unsupported') {
         setRetry(undefined);
@@ -173,8 +178,7 @@ export function useFirstGoal(projectId: string, seed?: WizardFirstInput) {
         setConflict(true);
       }
       if (next && !dirty.current) setInput({ goal: next.goal, intent: next.intent });
-      if (!next) setEditing(view.saved.status === 'empty');
-      else if (!dirty.current) setEditing(false);
+      if (!dirty.current) setEditing(false);
     } catch (error) {
       if (signal.aborted) return;
       if (denied(error)) {
