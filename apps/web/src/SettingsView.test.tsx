@@ -299,6 +299,137 @@ describe('SettingsView (Tasks 29.7 & 37.2)', () => {
     ).toBe(true);
   });
 
+  function missingDependencies() {
+    const checks = makeChecksResponse();
+    const deps: DepsGetResponse = {
+      projectId: sampleProject.id,
+      allowDependencyScripts: false,
+      targetRevision: checks.openProposal!.revision,
+      lockfiles: [
+        { ecosystem: 'npm', path: 'package-lock.json', hash: 'a'.repeat(64), state: null },
+      ],
+      caches: [],
+      lastLogRef: null,
+    };
+    checks.trials = checks.trials.map((trial) => ({
+      ...trial,
+      result: 'infra',
+      infra_reason: 'dependency_cache_missing',
+      lockfile_hash: deps.lockfiles[0].hash,
+      actions: ['retry', 'not_required'],
+      extraction: null,
+      failure_ids_json: null,
+    }));
+    return { checks, deps };
+  }
+
+  it('guides cache recovery without building, retrying or confirming on behalf of the user', async () => {
+    const { checks, deps } = missingDependencies();
+    const service = installService({
+      checks_get: (params) =>
+        params.items ? { previewDigest: 'preview' } : structuredClone(checks),
+      deps_get: () => structuredClone(deps),
+      deps_cache_build: () => {
+        deps.lockfiles[0].state = 'building';
+        return { jobId: 'build' };
+      },
+      checks_trial: () => ({ id: 'retry' }),
+      checks_confirm: () => ({ version: 1 }),
+    });
+    const user = userEvent.setup();
+    render(<SettingsView project={sampleProject} identity={sampleIdentity} onBack={vi.fn()} />);
+    const button = (name: string) => screen.getByRole('button', { name });
+    const optional = () => within(screen.getByTestId('check-item-npm:lint')).getByRole('checkbox');
+    await screen.findByText(/依赖缓存缺失，离线试跑无法执行/);
+    expect(screen.queryByText(/dependency_cache_missing|取消「设为必需」/)).not.toBeInTheDocument();
+    expect(screen.getByText(/会运行全部候选命令/)).toBeInTheDocument();
+    await user.click(optional());
+    expect(button('确认检查集合')).toBeDisabled();
+    await user.click(button('前往构建依赖缓存'));
+    expect(await screen.findByText('package-lock.json')).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '依赖缓存' })).toHaveFocus();
+    expect(service.calls.every((c) => c.method.endsWith('_get'))).toBe(true);
+    await user.click(button('构建依赖缓存'));
+    expect(await screen.findByText('构建中')).toBeInTheDocument();
+    deps.lockfiles[0].state = 'ready';
+    await user.click(button('刷新状态'));
+    await screen.findByText(/缓存已就绪。请返回/);
+    await user.click(button('返回检查与提议'));
+    await screen.findByText(/缓存已就绪。请点击/);
+    expect(optional()).not.toBeChecked();
+    expect(button('确认检查集合')).toBeDisabled();
+    expect(service.calls.filter((c) => !c.method.endsWith('_get')).map((c) => c.method)).toEqual([
+      'deps_cache_build',
+    ]);
+    await user.click(button('试跑检查'));
+    expect(service.calls.find((c) => c.method === 'checks_trial')?.params.items).toEqual([
+      { key: 'npm:build' },
+      { key: 'npm:lint' },
+    ]);
+    expect(button('确认检查集合')).toBeDisabled();
+    checks.trials = checks.trials.map((t) => ({
+      ...t,
+      id: 'new-' + t.id,
+      result: 'pass',
+      infra_reason: null,
+      actions: ['enable', 'not_required'],
+    }));
+    await user.click(button('刷新试跑结果'));
+    await waitFor(() => expect(button('确认检查集合')).toBeEnabled());
+    expect(optional()).not.toBeChecked();
+    expect(screen.queryByText(/缓存已就绪/)).not.toBeInTheDocument();
+    expect(service.calls.some((c) => c.method === 'checks_confirm')).toBe(false);
+    await user.click(button('确认检查集合'));
+    expect(service.calls.find((c) => c.method === 'checks_confirm')?.params.items).toEqual([
+      { key: 'npm:build', required: true },
+      { key: 'npm:lint', required: false },
+    ]);
+  });
+
+  it('rechecks current lockfiles on entry and refresh, without transferring choices to a new proposal', async () => {
+    const { checks, deps } = missingDependencies();
+    deps.lockfiles[0].state = 'ready';
+    installService({
+      checks_get: () => structuredClone(checks),
+      deps_get: () => structuredClone(deps),
+    });
+    const user = userEvent.setup();
+    render(<SettingsView project={sampleProject} identity={sampleIdentity} onBack={vi.fn()} />);
+    await screen.findByText(/缓存已就绪。请点击/);
+    expect(screen.queryByText('前往构建依赖缓存')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '确认检查集合' })).toBeDisabled();
+    const choice = screen.getAllByRole('checkbox')[0];
+    await user.click(choice);
+    checks.openProposal!.id = 'new-proposal';
+    deps.lockfiles[0].hash = 'b'.repeat(64);
+    await user.click(screen.getByRole('button', { name: '刷新试跑结果' }));
+    await screen.findByText(/请核对当前依赖缓存状态/);
+    expect(choice).toBeChecked();
+    expect(screen.queryByText(/缓存已就绪/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '确认检查集合' })).toBeDisabled();
+  });
+
+  it('ignores an older cache response when the user switches tabs while status is loading', async () => {
+    const { checks, deps } = missingDependencies();
+    let resolveOld!: (value: DepsGetResponse) => void;
+    const slow = new Promise<DepsGetResponse>((resolve) => {
+      resolveOld = resolve;
+    });
+    const old = structuredClone(deps);
+    deps.lockfiles[0].state = 'ready';
+    const read = vi.fn().mockReturnValueOnce(slow).mockResolvedValue(deps);
+    installService({ checks_get: () => checks, deps_get: read });
+    const user = userEvent.setup();
+    render(<SettingsView project={sampleProject} identity={sampleIdentity} onBack={vi.fn()} />);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(1));
+    await user.click(screen.getByRole('button', { name: '查看依赖缓存' }));
+    await screen.findByText('已就绪');
+    resolveOld(old);
+    await user.tab();
+    expect(screen.getByText('已就绪')).toBeInTheDocument();
+    expect(screen.queryByText('未构建')).not.toBeInTheDocument();
+  });
+
   it('supports deps cache build and install-scripts high-risk toggle with audit confirmation', async () => {
     let scriptsAllowed = false;
     const service = installService({

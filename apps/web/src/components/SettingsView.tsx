@@ -62,6 +62,7 @@ export interface CheckTrialView {
   failure_ids_json: string | null;
   suggestion?: string | null;
   infra_reason?: string | null;
+  lockfile_hash?: string | null;
   duration_ms?: number | null;
   actions?: string[];
   stale?: boolean;
@@ -373,6 +374,10 @@ interface DraftSelection {
   note?: string;
 }
 
+function missedCache(trial: CheckTrialView | undefined) {
+  return trial?.result === 'infra' && trial.infra_reason === 'dependency_cache_missing';
+}
+
 /**
  * Settings View (Task 29.7) & Project Policy & Blind Checks subview (Task 37.2).
  */
@@ -419,8 +424,10 @@ export function SettingsView({
   const { notify, toast } = useToast();
   const [checksBusy, setChecksBusy] = useState(false);
   const [selections, setSelections] = useState<Record<string, DraftSelection>>({});
+  const selectionSource = useRef<{ scope: string; trialIds: Map<string, string> } | null>(null);
 
   // --- Deps state ---
+  const depsRequest = useRef(0);
   const [depsData, setDepsData] = useState<DepsGetResponse | null>(null);
   const [depsLoading, setDepsLoading] = useState(false);
   const [depsError, setDepsError] = useState<string | null>(null);
@@ -463,17 +470,38 @@ export function SettingsView({
       const res = await api<ChecksGetResponse>('checks_get', { projectId: project.id });
       setChecksData(res);
       if (res.targetBranch) setBranchInput(res.targetBranch);
-      const nextSel: Record<string, DraftSelection> = {};
+      // A trip to Dependencies must keep edits for this proposal only. Never
+      // reuse a user's known-failure decision for a different trial.
+      const scope = JSON.stringify([
+        project.id,
+        res.targetBranch,
+        res.currentVersion,
+        res.openProposal?.id,
+        res.openProposal?.revision,
+        res.openProposal?.manifestDigest,
+      ]);
+      const previous = selectionSource.current;
+      const trialIds = new Map(res.trials.map((trial) => [trial.item_key, trial.id]));
+      selectionSource.current = { scope, trialIds };
       const byKey = new Map(res.items.map((i) => [i.key, i]));
       const list = res.openProposal?.detection.candidates ?? res.items;
-      for (const item of list) {
-        const existing = byKey.get(item.key);
-        nextSel[item.key] = {
-          required: existing ? existing.required : true,
-          knownFailure: Boolean(existing?.knownFailures?.length),
-        };
-      }
-      setSelections(nextSel);
+      setSelections((prev) => {
+        const next: Record<string, DraftSelection> = {};
+        for (const { key } of list) {
+          const existing = byKey.get(key);
+          const saved = previous?.scope === scope ? prev[key] : undefined;
+          next[key] =
+            saved && previous?.trialIds.get(key) === trialIds.get(key)
+              ? saved
+              : {
+                  required: saved?.required ?? existing?.required ?? true,
+                  knownFailure: Boolean(
+                    existing?.knownFailures?.length && existing.trialId === trialIds.get(key),
+                  ),
+                };
+        }
+        return next;
+      });
     } catch (e) {
       setChecksError(errorText(e));
     } finally {
@@ -482,15 +510,19 @@ export function SettingsView({
   }, [project.id]);
 
   const loadDeps = useCallback(async () => {
+    // A slow status read from Checks must not replace a newer build result.
+    const request = ++depsRequest.current;
     setDepsLoading(true);
     setDepsError(null);
     try {
       const res = await api<DepsGetResponse>('deps_get', { projectId: project.id });
-      setDepsData(res);
+      if (request === depsRequest.current) setDepsData(res);
     } catch (e) {
+      if (request !== depsRequest.current) return;
+      setDepsData(null);
       setDepsError(errorText(e));
     } finally {
-      setDepsLoading(false);
+      if (request === depsRequest.current) setDepsLoading(false);
     }
   }, [project.id]);
 
@@ -608,6 +640,36 @@ export function SettingsView({
     return map;
   }, [checksData]);
 
+  const cacheTrials = useMemo(
+    () =>
+      displayCandidates.flatMap(({ key }) => {
+        const trial = trialByKey.get(key);
+        return trial && !trial.stale && missedCache(trial) ? [trial] : [];
+      }),
+    [displayCandidates, trialByKey],
+  );
+  useEffect(() => {
+    if (section === 'checks' && cacheTrials.length) void loadDeps();
+  }, [section, cacheTrials, loadDeps]);
+
+  // Trial failures are historical. Only current lockfiles, not old cache rows,
+  // can establish whether the user needs to build before retrying.
+  const currentLocks =
+    !depsLoading && !depsData?.error && depsData?.projectId === project.id
+      ? depsData.lockfiles
+      : [];
+  const knownLocks =
+    cacheTrials.length > 0 &&
+    cacheTrials.every((trial) => currentLocks.some((lf) => lf.hash === trial.lockfile_hash));
+  const cacheReady = knownLocks && currentLocks.every((lf) => lf.state === 'ready');
+  const cacheBuilding = knownLocks && currentLocks.some((lf) => lf.state === 'building');
+  const cacheBlocks = cacheTrials.some((trial) => selections[trial.item_key]?.required !== false);
+  const confirmBlocked = cacheBlocks || checksBusy || checksLoading || !displayCandidates.length;
+  function goToSection(next: SettingsSection) {
+    setSection(next);
+    tabs.current?.querySelector<HTMLButtonElement>(`[data-section="${next}"]`)?.focus();
+  }
+
   const confirmIssues: string[] = [];
   if (checksData?.proposalStale) {
     confirmIssues.push(
@@ -634,7 +696,11 @@ export function SettingsView({
           `${item.command} trial result is stale; re-run the trial first.`,
         ),
       );
-    } else if (selection?.required !== false && !trial.actions?.includes('enable')) {
+    } else if (
+      !missedCache(trial) &&
+      selection?.required !== false &&
+      !trial.actions?.includes('enable')
+    ) {
       if (trial.actions?.includes('known_failure')) {
         if (!selection?.knownFailure)
           confirmIssues.push(
@@ -709,7 +775,7 @@ export function SettingsView({
   }
 
   async function handleConfirmChecks() {
-    if (!checksData || confirmIssues.length) return;
+    if (!checksData || confirmBlocked || confirmIssues.length) return;
     setChecksBusy(true);
     setChecksError(null);
     notify(null);
@@ -1107,6 +1173,7 @@ export function SettingsView({
         {SECTIONS.map((tab) => (
           <button
             key={tab.id}
+            data-section={tab.id}
             type="button"
             role="tab"
             tabIndex={section === tab.id ? 0 : -1}
@@ -1169,18 +1236,50 @@ export function SettingsView({
                 <button
                   type="button"
                   className={b.primaryCompact}
-                  disabled={
-                    checksBusy ||
-                    checksLoading ||
-                    !displayCandidates.length ||
-                    confirmIssues.length > 0
-                  }
+                  disabled={confirmBlocked || confirmIssues.length > 0}
                   onClick={() => void handleConfirmChecks()}
                 >
                   {tr('确认检查集合', 'Confirm Check Set')}
                 </button>
               </div>
             </div>
+
+            {cacheTrials.length > 0 && (
+              <div className={s.confirmBox}>
+                <div role="status">
+                  {cacheReady
+                    ? tr(
+                        '缓存已就绪。请点击「试跑检查」重新试跑。如果已启动，等完成后刷新试跑结果。',
+                        'Cache ready. Select Run Trial to retry. If already started, refresh the results once it finishes.',
+                      )
+                    : cacheBuilding
+                      ? tr(
+                          '依赖缓存正在构建。请等缓存就绪后重新试跑。',
+                          'The cache is building. Run the trial again when it is ready.',
+                        )
+                      : knownLocks
+                        ? tr(
+                            '依赖缓存缺失，离线试跑无法执行。请先构建缓存，再返回这里试跑。',
+                            'Offline trials need the missing dependency cache. Build it first, then return here to run the trial.',
+                          )
+                        : tr(
+                            '上次试跑缺少依赖。请核对当前依赖缓存状态，再重新试跑。',
+                            'The last trial lacked dependencies. Check the current cache status before retrying.',
+                          )}
+                </div>
+                <div className={s.actions}>
+                  <button
+                    type="button"
+                    className={b.secondaryCompact}
+                    onClick={() => goToSection('deps')}
+                  >
+                    {knownLocks && !cacheReady && !cacheBuilding
+                      ? tr('前往构建依赖缓存', 'Go to cache build')
+                      : tr('查看依赖缓存', 'View dependency cache')}
+                  </button>
+                </div>
+              </div>
+            )}
 
             {confirmIssues.map((issue, index) => (
               <p key={index} className={cx(s.notice, s.noticeWarn)}>
@@ -1198,9 +1297,19 @@ export function SettingsView({
             )}
 
             <p className={cx(s.notice, s.noticeWarn)}>
-              {tr(
-                CHECK_PRIVILEGE_NOTICE,
-                'These commands come from repository files and run with your user permissions',
+              <span>
+                {tr(
+                  CHECK_PRIVILEGE_NOTICE,
+                  'These commands come from repository files and run with your user permissions',
+                )}
+              </span>
+              {displayCandidates.length > 0 && (
+                <span>
+                  {tr(
+                    '「试跑检查」会运行全部候选命令，包括未设为必需的检查。',
+                    'Run Trial runs every candidate command, including optional checks.',
+                  )}
+                </span>
               )}
             </p>
 
@@ -1344,12 +1453,14 @@ export function SettingsView({
                                       )
                                     : trial.result === 'timeout'
                                       ? tr('试跑超时', 'Trial timed out')
-                                      : trial.result === 'infra'
-                                        ? tr(
-                                            `环境故障${trial.infra_reason ? `：${trial.infra_reason}` : ''}`,
-                                            `Infra error${trial.infra_reason ? `: ${trial.infra_reason}` : ''}`,
-                                          )
-                                        : tr('试跑中断', 'Trial interrupted')}
+                                      : missedCache(trial)
+                                        ? tr('上次试跑缺少依赖', 'Last trial lacked dependencies')
+                                        : trial.result === 'infra'
+                                          ? tr(
+                                              `环境故障${trial.infra_reason ? `：${trial.infra_reason}` : ''}`,
+                                              `Infra error${trial.infra_reason ? `: ${trial.infra_reason}` : ''}`,
+                                            )
+                                          : tr('试跑中断', 'Trial interrupted')}
                             </span>
                           )}
                         </div>
@@ -1479,6 +1590,29 @@ export function SettingsView({
               </button>
             </div>
 
+            {cacheTrials.length > 0 && (
+              <div className={s.actions}>
+                <span className={s.cardDesc}>
+                  {cacheReady
+                    ? tr(
+                        '缓存已就绪。请返回并点击「试跑检查」。',
+                        'Cache ready. Return to checks and select Run Trial.',
+                      )
+                    : tr(
+                        '构建后请刷新状态，等缓存就绪再返回试跑。',
+                        'Refresh the status after building. Return to run a trial once the cache is ready.',
+                      )}
+                </span>
+                <button
+                  type="button"
+                  className={b.secondaryCompact}
+                  onClick={() => goToSection('checks')}
+                >
+                  {tr('返回检查与提议', 'Return to checks')}
+                </button>
+              </div>
+            )}
+
             {depsLoading && !depsData ? (
               <p className={s.statusText}>
                 {tr('正在读取依赖缓存状态…', 'Loading dependency cache status…')}
@@ -1506,6 +1640,7 @@ export function SettingsView({
                     );
                     const state = lf.state ?? cache?.state ?? null;
                     const isHighlighted =
+                      cacheTrials.some((trial) => trial.lockfile_hash === lf.hash) ||
                       (ecosystem && ecosystem === lf.ecosystem) ||
                       (lockfileHash && lockfileHash === lf.hash);
                     return (
@@ -1544,7 +1679,7 @@ export function SettingsView({
                         <button
                           type="button"
                           className={b.primaryCompact}
-                          disabled={depsBusy || state === 'building'}
+                          disabled={depsBusy || depsLoading || state === 'building'}
                           onClick={() => void handleBuildDeps(lf.ecosystem, lf.hash)}
                         >
                           {state === 'building'
@@ -1592,7 +1727,7 @@ export function SettingsView({
                       <button
                         type="button"
                         className={b.secondaryCompact}
-                        disabled={depsBusy || c.state === 'building'}
+                        disabled={depsBusy || depsLoading || c.state === 'building'}
                         onClick={() => void handleBuildDeps(c.ecosystem, c.lockfileHash)}
                       >
                         {tr('构建依赖缓存', 'Build Cache')}
