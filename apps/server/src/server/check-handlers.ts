@@ -2,7 +2,7 @@ import { CheckSetError } from '../checks/sets.js';
 import { DependencyCacheError } from '../checks/deps.js';
 import type { App, RpcContext, RpcHandler, RpcHandlerMap } from './app.js';
 import { identityOf, isLocal } from './permissions.js';
-import { ApiError } from './types.js';
+import { ApiError, type WizardFirstView, type WizardFirstTrial } from './types.js';
 
 const DEPS_STATUS: Record<DependencyCacheError['code'], number> = {
   invalid: 400,
@@ -57,6 +57,73 @@ export function checkHandlers(app: App): RpcHandlerMap {
     if (typeof id !== 'string' || !id) throw new ApiError(400, 'projectId required');
     return app.project(ctx.principal, id).id;
   }
+  function trialBinding(ctx: RpcContext, id: string, request: WizardFirstTrial) {
+    // Reuse the owner-only projection before and after planning. Detection may
+    // yield, select a new proposal or resolve the same key to a different command.
+    const view: WizardFirstView = app.dispatch(
+      ctx.principal,
+      'wizard_first_get',
+      { projectId: id },
+      ctx.via,
+      ctx.cookieSession,
+    );
+    const cp = view.saved.checkpoint,
+      prep = view.preparation;
+    const { wizard, items } = request;
+    if (
+      !wizard ||
+      typeof wizard !== 'object' ||
+      Array.isArray(wizard) ||
+      Object.keys(wizard).length !== 3 ||
+      Object.keys(request).length !== 3 ||
+      !Array.isArray(items) ||
+      !items.length ||
+      items.some(
+        (item) =>
+          !item ||
+          typeof item.key !== 'string' ||
+          !item.key ||
+          item.key.startsWith('user:') ||
+          typeof item.command !== 'string' ||
+          !item.command ||
+          Object.keys(item).length !== 2,
+      )
+    )
+      throw new ApiError(400, 'invalid first trial', 'invalid_trial');
+    if (
+      !cp ||
+      cp.destination?.kind === 'draft' ||
+      !prep ||
+      !prep.revision ||
+      !prep.branch ||
+      cp.revision !== wizard.expectedRevision ||
+      prep.digest !== wizard.preparationDigest ||
+      !prep.openProposalId ||
+      prep.openProposalId !== wizard.proposalId ||
+      app.trials.active(id)
+    )
+      throw new ApiError(409, 'reload the current setup', 'wizard_first_changed');
+    const { openProposal, targetBranch, proposalStale } = app.checks.get(id);
+    if (
+      !openProposal ||
+      proposalStale ||
+      openProposal.id !== prep.openProposalId ||
+      openProposal.revision !== prep.revision ||
+      targetBranch !== prep.branch ||
+      openProposal.baseVersion !== (prep.checkSetVersion ?? 0) ||
+      !items.every((item) =>
+        openProposal.detection.candidates.some(
+          (c) => c.key === item.key && c.resolvedCommand === item.command,
+        ),
+      )
+    )
+      throw new ApiError(409, 'review the current proposal', 'check_set_changed');
+    return {
+      branch: targetBranch,
+      revision: prep.revision,
+      manifestDigest: openProposal.manifestDigest,
+    };
+  }
   return wrapHandlers({
     checks_detect: (ctx, a) => {
       if (identityOf(ctx.principal) !== 'user' || (!isLocal(ctx.via) && ctx.via !== 'mcp'))
@@ -70,7 +137,25 @@ export function checkHandlers(app: App): RpcHandlerMap {
     },
     checks_trial: async (ctx, a) => {
       const id = project(ctx, a.projectId);
+      const first: WizardFirstTrial | undefined = Object.hasOwn(a, 'wizard')
+        ? (a as WizardFirstTrial)
+        : undefined;
+      if (first) trialBinding(ctx, id, first);
       const target = await app.checks.trialPlan(id, a.items);
+      if (first) {
+        const current = trialBinding(ctx, id, first);
+        if (
+          target.branch !== current.branch ||
+          target.revision !== current.revision ||
+          target.manifestDigest !== current.manifestDigest ||
+          target.items.length !== first.items.length ||
+          target.items.some(
+            (item, i) =>
+              item.key !== first.items[i].key || item.resolvedCommand !== first.items[i].command,
+          )
+        )
+          throw new ApiError(409, 'review the current commands', 'check_set_changed');
+      }
       if (app.draining) throw new ApiError(409, 'service is draining', 'service_draining');
       project(ctx, id);
       return app.trials.start(id, target, target.items);

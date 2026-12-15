@@ -332,6 +332,12 @@ export interface WizardFirstBinding {
   expectedRevision: number;
   preparationDigest: string;
 }
+/** First-run trials bind the exact detected commands and proposal the owner reviewed. */
+export interface WizardFirstTrial {
+  projectId: string;
+  wizard: WizardFirstBinding & { proposalId: string };
+  items: { key: string; command: string }[];
+}
 export type WizardFirstCommand = {
   projectId: string;
   idempotencyKey: string;
