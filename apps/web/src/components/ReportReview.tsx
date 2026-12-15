@@ -3,7 +3,7 @@ import { useI18n } from '../i18n';
 import type { ReportDecisionView, ReportGate } from '../types';
 import type { ReportEvidenceCategory, TaskReportData } from './ReportView';
 import { GateRows, reviewPoints } from './ReportFindings';
-import { gateLevels } from './gateLabels';
+import { gateLevels, INDEPENDENCE_LABELS } from './gateLabels';
 import b from '../styles/button.module.css';
 import s from './ReportView.module.css';
 import d from './ReportDecision.module.css';
@@ -110,7 +110,13 @@ export function ReportReview(props: Props) {
   const { report, decision, criteria, showCode, onEvidence, location } = props;
   const { review } = decision;
   const unknown = tr('未知', 'Unknown');
-  const actual = review.actual?.join(' · ') || unknown;
+  const actual =
+    review.actual
+      ?.map((level) => {
+        const label = INDEPENDENCE_LABELS[level];
+        return Array.isArray(label) ? tr(...label) : unknown;
+      })
+      .join(' / ') || unknown;
   const required = review.required ?? unknown;
   const baseline = {
     passed: tr('通过', 'Passed'),
@@ -196,7 +202,7 @@ export function ReportReview(props: Props) {
   return (
     <div data-testid="decision-summary">
       <div className={warning ? d.warning : d.review}>
-        <strong>
+        <strong data-testid="report-independence-badge">
           {tr('审查独立性', 'Review independence')} · {tr('要求', 'Required')} {required} ·{' '}
           {tr('实际', 'Actual')} {actual}
         </strong>
@@ -239,13 +245,25 @@ export function ReportReview(props: Props) {
           </section>
           <section data-testid="report-review-focus">
             <h2>{tr('建议你看这里', 'Where to review')}</h2>
+            {review.actual?.some((level) => level !== 'L3') && (
+              <p>
+                {tr(
+                  '未证实模型族不同。若要求 L3，需补审。',
+                  'Different model families were not verified. L3 requires further review.',
+                )}
+              </p>
+            )}
             {points.length ? (
               <ul className={d.panel}>
                 {points.slice(0, 3).map(({ reason, behavior, files }, index) => (
                   <li key={index}>
                     <span className={d.detail}>{reason} · </span>
                     {behavior}
-                    {files.map(code)}
+                    {files.length ? (
+                      files.map(code)
+                    ) : (
+                      <span>{tr('未定位到文件', 'No file mapping')}</span>
+                    )}
                   </li>
                 ))}
               </ul>

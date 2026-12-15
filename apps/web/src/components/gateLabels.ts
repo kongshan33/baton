@@ -1,4 +1,11 @@
-import type { ReportGate } from '../types';
+import type { ReportGate, ReviewerIndependence } from '../types';
+
+export const INDEPENDENCE_LABELS: Record<'L0' | ReviewerIndependence, [string, string]> = {
+  L0: ['L0 · 同源审查', 'L0 · Same-origin review'],
+  L1: ['L1 · 独立会话', 'L1 · Separate session'],
+  L2: ['L2 · 不同工具', 'L2 · Different tool'],
+  L3: ['L3 · 异构模型族', 'L3 · Different model family'],
+};
 
 export const gateLevels: Record<ReportGate['gateLevel'], [string, string]> = {
   GATE_1_BOUNDARY: ['边界与防作弊', 'Scope and integrity'],

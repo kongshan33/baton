@@ -1,5 +1,6 @@
 import { ReportDecision, decisionLabel } from './ReportDecision';
 import { ReportReview } from './ReportReview';
+import { INDEPENDENCE_LABELS } from './gateLabels';
 import { reportExpired, useReportSession } from './ReportSession';
 import { CheckReceipts, ReportFindings, REDLINE_LABELS } from './ReportFindings';
 import { AuditReceipts, ProjectHistory, useDeliveryQuality } from './DeliveryQuality';
@@ -233,13 +234,6 @@ const EVIDENCE_TABS: { key: ReportEvidenceCategory; labelZh: string; labelEn: st
   { key: 'turns', labelZh: '每回合', labelEn: 'Turns' },
   { key: 'events', labelZh: '事件', labelEn: 'Events' },
 ];
-
-const INDEPENDENCE_LABELS: Record<'L0' | ReviewerIndependence, [string, string]> = {
-  L0: ['L0 · 同源审查', 'L0 · Same-origin review'],
-  L1: ['L1 · 独立会话', 'L1 · Separate session'],
-  L2: ['L2 · 不同工具', 'L2 · Different tool'],
-  L3: ['L3 · 异构模型族', 'L3 · Different model family'],
-};
 
 function formatTrailers(t: ReportTrailerPreview): string {
   return [

@@ -90,7 +90,7 @@ describe('42.4.3 report decisions', () => {
     ]);
     for (const text of [
       '要求 L3',
-      '实际 L2',
+      '实际 L2 · 不同工具',
       '基线 · 未通过',
       '缺证 · 复验记录',
       '偏差 · 未达到要求',
@@ -98,6 +98,9 @@ describe('42.4.3 report decisions', () => {
       'review-1',
     ])
       expect(details).toHaveTextContent(text);
+    expect(within(details).getByTestId('report-review-focus')).toHaveTextContent(
+      '未证实模型族不同',
+    );
     expect(within(details).getByTestId('report-gates').querySelectorAll('details')).toHaveLength(3);
     expect(screen.getByText('尚未确认合并后是否推送。')).toBeVisible();
     expect(screen.queryByText(/自动推送/)).toBeNull();
