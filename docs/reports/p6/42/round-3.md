@@ -91,3 +91,5 @@ A3 按仓库配置读取本轮 11 份 TypeScript 文件的语法和语义诊断�
 ## T · X r3.2
 
 2026-12-15 · 在 `f2fbec8` 上只发 C3。V 的 E01～06 暴露出新版验收卡仅列等级代号，且未逐项解释缺少文件定位。按 42.4.3 修复新版报告，保留原版和逐项证据，不改决策、授权或接口。限定 `apps/web/src/` 内受这些失败影响的展示及组件断言。按 `node tools/task-42.mjs C3 --ready` 交付。浏览器用例与集成由 A 在 T 处理，B3、D3 不重发。
+
+**T 接回 · r3.2**　2026-12-15，基线 `be6f0f46f362ddc16a2e4fec880d0b52d155fb8f`，`codex/42-r3.2-c` 的 `fa09a7370657fa4a9bc78b7dbc4ad01a67bce04e` 接为 `64b46dc2ee54242a57ed80ca8a62f3d2f13b6035`。变更限于 `apps/web/src/` 的 `ReportDecision.test.tsx`、`components/ReportReview.tsx`、`components/ReportView.tsx`、`components/gateLabels.ts`。42.4.3 的报告独立性标记和缺少文件定位说明恢复。E01～06、C3 组件定向通过，证据清除时实际等级显示未知，不能凭要求等级入队。共享接口不变，C 已停写。命令、失败批次和未验范围见 [T 复测](../42-verification/t-i7.3.md)，回到 A 的 i7.3 交接。

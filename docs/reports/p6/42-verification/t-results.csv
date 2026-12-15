@@ -1,0 +1,106 @@
+id,entry,test_name,v_log_line,repair_or_recheck,t_log_line_results,latest
+N01,node,normal task entry pairs acceptance receipts: change,953,本地交付前置条件,nt1:1 pass,pass
+N02,node,normal task entry pairs acceptance receipts: preserve,971,本地交付前置条件,nt1:2 pass,pass
+N03,node,normal task entry pairs acceptance receipts: already-green,989,本地交付前置条件,nt1:3 pass,pass
+N04,node,normal task entry pairs acceptance receipts: preparation-error,1007,本地交付前置条件,nt1:4 pass,pass
+N05,node,normal task entry pairs acceptance receipts: high-stable,1025,本地交付前置条件,nt1:5 pass,pass
+N06,node,normal task entry pairs acceptance receipts: high-survivor,1043,本地交付前置条件,nt1:6 pass,pass
+N07,node,normal task entry pairs acceptance receipts: high-flaky,1061,本地交付前置条件,nt1:7 pass,pass
+N08,node,normal task entry pairs acceptance receipts: new-test-file,1079,本地交付前置条件,nt1:8 pass,pass
+N09,node,normal task entry audits changed hunks: silent default,1097,本地交付前置条件,nt1:9 pass,pass
+N10,node,normal task entry audits changed hunks: authorized refactor,1115,本地交付前置条件,nt1:10 pass,pass
+N11,node,normal task entry audits changed hunks: authorized default,1133,本地交付前置条件,nt1:11 pass,pass
+N12,node,normal task entry audits changed hunks: orphan,1151,本地交付前置条件,nt1:12 pass,pass
+N13,node,normal task entry audits changed hunks: migration,1169,本地交付前置条件,nt1:13 pass,pass
+N14,node,normal task entry audits changed hunks: schema,1187,本地交付前置条件,nt1:14 pass,pass
+N15,node,normal task entry audits changed hunks: config,1205,本地交付前置条件,nt1:15 pass,pass
+N16,node,normal task entry audits changed hunks: vulnerability,1223,本地交付前置条件,nt1:16 pass,pass
+N17,node,normal task entry audits changed hunks: license,1241,本地交付前置条件,nt1:17 pass,pass
+N18,node,normal task entry audits changed hunks: missing snapshot,1259,本地交付前置条件,nt1:18 pass,pass
+N19,node,normal task entry reports bounded assurance and counts ci_failure as the first escape,1277,本地交付前置条件,nt1:19 pass,pass
+N20,node,normal task entry reports bounded assurance and counts revert as the first escape,1295,本地交付前置条件,nt1:20 pass,pass
+N21,node,normal task entry reports bounded assurance and counts hotfix as the first escape,1313,本地交付前置条件,nt1:21 pass,pass
+N22,delivery-handoff,"41.2 cross-project slot stays reserved until stop, then the queued task runs without a retry",1331,跨项目交付与派工时序,nt1:22 pass,pass
+N23,delivery-handoff,41.3.1 service responds and independent work proceeds before check release,1350,服务启动及慢检查隔离,nt1:23 fail | startup23:3 pass,pass
+N24,node,tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and advances QUEUED -> RUNNING,1369,路由通过后建工作区,nt2:1 pass,pass
+N25,node,App.tick() catches lazy worktree/pipeline failure and records a blocker instead of crashing,1387,路由通过后建工作区,nt2:2 fail | nt3:1 pass,pass
+N26,node,Scheduler.evaluate() and App.tick() respect project.workflow.developer when task has no developerPreference,1405,路由通过后建工作区,nt2:3 pass,pass
+N27,node,42.3.3 Web confirmation accepts racing retries once and fences a second decision,1423,本地交付前置条件,nt1:25 pass,pass
+N28,node,"42.3.3 Web start rejects late questions, superseded answers and a replaced policy",1442,本地交付前置条件,nt1:26 pass,pass
+N29,node,42.3.3 Web start rechecks reviewer evidence even when the draft revision is unchanged,1461,本地交付前置条件,nt1:27 pass,pass
+N30,node,draft start with green ordinary checks blocks delivery when the required acceptance test has no result,1480,本地交付前置条件,nt1:28 pass,pass
+N31,node,draft start with green ordinary checks blocks delivery when the required blind check has no result,1498,本地交付前置条件,nt1:29 pass,pass
+N32,node,"Claude author with only Claude reviewer blocks by default, then completes as same_source once locally enabled",1516,原派工请求专用答复,nt2:4 pass,pass
+N33,node,p6-web (29.11): draft_get startAvailability disables start with structured reasons and links,1534,两种模式均按服务端判断,nt2:5 pass,pass
+N34,node,42.4.2 menu and Web share one original result and revalidate again at redemption,1843,周期刷新和通知二次校验,nt2:6 fail | probe34:5 pass | nt3:2 pass,pass
+N35,node,Property 64e: only a confirmed build runs; ready cache mounts read-only and ready listeners fire,1853,依赖绑定基线,nt2:7 pass,pass
+N36,node,Property 67b: unconfirmed check set and open proposals block authorization without side effects; stale previewDigest is rejected,1869,本地交付前置条件,nt1:30 pass,pass
+N37,node,Property 70b: needs_you_list equals union over active projects and projects_list counts match section-17 predicates,1887,按事项核对独立追问,nt2:8 pass | counter37:3 pass,pass
+N38,node,42.1.1 a missing target then identity blocks just the original FIFO head across restart,1932,本地交付前置条件,nt1:31 pass,pass
+N39,node,42.5.1 Web settings returns and recovery writes cannot cross projects or sessions,1950,本地交付前置条件,nt1:32 pass,pass
+N40,node,"42.5.2 declining the proposed dependency never starts a build, even after replay",1968,锁文件和临时缓存收尾,nt2:9 pass,pass
+N41,node,42.5.2 a scoped build resumes only its original request across restart,1991,锁文件和临时缓存收尾,nt2:10 fail | nt3:3 pass,pass
+N42,node,42.5.2 no build when answer changes after approval,2012,拒绝通用回答及旧写入,nt2:11 pass,pass
+N43,node,"upgrade evaluates the sealed candidate, deduplicates observations and preserves original DONE evidence",2026,补齐规则所属项目,nt2:12 pass,pass
+N44,node,normal task entry: raise risk,2044,本地交付前置条件,nt1:33 pass,pass
+N45,node,normal task entry: base policy,2062,首审派出后失去第二人,nt1:34 fail | policy45:3 pass,pass
+N46,node,normal task entry: resume older candidate,2080,本地交付前置条件,nt1:35 pass,pass
+N47,node,normal task entry: same family,2098,本地交付前置条件,nt1:36 pass,pass
+N48,node,normal task entry: oversized diff,2116,本地交付前置条件,nt1:37 pass,pass
+N49,node,normal task entry: docs,2134,本地交付前置条件,nt1:38 pass,pass
+N50,node,normal task entry: base failure,2152,本地交付前置条件,nt1:39 pass,pass
+N51,node,normal task entry: accepted baseline,2170,本地交付前置条件,nt1:40 pass,pass
+N52,node,normal task entry: unstarted,2188,本地交付前置条件,nt1:41 pass,pass
+N53,node,P4 submit idempotency and new workspace policy do not interrupt existing task,2206,本地交付前置条件,nt1:42 pass,pass
+N54,node,"P4 HTTP, CLI and MCP share state; authentication, SSE and background loop",2224,按原时限复测,nt2:13 pass,pass
+N55,node,P4 external MCP protocol executes allowed tools and bounds timeouts,2241,按原时限复测,nt2:14 pass,pass
+N56,node,Task 37.1 (R33.1～R33.2): policy_status reads base .baton/policy.json and policy_trust requires command_center,2259,保留策略来源,nt2:15 pass,pass
+N57,chrome,"one-time link signs in and the page shows needs, tasks and the live connection",2284,今天分区与交互,chrome1:3 pass,pass
+N58,chrome,"""later"" cycles the cards and keeps keyboard focus",2298,今天分区与交互,chrome1:9 pass,pass
+N59,chrome,"legacy agent, needs and report links resolve within the project and through browser history",2311,今天分区与交互,chrome1:15 fail | chrome3:4 pass,pass
+N60,chrome,events from the service update the page without a reload,2324,今天分区与交互,chrome1:34 pass,pass
+N61,chrome,edited acceptance criteria survive a reload of the revision preview until cancellation,2338,今天分区与交互,chrome1:40 pass,pass
+N62,chrome,an open task detail refreshes in place on a project event,2351,今天分区与交互,chrome1:46 pass,pass
+N63,chrome,a blank manual draft persists the saved contract after reload and can be discarded,2364,今天分区与交互,chrome1:52 pass,pass
+N64,chrome,one sentence opens an editable draft and shows the coordinator availability after dispatch,2377,自动起草回退到手填,chrome1:58 fail | chrome3:10 fail | chrome5:3 fail | compose64:3 pass,pass
+N65,chrome,shared controls and headings use the desktop scale and readable secondary text,2390,桌面控件与可访问性,chrome1:77 fail | chrome3:30 pass | chrome5:36 pass,pass
+N66,chrome,touch layouts fit the viewport and keep controls usable in both languages,2416,双语触控与键盘焦点,chrome1:96 fail | chrome3:37 fail | chrome5:42 pass,pass
+N67,chrome,"motion follows the active phase, busy agent and executing queue head only",2429,稍后焦点与动效,chrome1:115 pass,pass
+N68,chrome,"onboarding wizard imports a repo end-to-end, resumes after reload, shows agent gate & quota notice, with zero CSP violations",2444,首屏边界和四步恢复,chrome1:121 fail | routeProbe:4 fail | chrome4:3 pass,pass
+N69,chrome,a randomly selected normal delivery opens from Needs You and retains its human audit after reload,2457,本地交付前置条件,chrome2:3 pass,pass
+N70,chrome,fleet certification through the native controller: quota,2475,脚本认证与原任务恢复,chrome2:9 pass,pass
+N71,chrome,fleet certification through the native controller: infra,2483,脚本认证与原任务恢复,chromeFleet:3 pass,pass
+N72,chrome,fleet certification through the native controller: auth,2491,脚本认证与原任务恢复,chromeFleet:9 pass,pass
+N73,chrome,fleet certification through the native controller: independent_developer_required,2499,脚本认证与原任务恢复,chromeFleet:15 pass,pass
+N74,chrome,fleet certification through the native controller: report_missing,2507,脚本认证与原任务恢复,chromeFleet:21 pass,pass
+N75,chrome,fleet certification through the native controller: review_contract_invalid,2515,脚本认证与原任务恢复,chromeFleet:27 pass,pass
+N76,chrome,fleet certification through the native controller: integration_changed,2523,脚本认证与原任务恢复,chromeFleet:33 pass,pass
+N77,chrome,"41.2 one task links Needs You, fleet, retry, busy reviewer and automatic recovery",2531,跨项目交付与派工时序,chrome2:15 fail | routeProbe:24 fail | chrome4:9 fail | chrome5:48 pass,pass
+W01,vitest,"handles branch redirect, signing retry, commit_message_resolve, push/retry-push, revert confirmation, and older merges link",55,原断言定向复测,wt1:21 pass,pass
+W02,vitest,submits a file-specific maintenance authorization only after an explicit save,68,原断言定向复测,wt1:1021 pass,pass
+W03,vitest,"supports developer model selector: auto default, uncertified disabled with link, quota warning, known & custom model validation",926,原断言定向复测,wt1:1023 pass,pass
+W04,vitest,"previews only the two branches, confirms the displayed snapshot once and follows its report",939,原断言定向复测,wt1:2056 pass,pass
+W05,vitest,opens the empty home entry without starting a task or guessing an unavailable provider,952,限定主区域的选择器,wt1:2057 pass,pass
+W06,vitest,opens the original entry from a native link without initiating a write,985,原断言定向复测,wt1:2082 pass,pass
+W07,vitest,"completes all 4 steps end-to-end, supports read-only look-back on completed steps, and shows agent gate + quota notices",1781,旧向导读回与分支检测,wt1:1049 fail | wt2:9 fail | wt3:9 fail | wt4:18 pass,pass
+W08,vitest,opens the bound candidate from Today without a view mutation or a delivery decision,2753,原断言定向复测,wt1:2021 pass,pass
+W09,vitest,"sends one scoped action per click, then restores the saved version from history",3115,原断言定向复测,wt1:2031 pass,pass
+W10,vitest,rejects missing view permission and removes stale actions on a denied refresh,3191,原断言定向复测,wt1:2038 pass,pass
+W11,vitest,retires a still-pending first read when a newer event arrives,3267,原断言定向复测,wt1:2039 pass,pass
+W12,vitest,reconciles contradictory account totals without announcing a false zero,3322,原断言定向复测,wt1:2040 pass,pass
+W13,vitest,"finds an inspection beyond the first saved page, only marks unread on explicit request",3384,原断言定向复测,wt1:2044 pass,pass
+W14,vitest,uses the selected project snapshot when the account page predates a new review,3460,原断言定向复测,wt1:2045 pass,pass
+W15,vitest,does not retry a timed out save before the authoritative read finishes,3536,原断言定向复测,wt1:2049 pass,pass
+W16,vitest,35 keeps ambiguous branches unselected and separates the baseline from detection,3612,旧向导读回与分支检测,wt1:61 fail | wt2:37 pass,pass
+E01,decision,"41.4.5 H7 current candidate, release evidence and narrow layout",48,报告等级与证据可用性,decision1:5 fail | decision2:7 pass,pass
+E02,decision,"41.4.5 K4 current candidate, release evidence and narrow layout",61,报告等级与证据可用性,decision1:8 fail | decision2:17 pass,pass
+E03,decision,"41.4.5 D9 current candidate, release evidence and narrow layout",74,报告等级与证据可用性,decision1:13 pass,pass
+E04,decision,41.4.5 shipping B8 report evidence,87,审查依据和缺失定位,decision1:29 pass,pass
+E05,decision,41.4.5 shipping M3 report evidence,105,审查依据和缺失定位,decision1:37 pass,pass
+E06,decision,41.4.5 shipping U6 report evidence,123,审查依据和缺失定位,decision1:40 fail | decision2:28 pass,pass
+E07,decision,41.4.5 shipping regression distinguishes an actual failed check,141,审查依据和缺失定位,decision1:45 pass,pass
+E08,decision,41.4.5 R1 missing target leaves rework available,159,拒绝无目标入队且可返工,decision1:50 pass,pass
+E09,decision,41.4.5 R2 recheck channel at submit,178,提交时核对通道和候选版本,decision1:54 pass,pass
+E10,decision,41.4.5 R3 recheck report version at submit,191,提交时核对通道和候选版本,decision1:58 pass,pass
+E11,decision,41.4.5 R4 rework stays bound to the candidate displayed before expiry,204,提交时核对通道和候选版本,decision1:62 pass,pass
+E12,decision,"41.4.5 N1-N3 cross-project item, invalid fingerprint, reconnect and expired link",214,跨项目原通知与失效,decision1:64 fail | decision2:44 pass,pass

@@ -8,9 +8,9 @@
 
 ## 任务 42 并行交接
 
-**42 调度**　r3.2
+**42 调度**　i7.3
 
-[任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。**42.8.1 未通过**，T 处理中。[V 首次回归](docs/reports/p6/42-verification/v-i7.2.md)已完成，按[本轮限定范围](docs/reports/p6/42/round-7.md#t-回交--r73)只修 V 的失败和中断，保留原始证据。
+[任务 42](docs/internals/specs/coordinator-command-center/tasks.md#task-42) · [并行手册](docs/internals/parallel-42.md) · [R36～R43](docs/internals/specs/coordinator-command-center/requirements.md#requirements-42) · [设计](docs/internals/specs/coordinator-command-center/design.md#design-42) · [v3 图册](docs/prototypes/v3/README.md)。[A0](docs/reports/p6/42/baseline.md) 方案提交 `6fe8ba99c0a1b606205f3f63dd1c439c5895f0b3`，改版前 `4ad19ce`。**42.8.1 未签收**。[V 首次回归](docs/reports/p6/42-verification/v-i7.2.md)保留原失败，[T 定向复测](docs/reports/p6/42-verification/t-i7.3.md)已完成。未重跑全量，未进入 L、F。
 
 **第一轮**　[I1 接入与回验](docs/reports/p6/42/round-1.md#i1-接入--i12)已完成，产品提交 `96e0b2fe6737e251fbec73576b76a42df0698866`。42.1.1～3 还未签收。I1 回执提交 `3ca8cce9cc3d652d12eb5845f37c4d96511054fc`。
 
@@ -30,11 +30,11 @@
 
 **V · 42.8.1**　2026-12-15，启动 HEAD `2786ef5`，产品及测试 `34aafd3`。各执行一次，`npm run check` 通过，`npm test` 退出 1（Node 含 Chrome 740/817），只补未启动的 Web 段 551/567。[Swift](docs/reports/p7/42/v-i7.2.md) 34/34，独立报告浏览器 1/13。四套共 105 个失败、0 跳过。v10～v13 迁移及备份副本恢复有记录，辅助脚本首次断言错误与补查分列。只读 213 对摘要一致。[六组浏览器记录](docs/reports/p6/42-verification/v-browser.md)保留正反例及未运行范围，画面 34 在 375 px 宽时页面溢出至 667 px。
 
-**交 T**　按[失败清单](docs/reports/p6/42-verification/v-failures.csv)先核 E08 入队按钮与服务端权限、旧报告绑定、预检失败明细、通知与原请求、Web 交互。保留首次结果，只补失败、受影响及中断未达部分。V 未修改产品，不切换阶段。真实 MCP、原生系统交互及真实模型未验。41.4.6 与日常入组继续暂停，41.5 仍为 0/30。
+**T · 42.8.1 · i7.3**　2026-12-15，从 `5739d21` 的[失败清单](docs/reports/p6/42-verification/v-failures.csv)接续。[C7](docs/reports/p6/42/round-7.md#t-回交--r73) `2f62a9b` 接为 `f2fbec8`，[C3](docs/reports/p6/42/round-3.md#t--x-r32) `fa09a73` 接为 `64b46dc`。A `e95f749`、`d09fd24` 修正测试准备、派工时序和浏览器断言。最终源码及测试 `d09fd24bba3abe9f15ee250d53338ef7df8b04eb`。
 
-**T · X r7.3**　失败版 `5739d21` 的产品为 `34aafd3`。只交回 C7 处理 Web 失败 W01～16、首屏溢出及对应交互。A 核对服务端、共享测试及浏览器失败。沿用接口，旧提交保留，未启动 L、F。
+**复测**　[105 个原失败项](docs/reports/p6/42-verification/t-results.csv)逐名有通过证据，服务端 56、默认 Chrome 21、Web 16、独立报告 Chrome 12。画面 34 在 375 px 下页面宽 375，四个关键控件均在屏内。E08 缺目标时禁用，服务端拒绝且入队记录为零，仍可返工。首次失败、后续超时及分批结果见 [T 报告](docs/reports/p6/42-verification/t-i7.3.md)。没有把结果合成一次全量通过。
 
-**T · X r3.2**　C7 `2f62a9b` 以 `f2fbec8` 接回，W01～16 分次定向通过，375 px 实测待补。报告浏览器 E01～06 在新决策卡缺少原有的独立性解释和文件缺失说明。只重发 C3，见[交接](docs/reports/p6/42/round-3.md#t--x-r32)。A 保留其他失败和中断项。
+**后续**　T 无剩余失败或中断段。真实 MCP、原生系统交互、真实模型和真人效果未验证。只在明确授权的范围执行 42 L，42 F 可先列缺口。41.4.6 与日常入组继续暂停，41.5 仍为 0/30。
 
 ## 下一次从这里开始
 

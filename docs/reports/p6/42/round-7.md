@@ -141,3 +141,5 @@ Node.js v24.15.0、TypeScript 5.9.3，按 r7.1 到产品候选的改动范围，
 
 - C7 在原 C 目录按 `node tools/task-42.mjs C7 --ready` 核对。限定 `apps/web/src/`，只处理 W01～16 与画面 34 首屏 375 px 溢出。核对 07、11、18、19、22～28、34～36 和对应原入口。保留用户可执行动作及负向断言，修实现或过期样例。不得改动服务端、共享入口、依赖或文档，交回差异与未验证项。
 - A 处理服务端共享接线和 N01～77、E01～12，核 E08 禁止入队、原请求和版本绑定，核对 C7 后只复测失败、影响和此前阻断项。B7 首次使用后端与 D7 跨入口用例不重发。未涉及的原有通过结果继续有效。
+
+**T 接回 · r7.3**　2026-12-15，基线 `9072b938504884ce79ac05a5299d2048053d17ac`，`codex/42-r7.3-c` 的 `2f62a9bb10829611aa63f79fec1f2b3939e9829e` 接为 `f2fbec8ca2c1fb60d25a89a6350e73951dcd5a95`。变更限于 `apps/web/src/` 的 `InspectionView.test.tsx`、`OnboardingWizard.test.tsx`、`WizardFirst.test.tsx`、`components/OnboardingWizard.module.css`。42.7.1～2 的画面 34 收紧网格列，修正检查报告和新旧向导测试准备。W01～16 分批定向通过。N68 在 375 px 下页面宽 375，四个关键控件在视口内，兼容断点从同一会话恢复。共享接口不变，C 已停写。命令、失败批次和未验范围见 [T 复测](../42-verification/t-i7.3.md)，回到 A 的 i7.3 交接。
