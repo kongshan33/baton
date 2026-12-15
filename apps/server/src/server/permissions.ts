@@ -21,6 +21,7 @@ export const HIGH_RISK = {
   merge_revert: 'merge_revert',
   task_rework: 'task_rework',
   task_review_split: 'command_center_only',
+  task_review_retry: 'command_center_only',
   contract_revision_confirm: 'contract_revision',
   contract_revision_create: 'contract_revision_edit',
   contract_revision_update: 'contract_revision_edit',

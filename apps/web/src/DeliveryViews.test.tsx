@@ -729,11 +729,55 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     renderWithQuery(<ReportView taskId="t-101" project={project} />);
     expect(await screen.findByText('审查超时，已重试 1 次')).toBeVisible();
     expect(screen.queryByText(/审查阶段执行失败/)).toBeNull();
+    expect(screen.queryByRole('button', { name: '重新审查' })).toBeNull();
     expect(screen.getByText(/本次操作已确认停写/)).not.toBeVisible();
     expect(screen.getByText('op-secret')).not.toBeVisible();
     await userEvent.setup().click(screen.getByText('技术详情'));
     expect(screen.getByText(/本次操作已确认停写/)).toBeVisible();
   });
+  it('links directly to the running task after a confirmed manual review retry', async () => {
+    const retry = vi.fn(() => ({ taskId: 't-101', status: 'QUEUED' }));
+    const service = installService({
+      tasks_get: () => ({
+        task: { id: 't-101', projectId: 'p', status: 'FAILED', phase: 'REVIEW', specVersion: 1 },
+        reviewTimeoutRetries: 1,
+        reviewRetry: { revision: 'v7', limitMs: 720_000 },
+      }),
+      task_report_get: () => baseReport({ l0: '已失败', canEnqueue: false }),
+      task_review_retry: retry,
+    });
+    renderWithQuery(<ReportView taskId="t-101" project={project} />);
+    const button = await screen.findByRole('button', { name: '重新审查' });
+    expect(screen.getByText('审查超时，已重试 1 次')).toBeVisible();
+    expect(screen.getByText(/最多 12 分钟/)).toBeVisible();
+    expect(retry).not.toHaveBeenCalled();
+    await userEvent.setup().click(button);
+    expect(retry).toHaveBeenCalledExactlyOnceWith({ taskId: 't-101', revision: 'v7' });
+    expect(await screen.findByRole('link', { name: '查看任务进度' })).toHaveAttribute(
+      'href',
+      '/?project=p&running=t-101',
+    );
+    expect(screen.getByText('重新审查已排队。')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '重新审查' })).toBeNull();
+    expect(service.calls.filter((c) => c.method === 'tasks_get')).toHaveLength(2);
+  });
+
+  it('never confirms a mismatched receipt and drops the withdrawn offer', async () => {
+    const task = { id: 't-101', projectId: 'p', status: 'FAILED', phase: 'REVIEW', specVersion: 1 };
+    const service = installService({
+      tasks_get: () => ({ task, reviewRetry: { revision: 'v8', limitMs: 1_800_000 } }),
+      task_report_get: () => baseReport({ l0: '已失败', canEnqueue: false }),
+      task_review_retry: () => ({ taskId: 'other', status: 'QUEUED' }),
+    });
+    renderWithQuery(<ReportView taskId="t-101" project={project} />);
+    const button = await screen.findByRole('button', { name: '重新审查' });
+    service.handlers.tasks_get = () => ({ task });
+    await userEvent.setup().click(button);
+    await waitFor(() => expect(button).not.toBeInTheDocument());
+    expect(screen.getByText(/无法确认是否已排队/)).toBeVisible();
+    expect(screen.queryByRole('link', { name: '查看任务进度' })).toBeNull();
+  });
+
   it('normalizes and renders a live server ReportCard payload from task_report_get', async () => {
     const user = userEvent.setup();
     const loadEvidence = vi.fn(async () => 'check receipt');

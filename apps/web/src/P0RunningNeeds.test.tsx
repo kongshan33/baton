@@ -800,7 +800,77 @@ it.each([
   );
   expect(await screen.findByText(label)).toBeVisible();
   expect(screen.queryByRole('button', { name: '重试审查' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '重新审查' })).toBeNull();
 });
+
+it('manually queues only the offered review once and refreshes the task', async () => {
+  const detail = makeDetail({
+    task: makeTask({ status: 'FAILED' }),
+    reviewTimeoutRetries: 1,
+    reviewRetry: { revision: 'retry-v1', limitMs: 1_800_000 },
+  });
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const retry = vi.fn(async () => {
+    await pending;
+    return { taskId: 't-p0', status: 'QUEUED' };
+  });
+  const { service } = renderRunning(detail, { task_review_retry: retry });
+  const button = await screen.findByRole('button', { name: '重新审查' });
+  expect(screen.getByText('审查超时，已重试 1 次')).toBeVisible();
+  expect(
+    screen.getByText(/保留现有改动.*复用仍有效的检查结果.*最多 30 分钟.*剩余总预算/),
+  ).toBeVisible();
+  expect(retry).not.toHaveBeenCalled();
+  const user = userEvent.setup();
+  await user.dblClick(button);
+  expect(button).toBeDisabled();
+  expect(retry).toHaveBeenCalledExactlyOnceWith({ taskId: 't-p0', revision: 'retry-v1' });
+  service.handlers.tasks_get = () => makeDetail({ task: makeTask({ status: 'QUEUED' }) });
+  release();
+  await waitFor(() => expect(button).not.toBeInTheDocument());
+  expect(screen.queryByText('审查超时，已重试 1 次')).toBeNull();
+  expect(service.calls.filter((c) => c.method === 'tasks_get')).toHaveLength(2);
+  expect(service.calls.some((c) => c.method === 'tasks_resume')).toBe(false);
+});
+
+it('locks a rejected revision and rechecks the offer without resubmitting', async () => {
+  const retry = vi.fn(() => {
+    throw httpError(409, 'stale');
+  });
+  const { service } = renderRunning(
+    makeDetail({
+      task: makeTask({ status: 'FAILED' }),
+      reviewRetry: { revision: 'expired', limitMs: 300_000 },
+    }),
+    { task_review_retry: retry },
+  );
+  const user = userEvent.setup();
+  const button = await screen.findByRole('button', { name: '重新审查' });
+  await user.click(button);
+  expect(await screen.findByText(/审查条件或权限已变化/)).toBeVisible();
+  expect(button).toBeDisabled();
+  await user.click(button);
+  expect(retry).toHaveBeenCalledTimes(1);
+  expect(service.calls.filter((c) => c.method === 'tasks_get')).toHaveLength(2);
+});
+
+it.each([
+  ['RUNNING', 'REVIEW'],
+  ['FAILED', 'IMPLEMENT'],
+] as const)('ignores an inconsistent retry offer for %s / %s', async (status, phase) => {
+  renderRunning(
+    makeDetail({
+      task: makeTask({ status, phase }),
+      reviewRetry: { revision: 'bad', limitMs: 1_800_000 },
+    }),
+  );
+  expect(await screen.findByText('支持用户导出审计日志')).toBeVisible();
+  expect(screen.queryByRole('button', { name: '重新审查' })).toBeNull();
+});
+
 it('shows a retryable review fault without asking for input or approval', async () => {
   const user = userEvent.setup();
   const { service } = renderRunning(

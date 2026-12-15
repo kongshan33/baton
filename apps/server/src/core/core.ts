@@ -258,7 +258,12 @@ export class Core {
     body: unknown = {},
     dedupeKey: string | null = null,
   ) {
-    if (status !== t.status && !transitions[t.status].includes(status))
+    const manualReview =
+      kind === 'review.retry_requested' &&
+      t.status === 'FAILED' &&
+      status === 'QUEUED' &&
+      t.phase === 'REVIEW';
+    if (!manualReview && status !== t.status && !transitions[t.status].includes(status))
       throw new Conflict(`invalid transition ${t.status} -> ${status}`);
     if (status !== t.status) {
       const now = this.now();
@@ -463,6 +468,68 @@ export class Core {
       });
     });
     return t;
+  }
+  /** Only the version-checked review command can resume this exact stopped failure. */
+  retryTimedOutReview(
+    id: string,
+    actor: string,
+    revision: string,
+    previousRetries: number,
+    limitMs: number,
+  ) {
+    this.store.tx(() => {
+      const t = this.task(id),
+        p = this.store.get<Pipeline>('pipelines', id);
+      const last = p?.failures.at(-1);
+      if (
+        t.status !== 'FAILED' ||
+        t.phase !== 'REVIEW' ||
+        t.stopRequested ||
+        t.activeRun ||
+        t.handedOffBranch ||
+        !p?.candidateId ||
+        p.stage !== 'review' ||
+        p.runId ||
+        p.reviewId ||
+        last?.stage !== 'review' ||
+        !last.runId ||
+        (last.failureKind
+          ? last.failureKind !== 'timeout'
+          : last.reason !== 'review execution failed') ||
+        t.error !== 'infrastructure retry budget exhausted: ' + last.reason ||
+        !(p.infraFailures['review:' + p.candidateId] > p.maxInfraRetries) ||
+        !this.allowed(t, 'launch') ||
+        !this.allowed(t, 'deliver') ||
+        this.unresolvedRequests(t).length ||
+        limitMs <= 0 ||
+        limitMs > Math.min(MAX_REVIEW_ATTEMPT_MS, t.maxMs - t.spentMs)
+      )
+        throw new Conflict('review retry no longer available');
+      requireRepairAuthorization(this.store, t);
+      p.manualReviewRetry = { candidateId: p.candidateId, afterRunId: last.runId, previousRetries };
+      this.store.put('pipelines', id, p);
+      t.reviewAttemptMs = limitMs;
+      t.error = null;
+      // The old failure remains in the events and attempts. Metrics describe terminal tasks only.
+      this.store.sql('DELETE FROM task_metrics WHERE id=?', id);
+      recordIntervention(this.store, {
+        taskId: id,
+        projectId: t.projectId,
+        kind: 'unblock',
+        phase: 'REVIEW',
+        causeRef: 'attempt:' + last.runId,
+        idempotencyKey: 'review-retry:' + revision,
+        at: this.now(),
+      });
+      this.change(t, 'QUEUED', 'review.retry_requested', {
+        actor,
+        revision,
+        limitMs,
+        previousRunId: last.runId,
+        candidateId: p.candidateId,
+        checkIds: p.checkIds,
+      });
+    });
   }
   queue(id: string) {
     this.store.tx(() => {

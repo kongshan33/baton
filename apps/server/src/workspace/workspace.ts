@@ -135,6 +135,13 @@ export function changedTreePaths(workspace: string, base: string, tree: string):
     .filter(Boolean);
 }
 
+export function matchesFrozenTree(workspace: string, candidate: Candidate) {
+  return (
+    git(workspace, ['rev-parse', 'HEAD']) === candidate.base &&
+    freezeTree(workspace, candidate.base, dirname(candidate.archive)).tree === candidate.tree
+  );
+}
+
 // Keep staging private. Seed tracked entries (including staged additions) without copying
 // assume-unchanged flags or staged blob contents into the final worktree snapshot.
 function freezeTree(workspace: string, base: string, dir: string) {

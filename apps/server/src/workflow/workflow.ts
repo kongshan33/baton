@@ -1592,6 +1592,12 @@ export class Workflow {
             this.store.put('attempts', runId, { ...attempt, launchReason: 'retry' });
           }
           p.runId = runId;
+          if (
+            p.manualReviewRetry &&
+            p.manualReviewRetry.candidateId === p.candidateId &&
+            !p.manualReviewRetry.runId
+          )
+            p.manualReviewRetry.runId = runId;
           p.reviewWorkspace = snapshot.workspace;
           p.snapshotHash = snapshot.hash;
           p.reviewRevision = reviews.revision(t.workspace);

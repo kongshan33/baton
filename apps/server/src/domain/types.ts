@@ -1566,6 +1566,13 @@ export interface Pipeline {
   snapshotHash: string | null;
   /** HEAD of the task workspace when the review started; a change during review invalidates it. */
   reviewRevision?: string | null;
+  /** Explicit manual resumption of an exhausted review. Does not grant automatic retries. */
+  manualReviewRetry?: {
+    candidateId: string;
+    afterRunId: string;
+    previousRetries: number;
+    runId?: string;
+  };
   maxInfraRetries: number;
   infraFailures: Record<string, number>;
   /** Format corrections requested per candidate (0..2); separate from infraFailures. */

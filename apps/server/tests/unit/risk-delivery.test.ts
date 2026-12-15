@@ -19,6 +19,7 @@ for (const mode of [
   'resume older candidate',
   'same family',
   'oversized diff',
+  'review retry',
   'docs',
   'base failure',
   'accepted baseline',
@@ -84,6 +85,7 @@ for (const mode of [
           });
         }
       let round = 0;
+      let reviewerRuns = 0;
       class Writer extends ScriptedDriver {
         override job(id: string) {
           const job = super.job(id);
@@ -109,6 +111,25 @@ for (const mode of [
               'review_contract',
               'fail',
               'isolated peer lost certification after first dispatch',
+            );
+          }
+          if (
+            mode === 'review retry' &&
+            !previous &&
+            e.kind === 'launch' &&
+            run?.role === 'reviewer' &&
+            ++reviewerRuns <= 2
+          ) {
+            const job = this.job(e.runId!)!;
+            this.db.prepare('UPDATE jobs SET doc=? WHERE id=?').run(
+              JSON.stringify({
+                ...job,
+                success: false,
+                cancelled: true,
+                failureKind: 'timeout',
+                answer: undefined,
+              }),
+              e.runId!,
             );
           }
           if (!previous && e.kind === 'launch' && run?.role === 'developer') {
@@ -222,6 +243,82 @@ for (const mode of [
         const candidates = h.store
           .all<Candidate>('candidates')
           .filter((c) => c.taskId === taskId && c.purpose === 'implementation');
+        if (mode === 'review retry') {
+          assert.equal(view.task.status, 'FAILED');
+          assert.equal(view.reviewTimeoutRetries, 1);
+          const p = app.flow.get(taskId);
+          const read = () => rpc('tasks_get', { taskId });
+          assert.ok(
+            view.reviewRetry,
+            JSON.stringify(
+              evaluateGate(collectGateFacts(h.store, view.task, p.candidateId!)!).failures,
+            ),
+          );
+          assert.equal(view.reviewRetry.limitMs, 1800000);
+          const args = { taskId, revision: view.reviewRetry.revision };
+          const retry = () => rpc('task_review_retry', args);
+          assert.throws(() => app.dispatch(owner, 'task_review_retry', args, 'cli'));
+          assert.throws(() =>
+            app.dispatch(
+              { ...owner, taskIds: [taskId] },
+              'task_review_retry',
+              args,
+              'command_center',
+              'local',
+            ),
+          );
+          assert.throws(() =>
+            app.dispatch(
+              { ...owner, role: 'coordinator' },
+              'task_review_retry',
+              args,
+              'command_center',
+              'local',
+            ),
+          );
+          assert.throws(() => rpc('tasks_resume', { taskId }));
+          assert.throws(() => rpc('task_review_retry', { ...args, revision: 'old' }));
+          const check = h.store.get<CheckRun>('checks', p.checkIds[0])!;
+          for (const patch of [
+            { stopRequested: 'cancel' },
+            { spentMs: view.task.maxMs },
+            { maxAttempts: 1 },
+            { maxUnits: 0 },
+            { inputSeq: view.task.inputSeq + 1 },
+            { phase: 'IMPLEMENT' },
+          ]) {
+            h.store.put('tasks', taskId, { ...view.task, ...patch });
+            assert.equal(read().reviewRetry, undefined);
+            assert.throws(retry);
+          }
+          h.store.put('tasks', taskId, { ...view.task, maxMs: view.task.spentMs + 30000 });
+          assert.equal(read().reviewRetry.limitMs, 30000);
+          assert.throws(retry);
+          h.store.put('tasks', taskId, view.task);
+          h.store.put('checks', check.id, { ...check, ineligibleAt: Date.now() });
+          assert.equal(read().reviewRetry, undefined);
+          assert.throws(retry);
+          h.store.put('checks', check.id, check);
+          writeFileSync(join(view.task.workspace, 'changed.md'), 'changed');
+          assert.throws(retry);
+          rmSync(join(view.task.workspace, 'changed.md'));
+          assert.equal(read().task.status, 'FAILED');
+          assert.deepEqual(retry(), { taskId, status: 'QUEUED' });
+          assert.throws(retry);
+          assert.equal(read().task.spentMs, view.task.spentMs);
+          assert.equal(read().task.reviewAttemptMs, 1800000);
+          assert.equal(read().reviewRetry, undefined);
+          assert.equal(read().task.error, null);
+          for (let i = 0; i < 12 && !read().reviews.length; ++i) await tickAndWait(app);
+          assert.equal(reviewerRuns, 3);
+          assert.equal(round, 1);
+          assert.equal(read().reviews.length, 1);
+          assert.equal(app.flow.get(taskId).candidateId, p.candidateId);
+          assert.deepEqual(app.flow.get(taskId).checkIds, p.checkIds);
+          assert.deepEqual(h.store.get('checks', check.id), check);
+          assert.deepEqual(app.flow.get(taskId).failures, p.failures);
+          return;
+        }
         if (mode === 'same family' || mode === 'oversized diff') {
           if (request?.kind === 'acceptance') {
             rpc('tasks_approve', {

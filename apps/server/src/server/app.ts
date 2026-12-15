@@ -195,6 +195,7 @@ import {
   tickProjectMergeQueue,
 } from '../workflow/merge.js';
 import { reportActions, requireReportAction } from '../workflow/report-actions.js';
+import { retryReview, reviewRetryView } from './review-retry.js';
 import { reviewTimeoutRetries } from './review-timeout.js';
 import { reviewSplitView, sizeBlock, splitReview } from './review-split.js';
 import { prepareTaskRework } from '../workflow/rework.js';
@@ -1322,6 +1323,7 @@ export class App {
         'wizard_advance',
         'merge_recover',
         'task_review_split',
+        'task_review_retry',
       ].includes(method)
     )
       throw new ApiError(409, 'service is draining');
@@ -2889,9 +2891,13 @@ export class App {
             p.role === 'owner' &&
             !p.taskIds &&
             channelOf(p) === 'local';
+          const retries = reviewTimeoutRetries(this.directory, t, pipeline, f.attempts);
           return {
             task: linkedRepair && !canReadEvidence ? summary : t,
-            reviewTimeoutRetries: reviewTimeoutRetries(this.directory, t, pipeline, f.attempts),
+            reviewTimeoutRetries: retries,
+            reviewRetry: canReadEvidence
+              ? reviewRetryView(this.store, t, pipeline, retries, f.attempts.length)
+              : undefined,
             reviewSplit: reviewSplitView(
               this.store,
               t,
@@ -3138,6 +3144,22 @@ export class App {
         }
         this.flow.approve(a.taskId, a.candidateId, text(a.source, 'source'));
         return { approved: true };
+      },
+      task_review_retry: (ctx, a) => {
+        owner(ctx.principal);
+        requireCookieSession(ctx.cookieSession);
+        if (
+          !isCommandCenterUser(ctx) ||
+          ctx.principal.taskIds ||
+          channelOf(ctx.principal) !== 'local'
+        )
+          throw new ApiError(403, 'local project owner required');
+        return this.store.tx(() => {
+          const task = this.task(ctx.principal, a.taskId);
+          return this.withCore(task.projectId, (core) =>
+            retryReview(core, this.directory, task, ctx.principal.id, a.revision),
+          );
+        });
       },
       task_review_split: (ctx, a) => {
         owner(ctx.principal);

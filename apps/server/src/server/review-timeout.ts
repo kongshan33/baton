@@ -67,6 +67,20 @@ export function reviewTimeoutRetries(
   );
   const end = reviews.find((a) => a.runId === last.runId);
   if (!end || end.status !== 'stopped') return;
+  const manual = p.manualReviewRetry;
+  if (manual && manual.candidateId === p.candidateId && manual.runId) {
+    const run = reviews.find((a) => a.runId === manual.runId && a.candidateId === p.candidateId);
+    if (
+      retrying &&
+      manual.afterRunId === last.runId &&
+      run?.runId === t.activeRun &&
+      run?.status === 'running' &&
+      run.sessionId
+    )
+      return manual.previousRetries + 1;
+    if (failed && run === end && last.failureKind === 'timeout' && end.failureKind === 'timeout')
+      return manual.previousRetries + (end.sessionId ? 1 : 0);
+  }
   if (last.candidateId && end.candidateId === p.candidateId) {
     if (last.failureKind !== 'timeout' || end.failureKind !== 'timeout') return;
     const retries = reviews.filter(

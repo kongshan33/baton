@@ -4,6 +4,7 @@ import { INDEPENDENCE_LABELS } from './gateLabels';
 import { reportExpired, useReportSession } from './ReportSession';
 import { CheckReceipts, ReportFindings, REDLINE_LABELS } from './ReportFindings';
 import { AuditReceipts, ProjectHistory, useDeliveryQuality } from './DeliveryQuality';
+import { useReviewRetry, type ReviewRetryOffer } from './ReviewRetry';
 import { ExecutionStatus, isExecuting, reviewTimeoutLabel } from './ExecutionStatus';
 import { useTaskDelivery } from './deliveryStatus';
 import type {
@@ -25,7 +26,7 @@ import { type Locale, tr as translate, useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import type { ProjectView, ReviewerIndependence } from '../types';
 import { ActionButton } from './ActionButton';
-import { phaseLabel } from '../model';
+import { phaseLabel, taskUrl } from '../model';
 import { navigateTabs } from './navigateTabs';
 import { ErrorLine } from './Message';
 import s from './ReportView.module.css';
@@ -502,6 +503,7 @@ function ReportScreen({
 }: ReportViewProps) {
   const { locale, tr } = useI18n();
   const client = useQueryClient();
+  const reviewRetry = useReviewRetry(taskId, project.id);
   const session = useReportSession({ project, taskId, locator, report: initialReport, onOpenTask });
   const reportQuery = session.query;
   const taskDetailQuery = useQuery({
@@ -513,6 +515,7 @@ function ReportScreen({
         task?: Task;
         execution?: ExecutionView | null;
         reviewTimeoutRetries?: number;
+        reviewRetry?: ReviewRetryOffer;
         requests?: Array<{
           id: string;
           taskId: string;
@@ -868,6 +871,16 @@ function ReportScreen({
     task?.status === 'WAITING_INPUT' ||
     independenceWarn;
 
+  if (reviewRetry.queued)
+    return (
+      <div className={s.page}>
+        <p role="status">{tr('重新审查已排队。', 'Review queued.')}</p>
+        <a className={b.primary} href={taskUrl(project.id, { id: taskId })}>
+          {tr('查看任务进度', 'View task progress')}
+        </a>
+      </div>
+    );
+
   return (
     <div className={cx(s.page, !!decision && s.versioned)} data-testid="report-view">
       {onBack && (
@@ -992,6 +1005,10 @@ function ReportScreen({
                   </p>
                 )}
                 {errorSummary && <p className={s.failure}>{errorSummary}</p>}
+                {!waitingForStop &&
+                  task?.status === 'FAILED' &&
+                  task.phase === 'REVIEW' &&
+                  reviewRetry.control(taskDetailQuery.data?.reviewRetry)}
                 <ExecutionStatus execution={execution ?? delivery?.execution} foldConfirmed />
                 {decision ? (
                   <ReportReview

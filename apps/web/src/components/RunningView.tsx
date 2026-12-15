@@ -3,6 +3,7 @@ import { readConsolePage, type ConsolePage } from '../navigate';
 import { ReviewSplit } from './ReviewSplit';
 import { ResolveSession } from './ResolveSession';
 import { rejectionLabel, waitLabel } from './routingLabels';
+import { useReviewRetry, type ReviewRetryOffer } from './ReviewRetry';
 import { ExecutionStatus, isExecuting, reviewTimeoutLabel } from './ExecutionStatus';
 import { TaskStopProgress, useTaskStop } from './TaskStop';
 import { DeliveryQuality } from './DeliveryQuality';
@@ -133,6 +134,7 @@ export interface RunningTaskDetail {
   reviewSplit?: ReviewSplitView;
   execution?: ExecutionView | null;
   reviewTimeoutRetries?: number;
+  reviewRetry?: ReviewRetryOffer;
   queueWait?: QueueWait | null;
   candidateRisk?: { tier: 'docs' | 'standard' | 'high'; sensitivePaths: string[] };
   task: Task;
@@ -709,6 +711,7 @@ function RunningTask({
   const { locale, tr } = useI18n();
   const client = useQueryClient();
 
+  const reviewRetry = useReviewRetry(taskId, project.id);
   const detailQuery = useQuery({
     queryKey: ['task-detail', taskId, project.id],
     queryFn: ({ signal }) => api<RunningTaskDetail>('tasks_get', { taskId }, signal),
@@ -1120,6 +1123,10 @@ function RunningTask({
       (execution?.stopRequested ||
         execution?.state === 'stopping' ||
         execution?.state === 'unknown'));
+  const retryControl =
+    !waitingForStop && task.status === 'FAILED' && task.phase === 'REVIEW'
+      ? reviewRetry.control(detail.reviewRetry)
+      : null;
   const cancelKey = JSON.stringify([
     stop.version,
     project.id,
@@ -1566,11 +1573,15 @@ function RunningTask({
         <div className={s.primary}>
           <TaskStopProgress stop={stop} />
           {!waitingForStop &&
-            detail.reviewTimeoutRetries != null &&
+            (detail.reviewTimeoutRetries != null || retryControl) &&
             (task.status === 'FAILED' || task.status === 'RUNNING') &&
             task.phase === 'REVIEW' && (
               <section className={s.needCard} role="status">
-                <strong>{reviewTimeoutLabel(detail.reviewTimeoutRetries, locale)}</strong>
+                <strong>
+                  {reviewTimeoutLabel(detail.reviewTimeoutRetries, locale) ??
+                    tr('审查失败', 'Review failed')}
+                </strong>
+                {retryControl}
               </section>
             )}
           {!waitingForStop && fault && (

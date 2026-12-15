@@ -119,3 +119,42 @@ test('legacy review timeout requires matching native receipts, never elapsed tim
     db.close();
   }
 });
+
+test('manual review after legacy timeouts counts one additional launched run only', () => {
+  const { task, pipeline, attempts } = fixture(true);
+  pipeline.manualReviewRetry = {
+    candidateId: 'c',
+    afterRunId: 'second',
+    previousRetries: 1,
+    runId: 'manual',
+  };
+  const run: Attempt = {
+    ...attempts[1]!,
+    runId: 'manual',
+    sessionId: 'new',
+    candidateId: 'c',
+    launchReason: 'retry',
+    status: 'running',
+  };
+  attempts.push(run);
+  task.status = 'RUNNING';
+  task.activeRun = pipeline.runId = 'manual';
+  const read = () => reviewTimeoutRetries('', task, pipeline, attempts);
+  assert.equal(read(), 2);
+  task.activeRun = pipeline.runId = null;
+  task.status = 'FAILED';
+  task.error = 'infrastructure retry budget exhausted: review timeout';
+  run.status = 'stopped';
+  run.failureKind = 'timeout';
+  pipeline.failures.push({
+    stage: 'review',
+    failureKind: 'timeout',
+    candidateId: 'c',
+    runId: 'manual',
+    reason: 'review timeout',
+    at: 3,
+  });
+  assert.equal(read(), 2);
+  run.sessionId = null;
+  assert.equal(read(), 1);
+});
