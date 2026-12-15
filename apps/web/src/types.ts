@@ -6,6 +6,13 @@ export type AgentView = ServerAgentView & {
 };
 
 export type {
+  WizardFirstBinding,
+  WizardFirstCommand,
+  WizardFirstInspection,
+  WizardFirstReceipt,
+  WizardFirstRepair,
+  WizardFirstTrial,
+  WizardFirstView,
   CoordinatorProgressView,
   CoordinatorToolCallView,
   DraftCapabilities,
@@ -70,6 +77,10 @@ export type {
   TodayView,
 } from '../../server/src/server/types';
 export type {
+  WizardCheckpoint,
+  WizardFirstInput,
+  WizardPreparation,
+  WizardRequirement,
   AcceptanceItem,
   AcceptanceVerify,
   AuditTarget,

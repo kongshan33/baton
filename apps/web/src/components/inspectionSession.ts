@@ -11,7 +11,10 @@ import type {
   InspectionView,
   InspectionWorkspace,
   PrepareInspection,
+  WizardFirstInspection,
+  WizardFirstView,
 } from '../types';
+import { boundInspection, firstBinding, readFirst } from './wizardFirst';
 import { request } from './resolveRequest';
 import { digest, matchesMenu, validMenu, validSource } from './inspectionScope';
 
@@ -173,7 +176,14 @@ function checkRecord(page: InspectionPage, view: InspectionView, receipt?: Inspe
 export function useInspection(page: InspectionPage, actor: string, navigate: Destination) {
   const { projectId, inspectionId } = page;
   const history = page.kind === 'inspection';
-  const key = JSON.stringify(['inspection-command', actor, projectId, inspectionId]);
+  const key = JSON.stringify([
+    page.first && !inspectionId ? 'wizard-prepare' : 'inspection-command',
+    actor,
+    projectId,
+    inspectionId,
+  ]);
+  const [first, setFirst] = useState<WizardFirstView>();
+  const marker = page.first ? { first: true as const } : {};
   const recent = recentKey(actor, projectId);
   const client = useQueryClient();
   const [sources, setSources] = useState<InspectionSources>();
@@ -188,6 +198,13 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
   const controller = useRef<AbortController | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const pending = useRef<Handle | null>(null);
+  const ready =
+    !!view &&
+    canStart(view) &&
+    (!page.first ||
+      (first?.canInspect === true &&
+        first.preparation?.openProposalId === null &&
+        first.preparation.checkSetVersion === view.plan?.checkSetVersion));
 
   function remember(handle: Handle | null) {
     pending.current = handle;
@@ -196,8 +213,10 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
 
   async function sync(write?: Write, loadMenu = false) {
     if (controller.current || (write && (history || problem || pending.current))) return;
+    const binding = first && firstBinding(first);
     if (write?.command === 'prepare') {
       if (
+        (page.first && (!binding || !first || !boundInspection(first))) ||
         inspectionId ||
         sources?.available !== true ||
         (write.workspace
@@ -218,7 +237,7 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
       (write.view !== view ||
         !view ||
         view.inspectionId !== inspectionId ||
-        !(write.command === 'start' ? canStart(view) : canCancel(view)))
+        !(write.command === 'start' ? ready : canCancel(view)))
     )
       return;
 
@@ -248,13 +267,14 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
         setCancelConflict(false);
         setSubmitting(write.command);
         const idempotencyKey = crypto.randomUUID();
-        const params: PrepareInspection | ConfirmInspection =
+        const params: PrepareInspection | ConfirmInspection | WizardFirstInspection =
           write.command === 'prepare'
             ? {
                 projectId,
                 idempotencyKey,
                 baseBranch: write.baseBranch,
                 sourceBranch: write.sourceBranch,
+                ...(page.first && binding ? { wizard: binding } : {}),
                 ...(write.workspace ? { workspace: write.workspace } : {}),
               }
             : {
@@ -297,11 +317,18 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
         remember(null);
         if (handle.command === 'prepare') {
           stored(recent, receipt.inspectionId);
-          navigate({ kind: 'inspect', projectId, inspectionId: receipt.inspectionId }, true);
+          navigate(
+            { kind: 'inspect', projectId, inspectionId: receipt.inspectionId, ...marker },
+            true,
+          );
           return;
         }
       }
 
+      const latest = page.first ? await readFirst(projectId, signal) : undefined;
+      if (signal.aborted) return;
+      if (latest && !boundInspection(latest, inspectionId)) stale();
+      setFirst(latest);
       if (!inspectionId) {
         const options = await request<InspectionSources>(
           'inspection_sources',
@@ -334,7 +361,13 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
       if (!history && current.state === 'reported' && current.reportVersion) {
         // Seal the URL before showing any result or read control.
         navigate(
-          { kind: 'inspection', projectId, inspectionId, reportVersion: current.reportVersion },
+          {
+            kind: 'inspection',
+            projectId,
+            inspectionId,
+            reportVersion: current.reportVersion,
+            ...marker,
+          },
           true,
         );
         void client.invalidateQueries({ queryKey: ['today', projectId] });
@@ -344,6 +377,7 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
       // A bookmark may bypass the picker. Check the project switch as well
       // as this record's permissions. A missing switch leaves the report readable.
       if (
+        (!latest || (latest.saved.checkpoint?.intent === 'repair' && firstBinding(latest))) &&
         current.canRepair === true &&
         current.repairReason === null &&
         current.plan?.kind === 'commit' &&
@@ -372,6 +406,7 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
       if (signal.aborted) return;
       const status = error instanceof ApiError ? error.status : 0;
       setSources(undefined);
+      setFirst(undefined);
       setView(undefined);
       if (pending.current && (writing || status === 409 || status === 410)) remember(null);
       if (status === 401 || status === 403) {
@@ -403,6 +438,8 @@ export function useInspection(page: InspectionPage, actor: string, navigate: Des
   }, []);
 
   return {
+    first,
+    ready,
     sources,
     menu,
     repairEnabled,

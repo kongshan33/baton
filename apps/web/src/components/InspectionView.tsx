@@ -9,13 +9,7 @@ import { InspectionReport } from './InspectionReport';
 import { RepairEditor } from './LinkedRepair';
 import { repairBlock } from './repairEligibility';
 import { inspectionCheckLabel, inspectionExplanation } from './inspectionText';
-import {
-  canCancel,
-  canStart,
-  inFlight,
-  useInspection,
-  type InspectionPage,
-} from './inspectionSession';
+import { canCancel, inFlight, useInspection, type InspectionPage } from './inspectionSession';
 import s from './InspectionView.module.css';
 
 interface Props {
@@ -115,6 +109,8 @@ function Progress({ view }: { view: RecordView }) {
 export function InspectionView({ page, actor, projectName, navigate, readControl }: Props) {
   const { tr } = useI18n();
   const {
+    first,
+    ready,
     sources,
     menu,
     chooseWorkspace,
@@ -136,7 +132,6 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
   const report = view && (view.state === 'reported' || view.clearedAt !== null);
   const active = !!view && inFlight(view);
   const confirm = view?.state === 'awaiting_confirmation' && !active;
-  const ready = !!view && canStart(view);
   const [editing, setEditing] = useState(false);
   const canRepair = !!view && !busy && repairEnabled && !repairBlock(view);
   const screen =
@@ -203,6 +198,7 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
     return (
       <div ref={root} className={s.page}>
         <RepairEditor
+          first={first}
           view={view}
           projectName={projectName}
           navigate={navigate}
@@ -219,12 +215,30 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
         <button type="button" className={p.back} onClick={home}>
           {tr('← 今天', '← Today')}
         </button>
+        {page.first && (
+          <button
+            className={b.ghostCompact}
+            onClick={() => navigate({ kind: 'onboarding', projectId: page.projectId })}
+          >
+            {tr('返回首次准备', 'Back to setup')}
+          </button>
+        )}
         {!problem && (view || sources) && (
           <button className={b.ghostCompact} disabled={busy} onClick={refresh}>
             {tr('刷新', 'Refresh')}
           </button>
         )}
       </div>
+      {first && (
+        <p className={s.warning}>
+          <bdi>{first.saved.checkpoint?.goal}</bdi>{' '}
+          {view &&
+            tr(
+              '重新选择会另开普通检查，保留原交接。',
+              'Reselecting opens a separate inspection and keeps the original handoff.',
+            )}
+        </p>
+      )}
       {recovering && (
         <p role="status">
           {tr(

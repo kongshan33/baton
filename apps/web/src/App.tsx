@@ -6,6 +6,7 @@ import { chooseProject } from './model';
 import { AgentFleet } from './components/AgentFleet';
 import { DraftEntryNotice } from './components/DraftLanding';
 import { OnboardingWizard, type PendingWizardItem } from './components/OnboardingWizard';
+import { localWizardOwner } from './components/wizardFirst';
 import { useConsolePage } from './hooks/useConsolePage';
 import { AppShell } from './components/AppShell';
 import { Header } from './components/Header';
@@ -80,7 +81,12 @@ export function App() {
     visit.current = page.kind === 'draft' && project ? { page, projectId: project.id } : undefined;
   }, [page, project]);
   const pendingWizards = useQuery({
-    queryKey: ['wizard-pending'],
+    queryKey: [
+      'wizard-pending',
+      identity.data?.id,
+      identity.data?.channelClass,
+      identity.data?.projects,
+    ],
     queryFn: async () => {
       try {
         return await api<PendingWizardItem[]>('wizard_pending');
@@ -89,7 +95,7 @@ export function App() {
         throw e;
       }
     },
-    enabled: isWildcardOwner,
+    enabled: isWildcardOwner && (!identity.data?.channelClass || localWizardOwner(identity.data)),
   });
   const unauthenticated = identity.error instanceof ApiError && identity.error.status === 401;
   const reconnect = useCallback(async () => {
@@ -195,7 +201,26 @@ export function App() {
       isWildcardOwner && pendingWizards.data?.length
         ? (pendingWizards.data.find((w) => w.projectId !== dismissedPendingId) ?? null)
         : null;
-    if (project && (!pending || needsSession || page.need))
+    const wizardId = page.kind === 'onboarding' ? page.projectId : pending?.projectId;
+    const first = localWizardOwner(user, wizardId);
+    const onboarding = page.kind === 'onboarding';
+    if (
+      (onboarding ||
+        (!project && isWildcardOwner) ||
+        (pending && !wanted && page.kind === 'home' && !needsSession)) &&
+      ((!first && user.channelClass) || identity.error || projects.error)
+    ) {
+      return (
+        <main className={s.standalone}>
+          <DraftEntryNotice />
+        </main>
+      );
+    }
+    if (
+      project &&
+      !(first && onboarding) &&
+      (!pending || needsSession || page.need || (first && (wanted || page.kind !== 'home')))
+    )
       return (
         <Console
           key={JSON.stringify([scope, project.id])}
@@ -208,14 +233,22 @@ export function App() {
           project={project}
         />
       );
-    const setupPage = page.kind === 'agents' ? page : { kind: 'onboarding' as const };
+    const setupPage = page.kind === 'agents' || onboarding ? page : { kind: 'onboarding' as const };
     return (
       <AppShell
-        page={isWildcardOwner ? setupPage : page}
+        page={isWildcardOwner || first ? setupPage : page}
+        project={
+          first && onboarding
+            ? wizardId
+              ? activeProjects.find((p) => p.id === wizardId)
+              : project
+            : undefined
+        }
+        projects={first && onboarding ? activeProjects : undefined}
         onNavigate={openPage}
         canSelect={isWildcardOwner}
         connection={
-          isWildcardOwner
+          isWildcardOwner || first
             ? { text: '', connected: true }
             : { text: tr('没有可访问的项目', 'No accessible projects'), connected: false }
         }
@@ -229,14 +262,33 @@ export function App() {
             }
           />
         ) : (
-          isWildcardOwner &&
-          (pendingWizards.isPending ? (
+          (isWildcardOwner || first) &&
+          (pendingWizards.isPending && isWildcardOwner && !onboarding ? (
             <p>{tr('正在加载…', 'Loading…')}</p>
           ) : (
             <OnboardingWizard
-              initialProjectId={pending?.projectId ?? null}
+              key={scope}
+              initialProjectId={wizardId ?? null}
+              first={
+                first && !identity.error && !projects.error
+                  ? {
+                      identity: user,
+                      projects: projects.data,
+                      openPage,
+                      seed:
+                        onboarding && page.seed?.owner === user.id ? page.seed.input : undefined,
+                    }
+                  : undefined
+              }
               onClose={
-                project && pending ? () => setDismissedPendingId(pending.projectId) : undefined
+                project && first
+                  ? () => {
+                      if (wizardId) setDismissedPendingId(wizardId);
+                      openPage({ kind: 'home' });
+                    }
+                  : project && pending
+                    ? () => setDismissedPendingId(pending.projectId)
+                    : undefined
               }
               onSelectProject={(pid) => {
                 setDismissedPendingId(pid);
@@ -244,7 +296,7 @@ export function App() {
                 void client.invalidateQueries({ queryKey: ['wizard-pending'] });
                 if (project && project.id !== pid) {
                   void openIn(pid, projectHref(pid), project.id, { canSelect: true });
-                }
+                } else if (onboarding) openPage({ kind: 'home' });
               }}
               onOpenAgents={() => openPage({ kind: 'agents' })}
               onOpenSettings={(pid) => {

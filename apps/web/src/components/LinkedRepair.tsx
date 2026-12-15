@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
 import { useAction } from '../hooks/useAction';
@@ -10,7 +10,10 @@ import type {
   LinkedRepair,
   LinkedRepairInput,
   LinkedRepairReceipt,
+  WizardFirstView,
+  WizardFirstRepair,
 } from '../types';
+import { boundInspection, destinationPage, firstBinding, readFirst } from './wizardFirst';
 import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
@@ -111,11 +114,13 @@ const lines = (value: string) =>
     .filter(Boolean);
 
 export function RepairEditor({
+  first,
   view,
   projectName,
   onBack,
   navigate,
 }: {
+  first?: WizardFirstView;
   view: InspectionView;
   projectName: string;
   onBack: () => void;
@@ -123,11 +128,18 @@ export function RepairEditor({
 }) {
   const { tr } = useI18n();
   const client = useQueryClient();
+  const checkpoint = first?.saved.checkpoint;
+  const wizard = first && firstBinding(first);
+  const session = useRef(new AbortController());
+  useEffect(() => {
+    session.current = new AbortController();
+    return () => session.current.abort();
+  }, []);
   const [goal, setGoal] = useState('');
   const [failure, setFailure] = useState('');
   const [additional, setAdditional] = useState('');
   const [criteria, setCriteria] = useState('');
-  const [retry, setRetry] = useState<LinkedRepairInput>();
+  const [retry, setRetry] = useState<LinkedRepairInput | WizardFirstRepair>();
   const [refused, setRefused] = useState(false);
   const inputId = useRef('');
   const leaveMessage = tr(
@@ -148,15 +160,46 @@ export function RepairEditor({
   const invalid =
     new Set(paths).size !== paths.length || paths.some((p) => !repairFile(p) || imported.has(p));
   const acceptance = lines(criteria);
+  const target = first ? checkpoint?.goal.trim() : goal.trim();
   const ready =
-    !!goal.trim() &&
+    !!target &&
+    (!first ||
+      (checkpoint?.intent === 'repair' &&
+        !!wizard &&
+        first.projectId === view.projectId &&
+        boundInspection(first, view.inspectionId))) &&
     (!direct || !!failure.trim()) &&
     !!acceptance.length &&
     !invalid &&
     !repairBlock(view);
   const save = useAction(
-    async (input: LinkedRepairInput, result: { taskId?: string }) => {
-      const receipt = await api<LinkedRepairReceipt>('inspection_repair_draft', input);
+    async (input: LinkedRepairInput | WizardFirstRepair, result: { taskId?: string }) => {
+      const { signal } = session.current;
+      // A lost response may have advanced the checkpoint. Follow a verified
+      // original destination before resending anything from the editor.
+      if (retry && 'wizard' in input) {
+        const latest = await readFirst(view.projectId, signal);
+        const cp = latest.saved.checkpoint;
+        if (
+          !cp ||
+          cp.inputId !== input.inputId ||
+          cp.intent !== 'repair' ||
+          cp.goal.trim() !== input.goal
+        )
+          throw new ApiError('Repair target changed', 409);
+        const original = destinationPage(latest);
+        if (original?.kind === 'draft') {
+          result.taskId = original.taskId;
+          return;
+        }
+        if (
+          !boundInspection(latest, view.inspectionId) ||
+          cp.revision !== input.wizard.expectedRevision ||
+          latest.preparation?.digest !== input.wizard.preparationDigest
+        )
+          throw new ApiError('Repair binding changed', 409);
+      }
+      const receipt = await api<LinkedRepairReceipt>('inspection_repair_draft', input, signal);
       if (
         receipt?.projectId !== view.projectId ||
         typeof receipt.taskId !== 'string' ||
@@ -167,6 +210,18 @@ export function RepairEditor({
         typeof receipt.duplicate !== 'boolean'
       )
         throw Error('Unconfirmed repair receipt');
+      if (first) {
+        const current = await readFirst(view.projectId, signal);
+        const page = destinationPage(current);
+        if (
+          current.saved.checkpoint?.inputId !== input.inputId ||
+          current.saved.checkpoint?.goal.trim() !== input.goal ||
+          current.saved.checkpoint?.intent !== 'repair' ||
+          page?.kind !== 'draft' ||
+          page.taskId !== receipt.taskId
+        )
+          throw new ApiError('Repair handoff changed', 409);
+      }
       result.taskId = receipt.taskId;
     },
     {
@@ -197,13 +252,14 @@ export function RepairEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!ready || busy || refused) return;
-        inputId.current ||= crypto.randomUUID();
+        if (!ready || !target || busy || refused) return;
+        inputId.current ||= checkpoint?.inputId ?? crypto.randomUUID();
         const input = retry ?? {
           ...origin,
           version: view.version,
           inputId: inputId.current,
-          goal: goal.trim(),
+          goal: target,
+          ...(wizard ? { wizard } : {}),
           additionalPaths: paths,
           acceptance,
           ...(direct ? { failure: failure.trim() } : {}),
@@ -253,7 +309,8 @@ export function RepairEditor({
               required
               disabled={locked}
               rows={3}
-              value={goal}
+              readOnly={!!first}
+              value={first ? target : goal}
               onChange={(e) => setGoal(e.target.value)}
             />
           </label>

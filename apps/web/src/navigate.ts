@@ -7,6 +7,7 @@ import type {
   ReportLocator,
   ResolveTarget,
   TaskStatusFilter,
+  WizardFirstInput,
 } from './types';
 /** Only the local user's choice is remembered as the last project (`project_select`). */
 export interface Remember {
@@ -64,9 +65,16 @@ type Page =
   | { kind: 'running'; taskId: string }
   | { kind: 'waiver'; taskId: string }
   | { kind: 'report'; taskId: string; locator?: ReportLocator }
-  | { kind: 'inspect'; projectId: string; inspectionId?: InspectionId }
-  | { kind: 'inspection'; projectId: string; inspectionId: InspectionId; reportVersion: string }
-  | { kind: 'onboarding'; projectId?: string }
+  | { kind: 'inspect'; projectId: string; inspectionId?: InspectionId; first?: true }
+  | {
+      kind: 'inspection';
+      projectId: string;
+      inspectionId: InspectionId;
+      reportVersion: string;
+      first?: true;
+    }
+  // Memory only. Neither the owner nor this input goes in the URL or history state.
+  | { kind: 'onboarding'; projectId?: string; seed?: { owner: string; input: WizardFirstInput } }
   | { kind: 'all-tasks'; filter?: TaskStatusFilter }
   | {
       kind: 'settings';
@@ -140,6 +148,25 @@ function readResult(params: URLSearchParams): ConsolePage {
 
 export function readConsolePage(search: string = location.search): ConsolePage {
   const params = new URLSearchParams(search);
+  if (params.has('first')) {
+    if (params.getAll('first').length !== 1 || params.get('first') !== '1')
+      return { kind: 'home', invalidReport: true };
+    params.delete('first');
+    const page = readConsolePage(params.toString());
+    return page.kind === 'inspect' || page.kind === 'inspection'
+      ? { ...page, first: true }
+      : { kind: 'home', invalidReport: true };
+  }
+  if (params.has('wizardProject')) {
+    const id = params.get('wizardProject') ?? '';
+    if (
+      !validId(id) ||
+      id.startsWith('inspection:') ||
+      params.get('onboarding') !== '1' ||
+      params.size !== 2 + Number(params.has('project'))
+    )
+      return { kind: 'home', invalidEntry: true };
+  }
   // Pin a newly created draft to its origin across reloads. These fields
   // never grant permission or supply the start digest.
   if (params.has('repairFrom') || params.has('snapshot') || params.has('repairReport')) {
@@ -377,6 +404,7 @@ export function buildConsolePageUrl(
   if (page.kind === 'inspect') {
     const query = new URLSearchParams({ project: page.projectId, view: 'inspect' });
     if (page.inspectionId) query.set('inspectionRun', page.inspectionId);
+    if (page.first) query.set('first', '1');
     return pathname + '?' + query;
   }
   if (page.kind === 'inspection') {
@@ -387,6 +415,7 @@ export function buildConsolePageUrl(
         project: page.projectId,
         inspection: page.inspectionId,
         reportVersion: page.reportVersion,
+        ...(page.first ? { first: '1' } : {}),
       })
     );
   }
@@ -414,6 +443,7 @@ export function buildConsolePageUrl(
   }
   const params = new URLSearchParams(page.need?.returnId ? '' : currentSearch);
   for (const key of [
+    'first',
     'handoff',
     'revision',
     'prefill',

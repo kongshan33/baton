@@ -288,6 +288,7 @@
     min-height: var(--touch-target);
   }
 }
+.mode button[aria-pressed='true'],
 .mode strong {
   color: var(--ink);
   background: var(--surface);

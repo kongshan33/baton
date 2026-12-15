@@ -4,7 +4,10 @@ import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
 import { tr as trLocale, useI18n, type Locale } from '../i18n';
 import b from '../styles/button.module.css';
-import type { AgentView } from '../types';
+import type { AgentView, WizardFirstInput } from '../types';
+import { useConfirmLeave } from '../hooks/useConsolePage';
+import { FirstProject, GoalFields, type FirstContext } from './FirstProject';
+import { request } from './resolveRequest';
 import { ActionButton } from './ActionButton';
 import {
   CHECK_PRIVILEGE_NOTICE,
@@ -70,7 +73,7 @@ type PickFolderResult =
   | { status: 'timeout' }
   | { status: 'failed'; reason?: string };
 
-interface RepoSetupInfo {
+export interface RepoSetupInfo {
   branch: string | null;
   ambiguous: boolean;
   branches: string[];
@@ -106,7 +109,7 @@ interface WizardDecision {
   };
 }
 
-interface WizardGetResult {
+export interface WizardGetResult {
   projectId: string;
   name: string;
   root: string | null;
@@ -132,7 +135,7 @@ interface DetectLockfile {
   installCommand?: string;
 }
 
-interface WizardDetectResult {
+export interface WizardDetectResult {
   branch: string;
   proposal: {
     id: string;
@@ -186,6 +189,7 @@ export interface ProjectJobItem {
 }
 
 export interface OnboardingWizardProps {
+  first?: FirstContext;
   /** Resume an existing incomplete wizard for this projectId. */
   initialProjectId?: string | null;
   /** Optional back/close callback when user already has active projects. */
@@ -292,6 +296,19 @@ function describeAddError(
   locale?: Locale,
 ): { message: string; existingProjectId: string | null } {
   if (err instanceof ApiError) {
+    if (
+      ['tcc_denied', 'EACCES', 'EPERM', 'permission_denied'].includes(err.message) ||
+      err.status === 403
+    ) {
+      return {
+        message: trLocale(
+          '无法访问此目录。请重选有权限的文件夹或手填仓库路径。',
+          'Access denied. Choose an accessible folder or enter a repository path.',
+          locale,
+        ),
+        existingProjectId: null,
+      };
+    }
     if (err.message === 'path_not_found') {
       return {
         message: trLocale(
@@ -372,15 +389,62 @@ function formatJobProgress(job: ProjectJobItem): string | null {
   return null;
 }
 
-export function OnboardingWizard({
+export function OnboardingWizard(props: OnboardingWizardProps) {
+  const { first, initialProjectId } = props;
+  if (first && initialProjectId)
+    return (
+      <FirstProject
+        key={initialProjectId}
+        projectId={initialProjectId}
+        context={first}
+        onClose={props.onClose}
+        legacy={<FourSteps {...props} first={undefined} manualChoices />}
+      />
+    );
+  return <FourSteps key={initialProjectId ?? ''} {...props} />;
+}
+
+function FourSteps({
+  first,
+  manualChoices,
   initialProjectId = null,
   onClose,
   onSelectProject,
   onOpenAgents,
   onOpenSettings,
   onProjectsChanged,
-}: OnboardingWizardProps) {
+}: OnboardingWizardProps & { manualChoices?: boolean }) {
   const { locale, tr } = useI18n();
+  const [input, setInput] = useState<WizardFirstInput>(
+    first?.seed ?? { intent: 'complete', goal: '' },
+  );
+  const inputRef = useRef(input);
+  inputRef.current = input;
+  const leave = useConfirmLeave(
+    !!first && !!input.goal,
+    tr('目标只保留在当前页面，确定离开？', 'Leave without saving the goal?'),
+  );
+  const visit = useRef<AbortController | null>(null);
+  useEffect(() => {
+    visit.current = new AbortController();
+    return () => {
+      visit.current?.abort();
+      visit.current = null;
+    };
+  }, []);
+  function picked(pid: string) {
+    if (!first || !visit.current) return;
+    leave.current = false;
+    first.openPage(
+      {
+        kind: 'onboarding',
+        projectId: pid,
+        seed: { owner: first.identity.id, input: inputRef.current },
+      },
+      true,
+    );
+    onProjectsChanged?.();
+  }
   const [persistedStep, setPersistedStep] = useState<'repo' | WizardPersistedStep>(
     initialProjectId ? 'setup' : 'repo',
   );
@@ -492,6 +556,8 @@ export function OnboardingWizard({
       try {
         const state = await api<WizardGetResult>('wizard_get', { projectId: initialProjectId });
         if (cancelled) return;
+        if (state.projectId !== initialProjectId)
+          throw new Error(trLocale('项目已变化', 'Project changed'));
         setProjectId(state.projectId);
         setProjectName(state.name);
         setProjectRoot(state.root ?? '');
@@ -520,6 +586,7 @@ export function OnboardingWizard({
     })();
     return () => {
       cancelled = true;
+      loadedProjectIdRef.current = null;
     };
   }, [initialProjectId, applySetupDefaults, refreshJobs]);
 
@@ -585,8 +652,8 @@ export function OnboardingWizard({
         setDetectResult(res);
         setSetupInfo(res.setup);
         setSelectedBranch(res.branch);
-        setSelectedChecks(res.proposal.detection.candidates.map((c) => c.key));
-        setSelectedEcosystems(res.lockfiles.map((l) => l.ecosystem));
+        setSelectedChecks(manualChoices ? [] : res.proposal.detection.candidates.map((c) => c.key));
+        setSelectedEcosystems(manualChoices ? [] : res.lockfiles.map((l) => l.ecosystem));
         await refreshJobs(pid);
       } catch (e) {
         setDetectError(
@@ -598,14 +665,31 @@ export function OnboardingWizard({
         setDetectLoading(false);
       }
     },
-    [refreshJobs],
+    [refreshJobs, manualChoices],
   );
 
   useEffect(() => {
-    if (persistedStep !== 'setup' || activeStep !== 1 || !projectId || !selectedBranch) return;
+    if (
+      resumeLoading ||
+      resumeError ||
+      persistedStep !== 'setup' ||
+      activeStep !== 1 ||
+      !projectId ||
+      !selectedBranch
+    )
+      return;
     if (detectResult && detectResult.branch === selectedBranch) return;
     void runDetect(projectId, selectedBranch);
-  }, [persistedStep, activeStep, projectId, selectedBranch, detectResult, runDetect]);
+  }, [
+    resumeLoading,
+    resumeError,
+    persistedStep,
+    activeStep,
+    projectId,
+    selectedBranch,
+    detectResult,
+    runDetect,
+  ]);
 
   // Step 3: discover agents when entering agents step
   useEffect(() => {
@@ -622,7 +706,7 @@ export function OnboardingWizard({
         if (cancelled) return;
         setQuotaNotice(disc.notice || CERTIFY_QUOTA_NOTICE);
         setDiscoveredAgents(disc.agents);
-        setSelectedAgentKinds(disc.agents.map((a) => a.kind));
+        setSelectedAgentKinds(manualChoices ? [] : disc.agents.map((a) => a.kind));
         setRegisteredAgents(reg);
       } catch (e) {
         if (!cancelled) {
@@ -639,7 +723,7 @@ export function OnboardingWizard({
     return () => {
       cancelled = true;
     };
-  }, [persistedStep, activeStep, projectId]);
+  }, [persistedStep, activeStep, projectId, manualChoices]);
 
   // Step 4: load knowledge options when entering knowledge step
   useEffect(() => {
@@ -654,7 +738,11 @@ export function OnboardingWizard({
         });
         if (cancelled) return;
         setKnowledgeData(res);
-        setSelectedDocs(res.documents.filter((d) => /^(?:README(?:\.md)?|AGENTS\.md)$/i.test(d)));
+        setSelectedDocs(
+          manualChoices
+            ? []
+            : res.documents.filter((d) => /^(?:README(?:\.md)?|AGENTS\.md)$/i.test(d)),
+        );
       } catch (e) {
         if (!cancelled) {
           setKnowledgeError(
@@ -670,7 +758,7 @@ export function OnboardingWizard({
     return () => {
       cancelled = true;
     };
-  }, [persistedStep, activeStep, projectId]);
+  }, [persistedStep, activeStep, projectId, manualChoices]);
 
   // Subscribe to SSE and poll project_jobs_list while projectId exists
   const hasActiveJobs = useMemo(
@@ -707,6 +795,7 @@ export function OnboardingWizard({
 
   // Step 1 actions
   const addRepoAction = useAction(async (targetPath: string) => {
+    if (!visit.current) return;
     const trimmed = targetPath.trim();
     if (!trimmed) {
       const msg = tr('请输入 Git 仓库路径。', 'Please enter a Git repository path.');
@@ -718,12 +807,20 @@ export function OnboardingWizard({
     setExistingProjectId(null);
     const sid = sessionIdRef.current ?? undefined;
     try {
-      const res = await api<ProjectsAddResult>('projects_add', {
-        path: trimmed,
-        ...(sid ? { wizardSessionId: sid } : {}),
-      });
+      const res = await request<ProjectsAddResult>(
+        'projects_add',
+        {
+          path: trimmed,
+          ...(sid ? { wizardSessionId: sid } : {}),
+        },
+        visit.current.signal,
+      );
+      if (!visit.current) return;
+      if (!res?.projectId || !res.root)
+        throw new Error(tr('没有收到有效的项目回执。', 'No valid project receipt.'));
       // Backend closes wizardSessionId when projects_add succeeds.
       sessionIdRef.current = null;
+      if (first) return picked(res.projectId);
       loadedProjectIdRef.current = res.projectId;
       setProjectId(res.projectId);
       setProjectRoot(res.root);
@@ -762,13 +859,14 @@ export function OnboardingWizard({
   };
 
   const handlePickFolder = async () => {
-    if (pickerBusy) return;
+    if (pickerBusy || !visit.current) return;
     setPickerBusy(true);
     setStep1Error(null);
     setExistingProjectId(null);
     setRelocatedRoot(null);
     try {
-      const res = await api<PickFolderResult>('repo_pick_folder', {});
+      const res = await api<PickFolderResult>('repo_pick_folder', {}, visit.current.signal);
+      if (!visit.current) return;
       if (res.status === 'picked') {
         if (res.relocated) {
           setRelocatedRoot(res.root);
@@ -777,12 +875,23 @@ export function OnboardingWizard({
         await addRepoAction.run(res.root);
       } else if (res.status === 'not_git_repo') {
         setStep1Error(tr('该文件夹不是 Git 仓库。', 'This folder is not a Git repository.'));
+      } else if (first && (res.status === 'cancelled' || res.status === 'timeout')) {
+        setStep1Error(
+          tr(
+            '选择已取消或超时。目标仍在本页，可以重选或手填路径。',
+            'Selection cancelled or timed out. Your goal is still here. Choose again or enter a path.',
+          ),
+        );
       } else if (res.status === 'failed') {
         setStep1Error(
-          res.reason || tr('打开系统文件夹选择框失败。', 'Failed to open folder picker.'),
+          first
+            ? tr(
+                '无法打开或访问文件夹。目标仍在本页，请重选或手填路径。',
+                'Cannot open or access the folder. Your goal is still here. Choose again or enter a path.',
+              )
+            : res.reason || tr('打开系统文件夹选择框失败。', 'Failed to open folder picker.'),
         );
       }
-      // cancelled / timeout: silently stay on Step 1
     } catch (e) {
       setStep1Error(
         e instanceof Error
@@ -1062,7 +1171,7 @@ export function OnboardingWizard({
       )}
       {resumedBanner && <p className={s.note}>{resumedBanner}</p>}
 
-      {activeStep <= 3 && (
+      {!first && activeStep <= 3 && (
         <nav className={s.stepper} aria-label={tr('导入步骤', 'Import steps')}>
           {STEP_NAMES.flatMap((label, idx) => {
             const done = idx < currentPersistedIndex;
@@ -1112,7 +1221,12 @@ export function OnboardingWizard({
       {/* STEP 1: 选仓库 */}
       {activeStep === 0 && (
         <section className={s.card} aria-label={tr('第 1 步：选仓库', 'Step 1: Select Repository')}>
-          <h1>{tr('选一个 Git 仓库', 'Select a Git repository')}</h1>
+          <h1>
+            {first
+              ? tr('先从一件事开始', 'Start with one goal')
+              : tr('选一个 Git 仓库', 'Select a Git repository')}
+          </h1>
+          {first && <GoalFields value={input} onChange={setInput} />}
           <p className={s.lead}>
             {tr(
               'Baton 不会改你的主工作目录，每个任务都在独立的工作区里做。',
@@ -1217,8 +1331,14 @@ export function OnboardingWizard({
                         <button
                           type="button"
                           className={s.repoBtn}
-                          disabled={item.imported || addRepoAction.state === 'pending'}
+                          disabled={
+                            (item.imported && !(first && item.projectId)) ||
+                            pickerBusy ||
+                            addRepoAction.state === 'pending'
+                          }
                           onClick={() => {
+                            if (first && item.imported && item.projectId)
+                              return picked(item.projectId);
                             setRelocatedRoot(null);
                             setPathInput(item.root);
                             void addRepoAction.run(item.root);
@@ -1302,6 +1422,7 @@ export function OnboardingWizard({
                     <div className={s.inputRow}>
                       <input
                         ref={pathInputRef}
+                        disabled={pickerBusy || addRepoAction.state === 'pending'}
                         className={s.pathInput}
                         aria-label={tr('仓库路径', 'Repository path')}
                         placeholder="/path/to/your-repo"
@@ -1313,6 +1434,7 @@ export function OnboardingWizard({
                       />
                       <ActionButton
                         type="button"
+                        disabled={pickerBusy}
                         state={addRepoAction.state}
                         pendingLabel={tr('检查中', 'Checking')}
                         onClick={() => void addRepoAction.run(pathInput)}
@@ -1333,7 +1455,9 @@ export function OnboardingWizard({
                     <button
                       type="button"
                       className={b.secondaryCompact}
-                      onClick={() => onSelectProject(existingProjectId)}
+                      onClick={() =>
+                        first ? picked(existingProjectId) : onSelectProject(existingProjectId)
+                      }
                     >
                       {tr('切换到已有项目', 'Switch to existing project')}
                     </button>

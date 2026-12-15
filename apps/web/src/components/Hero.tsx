@@ -3,6 +3,7 @@ import { cx } from '../cx';
 import { useMotion } from '../hooks/useMotion';
 import { useI18n } from '../i18n';
 import type { Mood } from '../model';
+import type { DraftIntent } from '../types';
 import { GoalOrb } from './GoalOrb';
 import { DictationButton } from './DictationButton';
 import { Mascot } from './Mascot';
@@ -24,6 +25,7 @@ interface Props {
   onManual: () => void;
   onImport?: () => void;
   onInspect?: () => void;
+  onFirst?: (intent: DraftIntent) => void;
 }
 
 /** Only confirmed starts land in the running list. The actual row is never hidden or delayed. */
@@ -150,6 +152,7 @@ export function Hero({
   onAsk,
   onImport,
   onInspect,
+  onFirst,
   busy,
   onManual,
 }: Props) {
@@ -157,7 +160,8 @@ export function Hero({
   const input = useRef<HTMLInputElement>(null);
   const manualLabel = tr('手工填写契约', 'Enter contract manually');
   const importLabel = tr('导入讨论', 'Import discussion');
-  const sendLabel = tr('交给 Baton', 'Hand to Baton');
+  const [intent, setIntent] = useState<DraftIntent>('complete');
+  const sendLabel = onFirst ? tr('继续准备', 'Continue setup') : tr('交给 Baton', 'Hand to Baton');
   const headline =
     projected && canAsk
       ? empty
@@ -181,7 +185,8 @@ export function Hero({
   );
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (!blocked && goal.trim()) onAsk();
+    if (!blocked && onFirst) onFirst(intent);
+    else if (!blocked && goal.trim()) onAsk();
   };
   return (
     <section className={cx(s.hero, projected && s.projected)}>
@@ -199,8 +204,28 @@ export function Hero({
         <form className={s.ask} autoComplete="off" onSubmit={submit}>
           {projected ? (
             <div className={s.mode}>
-              <strong>{tr('帮我完成', 'Complete a task')}</strong>
-              {onInspect && (
+              {onFirst ? (
+                (['complete', 'inspect', 'repair'] as const).map((choice, i) => (
+                  <button
+                    key={choice}
+                    type="button"
+                    disabled={blocked}
+                    aria-pressed={choice === intent}
+                    onClick={() => setIntent(choice)}
+                  >
+                    {
+                      [
+                        tr('帮我完成', 'Complete'),
+                        tr('帮我检查', 'Inspect'),
+                        tr('帮我修好', 'Repair'),
+                      ][i]
+                    }
+                  </button>
+                ))
+              ) : (
+                <strong>{tr('帮我完成', 'Complete a task')}</strong>
+              )}
+              {!onFirst && onInspect && (
                 <button type="button" onClick={onInspect} disabled={blocked}>
                   {tr('帮我检查', 'Check changes')}
                 </button>
@@ -239,7 +264,7 @@ export function Hero({
           <button
             className={s.send}
             type="submit"
-            disabled={blocked || !goal.trim()}
+            disabled={blocked || (!onFirst && !goal.trim())}
             aria-label={sendLabel}
             title={sendLabel}
           >

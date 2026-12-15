@@ -8,6 +8,7 @@ import { DraftFinder, DraftWorkspace } from './components/DraftLanding';
 import { QuickDraft } from './components/QuickDraft';
 import { AppShell } from './components/AppShell';
 import { Hero } from './components/Hero';
+import { localWizardOwner, readFirst } from './components/wizardFirst';
 import { InspectionView } from './components/InspectionView';
 import { lastInspection } from './components/inspectionSession';
 import { ImportDiscussionDialog } from './components/ImportDiscussionDialog';
@@ -271,6 +272,23 @@ export function Console({
   const current = !!data && !!items;
   const canWrite = current && userConsole && isOwner;
   const localOwner = isOwner && userConsole && identity.channelClass === 'local';
+  const emptyProject =
+    !!projection &&
+    !data?.tasks.length &&
+    !data?.summary?.delivered &&
+    !data?.mergeQueue?.length &&
+    !Object.values(projection.counts).some(Boolean);
+  const first = useQuery({
+    queryKey: ['wizard-first', scope, project.id],
+    queryFn: async ({ signal }) => {
+      const { saved, canFill } = await readFirst(project.id, signal);
+      return saved.status === 'empty' && canFill ? 'new' : saved.status;
+    },
+    enabled: page.kind === 'home' && current && localWizardOwner(identity, project.id),
+    retry: false,
+    gcTime: 0,
+  });
+  const firstStatus = current && !first.error && first.isFetchedAfterMount ? first.data : null;
   const inspect = localOwner
     ? () => openPage({ kind: 'inspect', projectId: project.id })
     : undefined;
@@ -900,12 +918,16 @@ export function Console({
               <div>
                 <Hero
                   projected={!!today.data?.projection}
-                  empty={
-                    !!projection &&
-                    !data?.tasks.length &&
-                    !data?.summary?.delivered &&
-                    !data?.mergeQueue?.length &&
-                    !Object.values(projection.counts).some(Boolean)
+                  empty={emptyProject}
+                  onFirst={
+                    emptyProject && firstStatus === 'new'
+                      ? (intent) =>
+                          openPage({
+                            kind: 'onboarding',
+                            projectId: project.id,
+                            seed: { owner: identity.id, input: { goal, intent } },
+                          })
+                      : undefined
                   }
                   disabled={unavailable}
                   celebrating={event?.reaction === 'celebrate'}
@@ -929,6 +951,14 @@ export function Console({
                   onImport={() => setImportOpen(true)}
                   onInspect={inspect}
                 />
+                {firstStatus === 'saved' && (
+                  <button
+                    className={b.secondary}
+                    onClick={() => openPage({ kind: 'onboarding', projectId: project.id })}
+                  >
+                    {tr('继续第一件事', 'Resume first goal')}
+                  </button>
+                )}
                 {recent &&
                   ![
                     ...(projection?.sections.acceptance?.items ?? []),
