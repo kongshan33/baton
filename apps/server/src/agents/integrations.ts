@@ -1,3 +1,4 @@
+import { harnessPython } from '../domain/harness-python.js';
 import { DatabaseSync } from 'node:sqlite';
 import { execFile } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
@@ -145,7 +146,7 @@ async function connect(
   record(cwd);
   return new Promise((ok) => {
     const child = execFile(
-      process.env.BATON_PYTHON ?? resolve('work/p0/venv/bin/python'),
+      harnessPython(),
       [resolve('packages/harness/runtime/acp_connect.py')],
       { cwd, timeout: 45000, maxBuffer: 16384 },
       (err, stdout) => {

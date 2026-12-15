@@ -19,6 +19,7 @@
  * Lookup and read-only mounting for checks (`prepareCheckDeps`, `resolveDependencyCache`, `lockfileOf`) live
  * in `../workspace/check-deps.ts` so `Workspaces.check` can use them; they are re-exported here.
  */
+import { harnessPython } from '../domain/harness-python.js';
 import { execFile, spawnSync } from 'node:child_process';
 import { publishJobProgress } from '../store/project-jobs.js';
 import { randomUUID } from 'node:crypto';
@@ -967,8 +968,7 @@ export class DependencyCaches {
 
   private defaultRunner(): BuildRunner {
     const root = batonRoot();
-    const python =
-      this.options.python ?? process.env.BATON_PYTHON ?? resolve(root, 'work/p0/venv/bin/python');
+    const python = this.options.python ?? harnessPython(root);
     const script = this.options.checkScript ?? resolve(root, 'packages/harness/runtime/check.py');
     return (spec, onPid) =>
       new Promise((done) => {

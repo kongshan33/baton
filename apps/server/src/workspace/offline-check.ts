@@ -14,6 +14,7 @@
  * writable locations. `cwd` is read-only unless it is a separately granted trial worktree. `logDir` must exist, must not be inside any writable path, and receives
  * stdout/stderr, so the command cannot rewrite its own evidence.
  */
+import { harnessPython } from '../domain/harness-python.js';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   existsSync,
@@ -100,7 +101,7 @@ function batonRoot() {
 export function checkerRuntime() {
   const root = batonRoot();
   return {
-    python: process.env.BATON_PYTHON ?? resolve(root, 'work/p0/venv/bin/python'),
+    python: harnessPython(root),
     script: resolve(root, 'packages/harness/runtime/check.py'),
   };
 }

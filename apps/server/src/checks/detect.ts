@@ -16,6 +16,7 @@
 //   is a launcher, since it never exits on its own.
 // - `node -e/-p/--eval/--print` is unknown (not a launcher): it runs inline code, not an entry file.
 // - pyproject task strings are classified with the same tool table, without cross-task expansion.
+import { harnessPython } from '../domain/harness-python.js';
 import { execFile, spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, posix, resolve } from 'node:path';
@@ -979,8 +980,7 @@ export function parsePyproject(
   opts: { python?: string; timeoutMs?: number } = {},
 ): Promise<PyprojectDoc> {
   const root = batonRoot();
-  const python =
-    opts.python ?? process.env.BATON_PYTHON ?? resolve(root, 'work/p0/venv/bin/python');
+  const python = opts.python ?? harnessPython(root);
   const script = resolve(root, 'packages/harness/runtime/pyproject_json.py');
   return new Promise((resolvePromise, reject) => {
     const child = spawn(python, ['-I', script, '-'], {

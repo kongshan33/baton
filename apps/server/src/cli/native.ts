@@ -1,3 +1,4 @@
+import { harnessPython } from '../domain/harness-python.js';
 import { readFileSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Store } from '../store/store.js';
@@ -32,7 +33,7 @@ try {
     driver = new NativeDriver(
       resolve(directory, 'native'),
       config,
-      process.env.BATON_PYTHON ?? resolve('work/p0/venv/bin/python'),
+      harnessPython(),
       resolve('packages/harness/runtime/worker.py'),
       undefined,
       store,

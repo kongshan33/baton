@@ -1,4 +1,5 @@
 // Covers P2-01, P2-02 (was tests/native.test.ts).
+import { harnessPython } from '../../src/domain/harness-python.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,7 +36,7 @@ function fixture() {
   const driver = new NativeDriver(
     resolve(dir, 'native'),
     cfg,
-    resolve('work/p0/venv/bin/python'),
+    harnessPython(),
     resolve('packages/harness/runtime/worker.py'),
     undefined,
     store,
@@ -136,7 +137,7 @@ test('P2-01 controller SIGKILL leaves supervisor alive; restart cancels child be
     driver = new NativeDriver(
       resolve(h.dir, 'native'),
       h.cfg,
-      resolve('work/p0/venv/bin/python'),
+      harnessPython(),
       resolve('packages/harness/runtime/worker.py'),
     );
     const core = new Core(store, driver);
@@ -180,7 +181,7 @@ test('P2-02 queued context and selected integration survive a fresh driver befor
     driver = new NativeDriver(
       resolve(h.dir, 'native'),
       h.reg.register({ ...h.cfg, id: 'other-selected-driver' }),
-      resolve('work/p0/venv/bin/python'),
+      harnessPython(),
       resolve('packages/harness/runtime/worker.py'),
     );
     const core = new Core(h.store, driver);

@@ -1,3 +1,4 @@
+import { harnessPython } from '../../src/domain/harness-python.js';
 import { resolve } from 'node:path';
 import { Store } from '../../src/store/store.js';
 import { Core } from '../../src/core/core.js';
@@ -9,7 +10,7 @@ const config = new Registry(store).get(id);
 const driver = new NativeDriver(
   resolve(dir, 'native'),
   config,
-  resolve('work/p0/venv/bin/python'),
+  harnessPython(),
   resolve('packages/harness/runtime/worker.py'),
 );
 const core = new Core(store, driver);

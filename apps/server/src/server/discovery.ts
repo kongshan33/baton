@@ -60,8 +60,9 @@ export function alive(pid: number) {
     return (e as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
-/** Process start time from `ps`, or null when it cannot be read. */
+/** The offline sandbox can deny execution of ps. Use the Node clock for our own pid. */
 function processStartedAt(pid: number): number | null {
+  if (pid === process.pid) return performance.timeOrigin;
   const r = spawnSync('ps', ['-o', 'lstart=', '-p', String(pid)], {
     encoding: 'utf8',
     env: { ...process.env, LC_ALL: 'C' },

@@ -1,3 +1,4 @@
+import { harnessPython } from '../domain/harness-python.js';
 import { randomUUID } from 'node:crypto';
 import { qaHome, ROLE_HOME_AUTH_ERROR } from '../agents/role-home-auth.js';
 import { CertificationError } from '../agents/certification-error.js';
@@ -122,7 +123,7 @@ export async function certifyAcp(
       const d = new NativeDriver(
         resolve(lab, 'native'),
         i,
-        process.env.BATON_PYTHON ?? resolve('work/p0/venv/bin/python'),
+        harnessPython(),
         resolve('packages/harness/runtime/worker.py'),
         dirname(resolve(registry.store.path)),
       );

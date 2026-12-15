@@ -1,3 +1,4 @@
+import { harnessPython } from '../domain/harness-python.js';
 import { adjudicate, auditTargets } from '../store/delivery-audits.js';
 import {
   affectedCompletions,
@@ -3891,21 +3892,17 @@ export class App {
           const t = this.task(p, a.taskId);
           if (t.projectId !== g.projectId) throw new ApiError(403, 'tool task mismatch');
         }
-        const r = spawnSync(
-          process.env.BATON_PYTHON ?? resolve('work/p0/venv/bin/python'),
-          [resolve('packages/harness/runtime/mcp_client.py')],
-          {
-            input: JSON.stringify({
-              grant: g,
-              tool: a.tool,
-              arguments: a.arguments ?? {},
-              cwd: resolve(this.directory),
-            }),
-            encoding: 'utf8',
-            timeout: g.timeoutMs + 10000,
-            maxBuffer: 2000000,
-          },
-        );
+        const r = spawnSync(harnessPython(), [resolve('packages/harness/runtime/mcp_client.py')], {
+          input: JSON.stringify({
+            grant: g,
+            tool: a.tool,
+            arguments: a.arguments ?? {},
+            cwd: resolve(this.directory),
+          }),
+          encoding: 'utf8',
+          timeout: g.timeoutMs + 10000,
+          maxBuffer: 2000000,
+        });
         let result;
         try {
           result = JSON.parse(r.stdout);

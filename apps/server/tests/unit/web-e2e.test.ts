@@ -1,3 +1,4 @@
+import { harnessPython } from '../../src/domain/harness-python.js';
 import { testChrome } from '../support/chrome.js';
 import { commandCenterRpc } from '../support/draft-rpc.js';
 // Covers real-Chrome end-to-end for the Web console (was tests/web.test.ts).
@@ -2002,7 +2003,7 @@ test(
         ? new NativeDriver(
             resolve(h.dir, 'native'),
             registry.get(id),
-            resolve('work/p0/venv/bin/python'),
+            harnessPython(),
             resolve('packages/harness/runtime/worker.py'),
             undefined,
             h.store,
@@ -2124,7 +2125,7 @@ test(
         assert.deepEqual(job.sandbox?.acceptanceTestPaths, [file]);
         assert.equal(existsSync(resolve(workspace, 'tests/acceptance/unassigned.py')), false);
         const resumed = await promisify(execFile)(
-          resolve('work/p0/venv/bin/python'),
+          harnessPython(),
           [
             resolve('apps/server/tests/fixtures/resume-codex-qa.py'),
             resolve(h.dir, 'native'),

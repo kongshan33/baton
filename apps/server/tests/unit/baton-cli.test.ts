@@ -1,7 +1,7 @@
 import { tickAndWait } from '../support/tick.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { createServer, type Server } from 'node:net';
 import {
   appendFileSync,
@@ -24,6 +24,7 @@ import {
   readDiscovery,
   writeDiscovery,
 } from '../../src/server/discovery.js';
+import { harnessPython } from '../../src/domain/harness-python.js';
 import { resolveState } from '../../src/cli/state.js';
 import { scenario } from '../support/scenario.js';
 const CLI = resolve('apps/server/build/src/cli/baton.js');
@@ -169,8 +170,13 @@ test('start runs a detached service; open, status, logs and stop use it', async 
     assert.equal(d.managedBy, 'cli');
     // The service outlives the CLI and leads its own process group (no controlling terminal).
     assert.ok(alive(d.pid));
-    const pgid = spawnSync('ps', ['-o', 'pgid=', '-p', String(d.pid)], { encoding: 'utf8' });
-    assert.equal(Number(pgid.stdout.trim()), d.pid);
+    // Darwin denies exec of the setuid ps binary in a sandbox. Query getpgid(2) directly.
+    const pgid = execFileSync(
+      harnessPython(),
+      ['-I', '-c', 'import os, sys; print(os.getpgid(int(sys.argv[1])))', String(d.pid)],
+      { encoding: 'utf8', timeout: 5_000 },
+    );
+    assert.equal(Number(pgid.trim()), d.pid);
     assert.match(baton(['start', '--state', dir]).out, /already running/);
     const status = baton(['status', '--json', '--state', dir]);
     assert.equal(status.code, 0);

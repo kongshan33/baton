@@ -1,3 +1,4 @@
+import { harnessPython } from '../domain/harness-python.js';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -58,7 +59,7 @@ export async function doctor(state: StateResolution): Promise<Check[]> {
     fix: 'install Git',
   });
   const root = installRoot();
-  const python = process.env.BATON_PYTHON ?? resolve(root, 'work/p0/venv/bin/python');
+  const python = harnessPython(root);
   const psutil = existsSync(python)
     ? run(python, [
         '-c',
