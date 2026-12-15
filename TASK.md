@@ -6,9 +6,11 @@
 
 **按编号接续**　`node tools/task-41.mjs` 读取当前阶段。指定阶段或子项时追加编号，例如 `node tools/task-41.mjs 41.2.4`。只执行点名范围，按图中的节点和反例核对结果。
 
-## 屏 01 独立增量 · R37.6
+## 对话卡独立增量 · R37.6～9
 
 从 42 T 交接 `3aaf732` 分出 `codex/draft-chat-card`。[对话草稿卡](docs/reports/p6/42-chat-card.md)产品提交 `29a2abe`。Codex 0.177.4 显式调用、同版读取与拒绝错误版本已有隔离证据。Chrome 核对勾选、撤销、收起及 Web 同版跳转，任务仍为草稿。当前桌面连接报 `invalid credential`。后续在已连接新版服务的 Codex 中分别确认自然语言触发、直接展示和聊天端回传。保留 41 断点与 42 T 原验证范围，不据此签收阶段。
+
+**新增需求 · planned**　[适配顺序](docs/internals/specs/coordinator-command-center/tasks.md#对话卡适配顺序)和[分客户端记录](docs/reports/p6/42-chat-clients.md)已登记。下一步先补握手能力判定与文字回退，首批核对 Codex Desktop 和 Google Antigravity App，再接入进度、待办和其他客户端。尚未实施本次增量，未扩大真实模型、全局配置或发布授权。
 
 ## 任务 42 并行交接
 

@@ -151,6 +151,8 @@ Baton 作为 MCP client 接入用户添加的工具服务；作为 MCP server �
 
 对话草稿卡在现有项目级 MCP 读权限内提供版本快照。聊天端与 MCP Apps 共用只读视图，授权仍由 Web 和服务核对。见[入口与返回](specs/coordinator-command-center/design.md#422-入口与返回--r37)。
 
+[跨客户端对话卡方案](specs/coordinator-command-center/design.md#跨客户端对话卡--planned)计划在现有 MCP 桥按连接能力选择呈现方式，复用任务进度和待办投影。保持 SQLite 单写、Web 决策和本机服务边界。ACP 执行能力与对话端显示能力分开验证。
+
 拟定业务工具：agents_list、tasks_submit、tasks_get、tasks_events、tasks_cancel、tasks_answer。这些是 Baton 自定义名称，不是 MCP 标准方法。tasks_submit 持久化任务后快速返回 ID，后台继续执行；后续查询使用任务 ID 和事件游标。
 
 P4 增加 context_get、memory_search、memory_get，返回有来源与版本的上下文或知识。这些也是自定义工具；project_id 和角色从经过校验的调用身份解析，不能由参数任意扩大可见范围。Agent 的知识写入统一走受限的 memory_propose，不能直接置为有效、修改授权或改写验收结果。查看、纠正和删除由本地管理接口提供。
