@@ -71,7 +71,7 @@
 .stepOn .stepDot {
   border-color: var(--ink);
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
 }
 
 .stepDone {
@@ -81,7 +81,7 @@
 .stepDone .stepDot {
   border-color: var(--ok);
   background: var(--ok);
-  color: #fff;
+  color: var(--surface);
 }
 
 .stepLine {
@@ -191,7 +191,7 @@
   display: grid;
   place-items: center;
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
   font-weight: 500;
   font-size: var(--text-xs);
 }
@@ -210,10 +210,9 @@
 
 .repoMeta {
   display: block;
-  font:
-    11px/1.4 ui-monospace,
-    Menlo,
-    monospace;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.4;
   color: var(--ink-2);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -262,7 +261,9 @@
 }
 
 .errorRow {
-  composes: callout danger from '../styles/alert.module.css';
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
 }
 
 .kv {
@@ -287,10 +288,8 @@
 
 .kv code,
 .codeInline {
-  font:
-    12px ui-monospace,
-    Menlo,
-    monospace;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
   color: var(--ink);
   background: var(--fill);
   padding: 1px 6px;
@@ -381,7 +380,7 @@
 .agentSub {
   font-size: var(--text-xs);
   color: var(--ink-2);
-  font-family: ui-monospace, Menlo, monospace;
+  font-family: var(--font-mono);
   word-break: break-all;
 }
 
@@ -484,7 +483,7 @@
   }
 }
 
-@media (max-width: 560px) {
+@container workspace (max-width: 560px) {
   .kv {
     grid-template-columns: 1fr;
     gap: 6px;

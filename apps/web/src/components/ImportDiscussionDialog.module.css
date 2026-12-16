@@ -21,10 +21,9 @@
   border-radius: var(--radius-xl);
   background: var(--code-bg);
   color: var(--code-ink);
-  font:
-    12px/1.6 ui-monospace,
-    Menlo,
-    monospace;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.6;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   margin-bottom: 10px;
@@ -64,7 +63,7 @@
   height: 28px;
   border-radius: var(--radius-lg);
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
   display: grid;
   place-items: center;
   font-size: var(--text-2xs);

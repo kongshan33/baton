@@ -289,19 +289,24 @@ export function InspectionView({
           </p>
           <footer className={s.actions}>
             {problem === 'changed' && (
-              <button className={b.secondary} onClick={reselect}>
+              <button type="button" className={b.secondary} onClick={reselect}>
                 {tr('重新选择改动', 'Reselect changes')}
               </button>
             )}
             {problem === 'missing' && (
-              <button className={b.secondary} disabled={busy} onClick={afterMissingReceipt}>
+              <button
+                type="button"
+                className={b.secondary}
+                disabled={busy}
+                onClick={afterMissingReceipt}
+              >
                 {page.inspectionId
                   ? tr('核对原检查', 'Check original inspection')
                   : tr('重新选择改动', 'Reselect changes')}
               </button>
             )}
             {problem !== 'denied' && (
-              <button className={b.primary} disabled={busy} onClick={refresh}>
+              <button type="button" className={b.primary} disabled={busy} onClick={refresh}>
                 {uncertain ? tr('查询原回执', 'Check receipt') : tr('重新核对', 'Recheck')}
               </button>
             )}
@@ -464,12 +469,18 @@ export function InspectionView({
                 ))}
               <footer className={s.actions}>
                 {canCancel(view) && (
-                  <button className={b.ghost} disabled={busy} onClick={() => decide('cancel')}>
+                  <button
+                    type="button"
+                    className={b.ghost}
+                    disabled={busy}
+                    onClick={() => decide('cancel')}
+                  >
                     {tr('取消检查', 'Cancel inspection')}
                   </button>
                 )}
                 {!active && (
                   <button
+                    type="button"
                     className={ready ? b.secondary : b.primary}
                     disabled={busy}
                     onClick={reselect}
@@ -478,7 +489,12 @@ export function InspectionView({
                   </button>
                 )}
                 {ready && (
-                  <button className={b.primary} disabled={busy} onClick={() => decide('start')}>
+                  <button
+                    type="button"
+                    className={b.primary}
+                    disabled={busy}
+                    onClick={() => decide('start')}
+                  >
                     {tr('确认并开始检查', 'Confirm and start inspection')}
                   </button>
                 )}

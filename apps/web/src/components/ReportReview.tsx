@@ -1,5 +1,6 @@
 import { ReviewRecords } from './VerificationRows';
-import { useLayoutEffect, useRef } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
+import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { ReportGate, TaskVerification, Task } from '../types';
 import type { ReportEvidenceCategory, TaskReportData } from './ReportView';
@@ -14,7 +15,9 @@ import {
   DetailStatus,
   type DetailTone,
 } from './TaskDetail';
+import { CloseIcon } from './CloseIcon';
 import { CodeBlock } from './CodeBlock';
+import { closeOnBackdropClick } from './dialogUtils';
 import {
   buildEditorHref,
   editorLabel,
@@ -24,6 +27,8 @@ import {
 } from './editorLink';
 import t from './TaskDetail.module.css';
 import b from '../styles/button.module.css';
+import f from '../styles/form.module.css';
+import dlg from './Dialog.module.css';
 import s from './ReportView.module.css';
 import d from './ReportDecision.module.css';
 
@@ -80,6 +85,7 @@ export function CodeDialog({
   const { tr } = useI18n();
   const [editor] = usePreferredEditor();
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   useLayoutEffect(() => {
     const trigger = document.activeElement;
     const dialog = ref.current!;
@@ -95,9 +101,18 @@ export function CodeDialog({
   const openHref = buildEditorHref(editor, editorRoot, parsedLoc.file, parsedLoc.line);
   const activeEditor = editorLabel(editor);
   return (
-    <dialog ref={ref} className={d.dialog} aria-labelledby="report-code-title" onCancel={close}>
+    <dialog
+      ref={ref}
+      className={cx(f.surface, dlg.dialog, d.dialog)}
+      aria-labelledby={titleId}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => closeOnBackdropClick(e, close)}
+    >
       <header>
-        <h2 id="report-code-title">
+        <h2 id={titleId}>
           <code>{location}</code>
         </h2>
         <div className={d.dialogHeaderActions}>
@@ -106,8 +121,8 @@ export function CodeDialog({
               {tr(`在 ${activeEditor} 中打开`, `Open in ${activeEditor}`)}
             </a>
           )}
-          <button type="button" className={b.ghostCompact} onClick={close}>
-            {tr('关闭', 'Close')}
+          <button type="button" className={b.icon} aria-label={tr('关闭', 'Close')} onClick={close}>
+            <CloseIcon />
           </button>
         </div>
       </header>

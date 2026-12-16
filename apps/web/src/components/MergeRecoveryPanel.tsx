@@ -19,7 +19,9 @@ import {
 import { ExecutionStatus, isExecuting } from './ExecutionStatus';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
+import { CloseIcon } from './CloseIcon';
 import d from './Dialog.module.css';
+import { closeOnBackdropClick } from './dialogUtils';
 import s from './MergeQueueView.module.css';
 
 interface Props {
@@ -364,7 +366,17 @@ export function MergeRecoveryPanel({
             >
               {tr('移出队列', 'Remove from queue')}
             </button>
-            <dialog ref={dialog} className={cx(f.surface, d.dialog)} aria-labelledby={headingId}>
+            <dialog
+              ref={dialog}
+              className={cx(f.surface, d.dialog)}
+              aria-labelledby={headingId}
+              onCancel={(e) => {
+                if (busy) e.preventDefault();
+              }}
+              onClick={(e) => {
+                if (!busy) closeOnBackdropClick(e, () => dialog.current?.close());
+              }}
+            >
               <div className={s.titleRow}>
                 <h2 id={headingId} className={d.heading}>
                   {tr('移出本条合并？', 'Remove this merge?')}
@@ -375,7 +387,7 @@ export function MergeRecoveryPanel({
                   aria-label={tr('关闭', 'Close')}
                   onClick={() => dialog.current?.close()}
                 >
-                  ×
+                  <CloseIcon />
                 </button>
               </div>
               <p>

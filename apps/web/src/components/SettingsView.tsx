@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api, logout } from '../api';
 import { cx } from '../cx';
 import { LOCALE_OPTIONS, tr as trStatic, useI18n, type Locale } from '../i18n';
@@ -408,6 +408,7 @@ export function SettingsView({
   onChanged,
 }: SettingsViewProps) {
   const { locale, isEn, setLocale, tr } = useI18n();
+  const panelId = useId();
   const [section, setSection] = useState<SettingsSection>(initialSection);
   const [fromChecks, setFromChecks] = useState(false);
 
@@ -1276,7 +1277,7 @@ export function SettingsView({
             type="button"
             role="tab"
             tabIndex={section === tab.id ? 0 : -1}
-            aria-controls="settings-panel"
+            aria-controls={panelId}
             aria-selected={section === tab.id}
             onClick={() => {
               setFromChecks(false);
@@ -1293,7 +1294,7 @@ export function SettingsView({
         <section
           className={s.section}
           role="tabpanel"
-          id="settings-panel"
+          id={panelId}
           aria-label={tr('检查与提议', 'Checks & Proposals')}
         >
           <ErrorLine text={checksError} />
@@ -1763,7 +1764,7 @@ export function SettingsView({
         <section
           className={s.section}
           role="tabpanel"
-          id="settings-panel"
+          id={panelId}
           aria-label={tr('依赖缓存', 'Dependency Cache')}
         >
           <ErrorLine text={depsError} />
@@ -2041,7 +2042,7 @@ export function SettingsView({
         <section
           className={s.section}
           role="tabpanel"
-          id="settings-panel"
+          id={panelId}
           aria-label={tr('策略与盲测', 'Policy & Blind Checks')}
         >
           <ErrorLine text={policyError} />
@@ -2288,7 +2289,7 @@ export function SettingsView({
         <section
           className={s.section}
           role="tabpanel"
-          id="settings-panel"
+          id={panelId}
           aria-label={tr('目标分支与 Git', 'Target Branch & Git')}
         >
           <ErrorLine text={gitError} />
@@ -2605,7 +2606,7 @@ export function SettingsView({
         <section
           className={s.section}
           role="tabpanel"
-          id="settings-panel"
+          id={panelId}
           aria-label={tr('全局设置', 'Global Settings')}
         >
           <ErrorLine text={globalError} />

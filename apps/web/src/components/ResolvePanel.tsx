@@ -10,6 +10,8 @@ import type {
   ResolveTarget,
 } from '../types';
 import b from '../styles/button.module.css';
+import { CloseIcon } from './CloseIcon';
+import { closeOnBackdropClick } from './dialogUtils';
 import s from './ResolvePanel.module.css';
 
 type Choice<T> = T extends unknown
@@ -255,11 +257,20 @@ function RetryDialog({
     return () => el.close();
   }, []);
   return (
-    <dialog className={s.dialog} ref={dialog} aria-labelledby={heading} onCancel={close}>
+    <dialog
+      className={s.dialog}
+      ref={dialog}
+      aria-labelledby={heading}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
+      onClick={(e) => closeOnBackdropClick(e, close)}
+    >
       <header>
         <h2 id={heading}>{tr('复验已通过', 'Role check passed')}</h2>
         <button type="button" className={b.icon} aria-label={tr('关闭', 'Close')} onClick={close}>
-          ×
+          <CloseIcon />
         </button>
       </header>
       <p className={s.note}>{waiting}</p>

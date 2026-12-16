@@ -190,10 +190,8 @@
 }
 
 .tools code {
-  font:
-    11px ui-monospace,
-    Menlo,
-    monospace;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
   color: var(--ink);
 }
 
@@ -287,9 +285,9 @@
   place-items: center;
   width: 22px;
   height: 22px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
   font-size: var(--text-2xs);
   font-weight: 400;
 }
@@ -359,10 +357,9 @@
 
 .itemId {
   flex: none;
-  font:
-    11px/1.6 ui-monospace,
-    Menlo,
-    monospace;
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.6;
   color: var(--neutral);
 }
 
@@ -372,7 +369,7 @@
 
 .srcUser {
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
 }
 
 .srcWarn {
@@ -411,7 +408,7 @@
 .riskGroup .riskBtnActive:hover:not(:disabled) {
   border-color: var(--ink);
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
   font-weight: 500;
 }
 
@@ -449,10 +446,9 @@
 }
 
 .sigCode {
-  font:
-    12px/1.5 ui-monospace,
-    Menlo,
-    monospace;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
   padding: 4px 8px;
   border-radius: var(--radius-lg);
   background: var(--fill);
@@ -539,15 +535,15 @@
 .msgMe {
   align-self: flex-end;
   background: var(--ink);
-  color: #fff;
-  border-bottom-right-radius: 4px;
+  color: var(--surface);
+  border-bottom-right-radius: var(--radius-sm);
 }
 
 .msgAi {
   align-self: flex-start;
   background: var(--fill);
   color: var(--ink);
-  border-bottom-left-radius: 4px;
+  border-bottom-left-radius: var(--radius-sm);
 }
 
 .sayForm {
@@ -558,9 +554,9 @@
 .bar {
   position: sticky;
   bottom: 0;
-  z-index: 6;
+  z-index: 4;
   margin-top: 32px;
-  background: rgb(255 255 255 / 92%);
+  background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--line);
 }
@@ -607,13 +603,16 @@
   scroll-margin-block-start: calc(var(--header-height) + 8px);
 }
 
-@media (max-height: 520px), (max-width: 560px) {
+@media (max-height: 520px) {
   .bar {
     position: static;
   }
 }
 
-@media (max-width: 560px) {
+@container workspace (max-width: 560px) {
+  .bar {
+    position: static;
+  }
   .title {
     flex-basis: 100%;
   }

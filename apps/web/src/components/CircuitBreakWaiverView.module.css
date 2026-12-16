@@ -74,10 +74,7 @@
 }
 
 .metaRow code {
-  font:
-    12px ui-monospace,
-    Menlo,
-    monospace;
+  font: var(--text-xs) var(--font-mono);
   color: var(--ink);
   background: var(--fill);
   padding: 1px 6px;
@@ -176,10 +173,7 @@
 }
 
 .hunkMeta code {
-  font:
-    12px ui-monospace,
-    Menlo,
-    monospace;
+  font: var(--text-xs) var(--font-mono);
   color: var(--ink);
   background: var(--surface);
   border: 1px solid var(--line);
@@ -200,13 +194,5 @@
   border-radius: var(--radius-btn);
   background: var(--ok-bg);
   color: var(--ok-ink);
-  font-size: var(--text-sm);
-}
-
-.empty {
-  padding: 16px;
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--radius-xl);
-  color: var(--ink-2);
   font-size: var(--text-sm);
 }

@@ -136,22 +136,29 @@ export function CodeBlock({
 }: Props) {
   const { tr } = useI18n();
   const [wrap, setWrap] = useState(true);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const [editor, setEditor] = usePreferredEditor();
 
   useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), 1600);
+    if (copyState === 'idle') return;
+    const timer = window.setTimeout(
+      () => setCopyState('idle'),
+      copyState === 'failed' ? 2800 : 1600,
+    );
     return () => window.clearTimeout(timer);
-  }, [copied]);
+  }, [copyState]);
 
   async function handleCopy() {
     try {
-      if (!navigator.clipboard?.writeText) return;
+      if (!navigator.clipboard?.writeText) {
+        setCopyState('failed');
+        return;
+      }
       await navigator.clipboard.writeText(code);
-      setCopied(true);
+      setCopyState('copied');
     } catch {
       // Never claim clipboard success when writeText fails or is blocked.
+      setCopyState('failed');
     }
   }
 
@@ -198,9 +205,29 @@ export function CodeBlock({
           >
             {wrap ? tr('取消换行', 'No wrap') : tr('自动换行', 'Wrap')}
           </button>
-          <button type="button" className={s.toolBtn} onClick={() => void handleCopy()}>
-            {copied ? tr('已复制', 'Copied') : tr('复制', 'Copy')}
+          <button
+            type="button"
+            className={cx(s.toolBtn, copyState === 'failed' && s.toolBtnFailed)}
+            onClick={() => void handleCopy()}
+          >
+            {copyState === 'copied'
+              ? tr('已复制', 'Copied')
+              : copyState === 'failed'
+                ? tr('复制失败', 'Copy failed')
+                : tr('复制', 'Copy')}
           </button>
+          <span
+            className={s.srOnly}
+            role={copyState === 'idle' ? undefined : 'status'}
+            aria-live="polite"
+            aria-atomic="true"
+          >
+            {copyState === 'copied'
+              ? tr('已复制到剪贴板', 'Copied to clipboard')
+              : copyState === 'failed'
+                ? tr('未能写入剪贴板，请手动复制', 'Clipboard unavailable. Copy manually.')
+                : ''}
+          </span>
         </div>
       </div>
       <pre
@@ -224,6 +251,7 @@ export function CodeBlock({
                 item.displayLine != null && lineHref ? (
                   <a
                     className={s.lineLink}
+                    data-inline-link=""
                     href={lineHref}
                     title={tr(
                       `在 ${activeEditorName} 中打开 ${item.file}:${item.jumpLine}`,
@@ -235,6 +263,7 @@ export function CodeBlock({
                 ) : item.kind === 'hunk' && lineHref ? (
                   <a
                     className={s.lineLink}
+                    data-inline-link=""
                     href={lineHref}
                     title={tr(
                       `在 ${activeEditorName} 中打开 ${item.file}:${item.jumpLine}`,
@@ -255,6 +284,7 @@ export function CodeBlock({
                   {fileHref ? (
                     <a
                       className={s.fileLink}
+                      data-inline-link=""
                       href={fileHref}
                       title={tr(
                         `在 ${activeEditorName} 中打开 ${item.file}`,

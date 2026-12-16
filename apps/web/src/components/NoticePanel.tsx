@@ -11,6 +11,8 @@ import type {
   TodayResult,
   TodaySection,
 } from '../types';
+import { CloseIcon } from './CloseIcon';
+import { Empty } from './Empty';
 import { NeedsItems } from './NeedsItems';
 import { CheckCircleIcon, ChevronRightIcon, DocumentIcon, WarningOutlineIcon } from './StatusIcons';
 import s from './NoticePanel.module.css';
@@ -37,23 +39,6 @@ interface Props {
   onResult: (item: TodayResult) => void;
   onClose: (restoreFocus: boolean) => void;
   anchor: HTMLElement | null;
-}
-
-function CloseIcon() {
-  return (
-    <svg
-      width="14"
-      height="14"
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.75"
-      strokeLinecap="round"
-      aria-hidden="true"
-    >
-      <path d="m5.5 5.5 9 9m0-9-9 9" />
-    </svg>
-  );
 }
 
 function EmptyBellIcon() {
@@ -282,11 +267,9 @@ export function NoticePanel({ data, currentProjectId, onOpen, onResult, onClose,
         </div>
       )}
       {unknown && (
-        <div className={s.empty}>
-          <p className={s.emptyText}>
-            {tr('待决定和待验收数量未知。', 'Decision and review counts unavailable.')}
-          </p>
-        </div>
+        <Empty compact className={s.empty} role="status">
+          <p>{tr('待决定和待验收数量未知。', 'Decision and review counts unavailable.')}</p>
+        </Empty>
       )}
       {items && (
         <div className={s.body}>
@@ -345,14 +328,9 @@ export function NoticePanel({ data, currentProjectId, onOpen, onResult, onClose,
             <p className={s.hint}>{tr('待验收数量未知。', 'Review count unavailable.')}</p>
           )}
           {isEmpty && (
-            <div className={s.empty}>
-              <span className={s.emptyIcon} aria-hidden="true">
-                <EmptyBellIcon />
-              </span>
-              <p className={s.emptyText}>
-                {tr('没有待处理的通知。', 'No notifications need attention.')}
-              </p>
-            </div>
+            <Empty compact className={s.empty} icon={<EmptyBellIcon />}>
+              <p>{tr('没有待处理的通知。', 'No notifications need attention.')}</p>
+            </Empty>
           )}
         </div>
       )}

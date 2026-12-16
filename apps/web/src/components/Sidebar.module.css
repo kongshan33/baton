@@ -31,8 +31,8 @@
   place-items: center;
   width: 32px;
   transition:
-    color 100ms var(--ease-standard),
-    background-color 100ms var(--ease-standard);
+    color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard);
   height: 32px;
   border-radius: var(--radius-btn);
   color: var(--ink-2);

@@ -756,6 +756,7 @@ export function DraftView({
                       <a
                         className={s.reasonLink}
                         href={r.link}
+                        data-inline-link=""
                         onClick={(e) => {
                           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                           e.preventDefault();

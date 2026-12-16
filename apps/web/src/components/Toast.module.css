@@ -6,12 +6,13 @@
   padding-inline-end: 8px;
 }
 .panel button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex: 0 0 28px;
   height: 28px;
   border-radius: 50%;
   color: inherit;
-  font-size: 18px;
-  line-height: 1;
 }
 .panel button:hover {
   background: rgb(255 255 255 / 12%);

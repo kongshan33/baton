@@ -57,6 +57,7 @@ button {
 :focus-visible {
   outline: 1.5px solid var(--ink);
   outline-offset: 2px;
+  scroll-margin-top: calc(var(--header-height) + 12px);
 }
 @media (forced-colors: active) {
   :focus-visible {
@@ -65,14 +66,15 @@ button {
   }
 }
 @media (pointer: coarse) {
-  /* Also cover local compact buttons, segmented tabs and disclosure controls. */
+  /* Also cover local compact buttons, segmented tabs and disclosure controls.
+   * Inline prose links and code line-number links opt out via [data-inline-link]. */
   button,
   summary,
-  a[href] {
+  a[href]:not([data-inline-link]) {
     min-height: var(--touch-target) !important;
     align-content: center;
   }
-  :where(a[href]) {
+  :where(a[href]:not([data-inline-link])) {
     display: inline-flex;
     align-items: center;
   }

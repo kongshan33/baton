@@ -68,9 +68,9 @@
 }
 .empty {
   grid-column: 1 / -1;
-  margin: 28px 0;
-  text-align: center;
-  color: var(--ink-2);
+}
+.emptyBlock {
+  margin-top: 16px;
 }
 .card {
   position: relative;
@@ -83,8 +83,8 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   transition:
-    border-color var(--dur-fast),
-    background-color var(--dur-fast);
+    border-color var(--dur-fast) var(--ease-standard),
+    background-color var(--dur-fast) var(--ease-standard);
   overflow-wrap: anywhere;
 }
 @media (hover: hover) {
@@ -106,7 +106,7 @@
   height: 32px;
   flex: none;
   background: var(--gray-75);
-  border-radius: 9px;
+  border-radius: var(--radius-lg);
   font-size: var(--text-md);
   color: var(--gray-700);
   font-weight: 500;
@@ -174,7 +174,7 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   .state[data-state='busy']::before {
-    animation: pulse var(--dur-loop) ease-in-out infinite;
+    animation: pulse var(--dur-loop) var(--ease-standard) infinite;
   }
   .badges li {
     animation: appear var(--dur-base) var(--ease-drill);
@@ -228,49 +228,8 @@
   margin: -8px 0 -6px;
 }
 .drawer {
-  position: fixed;
-  inset: 0 0 0 auto;
-  width: min(460px, 100vw);
-  height: 100dvh;
-  max-height: none;
-  max-width: none;
-  margin: 0;
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-card) 0 0 var(--radius-card);
-  background: var(--surface);
-  color: var(--ink);
   overflow: hidden;
   overflow-wrap: anywhere;
-  box-shadow: var(--shadow-natural-md);
-}
-.drawer[open] {
-  display: flex;
-  flex-direction: column;
-}
-.drawer::backdrop {
-  background: var(--gray-alpha-350);
-}
-:global(body):has(.drawer[open]) {
-  overflow: hidden;
-}
-@media (prefers-reduced-motion: no-preference) {
-  .drawer[open] {
-    animation: slide var(--dur-base) var(--ease-drill);
-  }
-  .drawer[open]::backdrop {
-    animation: fade var(--dur-base) ease-out;
-  }
-}
-@keyframes slide {
-  from {
-    transform: translateX(100%);
-  }
-}
-@keyframes fade {
-  from {
-    opacity: 0;
-  }
 }
 .drawerTop {
   padding: 16px 20px;
@@ -325,10 +284,7 @@
   color: var(--ink-2);
   font-size: var(--text-sm);
 }
-@media (max-width: 460px) {
-  .drawer {
-    border-radius: 0;
-  }
+@media (max-width: 480px) {
   .drawerTop,
   .drawerBody {
     padding: 16px;
@@ -336,7 +292,6 @@
 }
 @media (forced-colors: active) {
   .card,
-  .drawer,
   .badges li {
     border: 1px solid CanvasText;
   }
@@ -412,6 +367,10 @@
 }
 .dialog .hint:empty {
   display: none;
+}
+.dialog [role='alert']:not(:empty) {
+  margin-top: -10px;
+  margin-bottom: 12px;
 }
 @media (max-width: 410px) {
   .dialog {

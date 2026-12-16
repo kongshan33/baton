@@ -1,13 +1,15 @@
 import { useQuery } from '@tanstack/react-query';
 import type { RunningTaskDetail } from './RunningView';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { cx } from '../cx';
 import { api } from '../api';
 import { useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
+import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import type { Status } from '../types';
 import { ActionButton } from './ActionButton';
+import { Empty } from './Empty';
 import { PageHeader } from './PageHeader';
 import { SubpageTopline } from './TaskDetail';
 import s from './CircuitBreakWaiverView.module.css';
@@ -186,6 +188,7 @@ function WaiverControls({
   embedded = false,
 }: CircuitBreakWaiverViewProps) {
   const { tr } = useI18n();
+  const waiverErrPrefix = useId();
   const [handoffBranch, setHandoffBranch] = useState('');
   const [confirmAbandon, setConfirmAbandon] = useState(false);
   const [cbResult, setCbResult] = useState<string | null>(null);
@@ -290,12 +293,12 @@ function WaiverControls({
         aria-label={tr('熔断仲裁与豁免', 'Circuit-break adjudication & waivers')}
       >
         {heading}
-        <div className={s.empty}>
+        <Empty compact>
           {tr(
             '当前没有待处理的熔断、依赖审批或豁免仲裁事项。',
             'No pending circuit-break, dependency approval, or waiver items.',
           )}
-        </div>
+        </Empty>
       </section>
     );
   }
@@ -514,6 +517,7 @@ function WaiverControls({
                   : [{ file: tr('(未定位具体文件)', '(file unspecified)'), hunkHash: item.id }];
               return hunks.map((hunk, idx) => {
                 const key = `${item.id}:${hunk.file}:${hunk.hunkHash}:${idx}`;
+                const errId = `${waiverErrPrefix}-${item.id}-${idx}`;
                 const issuedId = waivedKeys[key];
                 const isPending = Boolean(waiverPending[key]);
                 const err = waiverError[key];
@@ -535,42 +539,57 @@ function WaiverControls({
                     <div className={s.choiceSub}>{item.summary}</div>
 
                     {!issuedId && (
-                      <div className={s.hunkActions}>
-                        <input
-                          type="text"
-                          className={s.textInput}
-                          aria-label={tr(`豁免原因 ${hunk.file}`, `Waiver reason for ${hunk.file}`)}
-                          placeholder={tr('输入豁免原因（必填）', 'Enter waiver reason (required)')}
-                          value={waiverReasons[key] ?? ''}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setWaiverReasons((prev) => ({ ...prev, [key]: val }));
-                            if (err) setWaiverError((prev) => ({ ...prev, [key]: null }));
-                          }}
-                        />
-                        <ActionButton
-                          type="button"
-                          state={isPending ? 'pending' : err ? 'failed' : 'idle'}
-                          error={err}
-                          pendingLabel={tr('签发中…', 'Issuing…')}
-                          onClick={() => void handleIssueWaiver(item, hunk, key)}
-                        >
-                          {tr('签发 hunk 豁免', 'Issue hunk waiver')}
-                        </ActionButton>
-                        {onOpenRevise && (
-                          <button
-                            type="button"
-                            className={b.ghost}
-                            disabled={isPending}
-                            onClick={() => {
-                              onOpenRevise([hunk.file]);
-                              onResolved?.('revise', { file: hunk.file, ruleId: item.ruleId });
+                      <>
+                        <div className={s.hunkActions}>
+                          <input
+                            type="text"
+                            className={s.textInput}
+                            aria-label={tr(
+                              `豁免原因 ${hunk.file}`,
+                              `Waiver reason for ${hunk.file}`,
+                            )}
+                            aria-invalid={err ? true : undefined}
+                            aria-describedby={err ? errId : undefined}
+                            placeholder={tr(
+                              '输入豁免原因（必填）',
+                              'Enter waiver reason (required)',
+                            )}
+                            value={waiverReasons[key] ?? ''}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setWaiverReasons((prev) => ({ ...prev, [key]: val }));
+                              if (err) setWaiverError((prev) => ({ ...prev, [key]: null }));
                             }}
+                          />
+                          <ActionButton
+                            type="button"
+                            state={isPending ? 'pending' : err ? 'failed' : 'idle'}
+                            error={null}
+                            pendingLabel={tr('签发中…', 'Issuing…')}
+                            onClick={() => void handleIssueWaiver(item, hunk, key)}
                           >
-                            {tr('修改契约并升版', 'Revise contract')}
-                          </button>
+                            {tr('签发 hunk 豁免', 'Issue hunk waiver')}
+                          </ActionButton>
+                          {onOpenRevise && (
+                            <button
+                              type="button"
+                              className={b.ghost}
+                              disabled={isPending}
+                              onClick={() => {
+                                onOpenRevise([hunk.file]);
+                                onResolved?.('revise', { file: hunk.file, ruleId: item.ruleId });
+                              }}
+                            >
+                              {tr('修改契约并升版', 'Revise contract')}
+                            </button>
+                          )}
+                        </div>
+                        {err && (
+                          <p id={errId} className={a.fieldError} role="alert">
+                            {err}
+                          </p>
                         )}
-                      </div>
+                      </>
                     )}
                   </div>
                 );

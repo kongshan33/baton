@@ -8,6 +8,13 @@
   .floating {
     border: 1px solid CanvasText;
   }
+  .drawer {
+    border-inline-start: 1px solid CanvasText;
+  }
+}
+:global(body):has(.dialog[open]),
+:global(body):has(.drawer[open]) {
+  overflow: hidden;
 }
 .dialog {
   composes: floating;
@@ -19,17 +26,52 @@
 .dialog[open] {
   animation: dialogIn var(--dur-base) var(--ease-drill);
 }
-.dialog::backdrop {
+.dialog::backdrop,
+.drawer::backdrop {
   background: rgb(15 15 15 / 22%);
   backdrop-filter: blur(4px);
 }
-.dialog[open]::backdrop {
+.dialog[open]::backdrop,
+.drawer[open]::backdrop {
   animation: backdropIn var(--dur-base) var(--ease-standard);
+}
+.drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(480px, 100vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: 100dvh;
+  margin: 0 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: var(--radius-card) 0 0 var(--radius-card);
+  background: var(--surface);
+  color: var(--ink);
+  box-shadow: var(--shadow-natural-md);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.drawer[open] {
+  display: flex;
+  flex-direction: column;
+  animation: drawerIn var(--dur-base) var(--ease-drill);
+}
+@media (max-width: 480px) {
+  .drawer {
+    border-radius: 0;
+  }
 }
 @keyframes dialogIn {
   from {
     opacity: 0;
     transform: translateY(6px) scale(0.985);
+  }
+}
+@keyframes drawerIn {
+  from {
+    transform: translateX(100%);
   }
 }
 @keyframes backdropIn {

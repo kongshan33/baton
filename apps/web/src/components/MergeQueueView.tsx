@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { useAction } from '../hooks/useAction';
 import { MergeRecoveryPanel } from './MergeRecoveryPanel';
@@ -29,9 +29,13 @@ import type {
 } from '../types';
 import { Mascot } from './Mascot';
 import { ErrorLine } from './Message';
+import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import s from './MergeQueueView.module.css';
+import { CloseIcon } from './CloseIcon';
 import d from './Dialog.module.css';
+import { closeOnBackdropClick } from './dialogUtils';
+import { Empty } from './Empty';
 import f from '../styles/form.module.css';
 import p from '../styles/page.module.css';
 import { PageHeader } from './PageHeader';
@@ -305,10 +309,31 @@ function ConfirmRemoval({
       >
         {active ? tr('请求取消', 'Request cancellation') : tr('移出队列', 'Remove from queue')}
       </button>
-      <dialog ref={dialog} className={cx(f.surface, d.dialog)} aria-labelledby={heading}>
-        <h2 className={d.heading} id={heading}>
-          {tr('移出本条合并？', 'Remove this merge?')}
-        </h2>
+      <dialog
+        ref={dialog}
+        className={cx(f.surface, d.dialog)}
+        aria-labelledby={heading}
+        onCancel={(e) => {
+          if (busy) e.preventDefault();
+        }}
+        onClick={(e) => {
+          if (!busy) closeOnBackdropClick(e, () => dialog.current?.close());
+        }}
+      >
+        <div className={s.dialogHead}>
+          <h2 className={d.heading} id={heading}>
+            {tr('移出本条合并？', 'Remove this merge?')}
+          </h2>
+          <button
+            type="button"
+            className={b.icon}
+            aria-label={tr('关闭', 'Close')}
+            disabled={busy}
+            onClick={() => dialog.current?.close()}
+          >
+            <CloseIcon />
+          </button>
+        </div>
         <p>
           {entry.title} · <code>{entry.id}</code>
         </p>
@@ -336,6 +361,122 @@ function ConfirmRemoval({
         </div>
       </dialog>
     </>
+  );
+}
+
+function RevertMergeDialog({
+  entry,
+  busy,
+  onConfirm,
+  onClose,
+}: {
+  entry: MergeQueueEntry;
+  busy: boolean;
+  onConfirm: () => void;
+  onClose: () => void;
+}) {
+  const { tr } = useI18n();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const cancelBtn = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    const prev = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!el.open) el.showModal();
+    cancelBtn.current?.focus({ preventScroll: true });
+    return () => {
+      if (el.open) el.close();
+      if (prev?.isConnected) prev.focus({ preventScroll: true });
+    };
+  }, []);
+
+  return (
+    <dialog
+      ref={dialog}
+      className={cx(f.surface, d.dialog, s.revertDialog)}
+      aria-label={tr('撤销合并确认', 'Confirm revert merge')}
+      data-testid={`revert-confirm-${entry.id}`}
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) onClose();
+      }}
+      onClick={(e) => {
+        if (!busy) closeOnBackdropClick(e, onClose);
+      }}
+    >
+      <div className={s.dialogHead}>
+        <h2 className={d.heading}>{tr('撤销这次合并？', 'Revert this merge?')}</h2>
+        <button
+          type="button"
+          className={b.icon}
+          aria-label={tr('关闭', 'Close')}
+          disabled={busy}
+          onClick={onClose}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+      {(entry.commitHash || entry.files?.length) && (
+        <p className={s.revertSummary}>
+          {entry.commitHash && (
+            <>
+              {tr('合并提交 ', 'Merge commit ')}
+              <code>{entry.commitHash}</code>
+            </>
+          )}
+          {entry.files?.length
+            ? tr(
+                `${entry.commitHash ? '，' : ''}将撤销 ${entry.files.length} 个文件：`,
+                `${entry.commitHash ? ', ' : ''}reverting ${entry.files.length} ${entry.files.length === 1 ? 'file' : 'files'}:`,
+              )
+            : ''}
+        </p>
+      )}
+      {entry.files && entry.files.length > 0 && (
+        <ul className={s.revertFiles}>
+          {entry.files.map((file) => (
+            <li key={file}>
+              <code>{file}</code>
+            </li>
+          ))}
+        </ul>
+      )}
+      {entry.overlappingLaterMerges && entry.overlappingLaterMerges.length > 0 ? (
+        <p className={cx(a.callout, a.warn, s.revertCallout)}>
+          {tr(
+            `之后合并的${entry.overlappingLaterMerges.map((x) => `「${x.title}」`).join('、')}也改动了重叠文件，撤销任务将在生成候选前停下来由你决定。`,
+            `Later ${entry.overlappingLaterMerges.length === 1 ? 'merge' : 'merges'} ${entry.overlappingLaterMerges.map((x) => `"${x.title}"`).join(', ')} also touched overlapping files. The revert task will pause for your decision before generating a candidate.`,
+          )}
+        </p>
+      ) : (
+        <p className={s.revertClean}>
+          <span className={cx(a.badge, a.badgeDone)}>
+            {tr('之后的合并没有改动这些文件', 'No later merges touched these files')}
+          </span>
+        </p>
+      )}
+      <p className={cx(a.callout, a.warn, s.revertCallout)}>
+        {tr(
+          '外部副作用（已发送的通知、已发布的包、已发出的网络请求）不会随撤销回滚。',
+          'External side effects (sent notifications, published packages, outbound requests) are not rolled back by a revert.',
+        )}
+      </p>
+      <div className={s.actions}>
+        <button
+          ref={cancelBtn}
+          type="button"
+          className={b.secondaryCompact}
+          disabled={busy}
+          onClick={onClose}
+        >
+          {tr('不撤销', 'Cancel')}
+        </button>
+        <button type="button" className={b.dangerCompact} disabled={busy} onClick={onConfirm}>
+          {tr('创建撤销任务', 'Create revert task')}
+        </button>
+      </div>
+    </dialog>
   );
 }
 
@@ -906,9 +1047,7 @@ export function MergeQueueView({
       </h2>
       <ol className={s.list} data-testid="merge-queue-list">
         {queue.length === 0 ? (
-          <li className={s.empty}>
-            {tr('当前没有排队中的任务。', 'No tasks are currently queued.')}
-          </li>
+          <Empty as="li">{tr('当前没有排队中的任务。', 'No tasks are currently queued.')}</Empty>
         ) : (
           queue.map((entry, idx) => {
             if (showRecovery(entry))
@@ -1056,8 +1195,7 @@ export function MergeQueueView({
                         {entry.conflictTaskId && onOpenTask && (
                           <button
                             type="button"
-                            className={s.olderLink}
-                            style={{ marginLeft: 8 }}
+                            className={cx(s.olderLink, s.conflictLink)}
                             onClick={() => onOpenTask(entry.conflictTaskId!)}
                           >
                             {tr('查看冲突解决任务', 'View conflict resolution task')}
@@ -1416,7 +1554,7 @@ export function MergeQueueView({
 
       <ul className={s.list} data-testid="merge-merged-list">
         {merged.length === 0 ? (
-          <li className={s.empty}>{tr('暂无合并记录。', 'No merge records.')}</li>
+          <Empty as="li">{tr('暂无合并记录。', 'No merge records.')}</Empty>
         ) : (
           merged.map((m) => {
             const executing = isExecuting(m.execution);
@@ -1605,90 +1743,27 @@ export function MergeQueueView({
                       )}
                     </>
                   )}
-                  {/* Revert merge confirmation dialog/details */}
+                  {/* Revert merge confirmation dialog */}
                   {canUndo && revertConfirmId === m.id && (
-                    <div
-                      className={s.box}
-                      role="dialog"
-                      aria-label={tr('撤销合并确认', 'Confirm revert merge')}
-                      data-testid={`revert-confirm-${m.id}`}
-                    >
-                      <p>
-                        <strong>{tr('撤销这次合并？', 'Revert this merge?')}</strong>
-                        {m.commitHash && (
-                          <>
-                            {tr('合并提交 ', ' Merge commit ')}
-                            <code>{m.commitHash}</code>
-                          </>
-                        )}
-                        {m.files?.length
-                          ? tr(
-                              `，将撤销 ${m.files.length} 个文件：`,
-                              `, reverting ${m.files.length} ${m.files.length === 1 ? 'file' : 'files'}:`,
-                            )
-                          : ''}
-                      </p>
-                      {m.files && m.files.length > 0 && (
-                        <ul>
-                          {m.files.map((f) => (
-                            <li key={f}>
-                              <code>{f}</code>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                      {m.overlappingLaterMerges && m.overlappingLaterMerges.length > 0 ? (
-                        <p className={s.warnLine}>
-                          {tr(
-                            `⚠︎ 之后合并的${m.overlappingLaterMerges.map((x) => `「${x.title}」`).join('、')}也改动了重叠文件，撤销任务将在生成候选前停下来由你决定。`,
-                            `⚠︎ Later ${m.overlappingLaterMerges.length === 1 ? 'merge' : 'merges'} ${m.overlappingLaterMerges.map((x) => `"${x.title}"`).join(', ')} also touched overlapping files. The revert task will pause for your decision before generating a candidate.`,
-                          )}
-                        </p>
-                      ) : (
-                        <p>
-                          {tr(
-                            '✓ 之后的合并没有改动这些文件',
-                            '✓ No later merges touched these files',
-                          )}
-                        </p>
-                      )}
-                      <p className={s.warnLine}>
-                        {tr(
-                          '外部副作用（已发送的通知、已发布的包、已发出的网络请求）不会随撤销回滚。',
-                          'External side effects (sent notifications, published packages, outbound requests) are not rolled back by a revert.',
-                        )}
-                      </p>
-                      <div className={s.btnRow}>
-                        <button
-                          type="button"
-                          className={b.dangerCompact}
-                          disabled={isBusy}
-                          onClick={() =>
-                            void runEntryAction(
-                              m.id,
-                              async () => {
-                                await api('merge_revert', {
-                                  entryId: m.id,
-                                  taskId: m.taskId,
-                                  idempotencyKey: `revert-${m.id}`,
-                                });
-                                setRevertConfirmId(null);
-                              },
-                              tr('已创建撤销任务', 'Revert task created'),
-                            )
-                          }
-                        >
-                          {tr('创建撤销任务', 'Create revert task')}
-                        </button>
-                        <button
-                          type="button"
-                          className={b.secondaryCompact}
-                          onClick={() => setRevertConfirmId(null)}
-                        >
-                          {tr('不撤销', 'Cancel')}
-                        </button>
-                      </div>
-                    </div>
+                    <RevertMergeDialog
+                      entry={m}
+                      busy={isBusy}
+                      onClose={() => setRevertConfirmId(null)}
+                      onConfirm={() =>
+                        void runEntryAction(
+                          m.id,
+                          async () => {
+                            await api('merge_revert', {
+                              entryId: m.id,
+                              taskId: m.taskId,
+                              idempotencyKey: `revert-${m.id}`,
+                            });
+                            setRevertConfirmId(null);
+                          },
+                          tr('已创建撤销任务', 'Revert task created'),
+                        )
+                      }
+                    />
                   )}
 
                   {/* v0.8 Policy re-check & Trailers */}

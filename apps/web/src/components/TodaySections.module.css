@@ -48,6 +48,9 @@
   background: var(--surface);
   overflow: hidden;
 }
+.list :focus-visible {
+  outline-offset: -2px;
+}
 .group > button {
   display: flex;
   margin: 8px auto 0;
@@ -175,26 +178,17 @@
   margin-bottom: 24px;
 }
 .empty {
-  text-align: center;
-  padding: 48px 0;
-}
-.empty svg {
-  flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  width: 36px;
-  height: 36px;
-  stroke-width: 1.75;
-  color: var(--ink-2);
+  padding: 40px 24px;
 }
 .empty h2 {
-  margin: 12px 0 0;
+  margin: 4px 0 0;
+  font-size: var(--text-md);
+  line-height: 1.5;
+  font-weight: 500;
 }
 .empty p {
-  margin: 8px 0 24px;
-  color: var(--ink-2);
+  max-width: 36ch;
+  margin: 0 0 12px;
 }
 
 /* Structured Today skeleton: mimics the stacked deck and list card to avoid layout jump. */

@@ -17,7 +17,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--ink-2);
 }
 .actions {
@@ -27,8 +27,8 @@
 .warning,
 .note {
   margin-top: 10px;
-  color: var(--dt-warn);
-  font-size: 13px;
+  color: var(--warn-ink);
+  font-size: var(--text-sm);
 }
 .stack {
   display: grid;
@@ -42,7 +42,7 @@
 .result,
 .finding {
   padding: 11px 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 21px;
 }
 .result {
@@ -59,14 +59,14 @@
   margin-top: 6px;
 }
 .steps {
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   white-space: pre-wrap;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   padding: 12px;
-  background: var(--soft);
+  background: var(--gray-50);
 }
 .details {
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 21px;
   overflow-wrap: anywhere;
 }

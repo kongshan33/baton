@@ -46,8 +46,12 @@
 .main[data-page='home'] {
   max-width: 812px;
 }
-.main:has([data-task-detail]) {
+.main:has([data-task-detail]:not([hidden], [hidden] *)) {
   padding: 0;
+}
+.main:has([data-task-detail]:not([hidden], [hidden] *))
+  [data-testid='return-banner']:not([data-task-detail] *) {
+  margin: 16px 16px 0;
 }
 .main[data-page='onboarding'],
 .standalone {
@@ -56,6 +60,10 @@
 @container workspace (min-width: 600px) {
   .main {
     padding-inline: 24px;
+  }
+  .main:has([data-task-detail]:not([hidden], [hidden] *))
+    [data-testid='return-banner']:not([data-task-detail] *) {
+    margin: 20px clamp(24px, 4.5cqw, 48px) 0;
   }
 }
 @container workspace (min-width: 960px) {
@@ -80,8 +88,8 @@
   border-radius: var(--radius-xl);
   color: var(--ink-2);
   transition:
-    background-color 100ms var(--ease-standard),
-    color 100ms var(--ease-standard);
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
 }
 .menu:hover {
   color: var(--ink);

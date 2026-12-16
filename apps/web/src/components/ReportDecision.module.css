@@ -101,13 +101,13 @@
   gap: 9px;
   padding: 14px 0;
   border-top: 1px solid var(--line);
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 22px;
-  color: var(--sub);
+  color: var(--ink-2);
 }
 .warning,
 .reviewFacts[data-warning] {
-  color: var(--dt-warn);
+  color: var(--warn-ink);
 }
 details[open] + .reviewFacts,
 .review:empty,
@@ -191,7 +191,7 @@ details[open] + .reviewFacts,
   border-radius: var(--radius-full);
   background: var(--fill);
   color: var(--ink-2);
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 19px;
   max-width: 40%;
 }
@@ -199,7 +199,7 @@ details[open] + .reviewFacts,
 .focusBehavior {
   flex: 1 1 180px;
   min-width: 0;
-  font-size: 14px;
+  font-size: var(--text-base);
   font-weight: 500;
   line-height: 23px;
   color: var(--ink);
@@ -357,24 +357,14 @@ details[open] + .reviewFacts,
   margin: 0;
 }
 
-/* Code Excerpt Modal */
+/* Code Excerpt Modal (reuses Dialog.module.css .dialog + form.module.css .surface) */
 .dialog {
-  max-width: min(800px, calc(100vw - 32px));
-  width: 100%;
+  width: min(800px, calc(100% - 32px));
   max-height: calc(100dvh - 48px);
-  background: var(--surface);
-  color: var(--ink);
-  border: none;
-  box-shadow: var(--shadow-natural-md);
   padding: 20px 24px;
-  border-radius: var(--radius-card);
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
   line-height: 1.4rem;
-}
-
-.dialog::backdrop {
-  background: var(--gray-alpha-350);
 }
 
 .dialog header {
@@ -405,13 +395,7 @@ details[open] + .reviewFacts,
 }
 
 .editorLink {
-  composes: secondary compact from '../styles/button.module.css';
-  text-decoration: none;
-  min-height: 28px;
-  padding: 0 10px;
-  border-radius: var(--radius-lg);
-  font-size: var(--text-xs);
-  box-shadow: none;
+  composes: secondaryCompact link from '../styles/button.module.css';
 }
 
 .locationActions {
@@ -440,10 +424,4 @@ details[open] + .reviewFacts,
 .remove {
   color: var(--danger-ink);
   background: var(--danger-subtle);
-}
-
-@media (forced-colors: active) {
-  .dialog {
-    border: 1px solid CanvasText;
-  }
 }

@@ -1057,6 +1057,81 @@ describe('CircuitBreakWaiverView (Task 37.3)', () => {
     });
     expect(await screen.findByText(/已签发豁免 · dec-w1/)).toBeInTheDocument();
   });
+
+  it('validates empty waiver reason with aria-invalid + aria-describedby and renders Empty when idle', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderWaiver({
+      escalations: [
+        {
+          id: 'esc-empty',
+          ruleId: 'protected_path_edit',
+          summary: '修改了受保护文件',
+          offending: [{ file: 'src/auth/guard.ts', line: 10, hunkHash: 'hunk-empty' }],
+        },
+      ],
+    });
+    const input = screen.getByLabelText('豁免原因 src/auth/guard.ts');
+    await user.click(screen.getByRole('button', { name: '签发 hunk 豁免' }));
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    const errId = input.getAttribute('aria-describedby');
+    expect(errId).toBeTruthy();
+    expect(document.getElementById(errId!)).toHaveTextContent('请填写豁免原因');
+    unmount();
+
+    renderWaiver({ circuitBreak: null, hasDependency: false, escalations: [] });
+    expect(screen.getByText('当前没有待处理的熔断、依赖审批或豁免仲裁事项。')).toBeInTheDocument();
+  });
+
+  it('uses native <dialog> for revision drawer with backdrop/cancel guards and field validation', async () => {
+    const user = userEvent.setup();
+    const { unmount } = renderRunning(makeDetail());
+    await screen.findByRole('heading', { name: '修复登录超时后不跳转' });
+    await user.click(await screen.findByRole('button', { name: '更多操作' }));
+    await user.click(screen.getByRole('button', { name: '修改契约' }));
+
+    const dialog = screen.getByTestId('revision-panel');
+    expect(dialog.tagName).toBe('DIALOG');
+    expect(dialog).toHaveAttribute('open');
+
+    // Previewing without edits shows accessible field validation error
+    await user.click(within(dialog).getByRole('button', { name: '预览修改影响' }));
+    const goalInput = within(dialog).getByLabelText('修改任务目标');
+    expect(goalInput).toHaveAttribute('aria-invalid', 'true');
+    const errId = goalInput.getAttribute('aria-describedby');
+    expect(errId).toBeTruthy();
+    expect(document.getElementById(errId!)).toHaveTextContent('请至少修改一项契约内容后再预览');
+
+    // Backdrop click closes when no activeRevision
+    fireEvent.click(dialog);
+    expect(screen.queryByTestId('revision-panel')).toBeNull();
+    unmount();
+
+    // When activeRevision is truthy, cancel event and backdrop click are blocked
+    renderRunning(
+      makeDetail({
+        activeRevision: {
+          revision: { id: 'rev-lock', taskId: 't-42', state: 'pending', baseSpecVersion: 1 },
+          preview: {
+            revisionId: 'rev-lock',
+            taskId: 't-42',
+            state: 'pending',
+            voidNotice: REVISION_VOID_NOTICE,
+            specVersion: { from: 1, to: 2 },
+            fieldDiff: {},
+            ineligibleEvidence: { checkRunIds: [], reviewIds: [], approvalIds: [] },
+            requiresStop: false,
+          },
+          previewDigest: 'digest-lock',
+        },
+      }),
+    );
+    const lockedDialog = await screen.findByTestId('revision-panel');
+    expect(lockedDialog.tagName).toBe('DIALOG');
+    expect(lockedDialog).toHaveAttribute('open');
+    fireEvent(lockedDialog, new Event('cancel', { cancelable: true }));
+    fireEvent.click(lockedDialog);
+    expect(screen.getByTestId('revision-panel')).toBeInTheDocument();
+  });
 });
 
 describe('42.4.2 processing details', () => {

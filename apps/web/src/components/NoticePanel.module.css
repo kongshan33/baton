@@ -5,7 +5,7 @@
   right: 16px;
   z-index: 30;
   width: min(396px, calc(100vw - 24px));
-  background: rgb(255 255 255 / 95%);
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
   backdrop-filter: blur(20px) saturate(1.2);
   overflow: hidden;
   display: flex;
@@ -172,6 +172,9 @@
 .result:focus-visible {
   background: var(--gray-alpha-75);
 }
+.result:focus-visible {
+  outline-offset: -2px;
+}
 .resultIcon {
   flex: none;
   display: grid;
@@ -239,27 +242,9 @@
   color: var(--ink-2);
 }
 .empty {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  padding: 28px 16px 32px;
-  text-align: center;
-}
-.emptyIcon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-full);
-  border: 1px solid var(--line);
-  background: var(--gray-50);
-  color: var(--ink-2);
-}
-.emptyText {
-  margin: 0;
-  font-size: var(--text-sm);
-  color: var(--ink-2);
+  background: none;
+  border: 0;
+  border-radius: 0;
 }
 .errorWrap {
   padding: 10px 10px 0;

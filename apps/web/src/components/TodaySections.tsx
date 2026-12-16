@@ -14,6 +14,7 @@ import type {
   TodaySection,
   TodayViewControl,
 } from '../types';
+import { Empty } from './Empty';
 import { DecisionDeck } from './NeedsYou';
 import { ProcessingRow } from './RunningTasks';
 import {
@@ -277,10 +278,24 @@ export function TodaySections(props: Props) {
         ))}
       </Group>
       {!first && !disabled && (
-        <div className={s.empty}>
-          <svg viewBox="0 0 32 32" aria-hidden="true">
-            <path d="M3 17 8 5h16l5 12v9H3zM3 17h8l2 4h6l2-4h8" />
-          </svg>
+        <Empty
+          className={s.empty}
+          icon={
+            <svg
+              width="24"
+              height="24"
+              viewBox="0 0 32 32"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 17 8 5h16l5 12v9H3zM3 17h8l2 4h6l2-4h8" />
+            </svg>
+          }
+        >
           <h2 tabIndex={-1} ref={headingRef}>
             {tr('没有需要你决定的事', 'No decisions waiting')}
           </h2>
@@ -316,7 +331,7 @@ export function TodaySections(props: Props) {
               </>
             )
           )}
-        </div>
+        </Empty>
       )}
       <a
         className={s.history}

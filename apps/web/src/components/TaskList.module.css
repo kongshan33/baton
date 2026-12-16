@@ -10,7 +10,7 @@
 .task {
   overflow: hidden;
   border-top: 1px solid var(--line);
-  transition: background var(--dur-slow);
+  transition: background var(--dur-slow) var(--ease-standard);
 }
 .task:first-child {
   border-top: 0;
@@ -25,7 +25,7 @@
   text-align: left;
   color: inherit;
   text-decoration: none;
-  transition: background var(--dur-fast);
+  transition: background var(--dur-fast) var(--ease-standard);
 }
 .row:hover {
   background: var(--gray-alpha-50);
@@ -74,10 +74,10 @@
   place-items: center;
   font-size: 8px;
   line-height: 1;
-  color: #fff;
+  color: var(--surface);
   transition:
-    background var(--dur-slow),
-    border-color var(--dur-slow);
+    background var(--dur-slow) var(--ease-standard),
+    border-color var(--dur-slow) var(--ease-standard);
 }
 .dot.done {
   background: var(--ok);
@@ -94,7 +94,7 @@
   border-radius: 50%;
   border: 1.5px solid var(--info);
   opacity: 0;
-  animation: ring var(--dur-loop) ease-out infinite;
+  animation: ring var(--dur-loop) var(--ease-drill) infinite;
 }
 .dot.need {
   border-color: var(--warn);
@@ -111,7 +111,7 @@
   width: 12px;
   height: 2px;
   background-color: var(--line-strong);
-  transition: background var(--dur-slow);
+  transition: background var(--dur-slow) var(--ease-standard);
 }
 .flow {
   composes: flow from '../styles/motion.module.css';
@@ -129,7 +129,7 @@
     opacity: 0;
   }
 }
-@media (max-width: 560px) {
+@container workspace (width < 560px) {
   .row {
     grid-template-columns: minmax(0, 1fr);
   }

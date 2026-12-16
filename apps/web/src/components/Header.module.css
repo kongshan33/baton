@@ -53,7 +53,7 @@
   height: var(--control-height);
   color: var(--ink);
   border-radius: var(--radius-btn);
-  transition: background-color 75ms var(--ease-standard);
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
 .bell:hover,
 .bell[aria-expanded='true'] {

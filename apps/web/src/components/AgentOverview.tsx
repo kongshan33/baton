@@ -7,6 +7,7 @@ import claude from '../assets/agent-claude.svg';
 import codex from '../assets/agent-codex.svg';
 import deepseek from '../assets/agent-deepseek.svg';
 import tabs from '../styles/tabs.module.css';
+import { Empty } from './Empty';
 import { navigateTabs } from './navigateTabs';
 import s from './AgentFleet.module.css';
 
@@ -161,9 +162,9 @@ export function AgentOverview({ agents, workflow, onOpen }: Props) {
       </div>
       <div role="tabpanel" id={id} aria-labelledby={id + filter} className={s.grid}>
         {!visible.length && (
-          <p className={s.empty} role="status">
+          <Empty className={s.empty} role="status">
             {tr('暂无符合条件的 Agent', 'No matching agents')}
-          </p>
+          </Empty>
         )}
         {visible.map(({ agent: a, roles, issue }) => {
           const title = agentName(a, locale);

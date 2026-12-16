@@ -76,6 +76,10 @@
   background: var(--gray-alpha-50);
 }
 
+.row:focus-visible {
+  outline-offset: -2px;
+}
+
 .status {
   composes: badge from '../styles/alert.module.css';
 }
@@ -143,12 +147,6 @@
 
 .empty {
   margin-top: 16px;
-  padding: 40px 24px;
-  text-align: center;
-  color: var(--ink-2);
-  background: var(--gray-alpha-50);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-xl);
 }
 
 .more {
@@ -233,8 +231,9 @@
 }
 .statsActions [role='group'] {
   display: inline-flex;
+  gap: 2px;
   padding: 3px;
-  background: var(--fill);
+  background: var(--gray-75);
   border-radius: var(--radius-btn);
 }
 .period {
@@ -246,7 +245,7 @@
 .period[aria-pressed='true'] {
   background: var(--surface);
   color: var(--ink);
-  box-shadow: var(--shadow-natural-sm);
+  box-shadow: var(--shadow-natural-xs);
   font-weight: 500;
 }
 .statsActions a {

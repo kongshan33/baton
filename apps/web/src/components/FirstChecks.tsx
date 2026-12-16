@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type { WizardCheckpoint, WizardFirstTrial, WizardPreparation } from '../types';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
+import { closeOnBackdropClick } from './dialogUtils';
 import d from './Dialog.module.css';
 import s from './FirstProject.module.css';
 import { digest, objectId } from './inspectionScope';
@@ -107,6 +109,7 @@ export function FirstChecks({
 }) {
   const { projectId } = prep;
   const { tr } = useI18n();
+  const titleId = useId();
   const [branch, setBranch] = useState(setup.ambiguous ? '' : (setup.branch ?? ''));
   const [data, setData] = useState<ChecksGetResponse>();
   const [keys, setKeys] = useState<string[]>([]);
@@ -398,11 +401,17 @@ export function FirstChecks({
             </select>
           </label>
           {branch && branch === data.targetBranch ? (
-            <button className={b.secondary} disabled={busy} onClick={() => void run('detect')}>
+            <button
+              type="button"
+              className={b.secondary}
+              disabled={busy}
+              onClick={() => void run('detect')}
+            >
               {tr('读取检查提案', 'Detect proposed checks')}
             </button>
           ) : (
             <button
+              type="button"
               className={b.secondary}
               disabled={busy || !branch}
               onClick={() => void run('branch')}
@@ -472,6 +481,7 @@ export function FirstChecks({
               {waiting && <p role="status">{tr('正在等待本次试跑…', 'Waiting for this trial…')}</p>}
               <div className={s.actions}>
                 <button
+                  type="button"
                   className={b.secondary}
                   disabled={busy || !selected.length}
                   onClick={() => void run('trial')}
@@ -479,6 +489,7 @@ export function FirstChecks({
                   {tr('确认并试跑所选命令', 'Run selected commands')}
                 </button>
                 <button
+                  type="button"
                   className={b.primary}
                   ref={opener}
                   aria-haspopup="dialog"
@@ -493,11 +504,14 @@ export function FirstChecks({
         </>
       )}
       <dialog
-        className={d.dialog}
+        className={cx(f.surface, d.dialog)}
         ref={dialog}
-        aria-labelledby="trial-title"
+        aria-labelledby={titleId}
         onCancel={(e) => {
           if (decision) e.preventDefault();
+        }}
+        onClick={(e) => {
+          if (!decision) closeOnBackdropClick(e, () => dialog.current?.close());
         }}
         onClose={() => {
           setPreview(undefined);
@@ -506,7 +520,7 @@ export function FirstChecks({
       >
         {preview && (
           <div className={s.page}>
-            <h2 id="trial-title">{tr('确认纳入这些检查？', 'Approve these checks?')}</h2>
+            <h2 id={titleId}>{tr('确认纳入这些检查？', 'Approve these checks?')}</h2>
             <p>
               {branch} · {prep.revision} · v{preview.params.baseVersion}
             </p>
@@ -524,6 +538,7 @@ export function FirstChecks({
             </p>
             <div className={s.actions}>
               <button
+                type="button"
                 className={b.secondary}
                 disabled={busy}
                 onClick={() => dialog.current?.close()}
@@ -531,6 +546,7 @@ export function FirstChecks({
                 {tr('返回核对', 'Back')}
               </button>
               <button
+                type="button"
                 className={b.primary}
                 disabled={busy || !ready}
                 onClick={() => void run('confirm')}

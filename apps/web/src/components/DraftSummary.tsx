@@ -13,6 +13,8 @@ import type {
   DraftViewData,
   ProjectView,
 } from '../types';
+import { CloseIcon } from './CloseIcon';
+import { closeOnBackdropClick } from './dialogUtils';
 import d from './Dialog.module.css';
 import s from './DraftSummary.module.css';
 import { isRepairDraft, repairDraftBlock, validRepairLink } from './repairEligibility';
@@ -127,7 +129,6 @@ const icons = {
   file: 'M5 2h9l5 5v15H5z M14 2v6h5 M9 12h6 M9 16h4',
   lock: 'M5 10h14v11H5z M8 10V7a4 4 0 0 1 8 0v3 M12 14v3',
   check: 'M5 12l4 4L19 6',
-  close: 'M5 5l14 14 M5 19L19 5',
 };
 function Mark({ name }: { name: keyof typeof icons }) {
   return (
@@ -173,7 +174,12 @@ function Paths({ paths, expected }: { paths: string[]; expected: Row[] }) {
       >
         {tr('查看路径', 'View paths')}
       </button>
-      <dialog ref={dialog} className={cx(f.surface, d.dialog, s.dialog)} aria-labelledby={title}>
+      <dialog
+        ref={dialog}
+        className={cx(f.surface, d.dialog, s.dialog)}
+        aria-labelledby={title}
+        onClick={(e) => closeOnBackdropClick(e, () => dialog.current?.close())}
+      >
         <div className={s.dialogHead}>
           <h2 id={title} className={d.heading}>
             {tr('本次允许的路径', 'Allowed paths')}
@@ -184,7 +190,7 @@ function Paths({ paths, expected }: { paths: string[]; expected: Row[] }) {
             aria-label={tr('关闭', 'Close')}
             onClick={() => dialog.current?.close()}
           >
-            <Mark name="close" />
+            <CloseIcon />
           </button>
         </div>
         {paths.length ? (

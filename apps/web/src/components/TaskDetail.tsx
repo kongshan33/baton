@@ -287,7 +287,7 @@ function Topline({
             <rect x="1" y="3" width="22" height="18" rx="7" fill="currentColor" />
             <path
               d="M8.5 10v4m7-4v4"
-              stroke="var(--paper)"
+              stroke="var(--surface)"
               strokeWidth="2.7"
               strokeLinecap="round"
             />

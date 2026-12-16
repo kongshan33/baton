@@ -1,15 +1,5 @@
 .root,
 .topline {
-  --paper: var(--surface);
-  --sub: var(--ink-2);
-  --soft: var(--gray-50);
-  --hover: var(--gray-alpha-75);
-  --edge: var(--line-strong);
-  --dt-warn: var(--signal-warning);
-  --dt-bad: var(--signal-error);
-  --dt-ok: var(--signal-success);
-  --dt-info: var(--signal-info);
-  --mono: var(--font-mono);
   color: var(--ink);
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -33,24 +23,24 @@
 .small,
 .topline time,
 .topline small {
-  color: var(--sub);
+  color: var(--ink-2);
 }
 .root :where(small, time),
 .small,
 .topline time,
 .topline small {
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 18px;
   font-weight: 400;
 }
 .root :where(pre, code) {
-  font: 12px/1.7 var(--mono);
+  font: var(--text-xs) / 1.7 var(--font-mono);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
 .root :where(pre) {
   border-radius: var(--radius-xl);
-  background: var(--soft);
+  background: var(--gray-50);
   padding: 12px;
   line-height: 1.8;
 }
@@ -92,20 +82,20 @@
   vertical-align: middle;
 }
 .ok {
-  color: var(--dt-ok);
+  color: var(--signal-success);
 }
 .warn {
-  color: var(--dt-warn);
+  color: var(--signal-warning);
 }
 .info,
 .run {
-  color: var(--dt-info);
+  color: var(--signal-info);
 }
 .bad {
-  color: var(--dt-bad);
+  color: var(--signal-error);
 }
 .sub {
-  color: var(--sub);
+  color: var(--ink-2);
 }
 .spin {
   animation: rotate var(--dur-step-spin, 1s) linear infinite;
@@ -135,7 +125,7 @@
   min-width: 0;
   gap: 10px;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .standalone {
   border-bottom: 1px solid var(--line);
@@ -144,9 +134,9 @@
 }
 .brand {
   gap: 7px;
-  font-size: 15px;
+  font-size: var(--text-md);
   letter-spacing: -0.4px;
-  font-weight: 600;
+  font-weight: 500;
   padding: 4px 6px;
 }
 .back {
@@ -155,20 +145,20 @@
   padding: 4px 8px 4px 6px;
   font-size: var(--text-base);
   font-weight: 500;
-  color: var(--sub);
+  color: var(--ink-2);
   transition:
     background-color var(--dur-fast) var(--ease-standard),
     color var(--dur-fast) var(--ease-standard);
 }
 .back:hover {
-  background: var(--hover);
+  background: var(--gray-alpha-75);
   color: var(--ink);
 }
 .brand:hover,
 .more:hover,
 .more[aria-expanded='true'],
 .pop button:hover {
-  background: var(--hover);
+  background: var(--gray-alpha-75);
   color: var(--ink);
 }
 .brand,
@@ -177,8 +167,8 @@
   border-radius: var(--radius-lg);
 }
 .slash {
-  color: var(--edge);
-  font-size: 15px;
+  color: var(--line-strong);
+  font-size: var(--text-md);
 }
 .crumb {
   overflow: hidden;
@@ -196,7 +186,7 @@
   min-height: var(--control-height);
   padding: 0;
   border-radius: var(--radius-btn);
-  color: var(--sub);
+  color: var(--ink-2);
   transition:
     background-color var(--dur-fast) var(--ease-standard),
     color var(--dur-fast) var(--ease-standard);
@@ -207,7 +197,7 @@
   right: 0;
   top: calc(100% + 6px);
   width: 176px;
-  background: var(--paper);
+  background: var(--surface);
   z-index: 10;
   box-shadow: var(--shadow-natural-md);
   border-radius: var(--radius-xl);
@@ -220,7 +210,7 @@
 .pop button {
   width: 100%;
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-weight: 400;
   padding: 6px 10px;
   min-height: 36px;
@@ -229,7 +219,7 @@
   opacity: 0.55;
 }
 .pop .dangerItem {
-  color: var(--dt-bad);
+  color: var(--danger-ink);
 }
 .pop .dangerItem:hover:not(:disabled) {
   background: var(--danger-bg);
@@ -256,17 +246,17 @@
   width: 24px;
   height: 24px;
   border-radius: var(--radius-sm);
-  color: var(--sub);
+  color: var(--ink-2);
   transition:
     background-color var(--dur-fast) var(--ease-standard),
     color var(--dur-fast) var(--ease-standard);
 }
 .copyBtn:hover {
-  background: var(--hover);
+  background: var(--gray-alpha-75);
   color: var(--ink);
 }
 .copied {
-  color: var(--dt-ok);
+  color: var(--signal-success);
 }
 .skeleton {
   margin-top: 22px;
@@ -315,7 +305,7 @@
   padding: 28px clamp(24px, 4.5cqw, 48px) 30px;
 }
 .page > h1 {
-  font-size: 22px;
+  font-size: var(--text-xl);
   line-height: 1.38;
   letter-spacing: -0.2px;
 }
@@ -323,8 +313,8 @@
   flex-wrap: wrap;
   margin: 6px 0 18px;
   gap: 2px 16px;
-  color: var(--sub);
-  font-size: 13px;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
 }
 .meta > * {
   max-width: 100%;
@@ -340,8 +330,8 @@
   gap: 6px;
   border: none;
   background: transparent;
-  color: var(--sub);
-  font-size: 13px;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
   line-height: 20px;
   font-weight: 400;
   padding: 2px 0;
@@ -356,26 +346,26 @@
   text-underline-offset: 3px;
 }
 .focus {
-  border-radius: 16px;
+  border-radius: var(--radius-card);
   padding: 19px 20px;
-  --tone: var(--sub);
-  background: color-mix(in srgb, var(--tone) 2.6%, var(--paper));
+  --tone: var(--ink-2);
+  background: color-mix(in srgb, var(--tone) 2.6%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--tone) 14%, var(--line));
 }
 .focus[data-tone='warn'] {
-  --tone: var(--dt-warn);
+  --tone: var(--signal-warning);
 }
 .focus[data-tone='bad'] {
-  --tone: var(--dt-bad);
+  --tone: var(--signal-error);
 }
 .focus[data-tone='ok'] {
-  --tone: var(--dt-ok);
+  --tone: var(--signal-success);
 }
 .focus[data-tone='info'] {
-  --tone: var(--dt-info);
+  --tone: var(--signal-info);
 }
 .plain {
-  background: var(--soft);
+  background: var(--gray-50);
   border-color: var(--line);
 }
 .focusHead {
@@ -391,7 +381,7 @@
 }
 .copy h1,
 .copy h2 {
-  font-size: 16px;
+  font-size: var(--text-lg);
   line-height: 24px;
   font-weight: 500;
   letter-spacing: 0;
@@ -399,16 +389,16 @@
 .description,
 .fold > p,
 .panel > p {
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 21px;
-  color: color-mix(in srgb, var(--sub) 85%, var(--ink));
+  color: color-mix(in srgb, var(--ink-2) 85%, var(--ink));
 }
 .heroIcon {
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--tone);
-  background: color-mix(in srgb, var(--tone) 9%, var(--paper));
+  background: color-mix(in srgb, var(--tone) 9%, var(--surface));
   border-radius: 50%;
   width: 40px;
   height: 40px;
@@ -425,12 +415,12 @@
 }
 .panel {
   margin-top: 17px;
-  border-top: 1px solid color-mix(in srgb, var(--tone, var(--sub)) 8%, var(--line));
+  border-top: 1px solid color-mix(in srgb, var(--tone, var(--ink-2)) 8%, var(--line));
   padding-top: 16px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 10px;
-  font-size: 13px;
+  font-size: var(--text-sm);
 }
 .panel > .actions {
   margin-top: 4px;
@@ -471,8 +461,8 @@
   gap: 6px;
   flex: none;
   white-space: nowrap;
-  font-size: 14px;
-  color: var(--sub);
+  font-size: var(--text-base);
+  color: var(--ink-2);
   min-height: 46px;
   position: relative;
   font-weight: 400;
@@ -487,7 +477,7 @@
   padding: 0 5px;
   border-radius: var(--radius-full);
   background: var(--fill);
-  color: var(--sub);
+  color: var(--ink-2);
   font-size: var(--text-2xs);
   font-weight: 400;
   font-variant-numeric: tabular-nums;
@@ -504,10 +494,10 @@
   height: 6px;
   border-radius: 50%;
   flex: none;
-  background: var(--dt-warn);
+  background: var(--signal-warning);
 }
 .tabDot[data-tone='bad'] {
-  background: var(--dt-bad);
+  background: var(--signal-error);
 }
 .tabs button:hover {
   color: var(--ink);
@@ -522,7 +512,7 @@
   bottom: -1px;
   left: 0;
   right: 0;
-  border-radius: 2px;
+  border-radius: var(--radius-full);
   height: 2px;
   background: var(--ink);
 }
@@ -542,7 +532,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 22px;
   min-height: 26px;
   margin: 0 0 8px;
@@ -562,7 +552,7 @@
   align-items: center;
   gap: 10px;
   list-style: none;
-  font-size: 14px;
+  font-size: var(--text-base);
   font-weight: 400;
   line-height: 22px;
   border-radius: var(--radius-lg);
@@ -574,7 +564,7 @@ summary.summary {
   padding-inline: 10px;
 }
 summary.summary:hover {
-  background: var(--hover);
+  background: var(--gray-alpha-75);
 }
 .grow {
   flex: 1;
@@ -583,8 +573,8 @@ summary.summary:hover {
   min-width: 0;
 }
 .side {
-  color: var(--sub);
-  font-size: 12px;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
   max-width: 48%;
   text-align: right;
 }
@@ -592,7 +582,7 @@ summary.summary:hover {
   display: flex;
   flex: none;
   align-self: center;
-  color: var(--sub);
+  color: var(--ink-2);
   transition: transform var(--dur-base) var(--ease-drill);
 }
 details[open] > summary .chev {
@@ -603,7 +593,7 @@ details[open] > summary .chev {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 22px;
 }
 .dataList > div {
@@ -612,11 +602,11 @@ details[open] > summary .chev {
   gap: 12px;
   align-items: baseline;
   padding: 13px 0;
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 21px;
 }
 .dataList dt {
-  color: var(--sub);
+  color: var(--ink-2);
 }
 .branch {
   display: inline-flex;
@@ -624,11 +614,11 @@ details[open] > summary .chev {
   gap: 6px;
   max-width: 100%;
   padding: 3px 8px;
-  background: var(--soft);
+  background: var(--gray-50);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   color: var(--ink);
-  font: 500 12px/19px var(--mono);
+  font: 500 var(--text-xs) / 19px var(--font-mono);
   vertical-align: middle;
 }
 .branch bdi {
@@ -643,8 +633,8 @@ details[open] > summary .chev {
 }
 .status {
   gap: 5px;
-  font-size: 12px;
-  color: var(--sub);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
   line-height: 18px;
   justify-content: end;
 }
@@ -656,11 +646,11 @@ details[open] > summary .chev {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font: 500 11.5px/18px var(--mono);
+  font: 500 var(--text-xs) / 18px var(--font-mono);
   padding: 0 5px;
   border-radius: var(--radius-sm);
   background: var(--fill);
-  color: color-mix(in srgb, var(--ink) 65%, var(--sub));
+  color: color-mix(in srgb, var(--ink) 65%, var(--ink-2));
   letter-spacing: 0;
   vertical-align: middle;
   max-width: 100%;
@@ -678,7 +668,7 @@ details[open] > summary .chev {
   align-self: center;
 }
 .clause {
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 23px;
   flex: 1;
   min-width: 0;
@@ -687,15 +677,15 @@ details[open] > summary .chev {
   gap: 4px 9px;
   line-height: 18px;
   margin-top: 8px;
-  font-size: 12px;
-  color: var(--sub);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
   flex-wrap: wrap;
 }
 .ref {
   gap: 4px;
   margin-top: 6px;
-  font: 11.5px/17px var(--mono);
-  color: var(--sub);
+  font: var(--text-xs) / 17px var(--font-mono);
+  color: var(--ink-2);
 }
 .ac > .fold {
   padding-left: 0;
@@ -763,9 +753,6 @@ details[open] > summary .chev {
   .crumb {
     display: none;
   }
-  .page > h1 {
-    font-size: 20px;
-  }
   .meta {
     column-gap: 11px;
     margin-bottom: 13px;
@@ -798,7 +785,7 @@ details[open] > summary .chev {
     margin: 9px 0 16px;
   }
   .tabs button {
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
   .fold {
     padding-left: 3px;
@@ -815,7 +802,7 @@ details[open] > summary .chev {
     gap: 6px;
   }
   .ac .clause {
-    font-size: 13px;
+    font-size: var(--text-sm);
     line-height: 21px;
   }
   .ac .status {
@@ -825,7 +812,7 @@ details[open] > summary .chev {
     max-width: 40%;
   }
   .actions button:not(.link) {
-    font-size: 13px;
+    font-size: var(--text-sm);
     padding-inline: 11px;
   }
 }
@@ -835,7 +822,7 @@ details[open] > summary .chev {
 }
 @media (pointer: coarse) {
   .panel :is(textarea, input[type='text'], select) {
-    font-size: 16px;
+    font-size: var(--text-lg);
   }
 }
 
@@ -868,9 +855,9 @@ details[open] > summary .chev {
 }
 .verification .fold > .dataList {
   padding: 0 15px;
-  border-radius: 12px;
+  border-radius: var(--radius-xl);
   border: 1px solid var(--line);
-  background: var(--soft);
+  background: var(--gray-50);
 }
 .verification .dataList > div {
   grid-template-columns: minmax(78px, 32%) minmax(0, 1fr);

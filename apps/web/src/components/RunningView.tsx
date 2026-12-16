@@ -16,13 +16,14 @@ import { ExecutionStatus, isExecuting, reviewTimeoutLabel } from './ExecutionSta
 import { TaskStopProgress, useTaskStop } from './TaskStop';
 import { DeliveryQuality } from './DeliveryQuality';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useBatonReaction } from '../hooks/useBatonReaction';
 import { Mascot } from './Mascot';
 import { api, ApiError } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
+import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import type {
   ReviewSplitView,
@@ -46,6 +47,8 @@ import {
   waiverContext,
   type DependencyApprovalContext,
 } from './CircuitBreakWaiverView';
+import { CloseIcon } from './CloseIcon';
+import { closeOnBackdropClick } from './dialogUtils';
 import { ErrorLine } from './Message';
 import f from '../styles/form.module.css';
 import s from './RunningView.module.css';
@@ -334,6 +337,48 @@ export function isPendingHumanAcceptanceDetail(
   return open.every((r) => r.id === matchingAcceptance.id);
 }
 
+function RevisionDrawerDialog({
+  label,
+  locked,
+  onClose,
+  children,
+}: {
+  label: string;
+  locked: boolean;
+  onClose: () => void;
+  children: ReactNode;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useLayoutEffect(() => {
+    const trigger = document.activeElement;
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => {
+      if (dialog?.open) dialog.close();
+      if (trigger instanceof HTMLElement && trigger.isConnected) {
+        trigger.focus({ preventScroll: true });
+      }
+    };
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className={d.drawer}
+      aria-label={label}
+      data-testid="revision-panel"
+      onCancel={(event) => {
+        event.preventDefault();
+        if (!locked) onClose();
+      }}
+      onClick={(event) => {
+        if (!locked) closeOnBackdropClick(event, onClose);
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
 function CancelTaskDialog({
   task,
   onClose,
@@ -355,9 +400,7 @@ function CancelTaskDialog({
       className={cx(f.surface, d.dialog, s.cancelDialog)}
       aria-labelledby={heading}
       onClose={onClose}
-      onClick={(event) => {
-        if (event.target === ref.current) ref.current?.close();
-      }}
+      onClick={(event) => closeOnBackdropClick(event, () => ref.current?.close())}
     >
       <div className={s.cancelTitle}>
         <span className={s.cancelHead}>
@@ -374,18 +417,7 @@ function CancelTaskDialog({
           aria-label={tr('关闭', 'Close')}
           onClick={() => ref.current?.close()}
         >
-          <svg
-            width="15"
-            height="15"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.85"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="M6 6l12 12M18 6L6 18" />
-          </svg>
+          <CloseIcon />
         </button>
       </div>
       <p>{task.title || task.goal}</p>
@@ -644,6 +676,7 @@ function RunningTask({
   const [revAddAc, setRevAddAc] = useState('');
   const [revAcChanges, setRevAcChanges] = useState<Record<string, string | null>>({});
   const [revError, setRevError] = useState<string | null>(null);
+  const revErrorId = useId();
 
   // Checkpoint comparison & rollback state
   const [selectedCps, setSelectedCps] = useState<number[]>([]);
@@ -764,6 +797,15 @@ function RunningTask({
         ...(edit.length && { edit }),
         ...(remove.length && { remove }),
       };
+    }
+    if (Object.keys(diff).length === 0) {
+      setRevError(
+        tr(
+          '请至少修改一项契约内容后再预览。',
+          'Modify at least one contract field before previewing.',
+        ),
+      );
+      return;
     }
     await api('contract_revision_create', {
       taskId,
@@ -1666,7 +1708,7 @@ function RunningTask({
         </dl>
 
         {latestCandidate?.base && latestCandidate.tree && (
-          <button className={t.link} onClick={() => onTarget('diff')}>
+          <button type="button" className={t.link} onClick={() => onTarget('diff')}>
             {tr('核对改动差异', 'View changes')}
             <DetailIcon name="next" size={13} />
           </button>
@@ -2281,6 +2323,7 @@ function RunningTask({
                   .map((item) => (
                     <button
                       key={item.itemId}
+                      type="button"
                       className={b.secondary}
                       onClick={() => navigate(readConsolePage(needHref(item).split('?')[1]))}
                     >
@@ -2289,6 +2332,7 @@ function RunningTask({
                   ))}
               {navigate && (
                 <button
+                  type="button"
                   className={b.ghost}
                   onClick={() => navigate({ kind: 'home', focusNeeds: true })}
                 >
@@ -2790,17 +2834,10 @@ function RunningTask({
       )}
       {/* Contract Revision Slide-Over Drawer (Task 29.3, R19) */}
       {(revOpen || activeRevision) && allowRevision && (
-        <section
-          className={s.revDrawer}
-          role="dialog"
-          aria-label={tr('修改契约', 'Revise contract')}
-          data-testid="revision-panel"
-          onKeyDown={(event) => {
-            if (event.key === 'Escape' && !activeRevision) {
-              event.preventDefault();
-              setRevOpen(false);
-            }
-          }}
+        <RevisionDrawerDialog
+          label={tr('修改契约', 'Revise contract')}
+          locked={Boolean(activeRevision)}
+          onClose={() => setRevOpen(false)}
         >
           <div className={s.revHeader}>
             <div className={s.needHead}>
@@ -2824,18 +2861,7 @@ function RunningTask({
                 aria-label={tr('关闭', 'Close')}
                 onClick={() => setRevOpen(false)}
               >
-                <svg
-                  width="15"
-                  height="15"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.85"
-                  strokeLinecap="round"
-                  aria-hidden="true"
-                >
-                  <path d="M6 6l12 12M18 6L6 18" />
-                </svg>
+                <CloseIcon />
               </button>
             )}
           </div>
@@ -2851,97 +2877,135 @@ function RunningTask({
                   )}
             </div>
 
-            {!activeRevision && (
-              <>
-                <label className={s.field}>
-                  {tr('任务目标', 'Task goal')}
-                  <input
-                    type="text"
-                    className={f.control}
-                    aria-label={tr('修改任务目标', 'Edit task goal')}
-                    value={revGoal}
-                    onChange={(e) => setRevGoal(e.target.value)}
-                  />
-                </label>
-                <label className={s.field}>
-                  {tr(
-                    '新增范围路径（每行或逗号分隔）',
-                    'Add scope paths (one per line or comma-separated)',
-                  )}
-                  <textarea
-                    className={f.control}
-                    aria-label={tr('新增范围路径', 'Add scope paths')}
-                    placeholder={tr('例如 src/auth/legacy.ts', 'e.g. src/auth/legacy.ts')}
-                    value={revAddScopes}
-                    onChange={(e) => setRevAddScopes(e.target.value)}
-                  />
-                </label>
-                <label className={s.field}>
-                  {tr('移除范围路径（可选）', 'Remove scope paths (optional)')}
-                  <input
-                    type="text"
-                    className={f.control}
-                    aria-label={tr('移除范围路径', 'Remove scope paths')}
-                    value={revRemoveScopes}
-                    onChange={(e) => setRevRemoveScopes(e.target.value)}
-                  />
-                </label>
-                {task.acceptance.map((text, index) => {
-                  const id = task.acceptanceIds?.[index] ?? `AC-${index + 1}`;
-                  if (revAcChanges[id] === null) return null;
-                  return (
-                    <div key={id} className={s.acEditRow}>
-                      <label className={s.field}>
-                        {id}
-                        <input
-                          className={f.control}
-                          value={revAcChanges[id] ?? text}
-                          onChange={(e) =>
-                            setRevAcChanges({ ...revAcChanges, [id]: e.target.value })
-                          }
-                        />
-                      </label>
+            {!activeRevision &&
+              (() => {
+                const revFormError = revError ?? createRevisionAction.error;
+                return (
+                  <>
+                    <label className={s.field}>
+                      {tr('任务目标', 'Task goal')}
+                      <input
+                        type="text"
+                        className={f.control}
+                        aria-label={tr('修改任务目标', 'Edit task goal')}
+                        aria-invalid={revFormError ? true : undefined}
+                        aria-describedby={revFormError ? revErrorId : undefined}
+                        value={revGoal}
+                        onChange={(e) => {
+                          setRevGoal(e.target.value);
+                          if (revError) setRevError(null);
+                        }}
+                      />
+                    </label>
+                    <label className={s.field}>
+                      {tr(
+                        '新增范围路径（每行或逗号分隔）',
+                        'Add scope paths (one per line or comma-separated)',
+                      )}
+                      <textarea
+                        className={f.control}
+                        aria-label={tr('新增范围路径', 'Add scope paths')}
+                        aria-invalid={revFormError ? true : undefined}
+                        aria-describedby={revFormError ? revErrorId : undefined}
+                        placeholder={tr('例如 src/auth/legacy.ts', 'e.g. src/auth/legacy.ts')}
+                        value={revAddScopes}
+                        onChange={(e) => {
+                          setRevAddScopes(e.target.value);
+                          if (revError) setRevError(null);
+                        }}
+                      />
+                    </label>
+                    <label className={s.field}>
+                      {tr('移除范围路径（可选）', 'Remove scope paths (optional)')}
+                      <input
+                        type="text"
+                        className={f.control}
+                        aria-label={tr('移除范围路径', 'Remove scope paths')}
+                        aria-invalid={revFormError ? true : undefined}
+                        aria-describedby={revFormError ? revErrorId : undefined}
+                        value={revRemoveScopes}
+                        onChange={(e) => {
+                          setRevRemoveScopes(e.target.value);
+                          if (revError) setRevError(null);
+                        }}
+                      />
+                    </label>
+                    {task.acceptance.map((text, index) => {
+                      const id = task.acceptanceIds?.[index] ?? `AC-${index + 1}`;
+                      if (revAcChanges[id] === null) return null;
+                      return (
+                        <div key={id} className={s.acEditRow}>
+                          <label className={s.field}>
+                            {id}
+                            <input
+                              className={f.control}
+                              aria-invalid={revFormError ? true : undefined}
+                              aria-describedby={revFormError ? revErrorId : undefined}
+                              value={revAcChanges[id] ?? text}
+                              onChange={(e) => {
+                                setRevAcChanges({ ...revAcChanges, [id]: e.target.value });
+                                if (revError) setRevError(null);
+                              }}
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            className={b.ghost}
+                            aria-label={tr(`删除 ${id}`, `Remove ${id}`)}
+                            onClick={() => {
+                              setRevAcChanges({ ...revAcChanges, [id]: null });
+                              if (revError) setRevError(null);
+                            }}
+                          >
+                            {tr('删除', 'Remove')}
+                          </button>
+                        </div>
+                      );
+                    })}
+                    <label className={s.field}>
+                      {tr(
+                        '新增验收条件（每行一条，可选）',
+                        'Add acceptance criteria (one per line, optional)',
+                      )}
+                      <textarea
+                        className={f.control}
+                        aria-label={tr('新增验收条件', 'Add acceptance criteria')}
+                        aria-invalid={revFormError ? true : undefined}
+                        aria-describedby={revFormError ? revErrorId : undefined}
+                        value={revAddAc}
+                        onChange={(e) => {
+                          setRevAddAc(e.target.value);
+                          if (revError) setRevError(null);
+                        }}
+                      />
+                    </label>
+                    {revFormError && (
+                      <p id={revErrorId} className={a.fieldError} role="alert">
+                        {revFormError}
+                      </p>
+                    )}
+                    <div className={s.rowFlex}>
+                      <ActionButton
+                        type="button"
+                        state={createRevisionAction.state}
+                        error={null}
+                        timedOut={createRevisionAction.timedOut}
+                        pendingLabel={tr('生成预览…', 'Generating preview…')}
+                        onClick={() => void createRevisionAction.run()}
+                      >
+                        {tr('预览修改影响', 'Preview impact')}
+                      </ActionButton>
                       <button
                         type="button"
-                        className={b.ghost}
-                        aria-label={tr(`删除 ${id}`, `Remove ${id}`)}
-                        onClick={() => setRevAcChanges({ ...revAcChanges, [id]: null })}
+                        className={b.secondary}
+                        onClick={() => setRevOpen(false)}
                       >
-                        {tr('删除', 'Remove')}
+                        {tr('关闭', 'Close')}
                       </button>
                     </div>
-                  );
-                })}
-                <label className={s.field}>
-                  {tr(
-                    '新增验收条件（每行一条，可选）',
-                    'Add acceptance criteria (one per line, optional)',
-                  )}
-                  <textarea
-                    className={f.control}
-                    aria-label={tr('新增验收条件', 'Add acceptance criteria')}
-                    value={revAddAc}
-                    onChange={(e) => setRevAddAc(e.target.value)}
-                  />
-                </label>
-                {revError && <ErrorLine text={revError} />}
-                <div className={s.rowFlex}>
-                  <ActionButton
-                    type="button"
-                    state={createRevisionAction.state}
-                    error={createRevisionAction.error}
-                    timedOut={createRevisionAction.timedOut}
-                    pendingLabel={tr('生成预览…', 'Generating preview…')}
-                    onClick={() => void createRevisionAction.run()}
-                  >
-                    {tr('预览修改影响', 'Preview impact')}
-                  </ActionButton>
-                  <button type="button" className={b.secondary} onClick={() => setRevOpen(false)}>
-                    {tr('关闭', 'Close')}
-                  </button>
-                </div>
-              </>
-            )}
+                  </>
+                );
+              })()}
 
             {activeRevision && (
               <div className={s.previewBox} data-testid="revision-preview">
@@ -3078,7 +3142,7 @@ function RunningTask({
               </div>
             )}
           </div>
-        </section>
+        </RevisionDrawerDialog>
       )}
     </TaskDetail>
   );

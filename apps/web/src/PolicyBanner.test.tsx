@@ -1,5 +1,5 @@
 // Covers Task 37.1: Global topbar policy-change banner & policy diff confirmation drawer (R33.2).
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { httpError, installService, renderApp, type Service } from './test-helpers';
@@ -105,5 +105,11 @@ describe('policy-change banner and diff drawer (Task 37.1, R33.2)', () => {
 
     expect(await within(drawer).findByText('仅允许指挥台确认策略变更')).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: /策略变更确认/ })).toBeInTheDocument();
+
+    // Backdrop click closes the drawer when not busy.
+    fireEvent.click(drawer);
+    await waitFor(() =>
+      expect(screen.queryByRole('dialog', { name: /策略变更确认/ })).not.toBeInTheDocument(),
+    );
   });
 });

@@ -58,6 +58,10 @@
   color: var(--ink);
 }
 
+.conflictLink {
+  margin-left: 8px;
+}
+
 /* Queue & Merged Lists */
 .list {
   composes: stagger from '../styles/motion.module.css';
@@ -70,10 +74,12 @@
   overflow: hidden;
 }
 
-.empty {
-  padding: 20px;
-  color: var(--ink-2);
-  font-size: var(--text-base);
+.list :focus-visible {
+  outline-offset: -2px;
+}
+
+.list dialog :focus-visible {
+  outline-offset: 2px;
 }
 
 .row {
@@ -111,7 +117,7 @@
 
 .rowHead .pos {
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
 }
 
 .posDone {
@@ -169,11 +175,10 @@
 }
 
 .sub code,
-.box code {
-  font:
-    11.5px ui-monospace,
-    Menlo,
-    monospace;
+.box code,
+.revertDialog code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
   color: var(--ink);
 }
 
@@ -290,10 +295,9 @@
   border-radius: var(--radius-btn);
   background: var(--code-bg);
   color: var(--code-ink);
-  font:
-    11.5px/1.55 ui-monospace,
-    Menlo,
-    monospace;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
   overflow-x: auto;
   white-space: pre;
 }
@@ -419,11 +423,42 @@
   border-top: 1px solid var(--line);
 }
 
-.recovery dialog .titleRow {
+.recovery dialog .titleRow,
+.dialogHead {
+  display: flex;
+  align-items: center;
   justify-content: space-between;
+  gap: 8px;
 }
 
-@media (max-width: 600px) {
+.revertDialog {
+  overflow-wrap: anywhere;
+}
+
+.revertSummary {
+  margin: 12px 0 0;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--ink-2);
+}
+
+.revertFiles {
+  margin: 8px 0 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: var(--text-sm);
+}
+
+.revertCallout {
+  margin-top: 12px;
+}
+
+.revertClean {
+  margin: 12px 0 0;
+}
+
+@container workspace (width < 600px) {
   .focused h3 {
     font-size: var(--text-xl);
   }

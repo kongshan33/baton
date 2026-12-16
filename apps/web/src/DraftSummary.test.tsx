@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { draftModeAvailable, DraftSummary, hasDraftAssessment } from './components/DraftSummary';
@@ -95,6 +95,12 @@ describe('draft confirmation and preflight (42.3.2)', () => {
     expect(expected).toHaveTextContent('tests/playback.ts');
     expect(expected).toHaveTextContent('协调者整理');
     await user.click(within(dialog).getByRole('button', { name: '知道了' }));
+    expect(dialog).not.toHaveAttribute('open');
+
+    // Backdrop click also closes the allowed-paths modal.
+    await user.click(screen.getByRole('button', { name: '查看路径' }));
+    expect(dialog).toHaveAttribute('open');
+    fireEvent.click(dialog);
     expect(dialog).not.toHaveAttribute('open');
   });
 

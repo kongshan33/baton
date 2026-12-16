@@ -5,9 +5,13 @@ import { useI18n } from '../i18n';
 import { api, ApiError } from '../api';
 import type { AgentView, LocalAgentView, ProjectView } from '../types';
 import { cx } from '../cx';
+import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
+import { CloseIcon } from './CloseIcon';
 import d from './Dialog.module.css';
+import { closeOnBackdropClick } from './dialogUtils';
+import { Empty } from './Empty';
 import { ErrorLine } from './Message';
 import { useToast } from './Toast';
 import s from './AgentFleet.module.css';
@@ -249,10 +253,14 @@ function AddAgent({
   const { isEn, tr } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const title = useId();
+  const commandErrorId = useId();
+  const rolesErrorId = useId();
+  const envErrorId = useId();
   const [command, setCommand] = useState(agyPath ? JSON.stringify(agyPath) + ' acp' : '');
   const [name, setName] = useState(agyPath ? toolNames.agy : '');
   const [env, setEnv] = useState('');
   const [selected, setSelected] = useState<Role[]>([]);
+  const [touched, setTouched] = useState({ command: false, roles: false });
   const request = useRef<{ payload: string; key: string } | null>(null);
   const envNames = [
     ...new Set(
@@ -267,11 +275,23 @@ function AddAgent({
       /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(n) &&
       !/^(PATH$|HOME$|TMPDIR$|NODE_OPTIONS$|PYTHONPATH$|DYLD_|LD_)/.test(n),
   );
-  const problem = !envValid
+  const commandError =
+    touched.command && !command.trim()
+      ? tr('请填写启动命令。', 'Please enter a launch command.')
+      : '';
+  const rolesError =
+    touched.roles && !selected.length
+      ? tr('请至少选择一个角色。', 'Please select at least one role.')
+      : '';
+  const envError = !envValid
     ? tr(
         '只填允许的环境变量名，多个名称用空格或逗号分隔。',
         'Enter only allowed environment variable names separated by spaces or commas.',
       )
+    : '';
+  const hasFieldError = Boolean(commandError || rolesError || envError);
+  const problem = !envValid
+    ? envError
     : !command.trim()
       ? tr('请填写启动命令。', 'Please enter a launch command.')
       : !selected.length
@@ -310,6 +330,9 @@ function AddAgent({
       onCancel={(e) => {
         if (adding) e.preventDefault();
       }}
+      onClick={(e) => {
+        if (!adding) closeOnBackdropClick(e, () => dialog.current?.close());
+      }}
     >
       <h2 id={title} className={d.heading}>
         {tr('添加 ACP Agent', 'Add ACP Agent')}
@@ -317,7 +340,11 @@ function AddAgent({
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (!problem && !adding) void add.run();
+          if (problem) {
+            setTouched({ command: true, roles: true });
+            return;
+          }
+          if (!adding) void add.run();
         }}
       >
         <fieldset className={d.fieldset} disabled={adding}>
@@ -327,33 +354,47 @@ function AddAgent({
               autoFocus
               required
               value={command}
+              aria-invalid={Boolean(commandError) || undefined}
+              aria-describedby={commandError ? commandErrorId : undefined}
+              onBlur={() => setTouched((prev) => ({ ...prev, command: true }))}
               onChange={(e) => setCommand(e.target.value)}
               placeholder={tr('例如 agy acp', 'e.g. agy acp')}
               maxLength={8192}
             />
           </label>
+          <p id={commandErrorId} className={a.fieldError} role="alert">
+            {commandError}
+          </p>
           <p className={s.notice}>
             {isEn
               ? `${AGENT_PRIVILEGE_NOTICE_EN}. After connecting, role certification will run for the selected roles and may consume model quota.`
               : `${AGENT_PRIVILEGE_NOTICE}。连接成功后会按所选角色运行认证，可能消耗模型额度。`}
           </p>
-          <fieldset className={s.roles}>
+          <fieldset
+            className={s.roles}
+            aria-invalid={Boolean(rolesError) || undefined}
+            aria-describedby={rolesError ? rolesErrorId : undefined}
+          >
             <legend>{tr('声明角色', 'Declared roles')}</legend>
             {setupRoles.map((r) => (
               <label key={r}>
                 <input
                   type="checkbox"
                   checked={selected.includes(r)}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    setTouched((prev) => ({ ...prev, roles: true }));
                     setSelected(
                       e.target.checked ? [...selected, r] : selected.filter((x) => x !== r),
-                    )
-                  }
+                    );
+                  }}
                 />
                 {isEn ? roleNamesEn[r] : roleNames[r]}
               </label>
             ))}
           </fieldset>
+          <p id={rolesErrorId} className={a.fieldError} role="alert">
+            {rolesError}
+          </p>
           <label className={f.field}>
             {tr('名称（可选）', 'Name (optional)')}
             <input
@@ -369,12 +410,17 @@ function AddAgent({
               value={env}
               autoComplete="off"
               spellCheck={false}
+              aria-invalid={Boolean(envError) || undefined}
+              aria-describedby={envError ? envErrorId : undefined}
               placeholder={tr('多个名称用空格或逗号分隔', 'Use spaces or commas')}
               onChange={(e) => setEnv(e.target.value)}
             />
           </label>
+          <p id={envErrorId} className={a.fieldError} role="alert">
+            {envError}
+          </p>
         </fieldset>
-        <p className={s.hint}>{problem}</p>
+        <p className={s.hint}>{hasFieldError ? '' : problem}</p>
         <ErrorLine text={add.error} />
         <div className={s.actions}>
           <button
@@ -385,7 +431,7 @@ function AddAgent({
           >
             {tr('取消', 'Cancel')}
           </button>
-          <button className={b.primary} disabled={!!problem || adding}>
+          <button type="submit" className={b.primary} disabled={!!problem || adding}>
             {adding ? tr('正在添加…', 'Adding…') : tr('保存并检查连接', 'Save & Check Connection')}
           </button>
         </div>
@@ -511,7 +557,7 @@ function AgentDrawer({
   return (
     <dialog
       ref={dialog}
-      className={s.drawer}
+      className={cx(d.drawer, s.drawer)}
       aria-label={title}
       aria-busy={pending}
       onCancel={(e) => {
@@ -519,7 +565,7 @@ function AgentDrawer({
         if (!pending) onClose();
       }}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !pending) onClose();
+        if (!pending) closeOnBackdropClick(e, onClose);
       }}
     >
       <header className={s.drawerTop}>
@@ -540,18 +586,7 @@ function AgentDrawer({
           disabled={pending}
           onClick={onClose}
         >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 18 18"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.6"
-            strokeLinecap="round"
-            aria-hidden="true"
-          >
-            <path d="M4 4l10 10M14 4 4 14" />
-          </svg>
+          <CloseIcon />
         </button>
       </header>
       <div className={s.drawerBody}>
@@ -686,6 +721,7 @@ function AgentDrawer({
                   )}
                   {manage && (
                     <button
+                      type="button"
                       className={cx(b.secondary, b.compact, s.certify)}
                       disabled={pending || !plan.canRetry}
                       onClick={() => void action.run('integrations_certify', role)}
@@ -776,6 +812,7 @@ function AgentDrawer({
             </div>
             {manage && qa && qa.status !== 'passed' && (
               <button
+                type="button"
                 className={cx(b.secondary, b.compact, s.certify)}
                 disabled={pending || !qa.canRetry}
                 onClick={() => void action.run('integrations_certify', 'qa_author')}
@@ -879,6 +916,7 @@ function AgentDrawer({
             </dl>
             {manage && (
               <button
+                type="button"
                 className={b.ghost}
                 disabled={pending || !a.identity.canCheck}
                 onClick={() => void action.run('identity_check')}
@@ -923,10 +961,16 @@ function AgentDrawer({
               <div>
                 <p>{tr(`确认移除「${title}」？`, `Remove "${title}"?`)}</p>
                 <div className={s.actions}>
-                  <button className={b.ghost} disabled={pending} onClick={() => setConfirm(false)}>
+                  <button
+                    type="button"
+                    className={b.ghost}
+                    disabled={pending}
+                    onClick={() => setConfirm(false)}
+                  >
                     {tr('取消', 'Cancel')}
                   </button>
                   <button
+                    type="button"
                     className={b.primary}
                     disabled={pending}
                     onClick={() => void action.run('integrations_remove')}
@@ -939,6 +983,7 @@ function AgentDrawer({
               <div className={s.actions}>
                 {a.setupId && !plans && failed && (
                   <button
+                    type="button"
                     className={b.primary}
                     disabled={pending || !a.canRetryConnection}
                     onClick={() => void action.run('integrations_retry')}
@@ -947,7 +992,12 @@ function AgentDrawer({
                   </button>
                 )}
                 {a.setupId && (
-                  <button className={b.ghost} disabled={pending} onClick={() => setConfirm(true)}>
+                  <button
+                    type="button"
+                    className={b.ghost}
+                    disabled={pending}
+                    onClick={() => setConfirm(true)}
+                  >
                     {tr('移除 Agent', 'Remove Agent')}
                   </button>
                 )}
@@ -1034,7 +1084,7 @@ export function AgentFleet({
         title={tr('Agent 舰队', 'Agent Fleet')}
         actions={
           manage && (
-            <button className={b.primary} onClick={() => setAdding({})}>
+            <button type="button" className={b.primary} onClick={() => setAdding({})}>
               {tr('添加 ACP Agent', 'Add ACP Agent')}
             </button>
           )
@@ -1056,7 +1106,9 @@ export function AgentFleet({
         <Skeleton rows={2} label={tr('正在读取 Agent…', 'Loading agents…')} />
       )}
       {!manage && agents.data?.length === 0 && (
-        <p>{tr('当前没有可见的 Agent。', 'No visible agents.')}</p>
+        <Empty className={s.emptyBlock} role="status">
+          {tr('当前没有可见的 Agent。', 'No visible agents.')}
+        </Empty>
       )}
       {manage && agents.data && !agents.error && (
         <LocalAgents

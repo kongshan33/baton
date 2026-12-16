@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
@@ -6,6 +6,8 @@ import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
 import { ActionButton } from './ActionButton';
+import { CloseIcon } from './CloseIcon';
+import { closeOnBackdropClick } from './dialogUtils';
 import { navigateTabs } from './navigateTabs';
 import d from './Dialog.module.css';
 import s from './ImportDiscussionDialog.module.css';
@@ -36,6 +38,11 @@ export function ImportDiscussionDialog({
   onImported,
 }: Props) {
   const { tr } = useI18n();
+  const baseId = useId();
+  const titleId = `${baseId}-title`;
+  const pushTabId = `${baseId}-push`;
+  const pasteTabId = `${baseId}-paste`;
+  const panelId = `${baseId}-panel`;
   const dialog = useRef<HTMLDialogElement>(null);
   const session = useRef(0);
   const [selectedTab, setTab] = useState<Tab | null>(null);
@@ -97,8 +104,9 @@ export function ImportDiscussionDialog({
     <dialog
       ref={dialog}
       className={cx(f.surface, d.dialog, s.dialog, projected && s.sheet)}
-      aria-labelledby="import-dialog-title"
+      aria-labelledby={titleId}
       onClose={onClose}
+      onClick={(e) => closeOnBackdropClick(e, onClose)}
     >
       {projected && (
         <button
@@ -107,12 +115,10 @@ export function ImportDiscussionDialog({
           aria-label={tr('关闭', 'Close')}
           onClick={onClose}
         >
-          <svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true">
-            <path d="m4 4 12 12M16 4 4 16" stroke="currentColor" strokeWidth="1.5" />
-          </svg>
+          <CloseIcon />
         </button>
       )}
-      <h2 id="import-dialog-title" className={d.heading}>
+      <h2 id={titleId} className={d.heading}>
         {tr('导入讨论', 'Import Discussion')}
       </h2>
       {!projected && (
@@ -133,8 +139,8 @@ export function ImportDiscussionDialog({
             <button
               type="button"
               role="tab"
-              id="import-push"
-              aria-controls="import-panel"
+              id={pushTabId}
+              aria-controls={panelId}
               tabIndex={tab === 'push' ? 0 : -1}
               aria-selected={tab === 'push'}
               onClick={() => setTab('push')}
@@ -144,8 +150,8 @@ export function ImportDiscussionDialog({
             <button
               type="button"
               role="tab"
-              id="import-paste"
-              aria-controls="import-panel"
+              id={pasteTabId}
+              aria-controls={panelId}
               tabIndex={tab === 'paste' ? 0 : -1}
               aria-selected={tab === 'paste'}
               onClick={() => setTab('paste')}
@@ -159,8 +165,8 @@ export function ImportDiscussionDialog({
       {tab === 'push' && (
         <div
           role={projected ? undefined : 'tabpanel'}
-          id="import-panel"
-          aria-labelledby={projected ? undefined : 'import-push'}
+          id={panelId}
+          aria-labelledby={projected ? undefined : pushTabId}
         >
           <p className={s.sub}>
             {tr(
@@ -205,8 +211,8 @@ export function ImportDiscussionDialog({
       {tab === 'paste' && (
         <div
           role={projected ? undefined : 'tabpanel'}
-          id="import-panel"
-          aria-labelledby={projected ? undefined : 'import-paste'}
+          id={panelId}
+          aria-labelledby={projected ? undefined : pasteTabId}
         >
           <label className={f.field}>
             {projected

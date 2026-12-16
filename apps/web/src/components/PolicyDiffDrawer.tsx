@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useId, useLayoutEffect, useRef } from 'react';
 import { cx } from '../cx';
 import { computePolicyDiffLines } from '../draft-model';
 import { useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
 import b from '../styles/button.module.css';
 import { ActionButton } from './ActionButton';
+import { CloseIcon } from './CloseIcon';
+import { closeOnBackdropClick } from './dialogUtils';
 import s from './PolicyDiffDrawer.module.css';
 
 interface Props {
@@ -35,6 +37,7 @@ export function PolicyDiffDrawer({
   onClose,
 }: Props) {
   const { tr } = useI18n();
+  const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   const cancelBtn = useRef<HTMLButtonElement>(null);
@@ -72,14 +75,14 @@ export function PolicyDiffDrawer({
     <dialog
       ref={dialog}
       className={s.drawer}
-      aria-labelledby="policy-drawer-title"
+      aria-labelledby={titleId}
       aria-busy={busy}
       onCancel={(event) => {
         event.preventDefault();
         if (!busy) onClose();
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget && !busy) onClose();
+        if (!busy) closeOnBackdropClick(event, onClose);
       }}
       onKeyDown={(event) => {
         if (event.key !== 'Tab') return;
@@ -97,7 +100,7 @@ export function PolicyDiffDrawer({
     >
       <div className={s.header}>
         <div className={s.headerMain}>
-          <h2 id="policy-drawer-title" className={s.title}>
+          <h2 id={titleId} className={s.title}>
             {tr('策略变更确认（.baton/policy.json）', 'Confirm Policy Change (.baton/policy.json)')}
           </h2>
           <p className={s.subtitle}>
@@ -115,7 +118,7 @@ export function PolicyDiffDrawer({
           disabled={busy}
           onClick={onClose}
         >
-          ×
+          <CloseIcon />
         </button>
       </div>
       <div className={s.body}>

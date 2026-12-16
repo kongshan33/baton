@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '../api';
 import { cx } from '../cx';
 import { ACTION_TIMEOUT_MS, useAction } from '../hooks/useAction';
 import { tr as trLocale, useI18n, type Locale } from '../i18n';
+import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import type { AgentView } from '../types';
 import { FirstProject, type FirstContext } from './FirstProject';
@@ -416,6 +417,8 @@ function FourSteps({
   onProjectsChanged,
 }: OnboardingWizardProps) {
   const { locale, tr } = useI18n();
+  const step1ErrorId = useId();
+  const branchErrorId = useId();
   const visit = useRef<AbortController | null>(null);
   useEffect(() => {
     visit.current = new AbortController();
@@ -1277,6 +1280,8 @@ function FourSteps({
                       ref={pathInputRef}
                       className={s.pathInput}
                       aria-label={tr('仓库路径', 'Repository path')}
+                      aria-invalid={Boolean(step1Error)}
+                      aria-describedby={step1Error ? step1ErrorId : undefined}
                       placeholder="/path/to/your-repo"
                       value={pathInput}
                       onChange={(e) => setPathInput(e.target.value)}
@@ -1434,6 +1439,8 @@ function FourSteps({
                         disabled={pickerBusy || addRepoAction.state === 'pending'}
                         className={s.pathInput}
                         aria-label={tr('仓库路径', 'Repository path')}
+                        aria-invalid={Boolean(step1Error)}
+                        aria-describedby={step1Error ? step1ErrorId : undefined}
                         placeholder="/path/to/your-repo"
                         value={pathInput}
                         onChange={(e) => setPathInput(e.target.value)}
@@ -1458,7 +1465,7 @@ function FourSteps({
               {relocatedNotice && <p className={s.note}>{relocatedNotice}</p>}
 
               {step1Error && (
-                <div className={s.errorRow} role="alert">
+                <div id={step1ErrorId} className={cx(a.fieldError, s.errorRow)} role="alert">
                   <span>{step1Error}</span>
                   {existingProjectId && (
                     <button
@@ -1548,6 +1555,10 @@ function FourSteps({
                         aria-label={tr('合并目标分支', 'Merge target branch')}
                         className={s.select}
                         value={selectedBranch}
+                        aria-invalid={Boolean(setupInfo.ambiguous && !selectedBranch)}
+                        aria-describedby={
+                          setupInfo.ambiguous && !selectedBranch ? branchErrorId : undefined
+                        }
                         onChange={(e) => {
                           const next = e.target.value;
                           setSelectedBranch(next);
@@ -1566,7 +1577,7 @@ function FourSteps({
                         ))}
                       </select>
                       {setupInfo.ambiguous && !selectedBranch && (
-                        <span className={cx(s.note, s.noteWarn)}>
+                        <span id={branchErrorId} className={a.fieldError}>
                           {tr(
                             '无法自动确定默认分支，请先选择合并目标分支。',
                             'Could not determine the default branch automatically. Please select a merge target branch.',

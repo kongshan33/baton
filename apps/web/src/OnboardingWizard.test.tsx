@@ -648,10 +648,14 @@ describe('OnboardingWizard (Task 29.9)', () => {
     await user.selectOptions(screen.getByLabelText('当前项目'), '');
     expect(await screen.findByRole('heading', { name: '选一个 Git 仓库' })).toBeInTheDocument();
 
-    // Paste path -> 409 already_added -> shows switch button
-    await user.type(screen.getByLabelText('仓库路径'), '/Users/river/Code/existing');
+    // Paste path -> 409 already_added -> shows switch button and wires field validation attrs
+    const pathField = screen.getByLabelText('仓库路径');
+    await user.type(pathField, '/Users/river/Code/existing');
     await user.click(screen.getByRole('button', { name: '下一步' }));
-    expect(await screen.findByText('该仓库已作为项目添加。')).toBeInTheDocument();
+    const errText = await screen.findByText('该仓库已作为项目添加。');
+    expect(errText).toBeInTheDocument();
+    expect(pathField).toHaveAttribute('aria-invalid', 'true');
+    expect(pathField).toHaveAttribute('aria-describedby', errText.closest('[role="alert"]')?.id);
 
     // Click switch button -> returns to ExistingRepo console
     await user.click(screen.getByRole('button', { name: '切换到已有项目' }));

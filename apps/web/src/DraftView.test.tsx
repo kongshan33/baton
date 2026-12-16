@@ -370,12 +370,11 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
 
     await user.click(screen.getByRole('button', { name: '指定' }));
 
-    // Uncertified integration disabled with link
+    // Uncertified integration disabled with inline link
     expect(await screen.findByRole('button', { name: /acp-unverified/ })).toBeDisabled();
-    expect(screen.getByRole('link', { name: '去认证' })).toHaveAttribute(
-      'href',
-      '/?project=p&view=agents',
-    );
+    const certifyLink = screen.getByRole('link', { name: '去认证' });
+    expect(certifyLink).toHaveAttribute('href', '/?project=p&view=agents');
+    expect(certifyLink).toHaveAttribute('data-inline-link', '');
 
     // Select quota-limited certified codex -> shows warning
     await user.click(screen.getByRole('button', { name: /codex/ }));
@@ -392,7 +391,10 @@ describe('DraftView contract card, blocking question, progress, and v0.8 fields 
     const input = screen.getByLabelText('自定义模型 ID');
     await user.type(input, '-bad-flag');
     await user.click(screen.getByRole('button', { name: '应用模型 ID' }));
-    expect(await screen.findByText(/不能以连字符/)).toBeInTheDocument();
+    const errEl = await screen.findByText(/不能以连字符/);
+    expect(errEl).toBeInTheDocument();
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAttribute('aria-describedby', errEl.id);
 
     await user.clear(input);
     await user.type(input, 'gpt-5.2-codex');

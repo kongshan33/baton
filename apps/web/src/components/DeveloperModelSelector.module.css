@@ -107,7 +107,7 @@
 .pillOn {
   border-color: var(--ink);
   background: var(--ink);
-  color: #fff;
+  color: var(--surface);
 }
 
 .pill:disabled {
@@ -122,7 +122,7 @@
 }
 
 .pillOn .meta {
-  color: rgba(255, 255, 255, 0.76);
+  color: color-mix(in srgb, var(--surface) 76%, transparent);
 }
 
 .tag {
@@ -134,8 +134,8 @@
 }
 
 .pillOn .tag {
-  background: rgba(255, 255, 255, 0.18);
-  color: #fff;
+  background: color-mix(in srgb, var(--surface) 18%, transparent);
+  color: var(--surface);
 }
 
 .unver {
@@ -166,12 +166,6 @@
 .custom input {
   flex: 1 1 180px;
   font-family: var(--font-mono);
-}
-
-.err {
-  margin: 0;
-  font-size: var(--text-2xs);
-  color: var(--danger-ink);
 }
 
 .notice {

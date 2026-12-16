@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from 'react';
+import { useId, useState, type FormEvent } from 'react';
 import { cx } from '../cx';
 import { validateModelId } from '../draft-model';
 import { useI18n } from '../i18n';
 import type { IntegrationModelsView } from '../types';
+import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
 import s from './DeveloperModelSelector.module.css';
@@ -39,6 +40,8 @@ export function DeveloperModelSelector({
   onChange,
 }: Props) {
   const { locale, tr } = useI18n();
+  const panelId = useId();
+  const errorId = useId();
   const [open, setOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -111,7 +114,7 @@ export function DeveloperModelSelector({
             type="button"
             className={s.toggle}
             aria-expanded={open}
-            aria-controls="dev-model-panel"
+            aria-controls={panelId}
             onClick={() => setOpen((v) => !v)}
           >
             {open
@@ -124,7 +127,7 @@ export function DeveloperModelSelector({
       </div>
 
       {open && !locked && (
-        <div id="dev-model-panel" className={s.panel}>
+        <div id={panelId} className={s.panel}>
           <div className={s.sec}>
             <div className={s.secHead}>
               <span>{tr('1. 选择开发工具', '1. Choose developer tool')}</span>
@@ -165,6 +168,7 @@ export function DeveloperModelSelector({
                       </button>
                       <a
                         href={agentsHref}
+                        data-inline-link=""
                         onClick={
                           onRepair
                             ? (e) => {
@@ -282,6 +286,8 @@ export function DeveloperModelSelector({
                     type="text"
                     value={customInput}
                     disabled={saving}
+                    aria-invalid={Boolean(error)}
+                    aria-describedby={error ? errorId : undefined}
                     placeholder={tr(
                       '例如 gpt-5.2-codex 或 claude-sonnet-4',
                       'e.g. gpt-5.2-codex or claude-sonnet-4',
@@ -301,7 +307,7 @@ export function DeveloperModelSelector({
           )}
 
           {error && (
-            <p className={s.err} role="alert">
+            <p id={errorId} className={a.fieldError} role="alert">
               {error}
             </p>
           )}

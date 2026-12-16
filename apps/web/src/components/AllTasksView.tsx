@@ -7,6 +7,7 @@ import { TaskStats } from './TaskStats';
 import { ErrorLine } from './Message';
 import b from '../styles/button.module.css';
 import s from './AllTasksView.module.css';
+import { Empty } from './Empty';
 import { PageHeader } from './PageHeader';
 import { Skeleton } from './Skeleton';
 
@@ -305,7 +306,9 @@ export function AllTasksView({
             {tr('重新加载任务', 'Reload tasks')}
           </button>
         ) : !rows.length ? (
-          <div className={s.empty}>{tr('没有符合条件的任务。', 'No matching tasks.')}</div>
+          <Empty className={s.empty} role="status">
+            {tr('没有符合条件的任务。', 'No matching tasks.')}
+          </Empty>
         ) : (
           groups.map((group) => (
             <div key={group.date} data-date-group={group.date}>

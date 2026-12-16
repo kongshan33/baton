@@ -1,9 +1,9 @@
 .box {
   border-radius: var(--radius-xl);
-  background: var(--code-bg);
-  color: #f0f0f0;
+  background: var(--code-surface);
+  color: var(--code-ink);
   overflow: hidden;
-  border: 1px solid rgb(255 255 255 / 10%);
+  border: 1px solid var(--code-border);
 }
 
 .toolbar {
@@ -13,8 +13,8 @@
   gap: 8px 12px;
   flex-wrap: wrap;
   padding: 6px 10px 6px 14px;
-  border-bottom: 1px solid rgb(255 255 255 / 12%);
-  background: rgb(255 255 255 / 4%);
+  border-bottom: 1px solid var(--code-border);
+  background: var(--code-header-bg);
 }
 
 .meta {
@@ -23,12 +23,12 @@
   gap: 8px;
   min-width: 0;
   font-size: var(--text-xs);
-  color: rgb(255 255 255 / 68%);
+  color: var(--code-muted);
 }
 
 .label {
   font-family: var(--font-mono);
-  color: rgb(255 255 255 / 92%);
+  color: var(--code-ink);
   overflow-wrap: anywhere;
 }
 
@@ -46,26 +46,26 @@
 .editorSelect {
   min-height: 26px;
   padding: 2px 8px;
-  border: 1px solid rgb(255 255 255 / 16%);
+  border: 1px solid var(--code-control-border);
   border-radius: var(--radius-sm);
-  background: rgb(255 255 255 / 6%);
-  color: rgb(255 255 255 / 88%);
+  background: var(--code-control-bg);
+  color: var(--code-control-ink);
   font-size: var(--text-xs);
   cursor: pointer;
 }
 
 .editorSelect option {
-  background: #212121;
-  color: #f5f5f5;
+  background: var(--code-option-bg);
+  color: var(--code-ink-strong);
 }
 
 .editorSelect:hover {
-  background: rgb(255 255 255 / 12%);
-  color: #fff;
+  background: var(--code-control-bg-hover);
+  color: var(--code-ink-strong);
 }
 
 .editorSelect:focus-visible {
-  outline: 1.5px solid #fff;
+  outline: 1.5px solid var(--code-ink-strong);
   outline-offset: -2px;
 }
 
@@ -77,7 +77,7 @@
   padding: 2px 8px;
   border-radius: var(--radius-sm);
   font-size: var(--text-xs);
-  color: rgb(255 255 255 / 78%);
+  color: var(--code-control-ink);
   transition:
     background-color var(--dur-fast) var(--ease-standard),
     color var(--dur-fast) var(--ease-standard);
@@ -85,13 +85,31 @@
 
 .toolBtn:hover,
 .toolBtn[aria-pressed='true'] {
-  background: rgb(255 255 255 / 14%);
-  color: #fff;
+  background: var(--code-control-bg-hover);
+  color: var(--code-ink-strong);
+}
+
+.toolBtnFailed,
+.toolBtnFailed:hover {
+  background: var(--code-del-bg);
+  color: var(--code-del-ink);
 }
 
 .toolBtn:focus-visible {
-  outline: 1.5px solid #fff;
+  outline: 1.5px solid var(--code-ink-strong);
   outline-offset: -2px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
 }
 
 .box .pre {
@@ -99,11 +117,11 @@
   padding: 12px 14px;
   max-height: min(520px, 60dvh);
   overflow: auto;
-  background: var(--code-bg);
+  background: var(--code-surface);
   border: 0;
   border-radius: 0;
   font: 400 var(--text-xs) / 1.65 var(--font-mono);
-  color: #ededed;
+  color: var(--code-ink);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -118,7 +136,7 @@
 }
 
 .box .pre:focus-visible {
-  outline: 1.5px solid rgb(255 255 255 / 75%);
+  outline: 1.5px solid var(--code-focus);
   outline-offset: -2px;
 }
 
@@ -141,27 +159,27 @@
   text-align: right;
   font-variant-numeric: tabular-nums;
   user-select: none;
-  color: rgb(255 255 255 / 44%);
+  color: var(--code-line-num);
   text-decoration: none;
 }
 
 .lineLink {
-  color: rgb(255 255 255 / 62%);
+  color: var(--code-line-link);
   transition:
     background-color var(--dur-fast) var(--ease-standard),
     color var(--dur-fast) var(--ease-standard);
 }
 
 .lineLink:hover {
-  background: rgb(96 165 250 / 22%);
-  color: #bfdbfe;
+  background: var(--code-accent-bg);
+  color: var(--code-accent-ink);
   text-decoration: underline;
 }
 
 .lineLink:focus-visible {
-  outline: 1.5px solid #93c5fd;
+  outline: 1.5px solid var(--code-hunk-ink);
   outline-offset: -2px;
-  color: #bfdbfe;
+  color: var(--code-accent-ink);
 }
 
 .lineText,
@@ -171,19 +189,19 @@
 }
 
 .fileLink {
-  color: #f3f4f6;
+  color: var(--code-file-ink);
   font-weight: 500;
   text-decoration: none;
 }
 
 .fileLink:hover {
-  color: #bfdbfe;
+  color: var(--code-accent-ink);
   text-decoration: underline;
 }
 
 .fileLine {
-  background: rgb(255 255 255 / 7%);
-  color: #f3f4f6;
+  background: var(--code-file-bg);
+  color: var(--code-file-ink);
   font-weight: 500;
   margin-top: 4px;
   padding-block: 2px;
@@ -194,20 +212,20 @@
 }
 
 .metaLine {
-  color: #b8c0cc;
+  color: var(--code-meta-ink);
 }
 
 .hunkLine {
-  background: rgb(96 165 250 / 18%);
-  color: #93c5fd;
+  background: var(--code-hunk-bg);
+  color: var(--code-hunk-ink);
 }
 
 .addLine {
-  background: rgb(34 197 94 / 18%);
-  color: #bbf7d0;
+  background: var(--code-add-bg);
+  color: var(--code-add-ink);
 }
 
 .delLine {
-  background: rgb(248 113 113 / 18%);
-  color: #fecaca;
+  background: var(--code-del-bg);
+  color: var(--code-del-ink);
 }

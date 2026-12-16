@@ -250,6 +250,7 @@ export function FirstProject({
         <div className={s.actions}>
           {!session.forbidden && (
             <button
+              type="button"
               className={b.ghost}
               disabled={busy || checking}
               onClick={() => {
@@ -287,7 +288,7 @@ export function FirstProject({
         </p>
       )}
       {session.retry && (
-        <button className={b.secondary} disabled={busy} onClick={session.retry}>
+        <button type="button" className={b.secondary} disabled={busy} onClick={session.retry}>
           {tr('按原请求重试', 'Retry original request')}
         </button>
       )}
@@ -296,10 +297,16 @@ export function FirstProject({
           <GoalFields value={input} disabled={!canEdit || locked} onChange={session.edit} />
           {canEdit && (
             <div className={s.actions}>
-              <button className={b.primary} disabled={blocked} onClick={() => session.save('save')}>
+              <button
+                type="button"
+                className={b.primary}
+                disabled={blocked}
+                onClick={() => session.save('save')}
+              >
                 {tr('保存目标并继续', 'Save goal and continue')}
               </button>
               <button
+                type="button"
                 className={b.secondary}
                 disabled={blocked}
                 onClick={() => session.save('skip')}
@@ -307,7 +314,12 @@ export function FirstProject({
                 {tr('跳过，保存草稿', 'Skip and save draft')}
               </button>
               {cp && (
-                <button className={b.ghost} disabled={busy} onClick={() => reconcile(false)}>
+                <button
+                  type="button"
+                  className={b.ghost}
+                  disabled={busy}
+                  onClick={() => reconcile(false)}
+                >
                   {tr('放弃修改', 'Discard changes')}
                 </button>
               )}
@@ -321,6 +333,7 @@ export function FirstProject({
           (view?.saved.status === 'empty' &&
             (wizard.step !== 'setup' || wizard.completed.length > 0))) && (
           <button
+            type="button"
             className={b.secondary}
             disabled={locked || session.dirty.current}
             onClick={() => setOld(true)}
@@ -333,11 +346,21 @@ export function FirstProject({
           <h2>{tr('核对项目中的最新目标', 'Review the latest saved goal')}</h2>
           <bdi>{cp?.goal}</bdi>
           <div className={s.actions}>
-            <button className={b.secondary} disabled={locked} onClick={() => reconcile(false)}>
+            <button
+              type="button"
+              className={b.secondary}
+              disabled={locked}
+              onClick={() => reconcile(false)}
+            >
               {tr('使用当前记录', 'Use current record')}
             </button>
             {session.writable && (
-              <button className={b.secondary} disabled={locked} onClick={() => reconcile(true)}>
+              <button
+                type="button"
+                className={b.secondary}
+                disabled={locked}
+                onClick={() => reconcile(true)}
+              >
                 {tr('保留我的输入', 'Keep my edits')}
               </button>
             )}
@@ -357,6 +380,7 @@ export function FirstProject({
               </strong>
               {canEdit && (
                 <button
+                  type="button"
                   className={b.ghostCompact}
                   disabled={locked}
                   onClick={() => session.edit(input)}
@@ -456,6 +480,7 @@ export function FirstProject({
               (['agents', 'checks', 'git', 'policy', 'deps'] as const).map((key, i) => (
                 <button
                   key={key}
+                  type="button"
                   className={b.secondary}
                   disabled={locked}
                   onClick={() => setSection(key)}
@@ -476,6 +501,7 @@ export function FirstProject({
             {cp.destination ? (
               destination && active ? (
                 <button
+                  type="button"
                   className={b.primary}
                   disabled={locked}
                   onClick={() => openPage(destination)}
@@ -503,6 +529,7 @@ export function FirstProject({
                   )}
                 </p>
                 <button
+                  type="button"
                   className={b.primary}
                   disabled={blocked || locked || !preparation || ack === 'activate'}
                   onClick={() => session.advance('activate')}
@@ -519,6 +546,7 @@ export function FirstProject({
                   )}
                 </p>
                 <button
+                  type="button"
                   className={b.primary}
                   disabled={blocked || locked || !preparation || !!missingGoal}
                   onClick={() => session.advance('continue')}

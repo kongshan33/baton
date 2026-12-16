@@ -11,8 +11,8 @@
   display: flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
-  color: var(--sub);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
   white-space: nowrap;
 }
 button.step {
@@ -27,13 +27,13 @@ button.step {
     color var(--dur-fast) var(--ease-standard);
 }
 button.step:hover {
-  background: var(--hover);
+  background: var(--gray-alpha-75);
   color: var(--ink);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 .stage[data-done='true'] .step {
-  color: color-mix(in srgb, var(--ink) 78%, var(--sub));
+  color: color-mix(in srgb, var(--ink) 78%, var(--ink-2));
 }
 .stage[aria-current] .step {
   color: var(--ink);
@@ -42,14 +42,14 @@ button.step:hover {
 .connector {
   flex: 1;
   height: 1px;
-  background-color: var(--edge);
+  background-color: var(--line-strong);
 }
 .past {
-  background-color: var(--sub);
+  background-color: var(--ink-2);
 }
 .moving {
   composes: flow from '../styles/motion.module.css';
-  background-color: var(--edge);
+  background-color: var(--line-strong);
 }
 
 .stream {
@@ -122,29 +122,29 @@ button.step:hover {
   justify-content: center;
   width: 20px;
   height: 20px;
-  color: var(--sub);
+  color: var(--ink-2);
 }
 .actor {
   display: flex;
   align-items: center;
   gap: 7px;
-  font-size: 12px;
+  font-size: var(--text-xs);
   line-height: 20px;
-  color: var(--sub);
+  color: var(--ink-2);
   flex-wrap: wrap;
 }
 .actor b {
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--text-base);
   font-weight: 500;
 }
 .actor time {
-  font-size: 12px;
+  font-size: var(--text-xs);
   margin-left: auto;
 }
 .caption {
   grid-column: 2/-1;
-  font-size: 14px;
+  font-size: var(--text-base);
   line-height: 23px;
   text-wrap: pretty;
 }
@@ -154,13 +154,13 @@ button.step:hover {
   margin: 0 0 16px var(--gutter);
   border-radius: var(--radius-xl);
   padding: 12px 14px;
-  background: var(--soft);
+  background: var(--gray-50);
   gap: 10px;
 }
 .body > p {
-  font-size: 13px;
+  font-size: var(--text-sm);
   line-height: 22px;
-  color: color-mix(in srgb, var(--sub) 85%, var(--ink));
+  color: color-mix(in srgb, var(--ink-2) 85%, var(--ink));
 }
 .body button {
   justify-self: start;
@@ -174,8 +174,8 @@ button.step:hover {
   gap: 9px;
 }
 .facts {
-  color: var(--sub);
-  font-size: 12px;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
   line-height: 21px;
 }
 .stamp {
@@ -185,8 +185,8 @@ button.step:hover {
   display: grid;
   gap: 10px;
   line-height: 22px;
-  color: var(--sub);
-  font-size: 13px;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
 }
 .log {
   display: grid;
@@ -197,7 +197,7 @@ button.step:hover {
   margin-top: 4px;
 }
 .log time {
-  font: 12px/22px var(--mono);
+  font: var(--text-xs) / 22px var(--font-mono);
 }
 .group + .group {
   border-top: 1px solid var(--line);
@@ -220,13 +220,13 @@ button.step:hover {
   min-width: 0;
 }
 .title b {
-  font-size: 14px;
+  font-size: var(--text-base);
   font-weight: 500;
 }
 .count,
 .range {
-  font-size: 12px;
-  color: var(--sub);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
 }
 .range {
   white-space: nowrap;
@@ -248,7 +248,7 @@ button.step:hover {
 }
 @media (prefers-reduced-motion: no-preference) {
   .recent .item:first-child {
-    animation: arrive var(--dur-slow) ease-out;
+    animation: arrive var(--dur-slow) var(--ease-drill);
   }
 }
 @keyframes arrive {
@@ -303,7 +303,7 @@ button.step:hover {
     grid-column: 2;
   }
   .caption {
-    font-size: 13px;
+    font-size: var(--text-sm);
   }
 }
 @container task-detail (max-width: 530px) {
@@ -329,14 +329,14 @@ button.step:hover {
     flex: 0 0 6px;
   }
   .step {
-    font-size: 11px;
+    font-size: var(--text-2xs);
     width: 100%;
   }
   .count {
     display: none;
   }
   .range time {
-    font-size: 11px;
+    font-size: var(--text-2xs);
   }
 }
 @container task-detail (max-width: 355px) {

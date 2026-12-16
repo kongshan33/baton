@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ImportDiscussionDialog } from './components/ImportDiscussionDialog';
@@ -73,4 +73,21 @@ it('keeps one tab stop and moves selection with arrows, Home and End', async () 
   expect(push).toHaveFocus();
   await user.tab();
   expect(screen.getByRole('button', { name: '复制提示语' })).toHaveFocus();
+});
+
+it('closes on backdrop click and assigns unique tab/panel IDs per instance', () => {
+  const onClose = vi.fn();
+  render(
+    <>
+      <ImportDiscussionDialog open projectId="p1" onClose={onClose} onImported={vi.fn()} />
+      <ImportDiscussionDialog open projectId="p2" onClose={vi.fn()} onImported={vi.fn()} />
+    </>,
+  );
+  const dialogs = screen.getAllByRole('dialog');
+  const panels = screen.getAllByRole('tabpanel');
+  expect(panels[0].id).toBeTruthy();
+  expect(panels[1].id).toBeTruthy();
+  expect(panels[0].id).not.toBe(panels[1].id);
+  fireEvent.click(dialogs[0]);
+  expect(onClose).toHaveBeenCalledTimes(1);
 });

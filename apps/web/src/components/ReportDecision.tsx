@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useState } from 'react';
+import { type ReactNode, useId, useRef, useState } from 'react';
 import { type Locale, tr as translate, useI18n } from '../i18n';
 import type { ReportDecisionView } from '../types';
 import type { TaskReportData } from './ReportView';
@@ -6,6 +6,7 @@ import type { useReportSession } from './ReportSession';
 import { TaskFocus, DetailBranch, DetailCode, InlinePanel } from './TaskDetail';
 import t from './TaskDetail.module.css';
 import { TodayViewActions } from './TodayViewActions';
+import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import s from './ReportView.module.css';
 import d from './ReportDecision.module.css';
@@ -74,7 +75,10 @@ export function ReportDecision({
   const [panel, setPanel] = useState<'return' | 'risks' | 'enqueue'>();
   const open = panel === 'return';
   const [reason, setReason] = useState('');
+  const [reasonDirty, setReasonDirty] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
+  const commitErrId = useId();
+  const reworkErrId = useId();
   const returnTrigger = useRef<HTMLButtonElement>(null);
   const enqueueTrigger = useRef<HTMLButtonElement>(null);
   const items = report.assurance?.acceptance.map(({ id, text }) => [id, text] as const) ?? [
@@ -92,6 +96,12 @@ export function ReportDecision({
         : null;
   const enqueueReason = reasonFor(report, 'enqueue', canWrite, tr);
   const reworkReason = reasonFor(report, 'rework', canWrite, tr);
+  const reworkError =
+    feedback.length > 4000
+      ? tr('条件与说明合计最多 4000 字。', 'Limit the criteria and feedback to 4,000 characters.')
+      : reasonDirty && !reason.trim()
+        ? tr('请填写退回原因。', 'Please enter a rework reason.')
+        : null;
   const canConfirm = !reworkReason && reason.trim() && feedback.length <= 4000;
   const matchingView =
     view &&
@@ -265,6 +275,8 @@ export function ReportDecision({
                 className={s.commitTextarea}
                 rows={5}
                 aria-label={tr('提交说明', 'Commit message')}
+                aria-invalid={commitError ? true : undefined}
+                aria-describedby={commitError ? commitErrId : undefined}
                 spellCheck={false}
                 value={message}
                 maxLength={20000}
@@ -287,14 +299,14 @@ export function ReportDecision({
                       )}
               </p>
               {commitError && (
-                <p className={s.commitHintBad} role="alert">
+                <p id={commitErrId} className={a.fieldError} role="alert">
                   {commitError}
                 </p>
               )}
             </div>
           )}
           {!enqueueReason && !edit && commitError && (
-            <p className={s.commitHintBad} role="alert">
+            <p className={a.fieldError} role="alert">
               {commitError}
             </p>
           )}
@@ -326,6 +338,7 @@ export function ReportDecision({
           onClose={() => {
             cancel();
             setReason('');
+            setReasonDirty(false);
             setSelected([]);
           }}
         >
@@ -333,6 +346,7 @@ export function ReportDecision({
             className={d.form}
             onSubmit={(event) => {
               event.preventDefault();
+              setReasonDirty(true);
               if (canConfirm) session.submit({ method: 'task_rework', reason: feedback });
             }}
           >
@@ -384,26 +398,28 @@ export function ReportDecision({
               required
               id="rework-reason"
               aria-label={tr('退回原因', 'Rework reason')}
+              aria-invalid={reworkError ? true : undefined}
+              aria-describedby={reworkError ? reworkErrId : undefined}
               rows={4}
               readOnly={!canWrite}
               maxLength={4000}
               value={reason}
-              onChange={(e) => setReason(e.target.value)}
+              onChange={(e) => {
+                setReason(e.target.value);
+                if (!reasonDirty) setReasonDirty(true);
+              }}
             />
+            {reworkError && (
+              <p id={reworkErrId} className={a.fieldError} role="alert">
+                {reworkError}
+              </p>
+            )}
             <p className={d.scope}>
               {tr(
                 '继续沿用当前范围。如需增加文件或改变验收标准，请单独修订契约。',
                 'Keep the current scope. Revise the contract separately to add files or change criteria.',
               )}
             </p>
-            {feedback.length > 4000 && (
-              <p className={s.commitHintBad} role="alert">
-                {tr(
-                  '条件与说明合计最多 4000 字。',
-                  'Limit the criteria and feedback to 4,000 characters.',
-                )}
-              </p>
-            )}
             {reworkReason && <p className={d.detail}>{reworkReason}</p>}
             <div className={t.actions}>
               <button type="submit" className={b.primary} disabled={!canConfirm}>
@@ -416,6 +432,7 @@ export function ReportDecision({
                 onClick={() => {
                   cancel();
                   setReason('');
+                  setReasonDirty(false);
                   setSelected([]);
                 }}
               >
@@ -476,6 +493,12 @@ export function ReportSignoff({
   const [checked, setChecked] = useState(false);
   const [mode, setMode] = useState<'approve' | 'changes'>();
   const [feedback, setFeedback] = useState('');
+  const [feedbackDirty, setFeedbackDirty] = useState(false);
+  const changesErrId = useId();
+  const changesError =
+    feedbackDirty && !feedback.trim()
+      ? tr('请填写修改说明。', 'Please describe the requested changes.')
+      : null;
   return (
     <TaskFocus
       icon="eye"
@@ -526,6 +549,7 @@ export function ReportSignoff({
           onClose={() => {
             setMode(undefined);
             setFeedback('');
+            setFeedbackDirty(false);
           }}
         >
           <strong>{tr('要求继续修改', 'Request changes')}</strong>
@@ -540,10 +564,20 @@ export function ReportSignoff({
               required
               autoFocus
               disabled={busy}
+              aria-invalid={changesError ? true : undefined}
+              aria-describedby={changesError ? changesErrId : undefined}
               value={feedback}
-              onChange={(e) => setFeedback(e.target.value)}
+              onChange={(e) => {
+                setFeedback(e.target.value);
+                if (!feedbackDirty) setFeedbackDirty(true);
+              }}
             />
           </label>
+          {changesError && (
+            <p id={changesErrId} className={a.fieldError} role="alert">
+              {changesError}
+            </p>
+          )}
           <div className={t.actions}>
             {changesControl(feedback.trim())}
             <button
@@ -553,6 +587,7 @@ export function ReportSignoff({
               onClick={() => {
                 setMode(undefined);
                 setFeedback('');
+                setFeedbackDirty(false);
               }}
             >
               {tr('取消', 'Cancel')}

@@ -101,7 +101,7 @@
     position: absolute;
     inset: 0;
     background: linear-gradient(90deg, transparent, rgb(255 255 255 / 40%), transparent);
-    animation: shimmer 2s ease-in-out;
+    animation: shimmer var(--dur-loop) var(--ease-standard);
   }
 }
 @keyframes shimmer {
@@ -124,15 +124,15 @@
   width: var(--control-height);
   min-height: var(--control-height);
   transition:
-    background-color 75ms var(--ease-standard),
-    color 75ms var(--ease-standard);
+    background-color var(--dur-fast) var(--ease-standard),
+    color var(--dur-fast) var(--ease-standard);
 }
 .ask .manual,
 .ask .mic,
 .ask .importButton {
   color: var(--ink);
 }
-@media (min-width: 521px) {
+@container workspace (width >= 520px) {
   .manual {
     margin-inline-start: 4px;
   }
@@ -148,7 +148,7 @@
   background: var(--gray-alpha-100);
   border-radius: var(--radius-full);
   padding-inline: 10px;
-  transition: background-color 75ms var(--ease-standard);
+  transition: background-color var(--dur-fast) var(--ease-standard);
 }
 .importButton:enabled:hover span {
   background: var(--gray-alpha-200);
@@ -188,7 +188,7 @@
 @media (hover: hover) {
   .mic:hover::after {
     opacity: 1;
-    transition: opacity 100ms 300ms;
+    transition: opacity var(--dur-fast) var(--ease-standard) var(--dur-slow);
   }
 }
 .mic:focus-visible::after {
@@ -197,7 +197,7 @@
 .send {
   composes: circle from '../styles/button.module.css';
 }
-@media (max-width: 520px) {
+@container workspace (width < 520px) {
   .ask {
     gap: 2px;
   }
@@ -267,7 +267,7 @@
   font-size: var(--text-xs);
   min-height: 36px;
   max-width: 100%;
-  background: var(--fill);
+  background: var(--gray-75);
   border-radius: var(--radius-btn);
   padding: 4px;
 }

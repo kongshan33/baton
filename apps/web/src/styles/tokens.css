@@ -79,7 +79,31 @@
   --danger-subtle: color-mix(in srgb, var(--signal-error) 3.5%, var(--surface));
   --danger-line: color-mix(in srgb, var(--signal-error) 18%, var(--line));
   --code-bg: #1a1a1a;
+  --code-surface: var(--code-bg);
   --code-ink: #e6e6e6;
+  --code-ink-strong: #ffffff;
+  --code-header-bg: rgb(255 255 255 / 4%);
+  --code-border: rgb(255 255 255 / 12%);
+  --code-control-bg: rgb(255 255 255 / 6%);
+  --code-control-bg-hover: rgb(255 255 255 / 14%);
+  --code-control-border: rgb(255 255 255 / 16%);
+  --code-control-ink: rgb(255 255 255 / 84%);
+  --code-option-bg: var(--gray-925);
+  --code-focus: rgb(255 255 255 / 75%);
+  --code-line-num: rgb(255 255 255 / 58%);
+  --code-line-link: rgb(255 255 255 / 72%);
+  --code-muted: rgb(255 255 255 / 68%);
+  --code-file-bg: rgb(255 255 255 / 7%);
+  --code-file-ink: #f3f4f6;
+  --code-meta-ink: #b8c0cc;
+  --code-accent-bg: rgb(96 165 250 / 22%);
+  --code-accent-ink: #bfdbfe;
+  --code-hunk-bg: rgb(96 165 250 / 18%);
+  --code-hunk-ink: #93c5fd;
+  --code-add-bg: rgb(34 197 94 / 18%);
+  --code-add-ink: #bbf7d0;
+  --code-del-bg: rgb(248 113 113 / 18%);
+  --code-del-ink: #fecaca;
 
   --font-ui: 'Inter Variable', Inter, 'PingFang SC', 'Noto Sans SC', system-ui, sans-serif;
   /* Headings use Inter as well; Waldenburg is a licensed ElevenLabs typeface. */
@@ -122,6 +146,9 @@
   --dur-step-spin: 1s;
   --dur-step-flow: 0.7s;
   --dur-expand: 400ms;
+  --dur-orbit: 2.6s;
+  --dur-hop: 650ms;
+  --dur-burst: 900ms;
   --ease-standard: cubic-bezier(0.4, 0, 0.2, 1);
   --ease-drill: cubic-bezier(0.32, 0.72, 0, 1);
   --spring: var(--ease-drill);
