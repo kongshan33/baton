@@ -1,3 +1,4 @@
+import { readConfigGroup } from './config.js';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
@@ -34,11 +35,13 @@ export function readSigningConfig(repoPath: string, projectRequireSigning: boole
     return r.status === 0 ? r.stdout.trim() : '';
   };
   const gpgSign = get(['config', '--bool', '--get', 'commit.gpgsign']) === 'true';
-  const rawFormat = (get(['config', '--get', 'gpg.format']) || 'openpgp').toLowerCase();
+  const config = readConfigGroup(repoPath, 'signing');
+  const value = (key: string) => (config ? config.get(key) : get(['config', '--get', key]));
+  const rawFormat = (value('gpg.format') || 'openpgp').toLowerCase();
   const format: SignFormat =
     rawFormat === 'ssh' ? 'ssh' : rawFormat === 'x509' ? 'x509' : 'openpgp';
-  const signingKey = get(['config', '--get', 'user.signingkey']) || null;
-  const gpgProgram = get(['config', '--get', 'gpg.program']) || null;
+  const signingKey = value('user.signingkey') || null;
+  const gpgProgram = value('gpg.program') || null;
   return {
     required: projectRequireSigning || gpgSign,
     format,

@@ -1,3 +1,4 @@
+import { readConfigGroup } from './config.js';
 import { scan } from '../domain/secrets.js';
 import type { Task } from '../domain/types.js';
 import { taskBranch } from '../domain/task-names.js';
@@ -42,16 +43,9 @@ export function commitEnv(
 
 /** Reads `user.name` and `user.email` from the repository's git config (R25.14). */
 export function readGitIdentity(repoPath: string): GitIdentityGateResult {
-  const get = (key: string) => {
-    const r = spawnSync('git', ['-C', repoPath, 'config', '--get', key], {
-      encoding: 'utf8',
-      timeout: 5_000,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
-    });
-    return r.status === 0 ? r.stdout.trim() : '';
-  };
-  const name = get('user.name');
-  const email = get('user.email');
+  const config = readConfigGroup(repoPath, 'identity');
+  const name = config?.get('user.name') ?? '';
+  const email = config?.get('user.email') ?? '';
   const missing: Array<'user.name' | 'user.email'> = [];
   if (!name) missing.push('user.name');
   if (!email) missing.push('user.email');

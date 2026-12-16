@@ -58,6 +58,7 @@ import {
   repairSourceCurrent,
   sourceProblems,
 } from './merge-replay.js';
+import { readConfigGroup } from '../git/config.js';
 import { createCommitTree } from '../git/commit.js';
 import { computeHookFingerprint, resolveHooksPath, runCommitHooks } from '../git/hooks.js';
 import { finalMessage, type CommitMessageFacts } from '../git/message.js';
@@ -751,6 +752,12 @@ function hooksPassed(
   return false;
 }
 
+// Resolve both immutable facts in one invocation. Re-read on each decision,
+// including after a restart. Target refs are still checked independently.
+function commitMatches(repo: string, sha: string, tree: string, parent: string) {
+  return git(repo, ['rev-parse', sha + '^{tree}', sha + '^']) === tree + '\n' + parent;
+}
+
 function matchesReplay(
   repo: string,
   entry: MergeEntryRow,
@@ -770,8 +777,7 @@ function matchesReplay(
     replay.specVersion === task.specVersion &&
     replay.inputSeq === task.inputSeq &&
     !!replay.commit &&
-    git(repo, ['rev-parse', replay.commit + '^{tree}']) === replay.tree &&
-    git(repo, ['rev-parse', replay.commit + '^']) === replay.base &&
+    commitMatches(repo, replay.commit, replay.tree, replay.base) &&
     existsSync(replay.archive) &&
     hash(readFileSync(replay.archive)) === replay.sha256
   );
@@ -855,14 +861,10 @@ function inspectQueueHead(repo: string, entry: MergeEntryRow) {
       runGit(repo, ['symbolic-ref', '-q', 'refs/heads/' + entry.targetBranch]).status !== 1
     )
       return { reason: 'verification_unavailable', local } as const;
-    const read = (key: string) => {
-      const r = runGit(repo, ['config', '--get', key], 5000);
-      if (r.status === 1) return '';
-      if (r.status !== 0) throw new Conflict('cannot verify git identity');
-      return r.stdout.trim();
-    };
-    const name = read('user.name'),
-      email = read('user.email');
+    const identity = readConfigGroup(repo, 'identity');
+    if (!identity) return { reason: 'verification_unavailable', local } as const;
+    const name = identity.get('user.name'),
+      email = identity.get('user.email');
     if (!name || !email) return { reason: 'identity_missing', local } as const;
     return { reason: null, local, identity: { name, email } } as const;
   } catch {
@@ -1133,10 +1135,7 @@ function advanceMerge(store: Store, input: MergeInput): MergeEntryRow {
   }
   if (readLocal(repo, entry.targetBranch) !== local)
     return resetPlan(store, entry, 'local_target_changed');
-  if (
-    git(repo, ['rev-parse', commit.commit + '^{tree}']) !== candidate.tree ||
-    git(repo, ['rev-parse', commit.commit + '^']) !== target
-  )
+  if (!commitMatches(repo, commit.commit, candidate.tree, target))
     return reject('squash_binding_rejected', [candidate.id]);
   store.tx(() => {
     store.sql(
@@ -1431,12 +1430,7 @@ function finishDelivery(
     'candidates',
     entry.resultingCandidateId ?? entry.candidateId,
   );
-  if (
-    !candidate ||
-    !target ||
-    git(repo, ['rev-parse', sha + '^{tree}']) !== candidate.tree ||
-    git(repo, ['rev-parse', sha + '^']) !== target
-  )
+  if (!candidate || !target || !commitMatches(repo, sha, candidate.tree, target))
     throw new Conflict('pending squash binding mismatch');
   const proofOnly = isPushUnknown(entry.pushError);
   if (proofOnly && !remote) return entry;
