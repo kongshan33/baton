@@ -6,17 +6,15 @@
   <img alt="Baton" src="docs/assets/baton-logo.svg" width="248" />
 </picture>
 
-<h3>本地优先、程序化门禁驱动的多 Coding Agent 协调器</h3>
-
 <p>
-  在隔离的 Git worktree 中把开发任务交给多个 coding agent，只在有可验证证据时交付。
+  把开发任务交给 Claude Code、Codex 与 ACP Agent，只在通过契约、离线检查与跨工具独立审查后交付到 Git。
 </p>
 
 <p>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-1A1A1A.svg?style=flat-square" /></a>
   <img alt="Node.js >=24.15.0 <25" src="https://img.shields.io/badge/node-%3E%3D24.15%20%3C25-1A1A1A.svg?style=flat-square" />
   <img alt="Local-First" src="https://img.shields.io/badge/architecture-local--first-1A1A1A.svg?style=flat-square" />
-  <img alt="ACP Compatible" src="https://img.shields.io/badge/protocol-ACP%20%2B%20MCP-1A1A1A.svg?style=flat-square" />
+  <img alt="Protocol: ACP + MCP" src="https://img.shields.io/badge/protocol-ACP%20%2B%20MCP-1A1A1A.svg?style=flat-square" />
 </p>
 
 <p>
@@ -29,43 +27,114 @@
 
 ## 为什么做 Baton？
 
-在终端里跑一个 coding agent 很容易；但当你要把真实仓库的开发任务交给多个 Agent 自主推进，同时防止越界改动、自写自审、静默降级或破坏性提交时，仅靠提示词和 Agent 自评远远不够。
+多数多 Agent 工具解决的是**如何同时多跑几个 coding agent**；真正困难的是**跑完之后，你敢不敢少操作、少操心地把改动合进仓库**。
 
-**Baton** 是一个本地优先的多 Agent 协调器，运行在你现有的 coding agent 之上（内置 **Claude Code**、**Codex** 适配器，并支持接入任意兼容 **ACP 协议** 的 Agent，如 Antigravity、Devin 等）。Baton 基于持久化 SQLite 控制内核，用确定性程序控制业务状态、权限边界、必需检查与验收门禁，而不是把判断交给提示词。
+**Baton** 本地运行在你现有的 coding agent 之上（内置 **Claude Code**、**Codex** 适配器，并支持通过通用 **ACP 协议** 接入 Antigravity 等任意兼容 Agent）。它不依赖提示词自律或模型自评，而是通过单写者 SQLite 控制内核，用确定性程序把关任务契约、角色认证、离线检查、跨工具独立审查与 Git 合并闭环（[决策 0001](docs/decisions/0001-trusted-delivery-layer.md) · [决策 0027](docs/decisions/0027-delivery-first.md)）。
+
+| 关注点 | 常见多 Agent 工具 | Baton |
+| --- | --- | --- |
+| **验收裁决** | 靠提示词约定、模型总结或人工通读 diff | 程序化三道门禁（`G1`/`G2`/`G3`）强绑定当前候选树与契约版本（`spec_version`），改动即令旧证据作废 |
+| **代码审查** | 人工审查，或靠提示词/技能做多 Agent 互审 | 强制跨 Harness / 异构模型族独立审查（`L2`/`L3`）与结构化 `file:line` 校验；无合格审查者直接阻塞，绝不降级自审 |
+| **上岗资格** | 装好 CLI 即可直接派发任意任务 | 按角色（开发、独立审查、QA 撰写）在隔离环境实测探针认证，绑定工具版本与监管器指纹，升级即重验 |
+| **停写与交接** | 超时/取消时后台仍可能写盘；切工具需人肉传话 | Python 进程树监管与 macOS 单层沙箱先确认彻底停写，再冻结候选、生成事实交接包自动改派或崩溃对账 |
+| **合并与留证** | 跑完一键 Merge / 开 PR，主干前进后旧测试过期 | **任务 DONE / 接受 / 入队 / 本地合并 / 快进推送 / 本地同步**分账记实；目标分支前进自动重放重验，附 `baton verify <commit>` 离线可验签 Trailer |
+| **权限与闭环** | 多渠道或 Agent 易越权操作；合并即结束 | 高风险确认收口到本机 Web 指挥台（[决策 0022](docs/decisions/0022-cli-ops-and-verify-only.md)）；合并后持续观测 CI 失败、revert 与热修复并去重生成修复草稿 |
+
+---
+
+## 系统架构
+
+Baton 采用本地单服务架构（`Node.js + TypeScript + SQLite`），搭配跨进程 Python 监管器与独立的检查/Git 执行器，严格分开**决策**、**外部执行**与**只读展示**（[总体架构与代码映射](docs/internals/architecture.md#总体架构)）。
+
+```mermaid
+flowchart TD
+    UI["Web 指挥台 · MCP · macOS"] --> API["应用接口与权限校验"]
+    API --> CMD["任务命令处理"]
+    CMD --> CORE["任务状态机"]
+
+    CORE --> S["统一调度与资格判断"]
+    CORE --> G["统一验收裁决"]
+    CORE --> M["合并状态机"]
+
+    S --> DB[("SQLite 事实与证据")]
+    G --> DB
+    M --> DB
+    CORE --> DB
+
+    DB --> Q["持久化执行队列"]
+    Q --> A["Agent 执行器"]
+    Q --> C["检查执行器"]
+    Q --> W["Git 操作执行器"]
+
+    A --> R["执行回执与恢复对账"]
+    C --> R
+    W --> R
+    R --> CORE
+
+    DB --> V["任务、待办与交付报告"]
+    V --> UI
+```
+
+### 四道核心架构边界
+
+1. **`UI → API → CMD → CORE`**：Web、MCP 与 macOS 菜单栏按身份和渠道分级授权；只有经授权的本地用户在 Web 指挥台确认高风险业务操作（契约启动、策略信任、豁免签发、合并入队）。CLI 仅保留服务运维与离线验签（`baton verify`）。
+2. **`CORE → S / G / M → DB`**：控制内核单写 SQLite，统一管理角色与容量调度（`S`）、程序化验收裁决（`G`）以及按项目串行的合并状态机（`M`）。
+3. **`DB → Q → A / C / W → R → CORE`**：先持久化执行意图，再由三类外部执行器运行 Agent（`Effect` / `Attempt`）、离线检查与 Git 合并操作（`operations`）。回执必须经过版本校验与停写确认对账（`R`）后才能推进状态，重启不盲重放。
+4. **`DB → V → UI`**：首页待办、任务详情、合并队列与交付报告均从 SQLite 事实只读投影；模型自评与前端状态均无裁决权，缺失证据明确标示。
+
+### 端到端交付闭环
+
+![Baton 端到端可信交付流程](docs/assets/delivery-flow-zh.svg)
+
+---
+
+## 主要流程一览
+
+### 1. 统一指挥台（今天）
+
+在「今天」输入一句话目标（支持本机听写）、从外部 Agent 通过 MCP 推送方案（`baton_propose_task`）或粘贴讨论、通过 macOS 菜单栏快捷键（`Option+B`）随时录入，或切换到「帮我检查」对已有改动执行只读检查。界面将**需要你决定**、**等你验收**、**正在处理**与**继续草稿**清晰分区，右上角铃铛汇总全部有权项目的待办。
+
+![今天指挥台](docs/assets/screenshots/zh/01-today.png)
+
+### 2. 契约先行与启动前核对（任务草稿）
+
+在创建 worktree 或发生任何文件写入前，明确锁定修改范围（`scope_paths`）、不变量、逐项验收条件及其验证方式（命令检查 / 独立审查）、风险级别、执行预算，并实时预检开发与 `L2`/`L3` 独立审查组合。保存编辑与确认启动分开绑定草稿版本。
+
+![任务草稿与启动前核对](docs/assets/screenshots/zh/02-draft-contract.png)
+
+### 3. 隔离执行与实时进展（任务详情）
+
+每次开发尝试都在独立的 Git worktree 与可读本地分支（`baton/<短名>`）中运行，由 Python 进程树监管器（`packages/harness/`）全程监控并在结束或取消时确认停写。任务详情展示当前流水线阶段、本次执行截止时间、最新进展、按阶段分组的执行记录与回合检查点。
+
+![运行中的任务详情](docs/assets/screenshots/zh/03-task-detail.png)
+
+### 4. 三道程序化门禁与独立审查（交付汇报）
+
+确认执行者停写后，Baton 冻结候选并执行三道程序化检查——**G1 边界与防作弊**（范围路径、改动块归属、AST 规则）、**G2 语义与契约**（基线策略信任根、可选 `snapshot_replay` / `sql_explain` 插件）、**G3 沙箱测试**（离线必需检查），再派发给经过认证的**独立跨 Harness / 异构模型族审查者**（`L2`/`L3`，强制排除作者 harness 与同族模型），结合候选专属 JSON Schema 与四条红线逐项核验。
+
+![证据驱动的交付汇报](docs/assets/screenshots/zh/04-delivery-report.png)
+
+### 5. 串行合并队列与分账交付回执（合并队列）
+
+任务到达 `DONE` 不会自动改写目标分支。由用户在指挥台显式加入合并队列后，若目标分支前进则自动重放差异并重跑全部必需检查，冲突解决必须重新经过独立审查；支持不跳过 Git 钩子、无提示 GPG 签名（`gpg-nopin`）与只快进推送，并分别记录**已入队**、**已生成合并提交**、**远端已收到**与**本地已同步**，提交附带可由 `baton verify <commit>` 离线核验的 SHA-256 证据 Trailer。
+
+![合并队列与交付回执](docs/assets/screenshots/zh/05-merge-queue.png)
+
+### 6. 多 Agent 舰队与指纹绑定认证（Agent 舰队）
+
+内置 **Claude Code** 与 **Codex** 适配器，并支持接入任意兼容 **ACP 协议** 的 Agent（如 Antigravity）。本机工具发现与按运行时指纹绑定的角色实测认证（开发、独立审查、QA 撰写者）严格分开；工具版本或监管脚本变化时自动使旧认证失效并提示重测。
+
+![多 Agent 舰队](docs/assets/screenshots/zh/06-agent-fleet.png)
 
 ---
 
 ## 核心特性
 
-- **契约先行的任务编排** — 通过只读协调者起草结构化任务契约（目标、`scope_paths` 修改范围、验收条件、不变量与风险级别），也支持通过 MCP 推送（`baton_propose_task`）或粘贴导入讨论，确认后再进入写操作。在「今天」点加号可手工填写契约。也可输入目标，或在支持本机听写的浏览器中点麦克风口述目标。检查文字后选择「交给 Baton」即可打开草稿，查看调查结果或协调者不可用的原因。
-- **多 Agent 舰队与 ACP 接入** — 内置 Claude Code、Codex 适配器，支持通过指挥台添加任意 ACP Agent，并按运行时指纹执行连接探测与角色能力认证。在「Agent 舰队」打开对应卡片，点「认证 QA 撰写者」可验证测试文件写入范围。Codex QA 支持把项目 `acceptanceTestPaths` 配成具体文件或目录子树（如 `tests/acceptance/**`），新建与恢复会话都使用该任务的原生沙箱权限。Codex 从 `<服务状态目录>/native/role-homes/by-integration/<id>/qa_author/.codex/` 读取该角色的供应商配置。Claude QA 沿用普通 Claude 的供应商配置，包括 Magpie。若会话明确要求角色登录，在详情抽屉显示的 QA HOME 授权后点「重试 QA 撰写者」。
-- **三道程序化防雷门禁** — Gate 1/2/3 覆盖范围越界检测、必需检查、篡改恢复、hunk 级豁免（Waiver）、可选的 `snapshot_replay` 与 `sql_explain` 门禁插件，以及高危先红测试锁定（`AUTHOR_TESTS`）与宿主盲测支持（需先通过沙箱实测认证才可开启）。
-- **独立跨 Harness 审查与熔断** — 审查派单自动排除作者所属 harness（`L0`–`L3` 独立性分级），强制只读边界与结构化审查契约；失败时自动分流，支持二修换人与三不过熔断三出口。
-- **系统暂停** — 工作区准备或后台执行发生异常时，在「今天 → 正在处理」打开暂停的任务。故障排除后可重试。审查派工失败时点击「重试审查」，无需填写答复。
-- **按需求拆分** — 改动超过 400 行或补丁超过 64 KiB 时，项目所有者可在本机「今天 → 核对拆分方案」调整分组。共用条件随每份保留。确认后原任务暂停，保留原改动。分别核对并启动新草稿。
-- **证据链与离线验签** — 以 `base` 分支 `.baton/policy.json` 为策略信任根，构建 SHA-256 证据链并写入结构化 Git Commit Trailers，支持无守护进程的离线命令 `baton verify <commit>` 随时核验。
-- **安全交付闭环** — 每次尝试运行在独立 Git worktree 中，支持回合检查点与可撤销回滚；合并队列提供只读预演、Conventional Commits 消息、不跳过 Git 钩子、无提示 GPG 签名（`gpg-nopin`）与只快进推送。
-- **统一本地指挥台与 macOS 菜单栏** — 提供 React Web 指挥台（四步导入向导、Agent 舰队页、检查与策略设置、SSE 实时任务流、合并队列）、运维 CLI（`baton`）、MCP 网关，以及原生 Swift macOS 菜单栏外壳与系统通知。在「全部任务 → 统计与导出 CSV」查看或下载当前项目近 7、30 或 90 天的统计。
-
----
-
-## 工作流程
-
-```mermaid
-flowchart LR
-    U["用户 (Web / CLI / MCP / 菜单栏)"] --> C["契约与范围形成"]
-    C --> K["SQLite 控制内核与调度器"]
-    K --> D["开发 Harness (独立 Git Worktree)"]
-    D --> G["程序化门禁 (范围 · 检查 · 插件)"]
-    G --> R["独立审查者 (跨 Harness 只读边界)"]
-    R --> E["SHA-256 证据链与合并队列"]
-    E --> V["Git Commit Trailers + baton verify"]
-```
-
-1. **形成契约**：明确允许修改的路径（`scope_paths`）、验收标准与必需检查。
-2. **隔离执行**：受监管的 Python worker 在独立 Git worktree 中启动指定 Agent，全程跟踪进程树并在结束或取消时确认停写。新开发任务首次派工时会创建同名的工作树和本地分支，例如 `simplify-task-report` 和 `baton/simplify-task-report`。重名时在两处同步追加 `-2`、`-3`。导入已有改动的修复任务保留分离 HEAD，来源分支不变。
-3. **检查与独立审查**：冻结候选版本，执行必需检查并派给经过认证的独立审查者；失败时在有限轮次内修复、换人或触发熔断。
-4. **凭证据交付**：仅通过全部程序化门禁的候选可进入合并队列，最终提交附带可离线核验的证据 Trailer。
+- **多入口日常委托**：支持 Web 指挥台、MCP 网关（`baton_propose_task` 提议草稿、`baton_draft_card` 对话内只读验收清单卡、`baton_task_status` 查询状态）以及原生 Swift macOS 菜单栏外壳与系统通知（[`apps/macos/README.md`](apps/macos/README.md)）。
+- **已有改动只读检查与关联修复**：本地项目所有者可选择两个本地分支的固定提交，或基于当前 HEAD 逐路径勾选暂存区/工作树/未跟踪文件，在私有副本中运行离线检查。只读报告无合并权限；核实来源与作者链的固定提交失败后，可另立并显式授权关联修复草稿，按原差异与修复的完整范围重新验证与独立审查。
+- **有限修复、熔断与按需求拆分**：内置自动修复轮数上限、二修换人与三不过熔断三出口；审查超时后支持复用原候选与有效检查手动「重新审查」；预算耗尽时可由本机所有者确认追加执行次数；冻结改动超限时支持在原任务交互式调整需求拆分方案。
+- **异步防阻塞与 macOS 单层沙箱**：慢检查与 Git 操作移出主事件循环，通过 SQLite `operations` 跨进程执行并在重启后按尝试与版本对账。在 macOS 上严格遵循**单层 Seatbelt** 架构约束（[决策 0029](docs/decisions/0029-single-seatbelt.md)），防止嵌套沙箱冲突并保留断网与停写确认。
+- **证据链与离线验签**：以 `base` 分支 `.baton/policy.json` 为策略信任根，支持有时效且绑定具体 hunk 的豁免（Waiver），构建 SHA-256 证据链写入 Git Commit Trailers，支持无守护进程的 `baton verify <commit>` 随时离线核验。
 
 ---
 
@@ -77,7 +146,7 @@ flowchart LR
 - **Git**（本机常规配置）
 - **Python 3**（用于受监管的 harness worker；环境配置见 [packages/harness/SETUP.md](packages/harness/SETUP.md)）
 - **macOS**（推荐；Seatbelt 沙箱与原生菜单栏应用依赖 macOS）
-- 至少一个已在本机完成登录认证的 coding agent CLI（Claude Code、Codex 或任意 ACP Agent）
+- 至少一个已在本机完成登录认证的 coding agent CLI（**Claude Code**、**Codex** 或任意 **ACP** 兼容 Agent）
 
 ### 安装与构建
 
@@ -100,35 +169,16 @@ npm link -w @baton/server
 ### 启动指挥台
 
 ```bash
-# 启动或连接本地后台服务，并在浏览器中打开 Web 指挥台
+# 启动或连接本地后台服务，并通过一次性链接在浏览器中打开 Web 指挥台
 baton
 ```
 
-本机所有者在 **添加项目** 里选择 Git 仓库或粘贴路径，点 **仅添加项目** 即可进入 **今天**。添加项目无需填写任务目标，也不会创建任务。
+1. **添加项目**：选择本地 Git 仓库或粘贴路径；可点「仅添加项目」直接进入「今天」，也可当场完成分支与检查配置。
+2. **认证 Agent 舰队**：在侧栏「Agent 舰队」中发现本机 CLI 或添加 ACP Agent，分别完成开发、独立审查或 QA 撰写者角色认证。
+3. **确认必需检查**：在「设置 → 检查」中离线试跑候选检查命令（按需调整单项时限或构建 npm / uv 依赖缓存），核对结果后确认必需检查集合。
+4. **发起任务或检查改动**：在「今天」提交目标、通过 MCP 导入外部 Agent 讨论，或切换到「帮我检查」对已有代码做只读检查。
 
-可以当场配置项目，也可以稍后再配。试跑前核对分支和命令，试跑后再确认必需检查集合。下载依赖缓存、认证模型、信任策略和导入知识都需另行确认。
-
-本机所有者打开 **Agent 舰队** 后，页面自动查找 Codex、Claude Code 和 Antigravity 命令行工具。检测时不会启动它们。添加 Codex 或 Claude Code 后，在卡片里选择角色认证。Antigravity 会预填 ACP 命令，核对命令和角色后再保存。认证会消耗模型额度。
-
-如果上次试跑缺少依赖，先在 **设置 → 检查与提议** 查看当前缓存状态。缺失时按提示前往构建，已就绪时直接返回检查页。首次试跑覆盖全部候选命令，包括未设为必需的检查。再次试跑默认只跑仍需核对的项。只差一项时，点击对应的单项试跑按钮。超时的检查可以先调整时限（10～1800 秒），重试时仍会执行完整命令。要重跑所有项，请选「重新试跑全部」。页面自动更新进度，可以离开再回来。完成后核对每项结果，再确认检查集合。
-
-已在对话里谈妥方案时，可从「导入讨论 → 在 Agent 里推送」复制提示语。已有草稿可直接说“展示这份 Baton 草稿的核对清单，不要启动”。连接项目级用户 MCP 后，聊天端可用当前草稿回执中的 `projectId`、`taskId` 和 `revision` 调用 `baton_draft_card`。支持卡片时，点「查看草稿」原地展开，逐项勾选或撤销，收起后保留进度。勾选只表示已读。需要核对最新契约或决定是否启动时，点「在 Web 核对」。
-
-从对话新建的任务总预算为 60 分钟。每次开发、修复或正式审查最多 30 分钟，任务剩余时间更短时以剩余时间为准。重启服务不会重新计时。
-
-新授权的对话任务默认有 6 次常规执行，另留 1 次修复后复审。已确认的超时和基础设施故障单独计数，仍占总用时。已启动任务保持原额度。如果仅因次数不足而停止，本地所有者可在任务详情或汇报中点「追加执行次数」查看余时。点「确认追加 1 次并继续」才会从当前阶段排队，可能产生模型用量。
-
-「今天」和「全部任务」显示当前步骤。打开任务详情可以查看本次执行的开始和截止时间，以及「最近进展」中的检查结果、审查报告补充和修复记录。
-
-审查超时且自动重试用尽时，本地所有者可在任务详情或汇报中点击「重新审查」。Baton 会核对原改动，复用有效检查，每次点击仅追加一次审查，仍受剩余预算限制。
-
-聊天端拦截跳转时，点「复制链接」并在本机浏览器中打开。若无法写入剪贴板，手动复制选中的地址。只显示文字时使用原回执链接。登录过期可从菜单栏打开 Baton，在原项目的「全部任务 → 按短号找回草稿」输入四位短号。重号时核对完整任务编号。提交结果不明时，先用原项目和输入编号调用 `baton_task_status` 查询，避免重复提交。
-
-排队时打开任务可查看占用原因、范围重叠的任务和路径。资源释放后会自动继续。遇到角色缺失或额度受限，在 **需要你** 中点 **去处理**，从 **派工受阻** 卡片进入 **Agent 舰队** 查看各 Agent 的排除原因。补齐认证或恢复额度后，点 **返回任务 → 重试派工**。等待审查的候选和检查结果会保留。
-
-如需接入新的 ACP Agent，在侧栏选择 **Agent 舰队** → **添加 ACP Agent**，填写启动命令与需要透传的环境变量名（不填值），选择开发、独立审查、QA 撰写者中的一个或多个角色。保存后在本机检查连接并认证所选角色。
-
-无界面初始化与真实 harness 认证流程请参见 [packages/harness/SETUP.md](packages/harness/SETUP.md)、[P3 使用说明](docs/reports/p3/README.md) 与 [P4 使用说明](docs/reports/p4/README.md)。
+无界面初始化与真实 harness 认证流程详见 [packages/harness/SETUP.md](packages/harness/SETUP.md)。
 
 ---
 
@@ -138,18 +188,51 @@ baton
 
 | 命令 | 说明 |
 | --- | --- |
-| `baton`、`baton open [--no-menubar]` | 启动或连接后台服务（如已构建匹配的 macOS 菜单栏应用则一并拉起），并在浏览器打开 Web 指挥台 |
+| `baton`、`baton open [--no-menubar]` | 启动或连接后台服务（若已构建匹配的 macOS 菜单栏应用则一并拉起），并在浏览器打开 Web 指挥台 |
 | `baton start [--no-menubar]` | 仅启动后台服务，关闭终端或浏览器后继续运行 |
-| `baton status [--json]` | 查看服务健康状态、未结束任务、待答问题与执行中数量（不启动服务） |
-| `baton stop [--cancel-running]` | 停止服务；有执行中任务时默认拒绝，加 `--cancel-running` 后取消并等待停写确认再关闭 |
+| `baton status [--json]` | 查看服务健康状态、托管方式（CLI 或 LaunchAgent）、未结束任务与运行中数量（不启动服务） |
+| `baton stop [--cancel-running]` | 停止服务；有活动执行时默认拒绝，加 `--cancel-running` 后取消并等待停写确认再关闭 |
 | `baton logs [--follow]` | 查看脱敏后的服务日志 |
-| `baton doctor [--json]` | 检查 Node、Git、监管 Python、配置与服务记录（不调用模型） |
+| `baton doctor [--json]` | 检查 Node、Git、监管 Python、配置与服务状态（不调用模型） |
 | `baton serve [--no-menubar]` | 前台运行服务，`Ctrl-C` 遵循与 `baton stop` 相同的安全停服规则 |
-| `baton verify <commit>` | 无守护进程离线核验提交的 Baton Evidence Trailers 与证据链 |
-| `baton memory delete <id>` | 在服务运行时删除一条知识条目 |
-| `baton project purge <project>` | 暂停项目执行，确认停写后清除该项目的知识、索引、快照与证据 |
+| `baton verify <commit>` | 无守护进程离线核验提交的 Baton Evidence Trailers、策略哈希与 Gate 1 规则 |
+| `baton webhook <project> <repo-id> ...` | 接收带签名校验的 GitHub `workflow_run` 与 `push` webhook，用于合并后交付观测 |
+| `baton observe <project> <event\|heartbeat\|replay>` | 导入带序号的可信 GitHub 交付事件、心跳或重放待确认 outbox |
+| `baton memory delete <id>` | 在服务运行时删除一条项目知识条目 |
+| `baton project purge <project>` | 暂停项目执行，确认停写后清除该项目的知识、快照与证据 |
 | `baton data cleanup` | 立即按保留策略清理过期数据 |
-| `baton migrate rollback --backup <file>` | 两阶段带票据的离线数据库迁移回滚（详见 [P6.1 说明](docs/reports/p6/README.md)） |
+| `baton migrate rollback --backup <file>` | 两阶段带票据的离线数据库迁移回滚 |
+
+---
+
+### 记录合并后的交付结果
+
+Baton 可持续观测合并后的逃逸缺陷信号——目标分支上的 CI 失败、标准 Git revert 以及带 `Baton-Hotfix-For: <原压缩提交完整 SHA>` Trailer 的紧急修复——并在「全部任务 → 统计」中计算区间指标，同时将同一合并交付的信号去重关联到修复草稿。
+
+#### 方式一：签名 GitHub Webhook 监听器
+
+在 GitHub 仓库 `Settings → Webhooks` 订阅 `Workflow runs` 和 `Pushes`（`application/json`，开启 TLS 校验），将公网 HTTPS 的 `/github` 转发至本机回环监听器，并把独立随机密钥保存在仅所有者可读的文件中：
+
+```bash
+baton webhook <project-id> <numeric-repository-id> --state <state-dir> \
+  --secret-file <owner-only-secret-file> --port 54976 \
+  --hook-id <numeric-hook-id>
+```
+
+监听器校验原始请求的 HMAC 签名，持久化精简归因信息后返回 `202`，Baton 暂时离线时自动补投；传入 `--hook-id` 时可结合本机 `gh` CLI 定期发原生 ping 并请求重发缺件。
+
+#### 方式二：带序号的本地转发器（`baton observe`）
+
+将已验签的 `workflow_run` / `push` 事件按连续递增序号提交，并每分钟发送心跳以检测断流与缺号：
+
+```bash
+baton observe <project-id> workflow_run 1 < workflow-run.json
+baton observe <project-id> push 2 < push.json
+baton observe <project-id> heartbeat < heartbeat.json
+baton observe <project-id> replay
+```
+
+带序号的投递先落盘于 `<状态目录>/delivery-outbox/`，缺号或心跳超过 3 分钟未更新会进入「需要你」（详见[交付后观测验收记录](docs/reports/p6/delivery-closure-20261211.md)）。
 
 ---
 
@@ -157,25 +240,22 @@ baton
 
 | 目录 | 说明 |
 | --- | --- |
-| [`apps/server/`](apps/server/) | 控制内核、SQLite 存储、防雷门禁引擎、Git 交付闭环、HTTP/SSE/MCP 服务与 `baton` CLI（`@baton/server`） |
-| [`apps/web/`](apps/web/) | React + TypeScript + CSS Modules Web 指挥台（`@baton/web`） |
-| [`apps/macos/`](apps/macos/) | 原生 Swift macOS 菜单栏应用与系统通知集成（[说明](apps/macos/README.md)） |
+| [`apps/server/`](apps/server/) | 控制内核、SQLite 存储与迁移、防雷门禁引擎、Git 交付闭环、HTTP/SSE/MCP 服务与 `baton` CLI（`@baton/server`） |
+| [`apps/web/`](apps/web/) | React 19 + TypeScript + CSS Modules Web 指挥台（`@baton/web`） |
+| [`apps/macos/`](apps/macos/) | 原生 Swift macOS 菜单栏应用、快捷输入（`Option+B`）与系统通知（[说明](apps/macos/README.md)） |
 | [`packages/harness/`](packages/harness/) | Python 进程树监管器、harness 适配器、ACP 运行时、Seatbelt 沙箱与探测脚本（[说明](packages/harness/README.md)） |
 | [`docs/`](docs/) | 产品规格、架构文档、技术设计、决策记录、原型与各阶段验收报告（[文档索引](docs/README.md)） |
 
 ---
 
-## 安全与信任边界
+## 安全边界与验证口径
 
-在任务草稿展开「维护项与兼容性授权」，为具体文件声明维护项，或批准门禁指出的公开接口、schema 和配置键变更。在交付保证度卡中可逐处查看改动归属。更新依赖时，宿主操作者须为冻结锁文件采集漏洞与许可证快照。[支持格式和采集命令](docs/reports/p6/change-attribution-20261211.md)
+Baton 明确区分「已程序化强制的边界」与「不宣称的保证 / 当前真实环境限制」：
 
-Baton 明确区分「已程序化强制的边界」与「不宣称的保证」：
-
-- **不存储模型凭据**：各 harness 自行管理登录态；Baton 不保存模型 API Key、不复制认证文件，并对日志与通知中的敏感信息做脱敏处理。
-- **worktree 不等于安全沙箱**：Git worktree 只做文件与分支隔离，不构成操作系统级权限隔离；Baton 不防御以本机用户权限运行的恶意代码。
-- **合并与推送**　任务到达 DONE 后，由你在指挥台加入合并队列。目标分支前进时，Baton 在新候选上重新运行全部必需检查。冲突解决后要独立审查并重新入队。开启自动推送且配置了远程时，入队也授权快进推送。如果本地有队列以外的未推送提交，Baton 仅在本地合并，显示 `local_unpushed_commits`。请先自行处理这些提交，再重试推送。
-- **写入保护**　Baton 不强制推送，不跳过 Git 钩子。无法确认执行者停写时，拒绝冻结候选或释放工作区。
-- **已验证与真实环境限制透明记录**：自动化测试覆盖、真实 harness 认证状态以及剩余真实环境受限项（如 macOS Seatbelt 沙箱实测认证与桌面通知交互演练）均如实记录在 [PROJECT.md](PROJECT.md) 与 [`docs/reports/`](docs/reports/)。
+- **不存储模型凭据**：各 harness 自行管理登录态；Baton 不保存模型 API Key、不复制认证文件，并对日志与通知中的敏感信息脱敏。
+- **worktree 不等于安全沙箱**：Git worktree 只做文件与分支隔离，不构成操作系统级权限隔离；Baton 不防御以本机用户权限运行的恶意代码（[决策 0007](docs/decisions/0007-security-boundary.md)）。
+- **写入与推送保护**：Baton 不强制推送、不跳过 Git 钩子、不在任务 `DONE` 时自动合并；无法确认执行者停写时拒绝冻结候选或释放工作区。本地存在队列外的未推送提交时，仅在本地合并并报告 `local_unpushed_commits`。
+- **如实区分 planned / implemented / verified**：自动化测试、模拟驱动、真实 harness 认证与尚未签收的真实环境边界（如生产宿主盲测门禁与日常真人采样）均透明记录在 [PROJECT.md](PROJECT.md)、[TASK.md](TASK.md) 与 [`docs/reports/`](docs/reports/)。
 
 安全漏洞报告请见 [SECURITY.md](SECURITY.md)。
 
@@ -187,7 +267,15 @@ Baton 明确区分「已程序化强制的边界」与「不宣称的保证」�
 # 全量 TypeScript 类型检查 + Prettier 格式检查
 npm run check
 
-# 全量测试：前端构建 + 服务端单元测试 + Chrome 端到端测试 + Web Vitest
+# 预览或运行受相对 HEAD 的未提交改动影响的定向测试
+npm run test:changed -- --list
+npm run test:changed
+
+# 固定冒烟测试或两组 Chrome 端到端测试
+npm run test:fast
+npm run test:e2e
+
+# 全量回归：前端构建 + 服务端单测/验收测试 + Chrome 端到端 + Web Vitest
 npm test
 
 # Python harness 监管器与沙箱单元测试
@@ -197,16 +285,14 @@ npm run test:harness
 npm run dev:web
 ```
 
-Baton 自测需要 npm 与 uv 两份依赖缓存。用 Baton 检查这个仓库时，在「设置 → 依赖缓存」核对两个锁文件的缓存状态。`test:harness` 使用 `VIRTUAL_ENV`，未设置时使用 `work/p0/venv`。macOS 离线检查可以使用本机已有的 Chrome Headless Shell。Codex QA 离线自测使用本机隔离测试服务，由 Baton 提供单层沙箱。常规认证仍使用 Codex 原生沙箱，详见 [F06 和 F07](docs/reports/p6/42-human-flow-0c52.md)。
-
-> **提示**：以 `live:*` 开头的脚本会调用真实模型并消耗额度，请仅在 `work/p0/` 隔离仓库中按 [packages/harness/SETUP.md](packages/harness/SETUP.md) 说明运行。
+> **提示**：以 `live:*` 开头的脚本会调用真实模型并消耗额度，请仅在 `work/p0/` 隔离仓库中按 [packages/harness/SETUP.md](packages/harness/SETUP.md) 说明串行运行。用 Baton 检查本仓库时，请在「设置 → 依赖缓存」核对 npm 与 uv 两份缓存；macOS 离线浏览器测试可使用本机已安装的 Chrome Headless Shell。
 
 ---
 
 ## 文档与参与贡献
 
-- **项目现状与路线图**：[PROJECT.md](PROJECT.md) · [TASK.md](TASK.md) · [交付顺序](docs/internals/roadmap.md) · [决策索引](DECISIONS.md)
-- **规格与架构**：[产品规格](docs/internals/product-spec.md) · [系统架构](docs/internals/architecture.md) · [技术设计](docs/internals/specs/coordinator-command-center/design.md)
+- **项目现状与决策**：[PROJECT.md](PROJECT.md) · [TASK.md](TASK.md) · [决策索引](DECISIONS.md) · [路线图](docs/internals/roadmap.md)
+- **规格与架构**：[系统架构](docs/internals/architecture.md) · [产品规格](docs/internals/product-spec.md) · [竞品对照与定位](docs/internals/competitive.md) · [技术设计](docs/internals/specs/coordinator-command-center/design.md)
 - **参与贡献**：提交 PR 前请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [AGENTS.md](AGENTS.md)。
 
 ---

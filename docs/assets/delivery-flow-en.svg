@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1012" viewBox="0 0 1440 1012" role="img" aria-labelledby="title desc" lang="en">
+  <title id="title">Baton End-to-End Trusted Delivery Flow</title>
+  <desc id="desc">Four local entry points share a single-writer SQLite control kernel. Tasks advance from contract authorization, unified scheduling, isolated execution, three-stage gates and independent review to Task DONE. Only explicit Web enqueue enters the serialized merge queue for target replay, recheck, merge, fast-forward push, local sync, and post-merge observation. Existing changes can be inspected offline on a separate read-only branch. Three fact layers anchor control state, Git artifacts, and supervised processes.</desc>
+  <defs>
+    <marker id="arrow-ink" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 0.8L9.2 5L0 9.2Z" fill="#525252"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 0.8L9.2 5L0 9.2Z" fill="#2f6bb0"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 0.8L9.2 5L0 9.2Z" fill="#167956"/>
+    </marker>
+    <style>
+      text { font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #0f0f0f; }
+      .title { font-size: 27px; font-weight: 700; letter-spacing: -0.4px; }
+      .sub { font-size: 14.5px; fill: #5c5c5c; }
+      .h { font-size: 18px; font-weight: 650; }
+      .body { font-size: 13.5px; fill: #4a4a4a; }
+      .step { font-size: 12.5px; font-weight: 700; letter-spacing: 0.5px; fill: #2f6bb0; }
+      .step-green { font-size: 12.5px; font-weight: 700; letter-spacing: 0.5px; fill: #167956; }
+      .green-h { font-size: 18px; font-weight: 650; fill: #105c41; }
+      .light-h { font-size: 17px; font-weight: 650; fill: #ffffff; }
+      .light-body { font-size: 13.5px; fill: #c8c8c8; }
+      .sec-h { font-size: 16.5px; font-weight: 650; fill: #1a1a1a; }
+      .sec-sub { font-size: 13.5px; fill: #666666; }
+      .pill { font-size: 12.5px; font-weight: 600; fill: #454545; }
+      .pill-green { font-size: 13px; font-weight: 650; fill: #167956; }
+      .pill-amber { font-size: 12.5px; font-weight: 650; fill: #9c590a; }
+      .line-ink { fill: none; stroke: #525252; stroke-width: 2; marker-end: url(#arrow-ink); }
+      .line-blue { fill: none; stroke: #2f6bb0; stroke-width: 2.2; marker-end: url(#arrow-blue); }
+      .line-green { fill: none; stroke: #167956; stroke-width: 2.2; marker-end: url(#arrow-green); }
+      .line-gate { fill: none; stroke: #167956; stroke-width: 2.2; stroke-dasharray: 6 4; marker-end: url(#arrow-green); }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1440" height="1012" rx="16" fill="#fafafa"/>
+  <rect x="0.75" y="0.75" width="1438.5" height="1010.5" rx="15.25" fill="none" stroke="#e5e5e5" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="40" y="34" width="44" height="44" rx="12" fill="#1a1a1a"/>
+  <g stroke="#ffffff" stroke-width="5.5" stroke-linecap="round">
+    <line x1="49" y1="54.5" x2="55.2" y2="60.7"/>
+    <line x1="63.4" y1="62.1" x2="75.1" y2="50.4"/>
+  </g>
+  <text x="98" y="55" class="title">Baton · End-to-End Trusted Delivery Flow</text>
+  <text x="98" y="81" class="sub">Multi-entry delegation, programmatic gates &amp; independent review, explicit merge delivery, and post-merge observation</text>
+
+  <!-- Legend -->
+  <rect x="1050" y="38" width="350" height="38" rx="10" fill="#ffffff" stroke="#e3e3e3" stroke-width="1.2"/>
+  <line x1="1068" y1="57" x2="1094" y2="57" stroke="#2f6bb0" stroke-width="2.2"/>
+  <text x="1102" y="61.5" class="pill">Programmatic flow</text>
+  <line x1="1232" y1="57" x2="1258" y2="57" stroke="#167956" stroke-width="2.2" stroke-dasharray="5 3.5"/>
+  <text x="1266" y="61.5" class="pill">Explicit Web gate</text>
+
+  <!-- Row 1: Entry Points -->
+  <rect x="40" y="112" width="322" height="82" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="58" y="144" class="h">Web Command Center</text>
+  <text x="58" y="172" class="body">Sole authority for contracts, policy &amp; enqueue</text>
+  <path d="M201 194v26" class="line-ink"/>
+
+  <rect x="386" y="112" width="322" height="82" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="404" y="144" class="h">MCP Bridge</text>
+  <text x="404" y="172" class="body">Propose drafts, read-only cards &amp; task status</text>
+  <path d="M547 194v26" class="line-ink"/>
+
+  <rect x="732" y="112" width="322" height="82" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="750" y="144" class="h">macOS Menu Bar</text>
+  <text x="750" y="172" class="body">Daemon hosting, Option+B quick input &amp; alerts</text>
+  <path d="M893 194v26" class="line-ink"/>
+
+  <rect x="1078" y="112" width="322" height="82" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="1096" y="144" class="h">Local CLI</text>
+  <text x="1096" y="172" class="body">Service ops, offline baton verify &amp; observation</text>
+  <path d="M1239 194v26" class="line-ink"/>
+
+  <!-- Row 2: Local Control Kernel -->
+  <rect x="40" y="226" width="1360" height="86" rx="13" fill="#1a1a1a"/>
+  <text x="64" y="261" class="light-h">Local Service · Single-Writer SQLite Kernel</text>
+  <text x="64" y="289" class="light-body">HTTP / SSE · Identity, channel &amp; project auth</text>
+
+  <line x1="486" y1="244" x2="486" y2="294" stroke="#363636" stroke-width="1.2"/>
+  <text x="510" y="261" class="light-h">Commands · Unified Scheduler &amp; Gate</text>
+  <text x="510" y="289" class="light-body">Verifies role fingerprints, independence &amp; revisions</text>
+
+  <line x1="946" y1="244" x2="946" y2="294" stroke="#363636" stroke-width="1.2"/>
+  <text x="970" y="261" class="light-h">Persistent Queue · Async Reconciliation</text>
+  <text x="970" y="289" class="light-body">Out-of-process Effect &amp; operations recovery</text>
+
+  <!-- Connector down to 01 -->
+  <path d="M164 312v28" class="line-blue"/>
+
+  <!-- Row 3: Task Execution & Verification (01 -> 05) -->
+  <rect x="40" y="346" width="248" height="184" rx="12" fill="#ffffff" stroke="#c8d8ec" stroke-width="1.4"/>
+  <text x="58" y="376" class="step">01  AUTHORIZE</text>
+  <text x="58" y="408" class="h">Draft &amp; Contract</text>
+  <text x="58" y="440" class="body">Lock scope_paths &amp; invariants</text>
+  <text x="58" y="466" class="body">Bind AC checks &amp; review rules</text>
+  <text x="58" y="492" class="body">Preflight roles; confirm in Web</text>
+  <path d="M288 438h24" class="line-blue"/>
+
+  <rect x="318" y="346" width="248" height="184" rx="12" fill="#ffffff" stroke="#c8d8ec" stroke-width="1.4"/>
+  <text x="336" y="376" class="step">02  DISPATCH</text>
+  <text x="336" y="408" class="h">Schedule &amp; Route</text>
+  <text x="336" y="440" class="body">Check certified role fingerprints</text>
+  <text x="336" y="466" class="body">Queue on capacity or overlap</text>
+  <text x="336" y="492" class="body">Persist routing &amp; launch intent</text>
+  <path d="M566 438h24" class="line-blue"/>
+
+  <rect x="596" y="346" width="248" height="184" rx="12" fill="#ffffff" stroke="#c8d8ec" stroke-width="1.4"/>
+  <text x="614" y="376" class="step">03  EXECUTE</text>
+  <text x="614" y="408" class="h">Isolated Worktree</text>
+  <text x="614" y="440" class="body">Run on baton/&lt;slug&gt; branch</text>
+  <text x="614" y="466" class="body">Tree guard &amp; 1-layer sandbox</text>
+  <text x="614" y="492" class="body">Confirm stop-write before freeze</text>
+  <path d="M844 438h24" class="line-blue"/>
+
+  <rect x="874" y="346" width="248" height="184" rx="12" fill="#ffffff" stroke="#c8d8ec" stroke-width="1.4"/>
+  <text x="892" y="376" class="step">04  VERIFY</text>
+  <text x="892" y="408" class="h">Gates &amp; Review</text>
+  <text x="892" y="440" class="body">G1 Scope · G2 Contract · G3 Tests</text>
+  <text x="892" y="466" class="body">L2/L3 cross-harness review</text>
+  <text x="892" y="492" class="body">Bounded repair &amp; circuit breaker</text>
+  <path d="M1122 438h24" class="line-blue"/>
+
+  <rect x="1152" y="346" width="248" height="184" rx="12" fill="#ffffff" stroke="#c8d8ec" stroke-width="1.4"/>
+  <text x="1170" y="376" class="step">05  REPORT</text>
+  <text x="1170" y="408" class="h">Task DONE</text>
+  <text x="1170" y="440" class="body">Per-AC evidence &amp; review proof</text>
+  <text x="1170" y="466" class="body">Surface independence &amp; gaps</text>
+  <text x="1170" y="492" class="body">Target untouched; accept or return</text>
+
+  <!-- Mid-band: Read-only Inspection Note + Explicit Enqueue Gate -->
+  <rect x="40" y="550" width="972" height="44" rx="10" fill="#fdf6ec" stroke="#e9cfa8" stroke-width="1.2"/>
+  <text x="58" y="577" class="pill-amber">Read-Only Branch</text>
+  <text x="190" y="577" class="body">"Check changes" runs offline checks in a private copy (no merge rights); verified failures can open an authorized repair draft.</text>
+
+  <path d="M1276 530v76" class="line-gate"/>
+  <text x="1256" y="577" text-anchor="end" class="pill-green">Explicit Enqueue in Web Console</text>
+
+  <!-- Row 4: Serialized Merge & Post-Merge Observation (06 -> 09, right to left) -->
+  <rect x="1084" y="614" width="316" height="156" rx="12" fill="#eef7f3" stroke="#9fd0bc" stroke-width="1.4"/>
+  <text x="1102" y="644" class="step-green">06  QUEUE</text>
+  <text x="1102" y="676" class="green-h">Merge Queue</text>
+  <text x="1102" y="708" class="body">Bound to candidate &amp; report version</text>
+  <text x="1102" y="734" class="body">Idempotent, serialized per project</text>
+  <text x="1102" y="756" class="body">Recoverable head blocks if misconfigured</text>
+  <path d="M1084 692h-26" class="line-green"/>
+
+  <rect x="736" y="614" width="316" height="156" rx="12" fill="#eef7f3" stroke="#9fd0bc" stroke-width="1.4"/>
+  <text x="754" y="644" class="step-green">07  RECHECK</text>
+  <text x="754" y="676" class="green-h">Replay &amp; Re-Verify</text>
+  <text x="754" y="708" class="body">Replay &amp; rerun checks if target moved</text>
+  <text x="754" y="734" class="body">Conflict fixes require fresh L2/L3 review</text>
+  <text x="754" y="756" class="body">Verify target ref &amp; push range before write</text>
+  <path d="M736 692h-26" class="line-green"/>
+
+  <rect x="388" y="614" width="316" height="156" rx="12" fill="#eef7f3" stroke="#9fd0bc" stroke-width="1.4"/>
+  <text x="406" y="644" class="step-green">08  PUBLISH</text>
+  <text x="406" y="676" class="green-h">Merge · Push · Sync</text>
+  <text x="406" y="708" class="body">Run Git hooks &amp; optional gpg-nopin sign</text>
+  <text x="406" y="734" class="body">Attach SHA-256 Evidence Trailers</text>
+  <text x="406" y="756" class="body">Fast-forward push &amp; verify local sync</text>
+  <path d="M388 692h-26" class="line-green"/>
+
+  <rect x="40" y="614" width="316" height="156" rx="12" fill="#eef7f3" stroke="#9fd0bc" stroke-width="1.4"/>
+  <text x="58" y="644" class="step-green">09  OBSERVE</text>
+  <text x="58" y="676" class="green-h">Post-Merge Signals</text>
+  <text x="58" y="708" class="body">baton webhook / observe ingests CI &amp; push</text>
+  <text x="58" y="734" class="body">Attribute CI failures, reverts &amp; hotfixes</text>
+  <text x="58" y="756" class="body">Deduplicate into linked repair drafts</text>
+
+  <!-- Row 5: Fact Ownership & Isolation -->
+  <text x="40" y="814" class="sec-h">Fact Ownership &amp; Isolation Guarantees</text>
+  <text x="368" y="814" class="sec-sub">The local service holds sole business write authority; files, Git refs, and process receipts reconcile by stable IDs.</text>
+
+  <rect x="40" y="834" width="440" height="136" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="58" y="868" class="h">SQLite · Control Facts &amp; Evidence</text>
+  <text x="58" y="900" class="body">Persists tasks, contract versions, auth, routing &amp; queue</text>
+  <text x="58" y="926" class="body">Reconciles Effect &amp; operations across restarts</text>
+  <text x="58" y="952" class="body">Rejects stale versions, late callbacks &amp; double starts</text>
+
+  <rect x="500" y="834" width="440" height="136" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="518" y="868" class="h">Git &amp; Artifacts · Verifiable Output</text>
+  <text x="518" y="900" class="body">Stores candidate trees, diffs, check logs &amp; policy hashes</text>
+  <text x="518" y="926" class="body">Writes structured commit trailers; never force-pushes</text>
+  <text x="518" y="952" class="body">baton verify &lt;commit&gt; checks proofs offline without daemon</text>
+
+  <rect x="960" y="834" width="440" height="136" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="978" y="868" class="h">Python Supervisor · Quiescence &amp; Sandbox</text>
+  <text x="978" y="900" class="body">Tracks process trees, clean cancellation &amp; stop-write proof</text>
+  <text x="978" y="926" class="body">Enforces single-layer macOS Seatbelt; blocks nesting</text>
+  <text x="978" y="952" class="body">Retains workspace &amp; locks whenever stop is unconfirmed</text>
+</svg>

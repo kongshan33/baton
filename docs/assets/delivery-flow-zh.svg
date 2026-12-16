@@ -1,0 +1,195 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="1012" viewBox="0 0 1440 1012" role="img" aria-labelledby="title desc" lang="zh-CN">
+  <title id="title">Baton 端到端可信交付流程</title>
+  <desc id="desc">四类本机入口共用单写者 SQLite 控制内核。任务从契约授权、统一调度、隔离执行、三道门禁与独立审查推进到任务 DONE，再经用户在 Web 显式加入合并队列，依次完成目标重放与复核、合并推送与本地同步，以及交付后 CI、回滚与热修复观测。已有改动支持独立的只读检查分支。下方展示 SQLite、Git 产物与 Python 监管三类事实归属。</desc>
+  <defs>
+    <marker id="arrow-ink" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 0.8L9.2 5L0 9.2Z" fill="#525252"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 0.8L9.2 5L0 9.2Z" fill="#2f6bb0"/>
+    </marker>
+    <marker id="arrow-green" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto">
+      <path d="M0 0.8L9.2 5L0 9.2Z" fill="#167956"/>
+    </marker>
+    <style>
+      text { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; fill: #0f0f0f; }
+      .title { font-size: 28px; font-weight: 700; letter-spacing: -0.4px; }
+      .sub { font-size: 15px; fill: #5c5c5c; }
+      .h { font-size: 19px; font-weight: 650; }
+      .body { font-size: 14.5px; fill: #4a4a4a; }
+      .step { font-size: 13px; font-weight: 700; letter-spacing: 0.4px; fill: #2f6bb0; }
+      .step-green { font-size: 13px; font-weight: 700; letter-spacing: 0.4px; fill: #167956; }
+      .green-h { font-size: 19px; font-weight: 650; fill: #105c41; }
+      .light-h { font-size: 18px; font-weight: 650; fill: #ffffff; }
+      .light-body { font-size: 14px; fill: #c8c8c8; }
+      .sec-h { font-size: 17px; font-weight: 650; fill: #1a1a1a; }
+      .sec-sub { font-size: 14px; fill: #666666; }
+      .pill { font-size: 13px; font-weight: 600; fill: #454545; }
+      .pill-green { font-size: 13.5px; font-weight: 650; fill: #167956; }
+      .pill-amber { font-size: 13px; font-weight: 650; fill: #9c590a; }
+      .line-ink { fill: none; stroke: #525252; stroke-width: 2; marker-end: url(#arrow-ink); }
+      .line-blue { fill: none; stroke: #2f6bb0; stroke-width: 2.2; marker-end: url(#arrow-blue); }
+      .line-green { fill: none; stroke: #167956; stroke-width: 2.2; marker-end: url(#arrow-green); }
+      .line-gate { fill: none; stroke: #167956; stroke-width: 2.2; stroke-dasharray: 6 4; marker-end: url(#arrow-green); }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1440" height="1012" rx="16" fill="#fafafa"/>
+  <rect x="0.75" y="0.75" width="1438.5" height="1010.5" rx="15.25" fill="none" stroke="#e5e5e5" stroke-width="1.5"/>
+
+  <!-- Header -->
+  <rect x="40" y="34" width="44" height="44" rx="12" fill="#1a1a1a"/>
+  <g stroke="#ffffff" stroke-width="5.5" stroke-linecap="round">
+    <line x1="49" y1="54.5" x2="55.2" y2="60.7"/>
+    <line x1="63.4" y1="62.1" x2="75.1" y2="50.4"/>
+  </g>
+  <text x="98" y="55" class="title">Baton · 端到端可信交付流程</text>
+  <text x="98" y="81" class="sub">多入口委托、程序化门禁与独立审查、分账合并发布与交付后观测</text>
+
+  <!-- Legend -->
+  <rect x="1084" y="38" width="316" height="38" rx="10" fill="#ffffff" stroke="#e3e3e3" stroke-width="1.2"/>
+  <line x1="1102" y1="57" x2="1128" y2="57" stroke="#2f6bb0" stroke-width="2.2"/>
+  <text x="1136" y="61.5" class="pill">程序自动推进</text>
+  <line x1="1238" y1="57" x2="1264" y2="57" stroke="#167956" stroke-width="2.2" stroke-dasharray="5 3.5"/>
+  <text x="1272" y="61.5" class="pill">Web 显式授权</text>
+
+  <!-- Row 1: Entry Points -->
+  <rect x="40" y="112" width="322" height="82" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="58" y="144" class="h">Web 指挥台</text>
+  <text x="58" y="172" class="body">唯一高风险确认入口（契约 · 策略 · 入队）</text>
+  <path d="M201 194v26" class="line-ink"/>
+
+  <rect x="386" y="112" width="322" height="82" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="404" y="144" class="h">MCP 桥接</text>
+  <text x="404" y="172" class="body">对话提议草稿、只读验收卡与状态查询</text>
+  <path d="M547 194v26" class="line-ink"/>
+
+  <rect x="732" y="112" width="322" height="82" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="750" y="144" class="h">macOS 菜单栏</text>
+  <text x="750" y="172" class="body">常驻托管、Option+B 快捷输入与通知</text>
+  <path d="M893 194v26" class="line-ink"/>
+
+  <rect x="1078" y="112" width="322" height="82" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="1096" y="144" class="h">本机 CLI</text>
+  <text x="1096" y="172" class="body">服务运维、baton verify 离线验签与观测</text>
+  <path d="M1239 194v26" class="line-ink"/>
+
+  <!-- Row 2: Local Control Kernel -->
+  <rect x="40" y="226" width="1360" height="86" rx="13" fill="#1a1a1a"/>
+  <text x="64" y="261" class="light-h">本地单服务 · SQLite 单写控制内核</text>
+  <text x="64" y="289" class="light-body">HTTP / SSE · 身份、渠道与项目级权限校验</text>
+
+  <line x1="486" y1="244" x2="486" y2="294" stroke="#363636" stroke-width="1.2"/>
+  <text x="510" y="261" class="light-h">命令处理 · 统一调度与门禁裁决</text>
+  <text x="510" y="289" class="light-body">核对角色认证指纹、独立性组合与草稿版本</text>
+
+  <line x1="946" y1="244" x2="946" y2="294" stroke="#363636" stroke-width="1.2"/>
+  <text x="970" y="261" class="light-h">持久化执行队列 · 异步对账恢复</text>
+  <text x="970" y="289" class="light-body">Effect 与 operations 跨进程执行，防阻塞防重放</text>
+
+  <!-- Connector down to 01 -->
+  <path d="M164 312v28" class="line-blue"/>
+
+  <!-- Row 3: Task Execution & Verification (01 -> 05) -->
+  <rect x="40" y="346" width="248" height="184" rx="12" fill="#ffffff" stroke="#c8d8ec" stroke-width="1.4"/>
+  <text x="58" y="376" class="step">01  契约授权</text>
+  <text x="58" y="408" class="h">草稿与契约</text>
+  <text x="58" y="440" class="body">锁定 scope_paths 与不变量</text>
+  <text x="58" y="466" class="body">绑定验收条件与验证方式</text>
+  <text x="58" y="492" class="body">预检角色后由 Web 显式启动</text>
+  <path d="M288 438h24" class="line-blue"/>
+
+  <rect x="318" y="346" width="248" height="184" rx="12" fill="#ffffff" stroke="#c8d8ec" stroke-width="1.4"/>
+  <text x="336" y="376" class="step">02  统一调度</text>
+  <text x="336" y="408" class="h">路由与派工</text>
+  <text x="336" y="440" class="body">校验角色指纹、独立性与额度</text>
+  <text x="336" y="466" class="body">按项目容量与路径冲突排队</text>
+  <text x="336" y="492" class="body">同事务落盘决定与执行意图</text>
+  <path d="M566 438h24" class="line-blue"/>
+
+  <rect x="596" y="346" width="248" height="184" rx="12" fill="#ffffff" stroke="#c8d8ec" stroke-width="1.4"/>
+  <text x="614" y="376" class="step">03  隔离执行</text>
+  <text x="614" y="408" class="h">独立 Worktree</text>
+  <text x="614" y="440" class="body">在 baton/&lt;短名&gt; 分支开发</text>
+  <text x="614" y="466" class="body">Python 进程树监管与单层沙箱</text>
+  <text x="614" y="492" class="body">确认停写后才冻结候选版本</text>
+  <path d="M844 438h24" class="line-blue"/>
+
+  <rect x="874" y="346" width="248" height="184" rx="12" fill="#ffffff" stroke="#c8d8ec" stroke-width="1.4"/>
+  <text x="892" y="376" class="step">04  程序化验收</text>
+  <text x="892" y="408" class="h">门禁与独立审查</text>
+  <text x="892" y="440" class="body">G1 边界 · G2 语义 · G3 离线测试</text>
+  <text x="892" y="466" class="body">L2/L3 跨 Harness 异构审查</text>
+  <text x="892" y="492" class="body">有限修复、二修换人与熔断</text>
+  <path d="M1122 438h24" class="line-blue"/>
+
+  <rect x="1152" y="346" width="248" height="184" rx="12" fill="#ffffff" stroke="#c8d8ec" stroke-width="1.4"/>
+  <text x="1170" y="376" class="step">05  交付汇报</text>
+  <text x="1170" y="408" class="h">任务 DONE</text>
+  <text x="1170" y="440" class="body">逐项展示 AC 证据与审查结论</text>
+  <text x="1170" y="466" class="body">明确标示独立性、风险与缺口</text>
+  <text x="1170" y="492" class="body">尚未写入目标分支，支持退回</text>
+
+  <!-- Mid-band: Read-only Inspection Note + Explicit Enqueue Gate -->
+  <rect x="40" y="550" width="972" height="44" rx="10" fill="#fdf6ec" stroke="#e9cfa8" stroke-width="1.2"/>
+  <text x="58" y="577" class="pill-amber">已有改动只读分支</text>
+  <text x="184" y="577" class="body">「帮我检查」在私有副本离线核对固定提交或工作区选区（无合并权）；核实来源后可另立并显式授权修复草稿进入主流程。</text>
+
+  <path d="M1276 530v76" class="line-gate"/>
+  <text x="1256" y="577" text-anchor="end" class="pill-green">用户在 Web 显式加入合并队列</text>
+
+  <!-- Row 4: Serialized Merge & Post-Merge Observation (06 -> 09, right to left) -->
+  <rect x="1084" y="614" width="316" height="156" rx="12" fill="#eef7f3" stroke="#9fd0bc" stroke-width="1.4"/>
+  <text x="1102" y="644" class="step-green">06  串行排队</text>
+  <text x="1102" y="676" class="green-h">合并队列</text>
+  <text x="1102" y="708" class="body">绑定当前候选与报告版本</text>
+  <text x="1102" y="734" class="body">幂等入队、按项目队首串行推进</text>
+  <text x="1102" y="756" class="body">缺目标或身份时持久阻塞可恢复</text>
+  <path d="M1084 692h-26" class="line-green"/>
+
+  <rect x="736" y="614" width="316" height="156" rx="12" fill="#eef7f3" stroke="#9fd0bc" stroke-width="1.4"/>
+  <text x="754" y="644" class="step-green">07  写入前复核</text>
+  <text x="754" y="676" class="green-h">重放与证据重验</text>
+  <text x="754" y="708" class="body">目标前进时生成新候选重跑检查</text>
+  <text x="754" y="734" class="body">冲突解决须再次通过独立审查</text>
+  <text x="754" y="756" class="body">写前复核目标引用与推送范围</text>
+  <path d="M736 692h-26" class="line-green"/>
+
+  <rect x="388" y="614" width="316" height="156" rx="12" fill="#eef7f3" stroke="#9fd0bc" stroke-width="1.4"/>
+  <text x="406" y="644" class="step-green">08  分账发布</text>
+  <text x="406" y="676" class="green-h">合并 · 推送 · 同步</text>
+  <text x="406" y="708" class="body">运行 Git 钩子与可选无提示签名</text>
+  <text x="406" y="734" class="body">写入 SHA-256 证据 Trailer</text>
+  <text x="406" y="756" class="body">只快进推送，分别核对本地同步</text>
+  <path d="M388 692h-26" class="line-green"/>
+
+  <rect x="40" y="614" width="316" height="156" rx="12" fill="#eef7f3" stroke="#9fd0bc" stroke-width="1.4"/>
+  <text x="58" y="644" class="step-green">09  交付后观测</text>
+  <text x="58" y="676" class="green-h">逃逸信号归因</text>
+  <text x="58" y="708" class="body">webhook / observe 接收 CI 与 push</text>
+  <text x="58" y="734" class="body">归因失败、revert 与 hotfix 提交</text>
+  <text x="58" y="756" class="body">去重关联修复草稿并统计指标</text>
+
+  <!-- Row 5: Fact Ownership & Isolation -->
+  <text x="40" y="814" class="sec-h">事实归属与隔离保障</text>
+  <text x="210" y="814" class="sec-sub">控制服务持有唯一业务写入权，文件、Git 引用与进程回执通过稳定标识对账。</text>
+
+  <rect x="40" y="834" width="440" height="136" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="58" y="868" class="h">SQLite · 控制事实与证据</text>
+  <text x="58" y="900" class="body">持久化任务、契约版本、授权、派工与合并队列</text>
+  <text x="58" y="926" class="body">通过 Effect、operations 与回执实现重启对账</text>
+  <text x="58" y="952" class="body">拒绝过期版本、迟到回执与重复派工</text>
+
+  <rect x="500" y="834" width="440" height="136" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="518" y="868" class="h">Git 与归档 · 可验证交付物</text>
+  <text x="518" y="900" class="body">保存候选树、差异、检查日志与策略信任快照</text>
+  <text x="518" y="926" class="body">提交携带结构化 Evidence Trailers，禁止强推</text>
+  <text x="518" y="952" class="body">baton verify &lt;commit&gt; 支持无服务离线核验</text>
+
+  <rect x="960" y="834" width="440" height="136" rx="12" fill="#ffffff" stroke="#d8d8d8" stroke-width="1.3"/>
+  <text x="978" y="868" class="h">Python 监管 · 进程与单层沙箱</text>
+  <text x="978" y="900" class="body">全进程树归属跟踪、取消清理与停写确认回执</text>
+  <text x="978" y="926" class="body">macOS 强制单层 Seatbelt 隔离，阻断嵌套沙箱</text>
+  <text x="978" y="952" class="body">无法确认停写时保留工作区与资源占用</text>
+</svg>
