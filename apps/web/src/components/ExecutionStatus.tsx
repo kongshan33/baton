@@ -67,11 +67,28 @@ export function ExecutionStatus({
   if (foldConfirmed && !isExecuting(execution)) {
     return (
       <details className={className}>
-        <summary>{tr('技术详情', 'Technical details')}</summary>
+        <summary>
+          <span>{tr('停写确认回执', 'Stop-confirmation receipt')}</span>
+          <svg
+            width="14"
+            height="14"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.75"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M9 6l6 6-6 6" />
+          </svg>
+        </summary>
         <div>
-          {tr(label[0], label[1])} · {status}
+          <div>
+            {tr(label[0], label[1])} · {status}
+          </div>
+          <div>{ids}</div>
         </div>
-        {ids}
       </details>
     );
   }

@@ -48,33 +48,36 @@
   --line-strong: var(--gray-alpha-200);
   --fill: var(--gray-alpha-100);
   --ok: var(--ink);
-  --ok-bg: var(--fill);
+  --ok-bg: color-mix(in srgb, var(--signal-success) 7%, var(--surface));
+  --ok-line: color-mix(in srgb, var(--signal-success) 18%, var(--line));
   --ok-ink: var(--ink);
   --info: var(--ink);
   --info-bg: var(--fill);
+  --info-subtle: color-mix(in srgb, var(--signal-info) 3.5%, var(--surface));
+  --info-line: color-mix(in srgb, var(--signal-info) 15%, var(--line));
   /* Tone names describe intent. Shapes and labels distinguish the grayscale states. */
-  /* Only small marks use chroma. Surfaces, borders and copy remain neutral. */
+  /* Chroma stays restrained in hairline icons, subtle tints and quiet borders. */
   --signal-neutral: var(--gray-600);
-  --signal-info: #2569bd;
-  --signal-success: #137652;
-  --signal-warning: #a95b04;
+  --signal-info: #2f6bb0;
+  --signal-success: #167956;
+  --signal-warning: #b4690e;
   --mascot-attention: #e9a23b;
-  --signal-error: #c33232;
+  --signal-error: #c43c3c;
   --notification-dot: #007aff;
   --icon-info: url('../assets/info.svg');
   --icon-danger: url('../assets/danger.svg');
   --icon-warning: url('../assets/warning.svg');
   --warn: var(--ink);
-  --warn-bg: var(--fill);
+  --warn-bg: color-mix(in srgb, var(--signal-warning) 8%, var(--surface));
   --warn-ink: var(--gray-900);
-  --warn-subtle: var(--gray-50);
-  --warn-line: var(--line-strong);
+  --warn-subtle: color-mix(in srgb, var(--signal-warning) 4%, var(--surface));
+  --warn-line: color-mix(in srgb, var(--signal-warning) 18%, var(--line));
   --warn-bar-ink: var(--gray-900);
   --danger: var(--ink);
-  --danger-bg: var(--gray-75);
-  --danger-ink: var(--ink);
-  --danger-subtle: var(--gray-50);
-  --danger-line: var(--gray-alpha-300);
+  --danger-bg: color-mix(in srgb, var(--signal-error) 7.5%, var(--surface));
+  --danger-ink: #9f2929;
+  --danger-subtle: color-mix(in srgb, var(--signal-error) 3.5%, var(--surface));
+  --danger-line: color-mix(in srgb, var(--signal-error) 18%, var(--line));
   --code-bg: #1a1a1a;
   --code-ink: #e6e6e6;
 

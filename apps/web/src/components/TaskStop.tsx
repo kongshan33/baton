@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
+import { cx } from '../cx';
 import { api, ApiError } from '../api';
 import { useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
@@ -247,12 +248,22 @@ export function useTaskStop({
   };
 }
 
-export function TaskStopProgress({ stop }: { stop: ReturnType<typeof useTaskStop> }) {
+export function TaskStopProgress({
+  stop,
+  embedded = false,
+}: {
+  stop: ReturnType<typeof useTaskStop>;
+  embedded?: boolean;
+}) {
   const { tr } = useI18n();
   const { accepted, stopped, receipt, unknown, error, retry } = stop;
   if (!error && !accepted && !stop.pending && !unknown && !stop.waiting) return null;
   return (
-    <section className={s.card} aria-label={tr('停写进度', 'Stop progress')} aria-live="polite">
+    <section
+      className={cx(s.card, embedded && s.embedded)}
+      aria-label={tr('停写进度', 'Stop progress')}
+      aria-live="polite"
+    >
       {error && (
         <div className={s.note} role="alert">
           {error}
@@ -265,11 +276,13 @@ export function TaskStopProgress({ stop }: { stop: ReturnType<typeof useTaskStop
       )}
       {accepted ? (
         <>
-          <h2>
-            {stopped
-              ? tr('已确认停写，任务已取消', 'Stop confirmed. Task cancelled.')
-              : tr('正在确认执行者已停止', 'Confirming that executors have stopped')}
-          </h2>
+          {!embedded && (
+            <h2>
+              {stopped
+                ? tr('已确认停写，任务已取消', 'Stop confirmed. Task cancelled.')
+                : tr('正在确认执行者已停止', 'Confirming that executors have stopped')}
+            </h2>
+          )}
           <ol data-stopped={!!stopped}>
             <li>{tr('已收到取消请求', 'Cancellation accepted')}</li>
             <li>

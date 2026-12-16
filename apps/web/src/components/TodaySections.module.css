@@ -1,52 +1,94 @@
 .sections {
+  position: relative;
   display: grid;
-  gap: 28px;
-  margin-top: 28px;
+  gap: 32px;
+  margin-top: 32px;
   grid-template-columns: minmax(0, 1fr);
 }
+.syncing {
+  position: absolute;
+  inset: -16px 0 auto;
+  pointer-events: none;
+}
 .group h2 {
-  margin: 0 0 10px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 12px;
+  font-size: var(--text-base);
+  line-height: 1.25rem;
+  font-weight: 500;
   scroll-margin-top: calc(var(--header-height) + 12px);
 }
 .count {
-  margin-inline-start: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  background: var(--fill);
   color: var(--ink-2);
-  font-size: var(--text-sm);
+  font-size: var(--text-2xs);
+  line-height: 1rem;
   font-weight: 400;
   font-variant-numeric: tabular-nums;
+}
+.countWarn {
+  background: var(--warn-bg);
+  color: var(--warn-ink);
 }
 .list {
   margin: 0;
   padding: 0;
   list-style: none;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--surface);
+  overflow: hidden;
 }
 .group > button {
   display: flex;
-  margin: 6px auto 0;
+  margin: 8px auto 0;
 }
 .row {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  padding: 15px 16px;
+  padding: 14px 16px;
   overflow-wrap: anywhere;
+  transition: background-color var(--dur-fast) var(--ease-standard);
+}
+.row:hover {
+  background: var(--gray-alpha-50);
 }
 .row + .row {
-  border-top: 1px solid var(--line-strong);
+  border-top: 1px solid var(--line);
 }
-.row > svg,
-.empty svg {
+.row > svg {
   flex: none;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+.iconMuted {
+  color: var(--ink-2);
+}
+.iconInk {
+  color: var(--ink);
+}
+.iconWarn {
+  color: var(--signal-warning);
+}
+.check {
+  color: var(--signal-success);
+}
+.spinnerTrack {
+  opacity: 0.2;
+}
+.processing {
+  color: var(--ink);
 }
 @keyframes rotateTask {
   to {
@@ -58,9 +100,6 @@
     animation: rotateTask var(--dur-step-spin) linear infinite;
     transform-origin: center;
   }
-}
-.check {
-  color: var(--signal-success);
 }
 .content,
 .entry {
@@ -90,47 +129,44 @@
 .content h3 {
   margin: 0;
 }
-.content p {
-  margin: 4px 0 0;
-  font-size: var(--text-sm);
+.content strong {
+  display: block;
+  font-size: var(--text-base);
   line-height: 1.25rem;
+  font-weight: 500;
+}
+.content p {
+  margin: 3px 0 0;
+  font-size: var(--text-xs);
+  line-height: 1rem;
   color: var(--ink-2);
 }
 .content p:empty {
   display: none;
 }
 .content .invalid {
-  color: var(--ink);
-}
-.content h3 + .request {
-  margin-top: 10px;
-}
-.request + .request {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
+  color: var(--warn-ink);
 }
 .open {
   composes: ghostCompact from '../styles/button.module.css';
   color: var(--ink);
   margin-inline-start: auto;
   font-weight: 500;
+  gap: 4px;
 }
-.open::after {
-  content: '';
-  display: block;
+.chevron {
   flex: none;
-  height: 6px;
-  width: 6px;
-  border-inline-end: 1px solid;
-  border-top: 1px solid;
-  transform: rotate(45deg);
+  color: var(--ink-2);
+}
+.open:hover:not(:disabled) .chevron {
+  color: var(--ink);
 }
 .history {
   justify-self: end;
   text-decoration: none;
   color: var(--ink-2);
   font-size: var(--text-sm);
+  transition: color var(--dur-fast) var(--ease-standard);
 }
 .history:hover {
   color: var(--ink);
@@ -143,9 +179,15 @@
   padding: 48px 0;
 }
 .empty svg {
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
   width: 36px;
   height: 36px;
-  stroke-width: 2;
+  stroke-width: 1.75;
+  color: var(--ink-2);
 }
 .empty h2 {
   margin: 12px 0 0;
@@ -154,10 +196,139 @@
   margin: 8px 0 24px;
   color: var(--ink-2);
 }
+
+/* Structured Today skeleton: mimics the stacked deck and list card to avoid layout jump. */
+.skelGroup {
+  display: grid;
+  gap: 12px;
+}
+.skelHeading {
+  composes: bar from '../styles/motion.module.css';
+  width: 96px;
+  height: 16px;
+}
+.skelHeadingShort {
+  composes: bar from '../styles/motion.module.css';
+  width: 76px;
+  height: 16px;
+}
+.skelDeck {
+  position: relative;
+  padding-bottom: 10px;
+}
+.skelLayer {
+  position: absolute;
+  inset: 0 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  transform: translateY(8px) scale(0.97);
+  opacity: 0.7;
+}
+.skelCard {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+}
+.skelCardHead {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.skelBadge {
+  composes: bar from '../styles/motion.module.css';
+  width: 60px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  flex: none;
+}
+.skelTitle {
+  composes: bar from '../styles/motion.module.css';
+  width: 48%;
+  height: 16px;
+}
+.skelSub {
+  composes: bar from '../styles/motion.module.css';
+  width: 72%;
+  height: 14px;
+}
+.skelCardActs {
+  display: flex;
+  gap: 8px;
+  margin-top: 2px;
+}
+.skelPrimary {
+  composes: bar from '../styles/motion.module.css';
+  width: 76px;
+  height: 36px;
+  border-radius: var(--radius-btn);
+}
+.skelGhost {
+  composes: bar from '../styles/motion.module.css';
+  width: 56px;
+  height: 36px;
+  border-radius: var(--radius-btn);
+}
+.skelList {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  overflow: hidden;
+}
+.skelRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px;
+}
+.skelRow + .skelRow {
+  border-top: 1px solid var(--line);
+}
+.skelIcon {
+  composes: bar from '../styles/motion.module.css';
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  flex: none;
+}
+.skelLines {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+}
+.skelLineWide {
+  composes: bar from '../styles/motion.module.css';
+  width: 46%;
+  height: 15px;
+}
+.skelLineMid {
+  composes: bar from '../styles/motion.module.css';
+  width: 36%;
+  height: 15px;
+}
+.skelLineSub {
+  composes: bar from '../styles/motion.module.css';
+  width: 68%;
+  height: 12px;
+}
+.skelAction {
+  composes: bar from '../styles/motion.module.css';
+  width: 56px;
+  height: 28px;
+  border-radius: var(--radius-btn);
+  flex: none;
+}
+
 @container workspace (width < 520px) {
   .row {
     padding: 13px 12px;
-    gap: 8px;
+    gap: 10px;
   }
   .row button,
   .row a {

@@ -36,6 +36,7 @@ import f from '../styles/form.module.css';
 import p from '../styles/page.module.css';
 import { PageHeader } from './PageHeader';
 import { Skeleton } from './Skeleton';
+import { SubpageTopline } from './TaskDetail';
 
 export type MergeEntryState =
   | 'queued'
@@ -142,6 +143,8 @@ export interface MergeQueueViewProps {
   /** Optional pre-loaded queue data; when omitted, fetches via `merge_queue_list`. */
   data?: MergeQueueData | null;
   onBack?: () => void;
+  backText?: string;
+  backLabel?: string;
   onOpenTask?: (taskId: string) => void;
   onOpenReport?: (locator: ReportLocator) => void;
   onOpenOlderMerges?: () => void;
@@ -345,6 +348,8 @@ export function MergeQueueView({
   needs,
   canWrite: sessionCanWrite = false,
   onBack,
+  backText,
+  backLabel,
   onOpenTask,
   onOpenReport,
   onOpenOlderMerges,
@@ -619,9 +624,12 @@ export function MergeQueueView({
   const header = (
     <>
       {onBack && (
-        <button type="button" className={p.back} onClick={onBack}>
-          {tr('← 今天', '← Today')}
-        </button>
+        <SubpageTopline
+          sectionLabel={tr('合并队列', 'Merge queue')}
+          backText={backText}
+          backLabel={backLabel}
+          onBack={onBack}
+        />
       )}
 
       <PageHeader inTopBar title={tr('合并队列', 'Merge queue')} />
@@ -789,6 +797,7 @@ export function MergeQueueView({
             : onOpenTask
         }
         onBack={focused ? onBack : undefined}
+        backLabel={focused ? backLabel : undefined}
       >
         {entry.signingStatus === 'signed' && <div>{tr('已签名', 'Signed')}</div>}
         {renderPolicyRecheck(entry.policyRecheck, tr)}

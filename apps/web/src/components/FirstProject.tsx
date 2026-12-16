@@ -1,11 +1,18 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useI18n } from '../i18n';
-import { useConfirmLeave } from '../hooks/useConsolePage';
-import type { ConsolePage } from '../navigate';
+import {
+  confirmDiscard,
+  useConfirmLeave,
+  useDetourBack,
+  type OpenPage,
+} from '../hooks/useConsolePage';
 import type { IdentityView, ProjectView, WizardFirstInput, WizardRequirement } from '../types';
 import { AgentFleet } from './AgentFleet';
+import { ReturnBanner } from './ReturnBanner';
 import { SettingsView, type SettingsSection } from './SettingsView';
+import { SubpageTopline } from './TaskDetail';
+import { useHeaderTitle } from './TaskHeaderSlot';
 import { canReadChecks, FirstChecks } from './FirstChecks';
 import { useFirstGoal } from './useFirstGoal';
 import { destinationPage } from './wizardFirst';
@@ -16,7 +23,7 @@ import s from './FirstProject.module.css';
 export interface FirstContext {
   identity: IdentityView;
   projects: ProjectView[];
-  openPage: (page: ConsolePage, replace?: boolean) => void;
+  openPage: OpenPage;
 }
 
 function GoalFields({
@@ -166,6 +173,18 @@ export function FirstProject({
   useEffect(() => {
     heading.current?.focus();
   }, [editing, section, unsupported, conflict]);
+  const back = useCallback(() => {
+    setSection(undefined);
+    void refresh();
+  }, [refresh]);
+  useHeaderTitle(
+    section && project
+      ? section === 'agents'
+        ? tr('Agent 舰队', 'Agent Fleet')
+        : `${tr('设置', 'Settings')} · ${project.name}`
+      : null,
+  );
+  useDetourBack(Boolean(section && project), back);
   if (session.legacy || old)
     return (
       <>
@@ -181,16 +200,17 @@ export function FirstProject({
         {legacy}
       </>
     );
-  const back = () => {
-    setSection(undefined);
-    void refresh();
-  };
   if (section && project)
     return (
       <>
-        <button className={b.secondary} onClick={back}>
-          {tr('返回准备并重新核对', 'Return to setup and recheck')}
-        </button>
+        <ReturnBanner
+          context={tr(
+            '来自项目准备 · 调整完成后返回并重新核对准备条件。',
+            'From project setup · Return to recheck requirements after changes.',
+          )}
+          label={tr('返回准备并重新核对', 'Return to setup and recheck')}
+          onReturn={back}
+        />
         {section === 'agents' ? (
           <AgentFleet manage workflow={project.workflow} />
         ) : (
@@ -198,7 +218,9 @@ export function FirstProject({
             project={project}
             identity={context.identity}
             initialSection={section}
-            onBack={back}
+            onBack={() =>
+              onClose ? onClose() : context.openPage({ kind: 'home' }, { clearTrail: true })
+            }
           />
         )}
       </>
@@ -206,8 +228,20 @@ export function FirstProject({
   const missingGoal = cp && cp.intent !== 'inspect' && !cp.goal.trim();
   const canEdit = !!view && session.writable && !conflict && !session.retry;
   const gaps = preparation?.requirements.some((r) => r.requiredFor.length && r.state !== 'ready');
+  const closeWithGuard = async () => {
+    if (!onClose || busy || checking) return;
+    if (leave.current && !(await confirmDiscard(leaveMessage))) return;
+    leave.current = false;
+    onClose();
+  };
   return (
     <div className={s.page}>
+      {onClose && (
+        <SubpageTopline
+          sectionLabel={tr('项目准备', 'Project setup')}
+          onBack={() => void closeWithGuard()}
+        />
+      )}
       <header className={s.row}>
         <div>
           <strong>{wizard?.name ?? project?.name ?? projectId}</strong>
@@ -225,19 +259,6 @@ export function FirstProject({
               }}
             >
               {tr('刷新进度', 'Refresh progress')}
-            </button>
-          )}
-          {onClose && (
-            <button
-              className={b.ghost}
-              disabled={busy || checking}
-              onClick={() => {
-                if (leave.current && !window.confirm(leaveMessage)) return;
-                leave.current = false;
-                onClose();
-              }}
-            >
-              {tr('关闭', 'Close')}
             </button>
           )}
         </div>

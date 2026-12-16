@@ -16,6 +16,7 @@ import {
   type CheckUse,
 } from './SettingsView';
 import { Mascot } from './Mascot';
+import { SubpageTopline } from './TaskDetail';
 import s from './OnboardingWizard.module.css';
 import p from '../styles/page.module.css';
 
@@ -1167,6 +1168,7 @@ function FourSteps({
       aria-label={tr('导入项目向导', 'Project import wizard')}
       data-testid="onboarding-wizard"
     >
+      {onClose && <SubpageTopline sectionLabel={tr('添加项目', 'Add project')} onBack={onClose} />}
       <div className={s.topBar}>
         <div className={p.intro}>
           <Mascot mood="idle" />
@@ -1174,11 +1176,6 @@ function FourSteps({
             {bubbleText}
           </div>
         </div>
-        {onClose && (
-          <button type="button" className={p.back} onClick={onClose}>
-            {tr('返回', 'Back')}
-          </button>
-        )}
       </div>
 
       {resumeError && (

@@ -181,7 +181,7 @@ describe('42.6.3 new draft from a fixed snapshot', () => {
     expect(
       screen.queryByRole('button', { name: /手工编辑|调整契约|按默认启动|丢弃草稿/ }),
     ).toBeNull();
-    expect(screen.getByRole('link', { name: '回到原报告' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '返回原报告' })).toHaveAttribute(
       'href',
       inspectionRow.path,
     );
@@ -243,7 +243,7 @@ describe('42.6.3 new draft from a fixed snapshot', () => {
       acceptance,
     });
     expect(second).toEqual(first);
-    fireEvent.click(screen.getByRole('link', { name: '回到原检查' }));
+    fireEvent.click(screen.getByRole('link', { name: '返回原检查' }));
     await button('确认并开始检查');
     expect(calls('inspection_get')).toEqual(
       Array(2).fill({ projectId: 'p', inspectionId: prepared.inspectionId }),
@@ -254,7 +254,7 @@ describe('42.6.3 new draft from a fixed snapshot', () => {
 
   it('returns to the precise old report by reading it again without marking it read', async () => {
     const calls = open(draftUrl);
-    fireEvent.click(await screen.findByRole('link', { name: '回到原报告' }));
+    fireEvent.click(await screen.findByRole('link', { name: '返回原报告' }));
     await button('帮我修好');
     expect(calls('inspection_get')).toEqual([
       { projectId: 'p', inspectionId: found.inspectionId, reportVersion: found.reportVersion },
@@ -336,6 +336,7 @@ describe('42.6.3 new draft from a fixed snapshot', () => {
   ])('does not infer repair permission from a report or stale evidence %#', async (patch) => {
     const calls = open(inspectionRow.path, { inspection_get: () => ({ ...found, ...patch }) });
     expect(await screen.findByText('只读报告没有合并权限')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
     await waitFor(() => expect(screen.getByRole('button', { name: '刷新' })).toBeEnabled());
     expect(screen.queryByRole('button', { name: '帮我修好' })).toBeNull();
     expect(calls('inspection_repair_draft')).toEqual([]);
@@ -447,7 +448,7 @@ describe('42.6.3 linked authorization on 07', () => {
     expect(await screen.findByText(/当前不能修复/)).toBeVisible();
     expect(await button('确认并启动修复')).toBeDisabled();
     expect(calls('tasks_draft_start')).toHaveLength(1);
-    expect(screen.getByRole('link', { name: '回到原报告' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: '返回原报告' })).toHaveAttribute(
       'href',
       inspectionRow.path,
     );

@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -303,13 +303,17 @@ describe('42.2.2 single-use quick input', () => {
   it('honors cancellation of unsaved navigation', async () => {
     const service = land(quickLink);
     await screen.findByText('核对快速输入');
-    const ask = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
     const user = userEvent.setup();
     await user.click(screen.getByRole('link', { name: '今天' }));
-    expect(ask).toHaveBeenCalledTimes(1);
+    const firstDialog = await screen.findByRole('dialog', { name: '放弃未保存的内容？' });
+    expect(within(firstDialog).getByText(/放弃这次快速输入/)).toBeVisible();
+    await user.click(within(firstDialog).getByRole('button', { name: '继续编辑' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByRole('textbox', { name: '将要发送的目标与上下文' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: '取消' }));
-    expect(location.search).toBe('?project=p');
+    const secondDialog = await screen.findByRole('dialog', { name: '放弃未保存的内容？' });
+    await user.click(within(secondDialog).getByRole('button', { name: '放弃并离开' }));
+    await waitFor(() => expect(location.search).toBe('?project=p'));
     expect(calls(service, 'tasks_submit')).toEqual([]);
   });
   it('queries the original input after a timeout, without resubmitting or opening automatically', async () => {
@@ -357,9 +361,10 @@ it('protects a changed quick retry when a late first submission already owns the
   await user.click(submit);
   const found = await screen.findByRole('button', { name: '查看草稿' });
   expect(screen.getByText(/无法确认上面的修改已保存/)).toBeVisible();
-  const ask = vi.spyOn(window, 'confirm').mockReturnValue(false);
   await user.click(found);
-  expect(ask).toHaveBeenCalledTimes(1);
+  const confirmModal = await screen.findByRole('dialog', { name: '放弃未保存的内容？' });
+  await user.click(within(confirmModal).getByRole('button', { name: '继续编辑' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(input).toHaveValue('修复导出\n\nnotes.txt\n保留格式 revised');
   expect(calls(service, 'tasks_submit')).toHaveLength(2);
   expect(calls(service, 'draft_resolve')).toHaveLength(0);

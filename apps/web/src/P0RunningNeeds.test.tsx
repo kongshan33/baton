@@ -124,6 +124,7 @@ describe('RunningView P0-2 Unified Needs You Decision Cards', () => {
     );
 
     const card = await screen.findByTestId('decision-need-card');
+    await userEvent.setup().click(await screen.findByRole('button', { name: '答复协调者' }));
     expect(card).toHaveTextContent('需要你决定');
     expect(card).toHaveTextContent('No qualified QA_Author');
 
@@ -190,6 +191,7 @@ describe('RunningView P0-2 Unified Needs You Decision Cards', () => {
     );
 
     const card = await screen.findByTestId('decision-need-card');
+    await userEvent.setup().click(await screen.findByRole('button', { name: '答复协调者' }));
     expect(card).toHaveTextContent('需要你决定');
     expect(card).toHaveTextContent('No qualified independent reviewer');
 
@@ -232,6 +234,9 @@ describe('RunningView P0-2 Unified Needs You Decision Cards', () => {
       expect(card).toHaveTextContent('c-99');
 
       if (mode === 'approve') {
+        await userEvent.setup().click(await screen.findByRole('button', { name: '核对并验收' }));
+        expect(within(card).getByRole('button', { name: '确认验收通过' })).toBeDisabled();
+        await user.click(within(card).getByRole('checkbox', { name: /已逐项核对/ }));
         await user.click(within(card).getByRole('button', { name: '确认验收通过' }));
         await waitFor(() => {
           expect(service.calls).toContainEqual({
@@ -239,16 +244,18 @@ describe('RunningView P0-2 Unified Needs You Decision Cards', () => {
             params: {
               taskId: 't-p0',
               candidateId: 'c-99',
+              requestId: 'req-accept',
               source: 'command_center',
             },
           });
         });
         expect(service.calls.some((c) => c.method === 'tasks_answer')).toBe(false);
 
-        expect(within(card).getByRole('button', { name: '要求继续修改' })).toBeDisabled();
+        expect(within(card).queryByRole('button', { name: '要求修改' })).toBeNull();
+        expect(within(card).getByRole('button', { name: '返回' })).toBeDisabled();
         return;
       }
-      await user.click(within(card).getByRole('button', { name: '要求继续修改' }));
+      await user.click(within(card).getByRole('button', { name: '要求修改' }));
       const input = within(card).getByLabelText('修改意见');
       await user.type(input, '请补充空列表导出边界测试');
       await user.click(within(card).getByRole('button', { name: '发送修改意见' }));
@@ -649,6 +656,7 @@ describe('41.4.3 Web decision origin', () => {
       });
       service.needs = [depItem];
       renderApp();
+      await user.click(await screen.findByRole('button', { name: '查看依赖' }));
       await user.click(await screen.findByRole('button', { name: '查看原事项' }));
       const approve = action === 'approve_dependency';
       await user.click(
@@ -724,6 +732,7 @@ describe('41.4.3 Web decision origin', () => {
       },
     });
     const user = userEvent.setup();
+    await userEvent.setup().click(await screen.findByRole('button', { name: '更多操作' }));
     await user.click(await screen.findByRole('button', { name: '取消任务' }));
     await user.click(screen.getByRole('button', { name: '确定取消' }));
     expect(await screen.findByText(/仍保留占用/)).toBeVisible();
@@ -750,8 +759,8 @@ describe('41.4.3 Web decision origin', () => {
         execution: { ...check, action: 'launch', executor: 'agent' },
       }),
     );
-    await screen.findByTestId('workspace-section');
-    expect(screen.queryByText(/启动 Agent|执行中|执行记录/)).toBeNull();
+    await screen.findByRole('tab', { name: '概览' });
+    expect(screen.queryByText(/启动 Agent|执行中/)).toBeNull();
     expect(screen.queryByText(check.operationId)).toBeNull();
     expect(screen.queryByText(check.attemptId)).toBeNull();
   });
@@ -770,17 +779,18 @@ describe('41.4.3 Web decision origin', () => {
           },
         }),
       );
-      await screen.findByTestId('workspace-section');
-      expect(screen.queryByText('执行记录')).toBeNull();
+      await screen.findByRole('tab', { name: '概览' });
+      expect(screen.queryByText(check.operationId)).toBeNull();
       if (state === 'running') expect(screen.getByText('检查中')).toBeVisible();
       if (state === 'stopping') expect(screen.getByText(/已请求停止，等待停写确认/)).toBeVisible();
       expect(screen.queryByRole('button', { name: '取消任务' })).toBeNull();
       expect(screen.queryByText('已完成')).toBeNull();
       expect(screen.queryByText('已取消')).toBeNull();
       if (state === 'stopped') {
+        await userEvent.setup().click(await screen.findByRole('tab', { name: '证据' }));
         const stopped = screen.getByText(/本次操作已确认停写/);
         expect(stopped).not.toBeVisible();
-        await userEvent.setup().click(screen.getByText('技术详情'));
+        await userEvent.setup().click(screen.getByText('执行与停写'));
         expect(stopped).toBeVisible();
       }
     },
@@ -818,7 +828,9 @@ it('manually queues only the offered review once and refreshes the task', async 
     return { taskId: 't-p0', status: 'QUEUED' };
   });
   const { service } = renderRunning(detail, { task_review_retry: retry });
-  const button = await screen.findByRole('button', { name: '重新审查' });
+  await userEvent.setup().click(await screen.findByRole('button', { name: '重新审查' }));
+  expect(retry).not.toHaveBeenCalled();
+  const button = screen.getByRole('button', { name: '确认重新排队' });
   expect(screen.getByText('审查超时，已重试 1 次')).toBeVisible();
   expect(
     screen.getByText(/保留现有改动.*复用仍有效的检查结果.*最多 30 分钟.*剩余总预算/),
@@ -848,7 +860,9 @@ it('locks a rejected revision and rechecks the offer without resubmitting', asyn
     { task_review_retry: retry },
   );
   const user = userEvent.setup();
-  const button = await screen.findByRole('button', { name: '重新审查' });
+  await userEvent.setup().click(await screen.findByRole('button', { name: '重新审查' }));
+  expect(retry).not.toHaveBeenCalled();
+  const button = screen.getByRole('button', { name: '确认重新排队' });
   await user.click(button);
   expect(await screen.findByText(/审查条件或权限已变化/)).toBeVisible();
   expect(button).toBeDisabled();
@@ -970,6 +984,7 @@ describe('Review size split', () => {
     ]);
     expect(service.calls.some((c) => c.method === 'task_review_split')).toBe(false);
     await user.click(plan.getByRole('button', { name: '确认拆分为 2 份草稿' }));
+    await userEvent.setup().click(await screen.findByRole('button', { name: '查看关联草稿' }));
     const result = within(await screen.findByRole('region', { name: '关联任务' }));
     expect(result.getByText(/原任务已暂停/)).toBeVisible();
     expect(result.getByRole('link', { name: /说明失败原因/ })).toHaveAttribute(
@@ -1008,8 +1023,10 @@ describe('Review size split', () => {
         throw httpError(409, 'stale');
       },
     });
+    await userEvent.setup().click(await screen.findByRole('button', { name: '预览拆分' }));
     const plan = within(await screen.findByRole('region', { name: '拆分方案' }));
     expect(screen.queryByTestId('decision-need-card')).toBeNull();
+
     await user.selectOptions(plan.getByLabelText('拆分数量'), '3');
     const button = plan.getByRole('button', { name: '确认拆分为 3 份草稿' });
     await user.selectOptions(plan.getByLabelText(acceptance[2]), '0');
@@ -1054,4 +1071,126 @@ it('keeps repair and check milestones after the attempt budget blocked review', 
   expect(await screen.findByText(label)).toBeVisible();
   expect(screen.getByText('改动检查全部通过（4/4）')).toBeVisible();
   expect(screen.queryByText(/审查超时/)).toBeNull();
+});
+
+describe('Task detail navigation and confirmation boundaries', () => {
+  it('opens original authorization evidence, rechecks read-only, and never sends a free-form answer', async () => {
+    const user = userEvent.setup();
+    const request = {
+      id: 'permission',
+      taskId: 't-p0',
+      kind: 'blocker',
+      status: 'open' as const,
+      specVersion: 1,
+      answer: null,
+      question: 'Current authorization no longer permits execution',
+    };
+    const { service } = renderRunning(
+      makeDetail({
+        task: makeTask({ phase: 'PLAN', workspace: '' }),
+        requests: [request],
+        candidates: [],
+        authorizationCheck: {
+          requestId: request.id,
+          policyVersion: 4,
+          launch: false,
+          deliver: true,
+          workspace: false,
+          allowed: false,
+        },
+      }),
+    );
+    const view = await screen.findByRole('button', { name: '查看授权要求' });
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.queryByText(request.question)).toBeNull();
+    expect(screen.queryByRole('list', { name: '阶段进度条' })).toBeNull();
+    await user.click(view);
+    expect(screen.getByText('启动权限').parentElement).toHaveTextContent('不允许');
+    await user.click(screen.getByRole('button', { name: '查看原始记录' }));
+    expect(screen.getByRole('tab', { name: '证据' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText(request.question)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '重新核对授权' }));
+    expect(await screen.findByText(/已重新核对，仍无法确认/)).toBeVisible();
+    expect(service.calls.filter((c) => c.method === 'tasks_get')).toHaveLength(2);
+    expect(
+      service.calls.some((c) =>
+        ['tasks_resume', 'tasks_answer', 'tasks_approve'].includes(c.method),
+      ),
+    ).toBe(false);
+  });
+
+  it('uses the active contract and candidate for the AC status and links to the right record', async () => {
+    const user = userEvent.setup();
+    const task = makeTask({
+      status: 'RUNNING',
+      phase: 'IMPLEMENT',
+      acceptanceIds: ['AC-3'],
+      acceptance: ['保留用户输入'],
+      acceptanceItems: [{ id: 'AC-3', text: '保留用户输入', verify: { kind: 'manual' } }],
+    });
+    renderRunning(
+      makeDetail({
+        task,
+        verification: {
+          specVersion: 1,
+          candidateId: 'old',
+          acceptance: [{ id: 'AC-3', basis: 'manual', status: 'pass' }],
+          checks: [],
+          baseline: [],
+          review: { required: null, expected: 1, reports: [], actual: null },
+        },
+      }),
+    );
+    const label = await screen.findByText('AC-3');
+    expect(label.parentElement).toHaveTextContent('人工核对');
+    expect(label.parentElement).not.toHaveTextContent('缺少证据');
+    const summary = label.closest('summary')!;
+    expect(summary).toHaveTextContent('缺少证据');
+    expect(summary).not.toHaveTextContent('已通过');
+    expect(within(summary).getByText('缺少证据').parentElement).toBe(summary);
+    await user.click(screen.getByRole('button', { name: '契约 v1' }));
+    expect(screen.getByText('任务契约').closest('details')).toHaveAttribute('open');
+    await user.click(screen.getByRole('tab', { name: '任务信息' }));
+    await user.keyboard('{Home}');
+    expect(screen.getByRole('tab', { name: '概览' })).toHaveFocus();
+    const more = screen.getByRole('button', { name: '更多操作' });
+    await user.click(more);
+    await user.keyboard('{Tab}{Escape}');
+    expect(more).toHaveFocus();
+    expect(more).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('indicates a quiet active run without inferring completion and pauses only after confirmation', async () => {
+    const user = userEvent.setup();
+    const start = Date.now() - 270000;
+    const { service } = renderRunning(
+      makeDetail({
+        task: makeTask({ status: 'RUNNING', phase: 'IMPLEMENT', activeRun: 'r-1' }),
+        progress: { summary: '正在开发', startedAt: start, deadline: start + 1800000 },
+        journal: [
+          {
+            at: start,
+            id: 'evt-5',
+            source: 'execution',
+            phase: 'IMPLEMENT',
+            tone: 'info',
+            actor: 'Codex',
+            specVersion: 1,
+            label: '已分配开发任务',
+          },
+        ],
+      }),
+      { tasks_pause: () => ({ ok: true }) },
+    );
+    expect(
+      await screen.findByRole('heading', { name: /Codex 正在开发，4 分钟未收到新进展/ }),
+    ).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '暂停' }));
+    await user.click(screen.getByRole('tab', { name: '执行记录' }));
+    expect(service.calls.some((c) => c.method === 'tasks_pause')).toBe(false);
+    await user.click(screen.getByRole('button', { name: '确认暂停' }));
+    await waitFor(() =>
+      expect(service.calls.filter((c) => c.method === 'tasks_pause')).toHaveLength(1),
+    );
+  });
 });

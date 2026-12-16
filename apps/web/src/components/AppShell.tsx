@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNod
 import { useI18n } from '../i18n';
 import { buildConsolePageUrl } from '../navigate';
 import { Header, type HeaderProps } from './Header';
+import { HeaderTitleContext, TaskHeaderSlot } from './TaskHeaderSlot';
 import { Sidebar, SidebarIcon, type SidebarProps } from './Sidebar';
 import s from '../App.module.css';
 
@@ -36,6 +37,8 @@ export function AppShell({
   const sidebar = useRef<HTMLElement>(null);
   const [expanded, setExpanded] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
+  const [titleOverride, setTitleOverride] = useState<string | null>(null);
   const opener = useRef<HTMLButtonElement>(null);
   const focusOnToggle = useRef(false);
   useEffect(() => {
@@ -122,7 +125,8 @@ export function AppShell({
       <div className={s.workspace}>
         <div className={s.chrome}>
           <Header
-            title={title}
+            title={titleOverride ?? title}
+            detailRef={setHeaderSlot}
             connection={connection}
             notices={notices}
             needs={needs}
@@ -155,7 +159,9 @@ export function AppShell({
           {banners}
         </div>
         <main className={s.main} data-page={page.kind}>
-          {children}
+          <HeaderTitleContext.Provider value={setTitleOverride}>
+            <TaskHeaderSlot.Provider value={headerSlot}>{children}</TaskHeaderSlot.Provider>
+          </HeaderTitleContext.Provider>
         </main>
       </div>
     </div>

@@ -223,9 +223,16 @@ export function readConsolePage(search: string = location.search): ConsolePage {
   // partial settings link into another task or a global settings command.
   if (params.has('returnId') && !params.has('running')) {
     const view = params.get('view');
+    const hasSection = view === 'settings' && params.has('section');
+    const sectionValid =
+      !hasSection ||
+      (params.getAll('section').length === 1 &&
+        VALID_SETTINGS_SECTIONS.has(params.get('section') as SettingsSection));
+    const expectedSize = hasSection ? 7 : 6;
     if (
       (view !== 'agents' && view !== 'settings') ||
-      params.size !== 6 ||
+      !sectionValid ||
+      params.size !== expectedSize ||
       [
         'project',
         view === 'agents' ? 'routingTask' : 'needTask',
@@ -524,9 +531,10 @@ export function resolveSettings(
   { projectId, taskId, itemId, requestId }: ResolveTarget,
   returnId: string,
   kind: 'agents' | 'settings',
+  section?: SettingsSection,
 ): ConsolePage {
   const need = { projectId, itemId, requestId, returnId };
   return kind === 'agents'
     ? { kind, routingTask: taskId, need }
-    : { kind, need: { ...need, needTask: taskId } };
+    : { kind, ...(section ? { section } : {}), need: { ...need, needTask: taskId } };
 }

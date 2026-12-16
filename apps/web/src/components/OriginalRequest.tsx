@@ -6,6 +6,7 @@ import type { ResolveTarget } from '../types';
 import b from '../styles/button.module.css';
 import a from '../styles/alert.module.css';
 import s from './OriginalRequest.module.css';
+import { ReturnBanner } from './ReturnBanner';
 import { hasPendingStop, TaskStopLookup } from './TaskStop';
 import { ResolveSession } from './ResolveSession';
 import { readHandle, recoveryKey, readOriginal } from './resolveRequest';
@@ -111,20 +112,24 @@ export function ReturnToRequest({
   if (state === 'expired')
     return <OriginalRequest onInbox={() => navigate({ kind: 'home', focusNeeds: true })} />;
   return (
-    <div className={s.return}>
-      <span role="status">
-        {state === 'error'
+    <ReturnBanner
+      tone={state === 'error' ? 'warn' : 'info'}
+      statusRole={state === 'error' ? 'alert' : 'status'}
+      context={
+        state === 'error'
           ? tr('无法核对原事项，请检查连接后重试。', 'Check your connection and try again.')
           : tr(
               '返回时将重新核对原请求和资格，不会自动派工。',
               'Returning rechecks this request and eligibility. No automatic dispatch.',
-            )}
-      </span>
-      <button className={b.secondary} onClick={() => void back()} disabled={state === 'busy'}>
-        {state === 'busy'
+            )
+      }
+      label={
+        state === 'busy'
           ? tr('正在核对…', 'Checking…')
-          : tr('返回任务 · 原事项', 'Return to task · Original item')}
-      </button>
-    </div>
+          : tr('返回任务 · 原事项', 'Return to task · Original item')
+      }
+      disabled={state === 'busy'}
+      onReturn={() => void back()}
+    />
   );
 }

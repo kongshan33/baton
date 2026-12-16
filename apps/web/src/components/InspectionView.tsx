@@ -3,10 +3,11 @@ import { useI18n } from '../i18n';
 import type { ConsolePage } from '../navigate';
 import type { InspectionView as RecordView } from '../types';
 import b from '../styles/button.module.css';
-import p from '../styles/page.module.css';
 import { InspectionPicker, InspectionPlanDetails } from './InspectionPlan';
 import { InspectionReport } from './InspectionReport';
 import { RepairEditor } from './LinkedRepair';
+import { ReturnBanner } from './ReturnBanner';
+import { SubpageTopline } from './TaskDetail';
 import { repairBlock } from './repairEligibility';
 import { inspectionCheckLabel, inspectionExplanation } from './inspectionText';
 import { canCancel, inFlight, useInspection, type InspectionPage } from './inspectionSession';
@@ -17,6 +18,9 @@ interface Props {
   actor: string;
   projectName: string;
   navigate: (page: ConsolePage, replace?: boolean) => void;
+  onBack?: () => void;
+  backText?: string;
+  backLabel?: string;
   readControl?: ReactNode;
 }
 
@@ -106,7 +110,16 @@ function Progress({ view }: { view: RecordView }) {
   );
 }
 
-export function InspectionView({ page, actor, projectName, navigate, readControl }: Props) {
+export function InspectionView({
+  page,
+  actor,
+  projectName,
+  navigate,
+  onBack,
+  backText,
+  backLabel,
+  readControl,
+}: Props) {
   const { tr } = useI18n();
   const {
     first,
@@ -209,26 +222,40 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
         />
       </div>
     );
+  const goBack = onBack ?? home;
+  const refreshBtn =
+    !problem && (view || sources) ? (
+      <button type="button" className={b.ghostCompact} disabled={busy} onClick={refresh}>
+        {tr('刷新', 'Refresh')}
+      </button>
+    ) : null;
+  const firstBanner = page.first ? (
+    <ReturnBanner
+      context={tr(
+        '来自首次项目准备 · 核对或完成检查后可返回继续准备。',
+        'From initial project setup · Return to continue setup after reviewing.',
+      )}
+      label={tr('返回首次准备', 'Back to setup')}
+      onReturn={() => navigate({ kind: 'onboarding', projectId: page.projectId })}
+    />
+  ) : null;
   return (
     <div className={active ? s.progress : s.page} ref={root}>
-      <div className={s.nav}>
-        <button type="button" className={p.back} onClick={home}>
-          {tr('← 今天', '← Today')}
-        </button>
-        {page.first && (
-          <button
-            className={b.ghostCompact}
-            onClick={() => navigate({ kind: 'onboarding', projectId: page.projectId })}
-          >
-            {tr('返回首次准备', 'Back to setup')}
-          </button>
-        )}
-        {!problem && (view || sources) && (
-          <button className={b.ghostCompact} disabled={busy} onClick={refresh}>
-            {tr('刷新', 'Refresh')}
-          </button>
-        )}
-      </div>
+      {(!report || problem || !view) && (
+        <SubpageTopline
+          taskId={page.inspectionId ?? ''}
+          sectionLabel={
+            page.inspectionId
+              ? tr('只读检查', 'Read-only check')
+              : tr('检查已有改动', 'Check existing changes')
+          }
+          backText={backText}
+          backLabel={backLabel}
+          onBack={goBack}
+          extra={refreshBtn}
+        />
+      )}
+      {firstBanner}
       {first && (
         <p className={s.warning}>
           <bdi>{first.saved.checkpoint?.goal}</bdi>{' '}
@@ -282,6 +309,11 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
         </>
       ) : report && view ? (
         <InspectionReport
+          key={view.inspectionId}
+          onBack={goBack}
+          backText={backText}
+          backLabel={backLabel}
+          menu={refreshBtn}
           view={view}
           onReselect={reselect}
           onRepair={canRepair ? () => setEditing(true) : undefined}
@@ -451,8 +483,8 @@ export function InspectionView({ page, actor, projectName, navigate, readControl
                   </button>
                 )}
                 {active && (
-                  <button className={b.primary} onClick={home}>
-                    {tr('回到今天', 'Back to Today')}
+                  <button type="button" className={b.primary} onClick={home}>
+                    {tr('后台继续，返回今天', 'Keep running in background')}
                   </button>
                 )}
               </footer>

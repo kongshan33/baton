@@ -53,6 +53,55 @@ afterEach(() => {
 });
 
 describe('42.4.3 report decisions', () => {
+  it.each([
+    ['pass', 1, true, '已通过'],
+    ['pass', 2, true, '待补充'],
+    ['changes_requested', 1, true, '需修改'],
+    ['pass', 1, false, '已有记录'],
+  ] as const)(
+    'reads only bound review receipts (%s, expected %i, bound %s)',
+    async (verdict, expected, bound, state) => {
+      installService({
+        tasks_get: () => ({
+          ...task(),
+          verification: {
+            candidateId: bound ? locator.candidateId : 'earlier-candidate',
+            specVersion: locator.specVersion,
+            acceptance: [],
+            checks: [],
+            baseline: [],
+            review: {
+              expected,
+              required: 'L3',
+              actual: ['L3'],
+              reports: [{ id: 'review-1', level: 'L3', independent: true, verdict }],
+            },
+          },
+        }),
+        task_report_get: () => report(),
+      });
+      renderWithQuery(<ReportView project={project} taskId={taskId} locator={locator} />);
+      const review = (await screen.findByText('独立审查')).closest('summary')!;
+      expect(review).toHaveTextContent(state);
+      const user = userEvent.setup();
+      await user.click(review);
+      const details = within(review.closest('details')!);
+      if (!bound) {
+        expect(details.queryByText('审查报告 1')).toBeNull();
+        return;
+      }
+      const record = details.getByText('审查报告 1').closest('details')!;
+      expect(record.querySelector('summary')).toHaveTextContent('L3 · 异构模型族');
+      expect(record.querySelector('summary')).toHaveTextContent(
+        verdict === 'pass' ? '通过' : '需修改',
+      );
+      const receipt = within(record).getByText('review-1');
+      expect(receipt).not.toBeVisible();
+      await user.click(within(record).getByText('审查报告 1'));
+      expect(receipt).toBeVisible();
+    },
+  );
+
   it('pins all locator fields on first read and separates insufficient independence from the two permissions', async () => {
     const service = installService({
       tasks_get: task,
@@ -98,10 +147,10 @@ describe('42.4.3 report decisions', () => {
       'review-1',
     ])
       expect(details).toHaveTextContent(text);
-    expect(within(details).getByTestId('report-review-focus')).toHaveTextContent(
-      '未证实模型族不同',
-    );
-    expect(within(details).getByTestId('report-gates').querySelectorAll('details')).toHaveLength(3);
+    expect(details).toHaveTextContent('未证实模型族不同');
+    expect(
+      within(details).getByTestId('report-gates').querySelectorAll(':scope > details'),
+    ).toHaveLength(3);
     expect(screen.getByText('尚未确认合并后是否推送。')).toBeVisible();
     expect(screen.queryByText(/自动推送/)).toBeNull();
     expect(enqueue()).toBeDisabled();
@@ -149,7 +198,7 @@ describe('42.4.3 report decisions', () => {
     expect(screen.queryByText('修复超时撤销')).toBeNull();
     expect(screen.queryByRole('button', { name: '加入合并队列' })).toBeNull();
     expect(onBack).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /返回/ }));
+    fireEvent.click(screen.getAllByRole('button', { name: '返回今天' })[0]);
     expect(onBack).toHaveBeenCalledOnce();
   });
 
@@ -161,6 +210,7 @@ describe('42.4.3 report decisions', () => {
     });
     renderWithQuery(<ReportView canWrite project={project} taskId={taskId} report={report()} />);
     fireEvent.click(enqueue());
+    fireEvent.click(screen.getByRole('button', { name: '确认入队' }));
     expect(await screen.findByText(/报告已过期/)).toBeVisible();
     expect(screen.queryByText('review-1')).toBeNull();
     expect(screen.queryByRole('button', { name: '退回修复' })).toBeNull();
@@ -225,6 +275,7 @@ describe('42.4.3 report decisions', () => {
       task_evidence_get: () => ({ content: 'Candidate: c-81b2 (spec v10)\nnewer patch' }),
     });
     renderWithQuery(<ReportView project={project} canWrite taskId={taskId} report={report()} />);
+    await userEvent.setup().click(screen.getByRole('tab', { name: '证据' }));
     await userEvent.setup().click(screen.getByText('全部改动'));
     expect(
       await within(screen.getByText('全部改动').closest('details')!).findByText(
@@ -278,6 +329,9 @@ describe('42.4.3 report decisions', () => {
       />,
     );
     expect(service.calls).toHaveLength(0);
+    await user.click(screen.getByRole('tab', { name: '证据' }));
+    expect(service.calls).toHaveLength(0);
+    await user.click(screen.getByText('人工审查重点'));
     const trigger = within(screen.getByTestId('report-review-focus')).getByRole('button', {
       name: '查看代码',
     });
@@ -330,7 +384,10 @@ describe('42.4.3 report decisions', () => {
     );
     vi.useFakeTimers();
     fireEvent.click(enqueue());
-    fireEvent.click(enqueue());
+    const confirm = screen.getByRole('button', { name: '确认入队' });
+    expect(service.calls.some((c) => c.method === 'merge_enqueue')).toBe(false);
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
     expect(rework()).toBeDisabled();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ACTION_TIMEOUT_MS);
@@ -345,6 +402,10 @@ describe('42.4.3 report decisions', () => {
     expect(enqueue()).toBeDisabled();
     confirmed = true;
     fireEvent.click(await screen.findByRole('button', { name: '重新核对' }));
+    const preview = await screen.findByRole('region', { name: '本次处置记录' });
+    expect(preview).toHaveTextContent('推送失败');
+    expect(preview).not.toHaveTextContent('已推送');
+    fireEvent.click(screen.getByRole('tab', { name: '证据' }));
     const disposition = await screen.findByRole('region', { name: '本次处置记录' });
     for (const text of ['已接受', 'event1', '已入队', 'entry1', '本地已同步', '推送失败'])
       expect(disposition).toHaveTextContent(text);
@@ -368,6 +429,7 @@ describe('42.4.3 report decisions', () => {
     });
     renderWithQuery(<ReportView project={project} canWrite taskId={taskId} report={report()} />);
     fireEvent.click(enqueue());
+    fireEvent.click(screen.getByRole('button', { name: '确认入队' }));
     await waitFor(() =>
       expect(service.calls).toContainEqual({ method: 'task_report_get', params: { taskId } }),
     );
@@ -392,8 +454,7 @@ it('requires a confirmed stop even when the task and the report say DONE', async
   });
   renderWithQuery(<ReportView taskId={taskId} project={project} canWrite locator={locator} />);
   expect(await screen.findByText(/执行状态未知/)).toBeVisible();
-  expect(enqueue()).toBeDisabled();
-  expect(rework()).toBeDisabled();
+  expect(screen.queryByRole('button', { name: /加入合并队列|退回修复/ })).toBeNull();
 });
 
 it.each(['second', 'missing'])(
@@ -426,12 +487,167 @@ it.each(['second', 'missing'])(
     if (selected === 'missing') {
       expect(await screen.findByText(/原验收请求已变化/)).toBeVisible();
       expect(screen.queryByRole('button', { name: '确认验收通过' })).toBeNull();
-      expect(enqueue()).toBeDisabled();
+      expect(screen.queryByRole('button', { name: /加入合并队列|退回修复|核对并验收/ })).toBeNull();
     } else {
-      await userEvent.setup().click(await screen.findByRole('button', { name: '确认验收通过' }));
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole('button', { name: '核对并验收' }));
+      const sign = screen.getByRole('button', { name: '确认验收通过' });
+      expect(sign).toBeDisabled();
+      expect(service.calls.some((c) => c.method === 'tasks_approve')).toBe(false);
+      await user.click(screen.getByRole('checkbox', { name: /我已核对当前候选/ }));
+      await user.click(sign);
       expect(
         service.calls.filter((c) => c.method === 'tasks_approve').map((c) => c.params.requestId),
       ).toEqual(['second']);
     }
   },
 );
+
+describe('version-bound decisions in task details', () => {
+  it('sends change feedback for the selected request without approving or reworking a draft', async () => {
+    const user = userEvent.setup();
+    const service = installService({
+      task_report_get: () => report(),
+      tasks_get: () => ({
+        task: {
+          ...task().task,
+          status: 'WAITING_INPUT',
+          phase: 'FINALIZE',
+          acceptanceItems: [{ id: 'AC-3', text: '完整显示标题', verify: { kind: 'manual' } }],
+        },
+        humanAcceptance: { required: true, candidateId: locator.candidateId, approved: false },
+        requests: [
+          {
+            id: 'review-a',
+            taskId,
+            status: 'open',
+            kind: 'acceptance',
+            specVersion: 1,
+            question: 'Human acceptance required for candidate ' + locator.candidateId,
+          },
+        ],
+      }),
+      tasks_answer: () => ({ answered: true }),
+    });
+    renderWithQuery(
+      <ReportView
+        taskId={taskId}
+        project={project}
+        canWrite
+        allowApproval
+        approvalRequestId="review-a"
+      />,
+    );
+    await user.click(await screen.findByRole('button', { name: '要求修改' }));
+    const item = screen.getByTestId('report-results').querySelector('summary')!;
+    expect(item).toHaveTextContent('AC-3');
+    expect(item).toHaveTextContent('人工核对');
+    expect(item).toHaveTextContent('待人工验收');
+    const send = screen.getByRole('button', { name: '提交修改意见' });
+    expect(send).toBeDisabled();
+    await user.type(screen.getByRole('textbox'), '窄屏下标题被裁切');
+    await user.click(send);
+    expect(await screen.findByText('已提交修改意见。')).toBeVisible();
+    expect(
+      service.calls.filter((c) =>
+        ['tasks_answer', 'tasks_approve', 'task_rework', 'merge_enqueue'].includes(c.method),
+      ),
+    ).toEqual([
+      {
+        method: 'tasks_answer',
+        params: { taskId, requestId: 'review-a', text: '窄屏下标题被裁切' },
+      },
+    ]);
+  });
+
+  it('shows exceptions first, leaves the target review cancellable, and never enqueues implicitly', async () => {
+    const service = installService();
+    const user = userEvent.setup();
+    renderWithQuery(
+      <ReportView
+        project={project}
+        canWrite
+        taskId={taskId}
+        report={report(
+          reportFixture({}, { review: { ...review, waivers: ['单独批准的规则例外'] } }),
+        )}
+      />,
+    );
+    await user.click(screen.getByRole('button', { name: '核对交付风险' }));
+    expect(screen.getByText('单独批准的规则例外')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '确认入队' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '继续核对目标' }));
+    expect(screen.getByText('确认交付目标')).toBeVisible();
+    expect(screen.getByText(destination.targetHead!)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: '取消' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '核对交付风险' })).toHaveFocus());
+    expect(service.calls).toEqual([]);
+  });
+  it.each(['confirmed', 'missing', 'read-only', 'mismatch', 'unknown'] as const)(
+    'gates in-report local sync on the original queue binding (%s)',
+    async (mode) => {
+      const user = userEvent.setup();
+      const binding = {
+        projectId: project.id,
+        entryId: 'entry1',
+        entryVersion: 'entry-v2',
+        generation: null,
+        operationId: 'push1',
+      };
+      const receipt = {
+        targetRef: 'main',
+        remoteName: 'origin',
+        revision: 'abc123',
+        push: mode === 'unknown' ? 'unknown' : 'pushed',
+        localSync: 'pending',
+      };
+      const row = {
+        id: binding.entryId,
+        taskId,
+        state: 'merged',
+        specVersion: 1,
+        candidateId: mode === 'mismatch' ? 'another-candidate' : locator.candidateId,
+        recovery: {
+          binding,
+          block: null,
+          receipt,
+          allowedActions: mode === 'missing' ? [] : ['sync_local'],
+        },
+      };
+      const service = installService({
+        tasks_get: task,
+        task_report_get: readback,
+        merge_queue_list: () => ({ queue: [], merged: [row] }),
+        merge_recover: () => ({ entryId: binding.entryId, accepted: true }),
+      });
+      renderWithQuery(
+        <ReportView taskId={taskId} project={project} canWrite={mode !== 'read-only'} />,
+      );
+      if (mode === 'mismatch') expect(await screen.findByText('原条目已变化')).toBeVisible();
+      else
+        await waitFor(() =>
+          expect(screen.getByTestId('report-l0')).toHaveTextContent(
+            mode === 'unknown' ? '推送结果未知' : '本地待同步',
+          ),
+        );
+      const writes = () => service.calls.filter((c) => c.method === 'merge_recover');
+      if (mode !== 'confirmed') {
+        expect(screen.queryByRole('button', { name: /核对并同步|重试推送/ })).toBeNull();
+        expect(writes()).toEqual([]);
+        return;
+      }
+      await user.click(screen.getByRole('button', { name: '核对并同步' }));
+      const sync = screen.getByRole('button', { name: '尝试快进同步' });
+      expect(sync).toBeDisabled();
+      expect(writes()).toEqual([]);
+      await user.click(screen.getByRole('checkbox', { name: '已处理本地改动' }));
+      await user.click(sync);
+      await waitFor(() =>
+        expect(writes()).toEqual([
+          { method: 'merge_recover', params: { ...binding, action: 'sync_local' } },
+        ]),
+      );
+      expect(screen.queryByRole('button', { name: /重试推送/ })).toBeNull();
+    },
+  );
+});

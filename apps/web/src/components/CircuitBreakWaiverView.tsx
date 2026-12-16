@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import type { RunningTaskDetail } from './RunningView';
 import { useState } from 'react';
+import { cx } from '../cx';
 import { api } from '../api';
 import { useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
@@ -8,7 +9,7 @@ import b from '../styles/button.module.css';
 import type { Status } from '../types';
 import { ActionButton } from './ActionButton';
 import { PageHeader } from './PageHeader';
-import p from '../styles/page.module.css';
+import { SubpageTopline } from './TaskDetail';
 import s from './CircuitBreakWaiverView.module.css';
 
 export interface CircuitBreakTaskSummary {
@@ -75,6 +76,8 @@ export interface CircuitBreakWaiverViewProps {
   ) => void;
   onOpenRevise?: (suggestedPaths?: string[]) => void;
   onBack?: () => void;
+  onInbox?: () => void;
+  embedded?: boolean;
 }
 
 function makeIdempotencyKey(prefix: string, suffix: string): string {
@@ -135,19 +138,32 @@ function WaiverDetail(props: CircuitBreakWaiverViewProps) {
     query.error ||
     query.data.task.id !== props.taskId ||
     query.data.task.projectId !== props.projectId
-  )
+  ) {
+    const failed = Boolean(query.error || query.data);
     return (
       <div>
-        <button type="button" className={p.back} onClick={props.onBack}>
-          {tr('← 返回', '← Back')}
-        </button>
+        {props.onBack && (
+          <SubpageTopline
+            taskId={props.taskId}
+            sectionLabel={tr('熔断处理', 'Circuit break')}
+            backText={tr('任务详情', 'Task details')}
+            backLabel={tr('返回任务详情', 'Back to task details')}
+            onBack={props.onBack}
+          />
+        )}
         <p role={query.error ? 'alert' : 'status'}>
-          {query.error || query.data
+          {failed
             ? tr('无法核对原任务，请返回待办。', 'Cannot verify this task. Return to the inbox.')
             : tr('正在读取任务…', 'Loading task…')}
         </p>
+        {failed && (props.onInbox || props.onBack) && (
+          <button type="button" className={b.primary} onClick={props.onInbox ?? props.onBack}>
+            {tr('查看最新待办', 'View current items')}
+          </button>
+        )}
       </div>
     );
+  }
   return (
     <WaiverControls
       {...props}
@@ -167,6 +183,7 @@ function WaiverControls({
   onResolved,
   onOpenRevise,
   onBack,
+  embedded = false,
 }: CircuitBreakWaiverViewProps) {
   const { tr } = useI18n();
   const [handoffBranch, setHandoffBranch] = useState('');
@@ -254,12 +271,16 @@ function WaiverControls({
   const hasAny = Boolean(circuitBreak || hasDependency || escalations.length > 0);
 
   const heading = onBack && (
-    <div>
-      <button type="button" className={p.back} onClick={onBack}>
-        {tr('← 返回', '← Back')}
-      </button>
+    <>
+      <SubpageTopline
+        taskId={taskId}
+        sectionLabel={tr('熔断处理', 'Circuit break')}
+        backText={tr('任务详情', 'Task details')}
+        backLabel={tr('返回任务详情', 'Back to task details')}
+        onBack={onBack}
+      />
       <PageHeader inTopBar title={tr('熔断仲裁与豁免', 'Circuit-break adjudication & waivers')} />
-    </div>
+    </>
   );
 
   if (!hasAny) {
@@ -281,7 +302,7 @@ function WaiverControls({
 
   return (
     <section
-      className={s.stack}
+      className={cx(s.stack, embedded && s.embedded)}
       aria-label={tr('熔断仲裁与豁免', 'Circuit-break adjudication & waivers')}
     >
       {heading}

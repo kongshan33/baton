@@ -46,6 +46,9 @@
 .main[data-page='home'] {
   max-width: 812px;
 }
+.main:has([data-task-detail]) {
+  padding: 0;
+}
 .main[data-page='onboarding'],
 .standalone {
   max-width: 960px;

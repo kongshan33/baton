@@ -102,6 +102,7 @@ function setup(handlers: Parameters<typeof installService>[0]) {
 }
 
 async function prompt() {
+  fireEvent.click(await screen.findByRole('button', { name: '更多操作' }));
   fireEvent.click(await screen.findByRole('button', { name: '取消任务' }));
   return screen.getByRole('button', { name: '确定取消' });
 }
@@ -180,8 +181,9 @@ describe('42.5.2 versioned task stop', () => {
     vi.useFakeTimers();
     fireEvent.click(submit);
     fireEvent.click(submit);
-    expect(screen.getByRole('button', { name: '暂停' })).toBeDisabled();
-    expect(screen.getByRole('button', { name: '修改契约' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: '暂停' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '更多操作' }));
+    expect(screen.queryByRole('button', { name: '修改契约' })).toBeNull();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(ACTION_TIMEOUT_MS);
     });

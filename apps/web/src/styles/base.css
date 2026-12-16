@@ -49,10 +49,9 @@ button {
   background: none;
   padding: 0;
 }
-/* Invalid fields show a distinct edge everywhere; form.module.css repeats it for styled fields. */
+/* Invalid fields show a restrained crimson hairline everywhere; form.module.css adds focus halo. */
 :is(input, textarea, select)[aria-invalid='true'] {
-  border-color: var(--danger);
-  border-bottom-style: dashed;
+  border-color: color-mix(in srgb, var(--signal-error) 55%, var(--line-strong));
 }
 /* 2px gap + 1.5px ink ring. Outline, not box-shadow, so element shadows survive focus. */
 :focus-visible {

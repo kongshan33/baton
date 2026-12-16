@@ -132,7 +132,7 @@ function renderRunning(
         taskId={detail.task.id}
         processing={processing}
         routingItem={routingItem}
-        project={project}
+        project={{ ...project, targetBranch: 'main' }}
         onBack={onBack}
         onOpenReport={onOpenReport}
       />
@@ -161,6 +161,8 @@ it('shows the remaining attempt budget while running', async () => {
       },
     }),
   );
+  await userEvent.setup().click(await screen.findByRole('tab', { name: '任务信息' }));
+  await userEvent.setup().click(await screen.findByText('时间与执行预算'));
   expect(await screen.findByText(/常规执行剩余 4\/6 次/)).toHaveTextContent(
     '超时及基础设施故障 1 次',
   );
@@ -176,9 +178,11 @@ it('requires confirmation before adding an attempt', async () => {
     { task_attempt_extend: add },
   );
   const user = userEvent.setup();
-  await user.click(await screen.findByRole('button', { name: '追加执行次数' }));
+  await user.click(await screen.findByRole('button', { name: '核对追加条件' }));
   expect(screen.getByText(/剩余约 17 分钟/)).toBeVisible();
   expect(add).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '确认追加 1 次并继续' })).toBeDisabled();
+  await user.click(screen.getByRole('checkbox', { name: '同意追加本次执行' }));
   await user.click(screen.getByRole('button', { name: '确认追加 1 次并继续' }));
   expect(add).toHaveBeenCalledExactlyOnceWith({ taskId: 't-42', revision: 'bound' });
   expect(await screen.findByText(/已追加 1 次/)).toBeVisible();
@@ -233,6 +237,7 @@ describe('42.4.2 original decision', () => {
     const card = await screen.findByTestId('decision-need-card');
     expect(card).toHaveAttribute('data-request-id', item.requestId);
     expect(screen.queryByText('第一个问题')).toBeNull();
+    await userEvent.setup().click(await screen.findByRole('button', { name: '答复协调者' }));
     await userEvent.setup().click(within(card).getByRole('button', { name: '答复二' }));
     expect(service.calls.filter((call) => call.method === 'tasks_answer')).toEqual([
       { method: 'tasks_answer', params: { taskId: task.id, requestId: second.id, text: '答复二' } },
@@ -334,20 +339,26 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
     expect(service.calls.some((c) => c.method === 'tasks_cancel')).toBe(false);
   });
 
-  it('names the placeholder branch after the task and discloses its identifier on demand', async () => {
+  it('shows both branch names with matching icons, including generated identifiers', async () => {
     renderRunning(makeDetail({ branch: 'baton/t-42' }));
+    await userEvent.setup().click(await screen.findByRole('tab', { name: '任务信息' }));
+    await userEvent.setup().click(await screen.findByText('工作区与候选'));
     const workspace = within(await screen.findByTestId('workspace-section'));
-    expect(workspace.getByText(/修复登录超时后不跳转/)).toBeVisible();
-    const branch = workspace.getByText('baton/t-42');
-    expect(branch).not.toBeVisible();
-    await userEvent.setup().click(workspace.getByText('查看分支标识'));
-    expect(branch).toBeVisible();
+    for (const name of ['main', 'baton/t-42']) {
+      const branch = workspace.getByText(name);
+      expect(branch).toBeVisible();
+      expect(branch.parentElement?.querySelector('svg')).toBeInTheDocument();
+    }
+    expect(workspace.queryByText('查看分支标识')).toBeNull();
   });
 
   it('renders branch, worktree, candidate identity, and "无路由记录" when no routing decisions exist', async () => {
     renderRunning(makeDetail({ routingDecisions: [] }));
 
     await screen.findByRole('heading', { name: '修复登录超时后不跳转' });
+    await userEvent.setup().click(await screen.findByRole('tab', { name: '任务信息' }));
+    await userEvent.setup().click(await screen.findByText('工作区与候选'));
+    await userEvent.setup().click(await screen.findByText('派工与换人'));
     const ws = screen.getByTestId('workspace-section');
     expect(ws).toHaveTextContent('baton/t-42-login-timeout');
     expect(ws).toHaveTextContent('/tmp/baton/worktrees/t-42');
@@ -398,21 +409,30 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
       }),
     );
 
-    await screen.findByText('已偏离用户指定');
+    await userEvent.setup().click(await screen.findByRole('tab', { name: '任务信息' }));
     const routingSection = screen.getByTestId('routing-section');
+    const summary = routingSection.querySelector('summary')!;
+    expect(summary).toHaveTextContent('acp');
+    expect(summary).toHaveTextContent('Claude');
+    expect(summary.querySelector('img')).toBeInTheDocument();
+    expect(summary).not.toHaveTextContent('codex');
+    await userEvent.setup().click(summary);
+    expect(within(routingSection).getByText('已偏离用户指定')).toBeVisible();
+    expect(within(routingSection).getByText('原指定工具额度受限')).toBeVisible();
     expect(routingSection).toHaveTextContent('原指定：codex / gpt-5.3-codex');
     expect(routingSection).toHaveTextContent('原指定工具额度受限');
-    // REPAIR phase has no routing decision
-    expect(routingSection.querySelector('[data-routing-phase="REPAIR"]')).toHaveTextContent(
-      '无路由记录',
+    expect(within(routingSection).queryByText('派工依据')).toBeNull();
+    expect(routingSection.querySelector('[data-routing-phase="REPAIR"]')).toBeNull();
+    expect(routingSection.querySelector('[data-routing-phase="REVIEW"]')).toHaveTextContent(
+      'Claude',
     );
 
     // Repair handoff vs fault reassignment distinction (37.4)
     const dist = screen.getByTestId('handoff-vs-reassign');
     expect(dist).toHaveTextContent('修复换人（质量/审查触发）· 1 次');
-    expect(dist).toHaveTextContent('SWITCH_HETEROGENEOUS_DEVELOPER');
+    expect(dist).toHaveTextContent('切换异构开发者');
     expect(dist).toHaveTextContent('故障改派（R4 额度/认证故障）· 1/2 次');
-    expect(dist).toHaveTextContent('codex（quota）→ acp');
+    expect(dist).toHaveTextContent('codex（额度受限）→ acp');
   });
 
   it('renders invalid_model recovery card and dispatches use_default and change_model actions', async () => {
@@ -440,6 +460,7 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
       },
     );
 
+    await userEvent.setup().click(await screen.findByRole('button', { name: '核对模型' }));
     const card = await screen.findByTestId('invalid-model-card');
     expect(card).toHaveTextContent('gpt-nonexistent');
 
@@ -513,6 +534,7 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
     });
 
     await screen.findByRole('heading', { name: '修复登录超时后不跳转' });
+    await userEvent.setup().click(await screen.findByRole('button', { name: '更多操作' }));
     await user.click(screen.getByRole('button', { name: '修改契约' }));
 
     const panel = screen.getByTestId('revision-panel');
@@ -602,6 +624,7 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
       },
     );
 
+    await userEvent.setup().click(await screen.findByRole('button', { name: '核对范围变化' }));
     const scopeCard = await screen.findByTestId('scope-violation-card');
     expect(scopeCard).toHaveTextContent('src/auth/legacy.ts');
 
@@ -655,6 +678,8 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
       checkpoint_rollback: () => ({ ok: true }),
     });
 
+    await userEvent.setup().click(await screen.findByRole('tab', { name: '任务信息' }));
+    await userEvent.setup().click(await screen.findByText('逐回合检查点'));
     const section = await screen.findByTestId('checkpoints-section');
     expect(section).toHaveTextContent('检查点缺失');
     expect(within(section).getByLabelText('选择检查点 #2')).toBeDisabled();
@@ -729,6 +754,44 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
     },
   );
 
+  it('withholds passing labels when review independence falls short or gate receipts are incomplete', async () => {
+    renderRunning(
+      makeDetail({
+        task: makeTask({ phase: 'REVIEW' }),
+        verification: {
+          specVersion: 1,
+          candidateId: 'c-7f3a',
+          checks: [],
+          baseline: [],
+          acceptance: [],
+          review: {
+            required: 'L3',
+            expected: 1,
+            actual: ['L2'],
+            reports: [{ id: 'review', independent: true, level: 'L2', verdict: 'pass' }],
+          },
+          gates: [{ gateLevel: 'GATE_3_SANDBOX_TEST', status: 'MISSING' }],
+        },
+        gateChecks: [
+          {
+            id: 'check',
+            gateLevel: 'GATE_3_SANDBOX_TEST',
+            ruleId: 'gate3.check:unit',
+            status: 'PASS',
+            summary: 'unit passed',
+          },
+        ],
+      }),
+    );
+    await userEvent.setup().click(await screen.findByRole('tab', { name: '证据' }));
+    const strip = screen.getByTestId('gate-status-strip');
+    expect(
+      strip.querySelector('[data-gate-level="GATE_3_SANDBOX_TEST"] summary'),
+    ).toHaveTextContent('缺少证据');
+    expect(strip).toHaveTextContent('独立性不足');
+    expect(strip).not.toHaveTextContent('已通过');
+  });
+
   it('shows the exact blocked compatibility surface in Gate 1', async () => {
     const question = 'settings.py · default:retry_count.attempts · 默认值变更未获授权';
     renderRunning(
@@ -772,7 +835,7 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
           {
             id: 'g1',
             gateLevel: 'GATE_1_BOUNDARY',
-            ruleId: 'scope_guard',
+            ruleId: 'gate1.scope_boundary',
             status: 'PASS',
             summary: '边界检查通过',
           },
@@ -798,7 +861,21 @@ describe('RunningView (Task 29.3 & 37.4)', () => {
     await screen.findByText('先红测试');
     expect(screen.getByText('初始必红已校验')).toBeInTheDocument();
 
+    await userEvent.setup().click(await screen.findByRole('tab', { name: '证据' }));
     const strip = screen.getByTestId('gate-status-strip');
+    const gates = within(strip);
+    const user = userEvent.setup();
+    await user.click(gates.getByText('边界与防作弊'));
+    expect(gates.getByText('改动范围')).toBeVisible();
+    expect(gates.getByText('g1')).not.toBeVisible();
+    await user.click(gates.getByText('改动范围'));
+    expect(gates.getByText('gate1.scope_boundary')).toBeVisible();
+    expect(gates.getByText('g1')).toBeVisible();
+    await user.click(gates.getByText('改动范围'));
+    expect(gates.getByText('g1')).not.toBeVisible();
+    await user.click(gates.getByText('语义与契约'));
+    expect(gates.getByText('发现禁止的 @ts-ignore')).toBeVisible();
+    expect(gates.getByText('g2')).not.toBeVisible();
     expect(strip.querySelector('[data-gate-level="GATE_1_BOUNDARY"]')).toHaveTextContent('PASS');
     expect(strip.querySelector('[data-gate-level="GATE_2_SEMANTIC"]')).toHaveTextContent(
       'FAIL · 候选失败',
@@ -1026,6 +1103,7 @@ describe('42.4.2 processing details', () => {
     );
     await screen.findByText(row.summary);
     expect(service.calls.some((c) => c.method === 'checkpoint_diff')).toBe(false);
+    await userEvent.setup().click(await screen.findByRole('tab', { name: '证据' }));
     await userEvent.setup().click(screen.getByText('查看本次改动'));
     expect(await screen.findByText('+ restoreLogin()')).toBeVisible();
     expect(service.calls.filter((c) => c.method === 'checkpoint_diff')).toEqual([
@@ -1043,6 +1121,7 @@ describe('42.4.2 processing details', () => {
   ])('does not reuse an absent or mismatched cancellation grant %o', async (delta) => {
     const { service } = renderRunning(makeDetail({ execution }), [], {}, { ...row, ...delta });
     await screen.findByRole('heading', { name: '修复登录超时后不跳转' });
+    await userEvent.setup().click(await screen.findByRole('button', { name: '更多操作' }));
     expect(screen.queryByRole('button', { name: '取消任务' })).toBeNull();
     expect(
       service.calls.some((c) => c.method === 'tasks_cancel' || c.method === 'task_stop_request'),
@@ -1052,6 +1131,7 @@ describe('42.4.2 processing details', () => {
   it('requires confirmation and does not count waiting for stop as finished', async () => {
     const { service } = renderRunning(makeDetail({ execution }), [], {}, row);
     const user = userEvent.setup();
+    await userEvent.setup().click(await screen.findByRole('button', { name: '更多操作' }));
     await user.click(await screen.findByRole('button', { name: '取消任务' }));
     const dialog = screen.getByRole('dialog', { name: '请求取消任务？' });
     expect(dialog).toHaveTextContent('等待所有执行者停止写入');

@@ -1,11 +1,19 @@
 /* Live regions that stay in the DOM and collapse when empty. Request failures use the danger callout. */
 .error {
   composes: callout danger from './alert.module.css';
+  animation: feedbackIn var(--dur-base) var(--ease-drill);
 }
 .warn {
   composes: callout warn from './alert.module.css';
+  animation: feedbackIn var(--dur-base) var(--ease-drill);
 }
 .error:empty,
 .warn:empty {
   display: none;
+}
+@keyframes feedbackIn {
+  from {
+    opacity: 0;
+    transform: translateY(-3px);
+  }
 }

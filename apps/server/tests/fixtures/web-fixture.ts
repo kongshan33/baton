@@ -8,7 +8,8 @@
  */
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Store } from '../../src/store/store.js';
+import { freshStore } from '../support/fresh-store.js';
+import { freshRepo } from '../support/repo-template.js';
 import { Core } from '../../src/core/core.js';
 import { FakeDriver } from '../../src/agents/fake-driver.js';
 import { Registry } from '../../src/agents/registry.js';
@@ -47,59 +48,61 @@ export async function startWebFixture(scenario: Scenario = 'busy', port = 0) {
   const fakeHome = resolve(dir, 'home');
   const repo =
     scenario === 'onboarding' ? resolve(fakeHome, 'Code', 'demo-repo') : resolve(dir, 'repo');
-  mkdirSync(repo, { recursive: true });
-  git(repo, ['init', '-q']);
-  writeFileSync(resolve(repo, 'README.md'), 'fixture\n');
-  if (scenario === 'onboarding') {
-    writeFileSync(resolve(repo, 'AGENTS.md'), '# Rules\nUse conventional commits.\n');
-    git(repo, ['add', 'README.md', 'AGENTS.md']);
-  } else if (scenario === 'settings') {
-    writeFileSync(resolve(repo, 'AGENTS.md'), '# Rules\nUse conventional commits.\n');
-    writeFileSync(
-      resolve(repo, 'package.json'),
-      JSON.stringify(
-        { name: 'imported-demo', scripts: { test: 'node -e "process.exit(0)"' } },
-        null,
-        2,
-      ) + '\n',
-    );
-    mkdirSync(resolve(repo, '.baton'), { recursive: true });
-    writeFileSync(
-      resolve(repo, '.baton/policy.json'),
-      JSON.stringify(
-        {
-          immutableEvalPaths: ['tests/eval/**'],
-          protectedPaths: ['src/core/**'],
-          acceptanceTestPaths: ['tests/acceptance/**'],
-          astRules: {
-            blockSuppressions: true,
-            blockEmptyCatch: true,
-            blockSecurityDowngrade: true,
-            warnMockInSrc: true,
-            reportNewCapabilities: true,
+  const variant = scenario === 'settings' || scenario === 'onboarding' ? scenario : 'basic';
+  freshRepo(repo, 'web-' + variant, (repo) => {
+    git(repo, ['init', '-q']);
+    writeFileSync(resolve(repo, 'README.md'), 'fixture\n');
+    if (scenario === 'onboarding') {
+      writeFileSync(resolve(repo, 'AGENTS.md'), '# Rules\nUse conventional commits.\n');
+      git(repo, ['add', 'README.md', 'AGENTS.md']);
+    } else if (scenario === 'settings') {
+      writeFileSync(resolve(repo, 'AGENTS.md'), '# Rules\nUse conventional commits.\n');
+      writeFileSync(
+        resolve(repo, 'package.json'),
+        JSON.stringify(
+          { name: 'imported-demo', scripts: { test: 'node -e "process.exit(0)"' } },
+          null,
+          2,
+        ) + '\n',
+      );
+      mkdirSync(resolve(repo, '.baton'), { recursive: true });
+      writeFileSync(
+        resolve(repo, '.baton/policy.json'),
+        JSON.stringify(
+          {
+            immutableEvalPaths: ['tests/eval/**'],
+            protectedPaths: ['src/core/**'],
+            acceptanceTestPaths: ['tests/acceptance/**'],
+            astRules: {
+              blockSuppressions: true,
+              blockEmptyCatch: true,
+              blockSecurityDowngrade: true,
+              warnMockInSrc: true,
+              reportNewCapabilities: true,
+            },
+            requireApprovalOnNewDeps: true,
+            minReviewerIndependence: 'L3',
+            blindCheckRefs: [{ id: 'blind-smoke', contentHash: 'deadbeef12345678' }],
           },
-          requireApprovalOnNewDeps: true,
-          minReviewerIndependence: 'L3',
-          blindCheckRefs: [{ id: 'blind-smoke', contentHash: 'deadbeef12345678' }],
-        },
-        null,
-        2,
-      ) + '\n',
-    );
-    git(repo, ['add', 'README.md', 'AGENTS.md', 'package.json', '.baton/policy.json']);
-  } else {
-    git(repo, ['add', 'README.md']);
-  }
-  git(repo, [
-    '-c',
-    'user.name=Baton fixture',
-    '-c',
-    'user.email=baton@example.invalid',
-    'commit',
-    '-qm',
-    'test: seed web fixture',
-  ]);
-  const store = new Store(resolve(dir, 'control.sqlite'));
+          null,
+          2,
+        ) + '\n',
+      );
+      git(repo, ['add', 'README.md', 'AGENTS.md', 'package.json', '.baton/policy.json']);
+    } else {
+      git(repo, ['add', 'README.md']);
+    }
+    git(repo, [
+      '-c',
+      'user.name=Baton fixture',
+      '-c',
+      'user.email=baton@example.invalid',
+      'commit',
+      '-qm',
+      'test: seed web fixture',
+    ]);
+  });
+  const store = freshStore(dir);
   const projects =
     scenario === 'onboarding' || scenario === 'settings'
       ? []
@@ -250,7 +253,7 @@ export async function startWebFixture(scenario: Scenario = 'busy', port = 0) {
       return t;
     },
     /** A fresh single-use login link. */
-    link: () => host.createOpenLink(owner).url,
+    link: (redirectTo?: string) => host.createOpenLink(owner, { redirectTo }).url,
     close: async () => {
       await host.close();
       store.close();

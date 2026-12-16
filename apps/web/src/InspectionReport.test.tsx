@@ -46,15 +46,23 @@ describe('42.6.1 fixed-commit read-only report', () => {
   it('keeps a clean result read-only, with the exact commits and evidence behind the summary', async () => {
     const { read, onReselect, user } = open();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('本次检查未发现问题');
-    expect(screen.getByText('只读检查')).toBeVisible();
+    expect(screen.getAllByText('只读检查')[0]).toBeVisible();
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+      '概览',
+      '执行记录',
+      '证据',
+      '任务信息',
+    ]);
     expect(screen.getByText('只读报告没有合并权限')).toBeVisible();
     expect(screen.getByText(/独立审查通过/)).toBeVisible();
     expect(screen.getByText('Unit tests')).toBeVisible();
     expect(screen.queryByRole('link')).toBeNull();
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
-      '标为已阅',
-      '重新选择改动',
-    ]);
+    expect(screen.getByRole('button', { name: '标为已阅' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: '重新选择改动' })).toBeEnabled();
+    await user.click(screen.getByRole('tab', { name: '执行记录' }));
+    expect(screen.getByText('检查报告已更新', { selector: 'span' })).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: '任务信息' }));
+    expect(screen.getByText('检查来源')).toBeVisible();
     expect(document.body).not.toHaveTextContent(/签收|入队|推送|帮我修好|DONE/);
     await user.click(screen.getByText('查看所选改动与证据'));
     expect(screen.getByRole('list', { name: '变更文件' })).toHaveTextContent('calc.py');

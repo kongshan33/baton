@@ -10,6 +10,7 @@ import f from '../styles/form.module.css';
 import s from './SettingsView.module.css';
 import t from '../styles/tabs.module.css';
 import { PageHeader } from './PageHeader';
+import { ReturnBanner } from './ReturnBanner';
 import { navigateTabs } from './navigateTabs';
 
 export type SettingsSection = 'checks' | 'deps' | 'policy' | 'git' | 'global';
@@ -408,9 +409,11 @@ export function SettingsView({
 }: SettingsViewProps) {
   const { locale, isEn, setLocale, tr } = useI18n();
   const [section, setSection] = useState<SettingsSection>(initialSection);
+  const [fromChecks, setFromChecks] = useState(false);
 
   useEffect(() => {
     setSection(initialSection);
+    setFromChecks(false);
   }, [initialSection]);
 
   const tabs = useRef<HTMLDivElement>(null);
@@ -742,7 +745,8 @@ export function SettingsView({
     ({ key }) => trialTimeout(trialByKey.get(key), selections[key]) === null,
   );
   const confirmBlocked = cacheBlocks || trialBlocked;
-  function goToSection(next: SettingsSection) {
+  function goToSection(next: SettingsSection, options?: { fromChecks?: boolean }) {
+    setFromChecks(Boolean(options?.fromChecks));
     setSection(next);
     tabs.current?.querySelector<HTMLButtonElement>(`[data-section="${next}"]`)?.focus();
   }
@@ -1274,7 +1278,10 @@ export function SettingsView({
             tabIndex={section === tab.id ? 0 : -1}
             aria-controls="settings-panel"
             aria-selected={section === tab.id}
-            onClick={() => setSection(tab.id)}
+            onClick={() => {
+              setFromChecks(false);
+              setSection(tab.id);
+            }}
           >
             {isEn ? tab.labelEn : tab.label}
           </button>
@@ -1399,7 +1406,7 @@ export function SettingsView({
                   <button
                     type="button"
                     className={b.secondaryCompact}
-                    onClick={() => goToSection('deps')}
+                    onClick={() => goToSection('deps', { fromChecks: true })}
                   >
                     {knownLocks && !cacheReady && !cacheBuilding
                       ? tr('前往构建依赖缓存', 'Go to cache build')
@@ -1785,10 +1792,10 @@ export function SettingsView({
               </button>
             </div>
 
-            {cacheTrials.length > 0 && (
-              <div className={s.actions}>
-                <span className={s.cardDesc}>
-                  {cacheReady
+            {fromChecks && cacheTrials.length > 0 && (
+              <ReturnBanner
+                context={
+                  cacheReady
                     ? tr(
                         '缓存已就绪。请返回检查与提议，重新试跑。',
                         'Cache ready. Return to checks to retry.',
@@ -1796,16 +1803,11 @@ export function SettingsView({
                     : tr(
                         '构建后请刷新状态，等缓存就绪再返回试跑。',
                         'Refresh the status after building. Return to run a trial once the cache is ready.',
-                      )}
-                </span>
-                <button
-                  type="button"
-                  className={b.secondaryCompact}
-                  onClick={() => goToSection('checks')}
-                >
-                  {tr('返回检查与提议', 'Return to checks')}
-                </button>
-              </div>
+                      )
+                }
+                label={tr('返回检查与提议', 'Return to checks')}
+                onReturn={() => goToSection('checks')}
+              />
             )}
 
             {depsLoading && !depsData ? (

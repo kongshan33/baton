@@ -22,7 +22,8 @@ export function Header({
   counts,
   onBell,
   children,
-}: HeaderProps & { children?: ReactNode }) {
+  detailRef,
+}: HeaderProps & { children?: ReactNode; detailRef?: (node: HTMLDivElement | null) => void }) {
   const { tr } = useI18n();
   const needs = counts === undefined ? items?.length : counts?.decisions;
   const added = useArrivals(items ?? null, noticeId);
@@ -39,6 +40,7 @@ export function Header({
   return (
     <header className={s.top} data-connected={connection.connected}>
       {children}
+      {detailRef && <div className={s.slot} ref={detailRef} />}
       <span className={s.title} title={title}>
         {title}
       </span>

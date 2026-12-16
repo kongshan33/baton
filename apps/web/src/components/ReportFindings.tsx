@@ -1,8 +1,30 @@
+import { VerificationRules } from './VerificationRows';
+import { DetailCode, DetailRow, DetailStatus } from './TaskDetail';
+import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import { gateLevels, gateStatuses, ruleLabel } from './gateLabels';
 import type { DeliveryAssurance, ReportCheck, ReportGate } from '../types';
 import type { ReportRedlineItem, TaskReportData } from './ReportView';
 import s from './ReportView.module.css';
+
+export function DisclosureChevron({ className }: { className?: string }) {
+  return (
+    <svg
+      className={cx(s.chevronIcon, className)}
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9 6l6 6-6 6" />
+    </svg>
+  );
+}
 
 export const REDLINE_LABELS: Record<ReportRedlineItem['id'], [string, string]> = {
   no_scope_creep: ['无越界修改', 'No scope creep'],
@@ -100,21 +122,29 @@ export function reviewPoints(report: TaskReportData, criteria: Map<string, strin
 export function GateRows({ gates }: { gates: ReportGate[] }) {
   const { tr } = useI18n();
   return (
-    <div
-      className={s.gates}
-      role="group"
-      aria-label={tr('三道门禁', 'Three gates')}
-      data-testid="report-gates"
-    >
+    <div role="group" aria-label={tr('三道门禁', 'Three gates')} data-testid="report-gates">
       {gates.map(({ gateLevel, status, rules }, index) => (
-        <details key={gateLevel} data-gate-level={gateLevel} className={s.gate}>
-          <summary>
-            <span className={s.gateName}>{tr(`门禁 ${index + 1}`, `Gate ${index + 1}`)}</span>
-            {tr(...gateLevels[gateLevel])}
-            <span className={status === 'PASS' ? s.passed : s.exception}>
+        <DetailRow
+          key={gateLevel}
+          gateLevel={gateLevel}
+          mark={<DetailCode>G{index + 1}</DetailCode>}
+          title={tr(...gateLevels[gateLevel])}
+          value={
+            <DetailStatus
+              tone={
+                status === 'PASS'
+                  ? 'ok'
+                  : status === 'FAIL' || status === 'ERROR'
+                    ? 'bad'
+                    : status === 'SKIPPED'
+                      ? 'sub'
+                      : 'warn'
+              }
+            >
               {tr(...gateStatuses[status])}
-            </span>
-          </summary>
+            </DetailStatus>
+          }
+        >
           {status === 'MISSING' && (
             <p>
               {tr(
@@ -128,202 +158,9 @@ export function GateRows({ gates }: { gates: ReportGate[] }) {
               {tr('纯文档改动，省略语义检查。', 'Semantic checks omitted for documentation only.')}
             </p>
           )}
-          {rules.length > 0 && (
-            <ul>
-              {rules.map((rule) => (
-                <li key={rule.sourceRef}>
-                  <span>{tr(...ruleLabel(rule.ruleId))}</span>
-                  <span>
-                    {rule.status === 'PASS' && (status === 'MISSING' || status === 'BASELINE')
-                      ? tr('原记录通过', 'Recorded pass')
-                      : tr(
-                          ...gateStatuses[
-                            rule.flaky && rule.status === 'PASS' ? 'FLAKY' : rule.status
-                          ],
-                        )}
-                  </span>
-                  {rule.locations.length > 0 && (
-                    <code>
-                      {rule.locations
-                        .map(({ file, line }) => (line == null ? file : file + ':' + line))
-                        .join(' · ')}
-                    </code>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-        </details>
+          <VerificationRules rules={rules} status={status} />
+        </DetailRow>
       ))}
-    </div>
-  );
-}
-
-export function ReportFindings({
-  report,
-  criteria,
-}: {
-  report: TaskReportData;
-  criteria: Map<string, string>;
-}) {
-  const { tr } = useI18n();
-  const a = report.assurance;
-  const acs = a?.acceptance;
-  const labels = checkLabels(tr);
-  const checks = report.checkResults ?? [];
-  const lines = report.redlines ?? [];
-  const failed = lines.filter((line) => line.verdict === 'fail');
-  const points = reviewPoints(report, criteria, tr);
-  const legacy = report.acceptanceTraceability?.items ?? [];
-  const executed = acs?.filter((ac) => ac.basis === 'execution') ?? [];
-  const gates = report.gates ?? [];
-  const unavailable: ReportGate[] = (Object.keys(gateLevels) as ReportGate['gateLevel'][]).map(
-    (gateLevel) => ({ gateLevel, status: 'MISSING', rules: [] }),
-  );
-
-  const outcomes = acs
-    ? [
-        [
-          tr('执行通过', 'Executed and passed'),
-          acs.filter((ac) => ac.basis === 'execution').length,
-        ],
-        [tr('仅审查确认', 'Review only'), acs.filter((ac) => ac.basis === 'review').length],
-        [tr('仅人工确认', 'Manual only'), acs.filter((ac) => ac.basis === 'manual').length],
-        [tr('缺证', 'Unverified'), acs.filter((ac) => ac.basis === 'unknown').length],
-      ]
-    : [
-        [tr('未通过', 'Failed'), legacy.filter((ac) => ac.status === 'fail').length],
-        [
-          tr('缺证', 'Unverified'),
-          legacy.filter((ac) => ac.status === 'unknown' || ac.status === 'missing').length,
-        ],
-        [tr('通过', 'Passed'), legacy.filter((ac) => ac.status === 'pass').length],
-      ];
-  if (!a && !checks.length && !lines.length && !legacy.length && !gates.length) return null;
-  return (
-    <div className={s.findings}>
-      <section aria-label={tr('本次结果', 'Results for this task')} data-testid="report-results">
-        <h2>{tr('本次结果', 'This task')}</h2>
-        {gates.length > 0 ? <GateRows gates={gates} /> : a && <GateRows gates={unavailable} />}
-        <dl className={s.outcomes}>
-          {(a || checks.length > 0) && !gates.length && (
-            <>
-              <dt>{tr('自动检查', 'Checks')}</dt>
-              <dd>
-                {checks.length
-                  ? (['fail', 'unknown', 'baseline', 'pass'] as const).map((status) => {
-                      const hits = checks.filter((c) => c.status === status);
-                      if (!hits.length) return null;
-                      return (
-                        <span key={status} className={status !== 'pass' ? s.attention : undefined}>
-                          {labels[status]} {hits.length}
-                          {status !== 'pass' && (
-                            <>
-                              {' '}
-                              · <code>{hits[0].id}</code>
-                            </>
-                          )}
-                        </span>
-                      );
-                    })
-                  : tr('无可核实记录', 'No verified results')}
-              </dd>
-            </>
-          )}
-          {executed.length > 0 && executed.length <= 2 && (
-            <>
-              <dt>{tr('执行通过', 'Passed tests')}</dt>
-              <dd>
-                {executed.map((ac) => (
-                  <span key={ac.id}>
-                    {ac.text.length > 58 ? ac.text.slice(0, 58) + '…' : ac.text}
-                  </span>
-                ))}
-              </dd>
-            </>
-          )}
-          {(!executed.length || executed.length > 2) && (
-            <>
-              <dt>{tr('验收条件', 'Acceptance')}</dt>
-              <dd>
-                {outcomes
-                  .filter(([, n]) => n)
-                  .map(([label, n]) => label + ' ' + n)
-                  .join(' · ') || tr('无逐项记录', 'No itemized evidence')}
-              </dd>
-            </>
-          )}
-          {lines.length > 0 && (
-            <>
-              <dt>{tr('审查红线', 'Redlines')}</dt>
-              <dd>
-                {failed.length > 0 && (
-                  <span className={s.attention}>
-                    {tr('未通过', 'Failed')} {failed.length}
-                  </span>
-                )}
-                {lines.length > failed.length && (
-                  <span>
-                    {tr('通过', 'Passed')} {lines.length - failed.length}
-                  </span>
-                )}
-              </dd>
-            </>
-          )}
-        </dl>
-      </section>
-      {(a || points.length > 0) && (
-        <section data-testid="report-review-focus" className={s.focus}>
-          <h2>{tr('人工审查重点', 'Where to review')}</h2>
-          {report.reviewerIndependence && report.reviewerIndependence !== 'L3' && (
-            <p className={s.attention}>
-              {tr(
-                '未证实模型族不同。若要求 L3，需补审。',
-                'Different model families unconfirmed. If release requires L3, obtain a cross-family review first.',
-              )}
-            </p>
-          )}
-          {points.length ? (
-            <ul>
-              {points.slice(0, 3).map(({ reason, behavior, files }, i) => (
-                <li key={i}>
-                  <span className={s.reason}>{reason}</span>
-                  <div>
-                    <strong>
-                      {Array.from(behavior).length > 72
-                        ? Array.from(behavior).slice(0, 72).join('') + '…'
-                        : behavior}
-                    </strong>
-                    {files.length ? (
-                      <code>
-                        {files[0]}
-                        {files.length > 1 && ' +' + (files.length - 1)}
-                      </code>
-                    ) : (
-                      <span>{tr('未定位到文件', 'No file mapping')}</span>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>
-              {tr(
-                '无逐项文件定位，请对照任务差异核查。',
-                'No criterion-to-file mapping. Review the task diff.',
-              )}
-            </p>
-          )}
-          {points.length > 3 && (
-            <p>
-              {tr(
-                `另有 ${points.length - 3} 项，详见下方记录`,
-                `${points.length - 3} more in the records below`,
-              )}
-            </p>
-          )}
-        </section>
-      )}
     </div>
   );
 }
@@ -335,15 +172,22 @@ export function CheckReceipts({ checks }: { checks: ReportCheck[] }) {
   return (
     <details className={s.more} open={checks.some((c) => c.status !== 'pass')}>
       <summary>
-        {tr('自动检查结果', 'Check results')} <span className={s.summaryMeta}>{checks.length}</span>
+        <span className={s.summaryTitle}>{tr('自动检查结果', 'Check results')}</span>
+        <span className={s.summaryCount}>{checks.length}</span>
+        <DisclosureChevron />
       </summary>
-      <ul>
-        {checks.map(({ id, status, sourceRef }) => (
-          <li key={id}>
-            {labels[status]} · {id} <code>{sourceRef}</code>
-          </li>
-        ))}
-      </ul>
+      <div className={s.disclosureBody}>
+        <ul className={s.cleanList}>
+          {checks.map(({ id, status, sourceRef }) => (
+            <li key={id}>
+              <span>
+                {labels[status]} · {id}
+              </span>
+              {sourceRef && <code>{sourceRef}</code>}
+            </li>
+          ))}
+        </ul>
+      </div>
     </details>
   );
 }

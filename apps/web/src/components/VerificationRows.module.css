@@ -1,0 +1,92 @@
+.rules {
+  list-style: none;
+  margin: 0;
+  padding: 0 15px;
+  border-radius: 12px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  container: rules / inline-size;
+}
+.rules li {
+  padding-block: 3px;
+}
+.rules li + li {
+  border-top: 1px solid var(--line);
+}
+.rule > summary {
+  margin-inline: -8px;
+  padding: 12px 8px;
+  min-height: 46px;
+  gap: 9px;
+}
+.ruleName {
+  min-width: 0;
+  flex: 1;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 22px;
+}
+.rule > summary > span:nth-child(2) {
+  max-width: 40%;
+  text-align: right;
+}
+.subtitle {
+  display: block;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 20px;
+  font-weight: 400;
+  margin-top: 3px;
+}
+.technical {
+  display: grid;
+  gap: 9px;
+  padding: 0 0 14px;
+  color: var(--sub);
+  font-size: 12px;
+  line-height: 20px;
+  user-select: text;
+}
+.technical > div {
+  display: grid;
+  grid-template-columns: minmax(52px, 18%) minmax(0, 1fr);
+  align-items: baseline;
+  gap: 8px;
+}
+.technical code {
+  color: var(--ink);
+}
+.technical p,
+.reason,
+.file {
+  font-size: 13px;
+  line-height: 22px;
+  font-weight: 400;
+  color: var(--sub);
+}
+.reason {
+  display: block;
+  margin-top: 4px;
+}
+.file {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  margin-top: 4px;
+}
+.file code {
+  color: var(--ink);
+}
+.file svg {
+  align-self: flex-start;
+  margin-top: 4px;
+}
+@container rules (max-width: 330px) {
+  .technical > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+  .rule > summary {
+    gap: 6px;
+  }
+}

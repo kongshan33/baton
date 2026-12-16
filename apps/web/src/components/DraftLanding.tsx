@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { api, ApiError } from '../api';
 import { ACTION_TIMEOUT_MS, useAction } from '../hooks/useAction';
+import { useDetourBack } from '../hooks/useConsolePage';
 import { useI18n } from '../i18n';
 import { stateLabel, taskUrl } from '../model';
 import { readConsolePage, type ConsolePage } from '../navigate';
@@ -13,7 +14,9 @@ import type {
 } from '../types';
 import { AgentFleet } from './AgentFleet';
 import { ErrorLine } from './Message';
+import { ReturnBanner } from './ReturnBanner';
 import { SettingsView } from './SettingsView';
+import { TaskHeaderSlot, useHeaderTitle } from './TaskHeaderSlot';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
 import s from './DraftLanding.module.css';
@@ -124,6 +127,19 @@ export function DraftWorkspace({
 }) {
   const { tr, locale } = useI18n();
   const [repair, setRepair] = useState<Settings | { kind: 'agents' }>();
+  const headerSlot = useContext(TaskHeaderSlot);
+  const back = useCallback(() => {
+    setRepair(undefined);
+    onRefresh();
+  }, [onRefresh]);
+  useHeaderTitle(
+    repair?.kind === 'agents'
+      ? tr('Agent 舰队', 'Agent Fleet')
+      : repair?.kind === 'settings'
+        ? `${tr('设置', 'Settings')} · ${project.name}`
+        : null,
+  );
+  useDetourBack(!!repair, back);
   const result = useLandingRead<DraftProgress>('draft_resolve', handoff);
   if (handoff) {
     if (!result) return <p role="status">{tr('正在核对草稿版本…', 'Checking draft version…')}</p>;
@@ -158,21 +174,24 @@ export function DraftWorkspace({
       );
     }
   }
-  const back = () => {
-    setRepair(undefined);
-    onRefresh();
-  };
   return (
     <>
       <div hidden={!!repair}>
-        {children((area, href) =>
-          setRepair(area === 'agents' ? { kind: 'agents' } : settingsPage(project.id, href)),
-        )}
+        <TaskHeaderSlot.Provider value={repair ? null : headerSlot}>
+          {children((area, href) =>
+            setRepair(area === 'agents' ? { kind: 'agents' } : settingsPage(project.id, href)),
+          )}
+        </TaskHeaderSlot.Provider>
       </div>
       {repair && (
-        <button className={b.secondary} type="button" onClick={back}>
-          {tr('返回草稿并重新检查', 'Return to draft and recheck')}
-        </button>
+        <ReturnBanner
+          context={tr(
+            '来自当前草稿 · 调整完成后返回并重新核对启动条件。',
+            'From current draft · Return to recheck start readiness after changes.',
+          )}
+          label={tr('返回草稿并重新检查', 'Return to draft and recheck')}
+          onReturn={back}
+        />
       )}
       {repair?.kind === 'agents' && (
         <AgentFleet
@@ -192,7 +211,7 @@ export function DraftWorkspace({
           proposalId={repair.proposalId}
           ecosystem={repair.ecosystem}
           lockfileHash={repair.lockfileHash}
-          onBack={back}
+          onBack={onBack}
           onChanged={onRefresh}
         />
       )}

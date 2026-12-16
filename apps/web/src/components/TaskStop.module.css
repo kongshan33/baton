@@ -4,6 +4,16 @@
   overflow-wrap: anywhere;
 }
 
+.embedded {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.embedded ol {
+  background: var(--surface);
+}
+
 .card h2 {
   margin: 0;
   font-size: var(--text-xl);

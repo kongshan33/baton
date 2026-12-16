@@ -1,8 +1,10 @@
 import type { ReactNode, Ref } from 'react';
+import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import { allTasksUrl } from '../model';
 import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
+import m from '../styles/motion.module.css';
 import type {
   TodayDraft,
   TodayNeed,
@@ -12,10 +14,21 @@ import type {
   TodaySection,
   TodayViewControl,
 } from '../types';
-import { Skeleton } from './Skeleton';
-import { DecisionRow } from './NeedsYou';
+import { DecisionDeck } from './NeedsYou';
 import { ProcessingRow } from './RunningTasks';
+import {
+  CheckCircleIcon,
+  ChevronRightIcon,
+  DocumentIcon,
+  DraftIcon,
+  WarningOutlineIcon,
+} from './StatusIcons';
 import s from './TodaySections.module.css';
+
+export type RenderTodayView = (
+  control: TodayViewControl,
+  options?: { compact?: boolean },
+) => ReactNode;
 
 interface ListProps {
   projection: TodayProjection;
@@ -23,7 +36,7 @@ interface ListProps {
   loading?: TodaySection | null;
   disabled?: boolean;
   onResult: (item: TodayResult) => void;
-  renderView?: (control: TodayViewControl) => ReactNode;
+  renderView?: RenderTodayView;
 }
 interface Props extends ListProps {
   headingRef?: Ref<HTMLHeadingElement>;
@@ -40,12 +53,14 @@ function Group({
   section,
   title,
   headingRef,
+  bare,
   children,
 }: {
   list: ListProps;
   section: TodaySection;
   title: string;
   headingRef?: Ref<HTMLHeadingElement>;
+  bare?: boolean;
   children: ReactNode;
 }) {
   const { tr } = useI18n();
@@ -58,12 +73,18 @@ function Group({
     <section className={s.group} aria-labelledby={id}>
       <h2 id={id} ref={headingRef} tabIndex={-1}>
         {title}
-        <span className={s.count}>{count}</span>
+        <span className={cx(s.count, section === 'decisions' && s.countWarn)}>{count}</span>
       </h2>
       {page?.items.length ? (
-        <ul className={s.list}>{children}</ul>
+        bare ? (
+          children
+        ) : (
+          <ul className={s.list}>{children}</ul>
+        )
       ) : (
-        <p role="status">{tr('列表未加载，请刷新。', 'List unavailable. Refresh to retry.')}</p>
+        <p className={a.callout} role="status">
+          {tr('列表未加载，请刷新。', 'List unavailable. Refresh to retry.')}
+        </p>
       )}
       {page?.nextCursor && (
         <button
@@ -79,30 +100,13 @@ function Group({
   );
 }
 
-function DocumentIcon() {
-  return (
-    <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M4 2h8l4 4v12H4zM12 2v5h4M7 10h5m-5 3h3" />
-    </svg>
-  );
-}
-
 function ResultRow({ item, list }: { item: TodayResult; list: ListProps }) {
   const { tr } = useI18n();
   const inspection = item.kind === 'inspection';
   const invalid = !inspection && item.invalidReason;
   return (
     <li className={s.row}>
-      {inspection ? (
-        <DocumentIcon />
-      ) : invalid ? (
-        <span aria-hidden="true" className={a.warningIcon} />
-      ) : (
-        <svg className={s.check} viewBox="0 0 20 20" aria-hidden="true">
-          <circle cx="10" cy="10" r="8" />
-          <path d="m6.5 10 2.5 2.5 4.5-5" />
-        </svg>
-      )}
+      {inspection ? <DocumentIcon /> : invalid ? <WarningOutlineIcon /> : <CheckCircleIcon />}
       <div className={s.entry}>
         <div className={s.content}>
           <strong>{item.title}</strong>
@@ -117,7 +121,7 @@ function ResultRow({ item, list }: { item: TodayResult; list: ListProps }) {
           {invalid && <p className={s.invalid}>{invalid}</p>}
         </div>
         <div className={s.actions}>
-          {item.view && list.renderView?.(item.view)}
+          {item.view && list.renderView?.(item.view, { compact: true })}
           <button
             type="button"
             className={s.open}
@@ -125,6 +129,7 @@ function ResultRow({ item, list }: { item: TodayResult; list: ListProps }) {
             onClick={() => list.onResult(item)}
           >
             {inspection || invalid ? tr('查看', 'View') : tr('验收', 'Review')}
+            <ChevronRightIcon />
           </button>
         </div>
       </div>
@@ -150,11 +155,44 @@ export function SavedResults(list: ListProps) {
   );
 }
 
+/** Structured section skeleton matching Today's stacked deck and list card geometry. */
 export function TodayLoading() {
   const { tr } = useI18n();
   return (
-    <div className={s.sections}>
-      <Skeleton rows={2} label={tr('正在加载今天的事项…', 'Loading today’s items…')} />
+    <div className={s.sections} role="status">
+      <span className={m.srOnly}>{tr('正在加载今天的事项…', 'Loading today’s items…')}</span>
+      <div className={s.skelGroup} aria-hidden="true">
+        <span className={s.skelHeading} />
+        <div className={s.skelDeck}>
+          <div className={s.skelLayer} />
+          <div className={s.skelCard}>
+            <div className={s.skelCardHead}>
+              <span className={s.skelBadge} />
+              <span className={s.skelTitle} />
+            </div>
+            <span className={s.skelSub} />
+            <div className={s.skelCardActs}>
+              <span className={s.skelPrimary} />
+              <span className={s.skelGhost} />
+            </div>
+          </div>
+        </div>
+      </div>
+      <div className={s.skelGroup} aria-hidden="true">
+        <span className={s.skelHeadingShort} />
+        <div className={s.skelList}>
+          {[0, 1].map((index) => (
+            <div key={index} className={s.skelRow}>
+              <span className={s.skelIcon} />
+              <div className={s.skelLines}>
+                <span className={index === 0 ? s.skelLineWide : s.skelLineMid} />
+                <span className={s.skelLineSub} />
+              </div>
+              <span className={s.skelAction} />
+            </div>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }
@@ -169,7 +207,12 @@ export function TodaySections(props: Props) {
   );
   return (
     <div className={s.sections}>
-      {disabled && <p role="status">{tr('正在核对最新事项…', 'Checking for updates…')}</p>}
+      {disabled && (
+        <div className={s.syncing} role="status">
+          <span className={m.srOnly}>{tr('正在核对最新事项…', 'Checking for updates…')}</span>
+          <span className={m.activity} aria-hidden="true" />
+        </div>
+      )}
       <Group
         list={props}
         section="drafts"
@@ -178,7 +221,7 @@ export function TodaySections(props: Props) {
       >
         {sections.drafts?.items.map((item) => (
           <li key={item.key} className={s.row}>
-            <DocumentIcon />
+            <DraftIcon />
             <div className={s.entry}>
               <div className={s.content}>
                 <strong>{item.title}</strong>
@@ -191,6 +234,7 @@ export function TodaySections(props: Props) {
                 onClick={() => onDraft(item)}
               >
                 {tr('继续', 'Continue')}
+                <ChevronRightIcon />
               </button>
             </div>
           </li>
@@ -201,16 +245,16 @@ export function TodaySections(props: Props) {
         section="decisions"
         title={tr('需要你决定', 'Needs your decision')}
         headingRef={first === 'decisions' ? headingRef : undefined}
+        bare
       >
-        {sections.decisions?.items.map((row) => (
-          <DecisionRow
-            key={row.key}
-            row={row}
-            onNeed={onNeed}
-            disabled={disabled}
-            renderView={props.renderView}
-          />
-        ))}
+        <DecisionDeck
+          items={sections.decisions?.items ?? []}
+          totalCount={counts.decisions}
+          totalCards={counts.decisionCards}
+          disabled={disabled}
+          onNeed={onNeed}
+          renderView={props.renderView}
+        />
       </Group>
       <Group
         list={props}

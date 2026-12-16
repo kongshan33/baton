@@ -10,7 +10,6 @@ import { buildConsolePageUrl, type RepairOrigin } from '../navigate';
 import { isRepairDraft, matchesOrigin, repairDraftBlock, validOrigin } from './repairEligibility';
 import { tr as trStatic, useI18n, type Locale } from '../i18n';
 import b from '../styles/button.module.css';
-import p from '../styles/page.module.css';
 import type {
   DraftStartMode,
   DraftViewData,
@@ -23,10 +22,11 @@ import { DeveloperModelSelector } from './DeveloperModelSelector';
 import { DraftChanges } from './DraftChanges';
 import { DraftContractCard } from './DraftContractCard';
 import { DraftDiscussion } from './DraftDiscussion';
+import { DraftTaskDetail } from './DraftTaskDetail';
+import { SubpageTopline, TaskReadState } from './TaskDetail';
 import { DraftQuestionCard } from './DraftQuestionCard';
 import { DraftSummary, draftModeAvailable, hasDraftAssessment } from './DraftSummary';
 import { ErrorLine } from './Message';
-import { Skeleton } from './Skeleton';
 import s from './DraftView.module.css';
 
 interface Props {
@@ -37,6 +37,8 @@ interface Props {
   localOwner?: boolean;
   repairOrigin?: RepairOrigin;
   onBack: () => void;
+  backText?: string;
+  backLabel?: string;
   onStarted: (taskId: string) => void;
   onNavigate?: (href: string) => void;
   onRevisionAccepted?: () => void;
@@ -77,6 +79,8 @@ export function DraftView({
   taskId,
   project,
   onBack,
+  backText,
+  backLabel,
   onStarted,
   onNavigate,
   expectedRevision,
@@ -88,6 +92,7 @@ export function DraftView({
 }: Props) {
   const { locale, tr } = useI18n();
   const client = useQueryClient();
+  const [managing, setManaging] = useState(false);
   const [talkOpen, setTalkOpen] = useState(false);
   const [input, setInput] = useState<Input | null>(null);
   const [conflict, setConflict] = useState<DraftViewData | null>(null);
@@ -230,6 +235,7 @@ export function DraftView({
       !draft.task.scopePaths?.length &&
       !draft.task.acceptance.length
     ) {
+      setManaging(true);
       setInput({ kind: 'editor', before: draft, value: '' });
     }
   }, [draft, repair, writable]);
@@ -246,31 +252,36 @@ export function DraftView({
       (draftQuery.error instanceof ApiError && [401, 403].includes(draftQuery.error.status)));
   if (!draft || denied)
     return (
-      <div className={s.page} data-testid="draft-view">
-        <button type="button" className={p.back} onClick={onBack}>
-          {tr('← 今天', '← Today')}
-        </button>
-        {denied ? (
-          <ErrorLine
-            text={tr(
-              '请由项目所有者从本地指挥台查看关联修复。',
-              'Open this linked repair in the local console as project owner.',
-            )}
-          />
-        ) : draftQuery.error ? (
-          <ErrorLine
-            text={
-              initialRevision
-                ? tr(
-                    '链接已失效或无权访问。请从菜单栏进入指挥台，选择原项目，在「全部任务」按短号找回草稿。',
-                    'This link expired or access was denied. Open the console from the menu bar, choose the original project and find the draft by short ID in All tasks.',
-                  )
-                : draftQuery.error.message
-            }
-          />
-        ) : (
-          <Skeleton label={tr('正在读取草稿…', 'Loading draft…')} />
-        )}
+      <div data-testid="draft-view">
+        <TaskReadState
+          mode={denied ? 'denied' : draftQuery.error ? 'error' : 'loading'}
+          onBack={onBack}
+          backText={backText}
+          backLabel={backLabel}
+          onRetry={draftQuery.error && !denied ? () => void refreshDraft() : undefined}
+          title={
+            denied
+              ? tr('无法查看关联修复草稿', 'Linked repair unavailable')
+              : draftQuery.error
+                ? tr('暂时无法读取草稿', 'Could not read draft')
+                : tr('正在读取草稿', 'Reading draft')
+          }
+          message={
+            denied
+              ? tr(
+                  '请由项目所有者从本地指挥台查看关联修复。',
+                  'Open this linked repair in the local console as project owner.',
+                )
+              : draftQuery.error
+                ? initialRevision
+                  ? tr(
+                      '链接已失效或无权访问。请从菜单栏进入指挥台，选择原项目，在「全部任务」按短号找回草稿。',
+                      'This link expired or access was denied. Open the console from the menu bar, choose the original project and find the draft by short ID in All tasks.',
+                    )
+                  : draftQuery.error.message
+                : undefined
+          }
+        />
       </div>
     );
 
@@ -292,6 +303,7 @@ export function DraftView({
       return;
     }
     if (!draft || !canInput(kind)) return;
+    setManaging(true);
     setInput({ kind, value: value ?? '', before: input?.before ?? draft });
     setSaved(null);
   }
@@ -346,13 +358,133 @@ export function DraftView({
     answer.state === 'open' &&
     answer.taskId === taskId &&
     answer.specVersion === draft.task.specVersion;
+  const loadError = (
+    <>
+      {draftQuery.error && (
+        <div role="alert" className={s.unavailCard}>
+          {tr(
+            '未能刷新草稿，已暂停修改和启动。',
+            'Could not refresh the draft. Changes and start are paused.',
+          )}
+          <button type="button" className={b.secondary} onClick={() => void refreshDraft()}>
+            {tr('重新读取', 'Reload')}
+          </button>
+        </div>
+      )}
+    </>
+  );
+  const startReceipt = (
+    <>
+      {startAccepted && isDraft && (
+        <p role="status">
+          {tr(
+            '已收到启动回执，等待读取任务状态。',
+            'Start acknowledged. Waiting for current task status.',
+          )}
+          <button
+            type="button"
+            className={b.ghostCompact}
+            disabled={draftQuery.isFetching}
+            onClick={() => void refreshDraft()}
+          >
+            {tr('查询任务状态', 'Check task status')}
+          </button>
+        </p>
+      )}
+    </>
+  );
+  const outcome = (
+    <>
+      <ErrorLine text={decision.error} />
+      {decision.retry && (
+        <button
+          type="button"
+          className={b.secondary}
+          disabled={
+            decision.pending ||
+            !canWrite ||
+            (repair &&
+              (!writable ||
+                draftQuery.isFetching ||
+                !!draftQuery.error ||
+                !!repairProblem ||
+                !draftModeAvailable(draft, 'confirm') ||
+                decision.retryRevision !== draft.revision ||
+                decision.retryDigest !== link?.repairDigest))
+          }
+          onClick={() => void decision.retry?.()}
+        >
+          {tr('结果未知，按原请求重试', 'Outcome unknown. Retry original request')}
+        </button>
+      )}
+    </>
+  );
+
+  function confirmStart() {
+    if (draft && canStart('confirm'))
+      void decision.send(draft, 'tasks_draft_start', { mode: 'confirm' });
+  }
+  const ready =
+    writable &&
+    !repair &&
+    !input &&
+    !stale &&
+    (draft.coordinatorProgress.status === 'ok' || draft.coordinatorProgress.status === 'idle') &&
+    draftModeAvailable(draft, 'confirm');
+  if (ready && !managing) {
+    return (
+      <div data-testid="draft-view">
+        <DraftTaskDetail
+          key={draft.revision}
+          project={project}
+          draft={draft}
+          updatedAt={draftQuery.dataUpdatedAt}
+          disabled={!canStart('confirm')}
+          onBack={onBack}
+          backText={backText}
+          backLabel={backLabel}
+          onRepair={onRepair}
+          onNavigate={navigate}
+          onStart={confirmStart}
+          onManage={(action) => {
+            setManaging(true);
+            if (action === 'edit') edit('editor', '');
+            if (action === 'discuss') setTalkOpen(true);
+            if (action === 'discard') setConfirmDiscard(true);
+          }}
+        >
+          {loadError}
+          {outcome}
+          {startReceipt}
+        </DraftTaskDetail>
+      </div>
+    );
+  }
   return (
     <div className={s.page} data-testid="draft-view">
+      {ready && managing ? (
+        <SubpageTopline
+          taskId={draft.handoff?.shortId || taskId}
+          sectionLabel={tr('编辑草稿', 'Edit draft')}
+          backText={tr('任务详情', 'Task details')}
+          backLabel={tr('返回任务详情', 'Back to task details')}
+          onBack={() => {
+            if (blocked) return;
+            setManaging(false);
+            setTalkOpen(false);
+          }}
+        />
+      ) : (
+        <SubpageTopline
+          taskId={draft.handoff?.shortId || taskId}
+          sectionLabel={repair ? tr('关联修复', 'Linked repair') : tr('任务草稿', 'Task draft')}
+          backText={backText}
+          backLabel={backLabel}
+          onBack={onBack}
+        />
+      )}
       <div className={s.topRow}>
         <div className={s.topActs}>
-          <button type="button" className={p.back} onClick={onBack}>
-            {tr('← 今天', '← Today')}
-          </button>
           <span className={s.tag}>
             {isDraft
               ? repair
@@ -377,7 +509,10 @@ export function DraftView({
                 state={investigate.state}
                 disabled={blocked}
                 error={investigate.error}
-                onClick={() => void investigate.run('stop')}
+                onClick={() => {
+                  setManaging(true);
+                  void investigate.run('stop');
+                }}
               >
                 {tr('停止自动整理', 'Stop auto-drafting')}
               </ActionButton>
@@ -416,17 +551,7 @@ export function DraftView({
           </div>
         )}
       </div>
-      {draftQuery.error && (
-        <div role="alert" className={s.unavailCard}>
-          {tr(
-            '未能刷新草稿，已暂停修改和启动。',
-            'Could not refresh the draft. Changes and start are paused.',
-          )}
-          <button type="button" className={b.secondary} onClick={() => void refreshDraft()}>
-            {tr('重新读取', 'Reload')}
-          </button>
-        </div>
-      )}
+      {loadError}
       {before && <DraftChanges before={before} current={draft} conflict={stale} />}
       {changed && !manualEditOpen && (
         <div className={s.barActs}>
@@ -464,22 +589,7 @@ export function DraftView({
           </button>
         </div>
       )}
-      {startAccepted && isDraft && (
-        <p role="status">
-          {tr(
-            '已收到启动回执，等待读取任务状态。',
-            'Start acknowledged. Waiting for current task status.',
-          )}
-          <button
-            type="button"
-            className={b.ghostCompact}
-            disabled={draftQuery.isFetching}
-            onClick={() => void refreshDraft()}
-          >
-            {tr('查询任务状态', 'Check task status')}
-          </button>
-        </p>
-      )}
+      {startReceipt}
       <div
         className={cx(s.layout, !talkOpen && s.layoutSingle)}
         onFocus={(event) => {
@@ -605,28 +715,7 @@ export function DraftView({
         )}
       </div>
       <div ref={actionBar} className={s.bar} data-testid="draft-action-bar">
-        <ErrorLine text={decision.error} />
-        {decision.retry && (
-          <button
-            type="button"
-            className={b.secondary}
-            disabled={
-              decision.pending ||
-              !canWrite ||
-              (repair &&
-                (!writable ||
-                  draftQuery.isFetching ||
-                  !!draftQuery.error ||
-                  !!repairProblem ||
-                  !draftModeAvailable(draft, 'confirm') ||
-                  decision.retryRevision !== draft.revision ||
-                  decision.retryDigest !== link?.repairDigest))
-            }
-            onClick={() => void decision.retry?.()}
-          >
-            {tr('结果未知，按原请求重试', 'Outcome unknown. Retry original request')}
-          </button>
-        )}
+        {outcome}
         <div className={s.barIn}>
           <div className={s.reasons} role="status">
             {!writable ? (
@@ -710,8 +799,8 @@ export function DraftView({
                   }}
                 >
                   {link?.reportVersion
-                    ? tr('回到原报告', 'Back to report')
-                    : tr('回到原检查', 'Back to inspection')}
+                    ? tr('返回原报告', 'Back to report')
+                    : tr('返回原检查', 'Back to inspection')}
                 </a>
               )
             ) : (
@@ -740,7 +829,7 @@ export function DraftView({
               type="button"
               className={b.primary}
               disabled={!canStart('confirm')}
-              onClick={() => void decision.send(draft, 'tasks_draft_start', { mode: 'confirm' })}
+              onClick={confirmStart}
             >
               {repair
                 ? tr('确认并启动修复', 'Confirm and start repair')

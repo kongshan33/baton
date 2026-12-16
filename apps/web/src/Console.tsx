@@ -20,14 +20,21 @@ import { AgentFleet } from './components/AgentFleet';
 import { PolicyBanner } from './components/PolicyBanner';
 import { PolicyDiffDrawer } from './components/PolicyDiffDrawer';
 import { ReportView } from './components/ReportView';
+import { ReturnBanner } from './components/ReturnBanner';
 import { RunningTasks } from './components/RunningTasks';
 import { OriginalRequest, ReturnToRequest } from './components/OriginalRequest';
-import { RunningView } from './components/RunningView';
+import {
+  RunningView,
+  isPendingHumanAcceptanceDetail,
+  type RunningTaskDetail,
+} from './components/RunningView';
+import { TaskReadState } from './components/TaskDetail';
 import { TodayLoading, TodaySections, SavedResults } from './components/TodaySections';
 import { TodayViewActions } from './components/TodayViewActions';
 import { SettingsView } from './components/SettingsView';
 import { useRescueFocus } from './hooks/useRescueFocus';
 import { useAction } from './hooks/useAction';
+import type { OpenPage } from './hooks/useConsolePage';
 import { useHomeReaction } from './hooks/useBatonReaction';
 import { useTodayEvents } from './hooks/useTodayEvents';
 import { useTodayProjection } from './hooks/useTodayProjection';
@@ -43,6 +50,7 @@ import {
   type ConsolePage,
 } from './navigate';
 import { useI18n } from './i18n';
+import a from './styles/alert.module.css';
 import b from './styles/button.module.css';
 import { needEntryId } from './components/deliveryStatus';
 import { validBlockNotice } from './components/mergeRecovery';
@@ -60,12 +68,50 @@ import type {
 
 interface Props {
   page: ConsolePage;
+  previousPage?: ConsolePage | null;
   sessionUnavailable?: boolean;
-  openPage: (page: ConsolePage, replace?: boolean) => void;
+  openPage: OpenPage;
   identity: IdentityView;
   scope: string;
   projects: ProjectView[];
   project: ProjectView;
+}
+function pageBackLabel(
+  page: ConsolePage,
+  tr: (zh: string, en: string) => string,
+): { text: string; label: string } {
+  switch (page.kind) {
+    case 'all-tasks':
+      return { text: tr('全部任务', 'All tasks'), label: tr('返回全部任务', 'Back to All tasks') };
+    case 'merge':
+      return {
+        text: tr('合并队列', 'Merge queue'),
+        label: tr('返回合并队列', 'Back to Merge queue'),
+      };
+    case 'report':
+      return {
+        text: tr('任务汇报', 'Task report'),
+        label: tr('返回任务汇报', 'Back to Task report'),
+      };
+    case 'running':
+      return {
+        text: tr('任务详情', 'Task details'),
+        label: tr('返回任务详情', 'Back to task details'),
+      };
+    case 'draft':
+      return { text: tr('任务草稿', 'Task draft'), label: tr('返回任务草稿', 'Back to draft') };
+    case 'inspect':
+      return { text: tr('原检查', 'Inspection'), label: tr('返回原检查', 'Back to inspection') };
+    case 'inspection':
+      return { text: tr('原报告', 'Report'), label: tr('返回原报告', 'Back to report') };
+    case 'onboarding':
+      return {
+        text: tr('添加项目', 'Add project'),
+        label: tr('返回添加项目', 'Back to Add project'),
+      };
+    default:
+      return { text: tr('今天', 'Today'), label: tr('返回今天', 'Back to Today') };
+  }
 }
 function pageKindForStatus(status: string | undefined): 'draft' | 'report' | 'running' {
   if (status === 'DRAFT') return 'draft';
@@ -115,6 +161,7 @@ export function Console({
   projects,
   project,
   page,
+  previousPage = null,
   openPage,
   sessionUnavailable,
 }: Props) {
@@ -337,8 +384,31 @@ export function Console({
       },
     },
   );
+  const hasPendingHumanAcceptance = useCallback(
+    (taskId: string) =>
+      Boolean(
+        needs?.some((item) => item.taskId === taskId && item.kind === 'human_acceptance') &&
+          !needs?.some((item) => item.taskId === taskId && item.kind !== 'human_acceptance'),
+      ),
+    [needs],
+  );
+  const redirectRunningToReport =
+    page.kind === 'running' &&
+    (!page.need || page.need.kind === 'human_acceptance') &&
+    hasPendingHumanAcceptance(page.taskId);
+  useEffect(() => {
+    if (!redirectRunningToReport || page.kind !== 'running') return;
+    openPage(
+      { kind: 'report', taskId: page.taskId, ...(page.need ? { need: page.need } : {}) },
+      true,
+    );
+  }, [redirectRunningToReport, page, openPage]);
   const openTask = useCallback(
     (taskId: string) => {
+      if (hasPendingHumanAcceptance(taskId)) {
+        openPage({ kind: 'report', taskId });
+        return;
+      }
       const found = data?.tasks.find((t) => t.id === taskId);
       if (found) {
         openPage({ kind: pageKindForStatus(found.status), taskId });
@@ -346,7 +416,7 @@ export function Console({
         openPage({ kind: 'task', taskId });
       }
     },
-    [data, openPage],
+    [data, hasPendingHumanAcceptance, openPage],
   );
   useEffect(() => {
     if (page.kind !== 'task') return;
@@ -354,6 +424,10 @@ export function Console({
     // current item, preserving the request even if today's task row is stale.
     if (page.need) {
       if (originItem) openPage(readConsolePage(needHref(originItem).split('?')[1]), true);
+      return;
+    }
+    if (hasPendingHumanAcceptance(page.taskId)) {
+      openPage({ kind: 'report', taskId: page.taskId }, true);
       return;
     }
     const found = data?.tasks.find((t) => t.id === page.taskId);
@@ -365,13 +439,13 @@ export function Console({
       return;
     }
     let cancelled = false;
-    void api<{ task?: { status?: string } }>('tasks_get', { taskId: page.taskId })
+    void api<Partial<RunningTaskDetail>>('tasks_get', { taskId: page.taskId })
       .then((res) => {
         if (cancelled) return;
-        openPage(
-          { kind: pageKindForStatus(res?.task?.status), taskId: page.taskId, need: page.need },
-          true,
-        );
+        const kind = isPendingHumanAcceptanceDetail(res, page.taskId)
+          ? 'report'
+          : pageKindForStatus(res?.task?.status);
+        openPage({ kind, taskId: page.taskId, need: page.need }, true);
       })
       .catch(() => {
         if (cancelled) return;
@@ -380,7 +454,7 @@ export function Console({
     return () => {
       cancelled = true;
     };
-  }, [data, page, openPage, originItem]);
+  }, [data, hasPendingHumanAcceptance, page, openPage, originItem]);
   const navigateLocalHref = useCallback(
     (href: string) => {
       if (href.startsWith('/?') || href.startsWith('?') || href === '/') {
@@ -462,9 +536,10 @@ export function Console({
         canSelect: isOwner,
       });
   };
-  const renderView = (control: TodayViewControl) => (
+  const renderView = (control: TodayViewControl, options?: { compact?: boolean }) => (
     <TodayViewActions
       control={control}
+      compact={options?.compact}
       disabled={
         !canWrite ||
         today.isFetching ||
@@ -473,6 +548,7 @@ export function Console({
       }
     />
   );
+  const initialTodayLoading = !unavailable && (!data || (!legacyToday && !items));
   const list = projection
     ? { projection, onMore, loading, onResult, renderView, disabled: !current }
     : undefined;
@@ -526,7 +602,7 @@ export function Console({
       heading.current?.focus({ preventScroll: true });
       heading.current?.scrollIntoView?.({ block: 'start' });
     }
-  }, [page, !!data]);
+  }, [page, !!data, current]);
   const mergeNeeds =
     needs?.filter(
       (item) => item.taskId && new URLSearchParams(item.link.split('?')[1]).get('view') === 'merge',
@@ -536,6 +612,38 @@ export function Console({
     (data?.mergeQueue?.length ?? 0) +
     mergeNeeds.filter((item) => !queuedTasks.has(item.taskId!)).length;
   // A draft or quick input may contain the only copy of unsaved text.
+  const detailBackPage: ConsolePage =
+    previousPage &&
+    ['all-tasks', 'merge', 'report', 'running', 'draft', 'inspect', 'inspection', 'home'].includes(
+      previousPage.kind,
+    )
+      ? previousPage
+      : { kind: 'home' };
+  const detailBack = {
+    onBack: () => openPage(detailBackPage),
+    ...pageBackLabel(detailBackPage, tr),
+  };
+  const mergeFocused = Boolean(
+    page.kind === 'merge' && (page.entry || page.originTaskId || originItem),
+  );
+  const mergeBackPage: ConsolePage | null = !mergeFocused
+    ? null
+    : previousPage && ['report', 'running', 'all-tasks', 'home'].includes(previousPage.kind)
+      ? previousPage
+      : page.kind === 'merge' && page.originTaskId
+        ? { kind: 'task', taskId: page.originTaskId }
+        : { kind: 'home' };
+  const mergeBack = mergeBackPage
+    ? {
+        onBack: () => openPage(mergeBackPage),
+        ...(mergeBackPage.kind === 'task'
+          ? {
+              text: tr('任务详情', 'Task details'),
+              label: tr('返回任务详情', 'Back to task details'),
+            }
+          : pageBackLabel(mergeBackPage, tr)),
+      }
+    : null;
   const expired = today.error instanceof ApiError && today.error.status === 401;
   const keepEditor = page.kind === 'draft' || (page.kind === 'home' && !!page.prefill);
   useEffect(() => {
@@ -549,7 +657,7 @@ export function Console({
         page={page}
         onNavigate={(target) => {
           setBell(null);
-          openPage(target);
+          openPage(target, { clearTrail: true });
         }}
         mergeCount={mergeCount}
         mergeNeedsCount={mergeNeeds.length}
@@ -658,6 +766,9 @@ export function Console({
               actor={identity.id}
               projectName={project.name}
               navigate={openPage}
+              onBack={detailBack.onBack}
+              backText={detailBack.text}
+              backLabel={detailBack.label}
               readControl={inspection?.kind === 'inspection' && renderView(inspection.view)}
             />
           ) : (
@@ -695,14 +806,19 @@ export function Console({
             onLocated={openHandoff}
           />
         ) : missingNotice && openedNotice !== page ? null : page.kind === 'task' ? (
-          <p>{tr('正在打开任务…', 'Opening task…')}</p>
+          <TaskReadState
+            mode="loading"
+            onBack={detailBack.onBack}
+            backText={detailBack.text}
+            backLabel={detailBack.label}
+          />
         ) : page.kind === 'draft' ? (
           <div key={JSON.stringify([project.id, page.taskId, page.repair])} hidden={missingNotice}>
             <DraftWorkspace
               project={project}
               identity={identity}
               handoff={page.handoff}
-              onBack={() => openPage({ kind: 'home' }, true)}
+              onBack={() => openPage({ kind: 'home' }, { replace: true, clearTrail: true })}
               onRefresh={() => void refresh()}
             >
               {(repair) => (
@@ -719,10 +835,12 @@ export function Console({
                   }
                   onRepair={repair}
                   project={project}
-                  onBack={() => openPage({ kind: 'home' })}
+                  onBack={detailBack.onBack}
+                  backText={detailBack.text}
+                  backLabel={detailBack.label}
                   onStarted={(id) => {
                     play('celebrate', id);
-                    openPage({ kind: 'home' });
+                    openPage({ kind: 'home' }, { clearTrail: true });
                     const goal = rows?.find((row) => row.task.id === id)?.task.goal.trim();
                     const title = goal && Array.from(goal).length <= 32 ? goal : id.slice(0, 8);
                     notify(tr(`已启动任务「${title}」`, `Started task “${title}”`));
@@ -734,7 +852,26 @@ export function Console({
             </DraftWorkspace>
           </div>
         ) : (today.error || needsQuery.error || sessionUnavailable || scopeLost) &&
-          ['running', 'report', 'merge', 'all-tasks'].includes(page.kind) ? (
+          (page.kind === 'running' || page.kind === 'report') ? (
+          <TaskReadState
+            mode={
+              sessionUnavailable ||
+              scopeLost ||
+              (today.error instanceof ApiError && [401, 403].includes(today.error.status))
+                ? 'denied'
+                : 'error'
+            }
+            onBack={() => openPage({ kind: 'home' }, true)}
+            onRetry={() => void refresh()}
+          />
+        ) : page.kind === 'report' && awaitingSnapshot ? (
+          <TaskReadState
+            mode="offline"
+            onBack={() => openPage({ kind: 'home' }, true)}
+            onRetry={() => void refresh()}
+          />
+        ) : (today.error || needsQuery.error || sessionUnavailable || scopeLost) &&
+          ['merge', 'all-tasks'].includes(page.kind) ? (
           <section>
             <p role="alert">
               {tr(
@@ -753,10 +890,19 @@ export function Console({
               {tr('返回今天', 'Back to Today')}
             </button>
           </section>
+        ) : page.kind === 'running' &&
+          ((!current && !awaitingSnapshot) || redirectRunningToReport) ? (
+          <TaskReadState
+            mode="loading"
+            onBack={detailBack.onBack}
+            backText={detailBack.text}
+            backLabel={detailBack.label}
+          />
         ) : page.kind === 'running' ? (
           <RunningView
             key={JSON.stringify([project.id, page.taskId, page.need])}
             actorId={identity.id}
+            reconnect={awaitingSnapshot ? () => void refresh() : undefined}
             processing={
               projection
                 ? (projection.sections.processing?.items.find(
@@ -766,8 +912,19 @@ export function Console({
             }
             taskId={page.taskId}
             project={project}
-            onBack={() => openPage({ kind: 'home' })}
+            onBack={detailBack.onBack}
+            backText={detailBack.text}
+            backLabel={detailBack.label}
             onOpenReport={(id) => openPage({ kind: 'report', taskId: id })}
+            onRedirectToReport={
+              !page.need || page.need.kind === 'human_acceptance'
+                ? (id) =>
+                    openPage(
+                      { kind: 'report', taskId: id, ...(page.need ? { need: page.need } : {}) },
+                      true,
+                    )
+                : undefined
+            }
             onOpenAgents={() =>
               openPage({ kind: 'agents', routingTask: page.taskId, need: page.need })
             }
@@ -784,6 +941,7 @@ export function Console({
             taskId={page.taskId}
             projectId={project.id}
             onBack={() => openPage({ kind: 'running', taskId: page.taskId })}
+            onInbox={() => openPage({ kind: 'home', focusNeeds: true })}
             onResolved={() => {
               void refresh();
               openPage({ kind: 'running', taskId: page.taskId });
@@ -807,7 +965,9 @@ export function Console({
             allowApproval={canWrite && (!originItem || originItem.kind === 'human_acceptance')}
             canWrite={canWrite}
             project={project}
-            onBack={() => openPage({ kind: 'home' })}
+            onBack={detailBack.onBack}
+            backText={detailBack.text}
+            backLabel={detailBack.label}
             onOpenMergeQueue={(entry) => {
               const notice =
                 entry &&
@@ -836,6 +996,18 @@ export function Console({
                       ? openPage({ kind: 'running', taskId: id, need: page.need })
                       : openTask(id)
             }
+            returnTo={
+              !page.need?.returnId && !page.routingTask && previousPage?.kind === 'onboarding'
+                ? {
+                    context: tr(
+                      '来自添加项目向导 · 完成角色认证后可返回继续配置。',
+                      'From project setup wizard · Return to continue setup after certifying roles.',
+                    ),
+                    label: tr('返回添加项目', 'Back to Add project'),
+                    onReturn: () => openPage(previousPage),
+                  }
+                : undefined
+            }
           />
         ) : page.kind === 'settings' ? (
           <SettingsView
@@ -845,16 +1017,16 @@ export function Console({
             proposalId={page.proposalId}
             ecosystem={page.ecosystem}
             lockfileHash={page.lockfileHash}
-            onBack={() => openPage({ kind: 'home' })}
+            onBack={() => openPage({ kind: 'home' }, { clearTrail: true })}
             onChanged={() => void refresh()}
           />
         ) : page.kind === 'onboarding' ? (
           <OnboardingWizard
             initialProjectId={page.projectId ?? null}
-            onClose={() => openPage({ kind: 'home' })}
+            onClose={() => openPage({ kind: 'home' }, { clearTrail: true })}
             onSelectProject={(pid) => {
               if (pid === project.id) {
-                openPage({ kind: 'home' });
+                openPage({ kind: 'home' }, { clearTrail: true });
                 void refresh();
               } else {
                 void openIn(pid, projectHref(pid), project.id, {
@@ -863,7 +1035,7 @@ export function Console({
               }
             }}
             onOpenAgents={() => {
-              openPage({ kind: 'agents' });
+              openPage({ kind: 'agents' }, { from: page });
             }}
             onOpenSettings={(pid) => {
               if (pid === project.id) {
@@ -897,8 +1069,14 @@ export function Console({
             projectId={project.id}
             projectName={project.name}
             initialFilter={page.filter ?? 'all'}
+            onFilterChange={(filter) => openPage({ kind: 'all-tasks', filter }, true)}
             onOpenDraft={(id) => openPage({ kind: 'draft', taskId: id })}
-            onOpenRunning={(id) => openPage({ kind: 'running', taskId: id })}
+            onOpenRunning={(id) =>
+              openPage({
+                kind: hasPendingHumanAcceptance(id) ? 'report' : 'running',
+                taskId: id,
+              })
+            }
             onOpenReport={(id) => openPage({ kind: 'report', taskId: id })}
           />
         ) : (
@@ -935,18 +1113,19 @@ export function Console({
                     ...(projection?.sections.acceptance?.items ?? []),
                     ...(projection?.sections.saved?.items ?? []),
                   ].some((row) => row.kind === 'inspection' && row.inspectionId === recent) && (
-                    <button
-                      className={b.ghostCompact}
-                      type="button"
-                      onClick={() =>
+                    <ReturnBanner
+                      context={tr(
+                        '有一项尚未归档的只读检查，可继续查看进度或结果。',
+                        'A recent read-only inspection is still available to resume.',
+                      )}
+                      label={tr('返回上次检查', 'Return to last inspection')}
+                      onReturn={() =>
                         openPage({ kind: 'inspect', projectId: project.id, inspectionId: recent })
                       }
-                    >
-                      {tr('返回上次检查', 'Return to last inspection')}
-                    </button>
+                    />
                   )}
                 <ErrorLine text={createDraft.error} />
-                {list ? (
+                {list && current ? (
                   <TodaySections
                     {...list}
                     headingRef={heading}
@@ -963,10 +1142,27 @@ export function Console({
                     onImport={canDraft ? () => setImportOpen(true) : undefined}
                     onInspect={createDraft.state !== 'pending' ? inspect : undefined}
                   />
-                ) : !unavailable && !data ? (
+                ) : initialTodayLoading ? (
                   <TodayLoading />
+                ) : list ? (
+                  <TodaySections
+                    {...list}
+                    headingRef={heading}
+                    onNeed={openNeedItem}
+                    onDraft={(draft) => openDraft(draft.taskId)}
+                    onProcessing={(row) =>
+                      openPage(
+                        row.mergeEntryId
+                          ? { kind: 'merge', entry: row.mergeEntryId, originTaskId: row.taskId }
+                          : { kind: 'running', taskId: row.taskId },
+                      )
+                    }
+                    onHistory={() => openPage({ kind: 'all-tasks' })}
+                    onImport={canDraft ? () => setImportOpen(true) : undefined}
+                    onInspect={createDraft.state !== 'pending' ? inspect : undefined}
+                  />
                 ) : !legacyToday ? (
-                  <p role="status">
+                  <p className={a.callout} role="status">
                     {tr(
                       '当前待办和验收数量未知。',
                       'Current decision and review counts unavailable.',
@@ -1001,7 +1197,9 @@ export function Console({
                 originItem={originItem}
                 needs={needs}
                 canWrite={canWrite}
-                onBack={() => openPage({ kind: 'home' })}
+                onBack={mergeBack?.onBack}
+                backText={mergeBack?.text}
+                backLabel={mergeBack?.label}
                 onOpenTask={openTask}
                 onOpenOlderMerges={() => openPage({ kind: 'all-tasks', filter: 'merged' })}
               />

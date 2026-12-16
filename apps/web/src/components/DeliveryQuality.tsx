@@ -1,4 +1,5 @@
 import { gateLevels, ruleLabel } from './gateLabels';
+import { DisclosureChevron } from './ReportFindings';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { api } from '../api';
@@ -112,9 +113,10 @@ function ReceiptAudit({
       open={target.kind === 'sample' || (target.kind === 'escape_path' && !!target.decision)}
     >
       <summary>
-        {title}
-        {outcome && <span className={s.summaryMeta}>{outcome}</span>}
+        <span className={s.summaryTitle}>{title}</span>
+        {outcome && <span className={s.summaryCount}>{outcome}</span>}
         {target.decision && <span className={s.summaryMeta}>{tr('已复核', 'Reviewed')}</span>}
+        <DisclosureChevron />
       </summary>
       <p>
         {target.kind === 'gate' && (
@@ -266,23 +268,26 @@ export function ProjectHistory({ assurance, q }: { assurance: DeliveryAssurance;
   return (
     <details className={s.more} data-testid="project-history">
       <summary>
-        {tr('项目历史', 'Project history')}
+        <span className={s.summaryTitle}>{tr('项目历史', 'Project history')}</span>
         <span className={s.summaryMeta}>
           {tr('累计数据，仅供参考', 'All-time metrics for reference')}
         </span>
+        <DisclosureChevron />
       </summary>
-      <div className={s.section}>
-        <h3>{tr('项目质量指标（累计）', 'Project quality metrics (all time)')}</h3>
-        <p>
-          {tr('已观测的逃逸缺陷率', 'Observed escape rate')} ·{' '}
-          {rate === null
-            ? tr('尚无已合并交付', 'No merged deliveries yet')
-            : tr(
-                `${affected}/${merged} 个已合并交付有 CI 失败、撤销或紧急修复记录（${(100 * rate).toFixed(1)}%）`,
-                `${affected}/${merged} merged deliveries have a recorded CI failure, revert or hotfix (${(100 * rate).toFixed(1)}%)`,
-              )}
-        </p>
-        {q && <Metrics q={q} />}
+      <div className={s.disclosureBody}>
+        <div className={s.sectionInner}>
+          <h3>{tr('项目质量指标（累计）', 'Project quality metrics (all time)')}</h3>
+          <p>
+            {tr('已观测的逃逸缺陷率', 'Observed escape rate')} ·{' '}
+            {rate === null
+              ? tr('尚无已合并交付', 'No merged deliveries yet')
+              : tr(
+                  `${affected}/${merged} 个已合并交付有 CI 失败、撤销或紧急修复记录（${(100 * rate).toFixed(1)}%）`,
+                  `${affected}/${merged} merged deliveries have a recorded CI failure, revert or hotfix (${(100 * rate).toFixed(1)}%)`,
+                )}
+          </p>
+          {q && <Metrics q={q} />}
+        </div>
       </div>
     </details>
   );
@@ -313,7 +318,7 @@ export function AuditReceipts({
   const q = query.data;
   if (!q)
     return (
-      <p>
+      <p className={s.loadingText}>
         {query.isError
           ? tr('质量数据读取失败', 'Quality data unavailable')
           : tr('正在读取质量数据', 'Loading quality data')}
@@ -367,23 +372,29 @@ export function AuditReceipts({
       {receipts.length > 0 && (
         <details className={s.more} data-testid="receipt-audits">
           <summary>
-            {tr('复核检查与审查结论', 'Audit checks and reviews')}{' '}
+            <span className={s.summaryTitle}>
+              {tr('复核检查与审查结论', 'Audit checks and reviews')}
+            </span>
             <span className={s.summaryMeta}>
               {tr('记录误拦或漏检', 'Investigate false blocks and misses')}
             </span>
+            <DisclosureChevron />
           </summary>
-          {Object.entries(groups).map(([key, name]) => {
-            const rows = receipts.filter((t) => groupFor(t, candidateId) === key);
-            if (!rows.length) return null;
-            return (
-              <details key={key} className={s.group}>
-                <summary>
-                  {name} <span className={s.summaryMeta}>{rows.length}</span>
-                </summary>
-                {rows.map(audit)}
-              </details>
-            );
-          })}
+          <div className={s.disclosureBody}>
+            {Object.entries(groups).map(([key, name]) => {
+              const rows = receipts.filter((t) => groupFor(t, candidateId) === key);
+              if (!rows.length) return null;
+              return (
+                <details key={key} className={s.group}>
+                  <summary>
+                    {name} <span className={s.summaryCount}>{rows.length}</span>
+                    <DisclosureChevron />
+                  </summary>
+                  {rows.map(audit)}
+                </details>
+              );
+            })}
+          </div>
         </details>
       )}
     </section>

@@ -143,7 +143,7 @@ describe('42.6.1 from Today to a fixed snapshot', () => {
     expect(actions(service)[0].params.idempotencyKey).not.toBe(
       actions(service)[1].params.idempotencyKey,
     );
-    await user.click(await button('回到今天'));
+    await user.click(await button('后台继续，返回今天'));
     expect(await screen.findByRole('textbox', { name: '用一句话描述目标' })).toHaveValue(
       '保留输入',
     );

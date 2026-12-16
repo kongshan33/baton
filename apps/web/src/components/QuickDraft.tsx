@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api, ApiError } from '../api';
+import { cx } from '../cx';
 import { useAction } from '../hooks/useAction';
 import { useConfirmLeave } from '../hooks/useConsolePage';
 import { useI18n } from '../i18n';
@@ -14,6 +15,7 @@ import type {
 } from '../types';
 import { DraftEntryNotice, useLandingRead } from './DraftLanding';
 import { ErrorLine } from './Message';
+import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
 import s from './DraftLanding.module.css';
@@ -158,7 +160,7 @@ function QuickEditor({
         />
       )}
       {offline && (
-        <p role="status">
+        <p className={cx(a.callout, a.warn)} role="status">
           {tr(
             '内容只保留在本页。重新连接后，请核对并手动提交。',
             'Your text stays on this page. Review and submit it yourself after reconnecting.',
@@ -167,7 +169,7 @@ function QuickEditor({
       )}
       {(!located || unconfirmedText) && <ErrorLine text={send.error} />}
       {located && unconfirmedText && (
-        <p role="alert">
+        <p className={cx(a.callout, a.warn)} role="alert">
           {tr(
             '原输入已有任务，无法确认上面的修改已保存。离开前请保留这份文字。',
             'The original task exists. Your changes may be unsaved. Keep a copy before leaving.',
@@ -176,10 +178,12 @@ function QuickEditor({
       )}
       <ErrorLine text={lookup.error} />
       {lookup.state === 'pending' && (
-        <p role="status">{tr('正在查询原输入…', 'Checking the original input…')}</p>
+        <p className={a.callout} role="status">
+          {tr('正在查询原输入…', 'Checking the original input…')}
+        </p>
       )}
       {status && (
-        <p role="status">
+        <p className={a.callout} role="status">
           {status.found
             ? tr('已找到原输入对应的任务', 'Found the task for the original input') +
               ' · ' +

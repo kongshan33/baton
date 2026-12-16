@@ -25,6 +25,7 @@ interface Props {
   question?: string;
   navigate: (page: ConsolePage) => void;
   refresh: () => void;
+  embedded?: boolean;
 }
 
 type Issue = 'denied' | 'changed' | 'rejected' | 'missing' | 'offline' | 'unconfirmed';
@@ -68,6 +69,7 @@ function Session({
   question,
   navigate,
   refresh,
+  embedded = false,
 }: Props & { storage: string }) {
   const { tr } = useI18n();
   const [detail, setDetail] = useState<ResolveAction>();
@@ -301,6 +303,7 @@ function Session({
         question={question}
         receipt={receipt}
         busy={busy}
+        embedded={embedded}
         onRefresh={() => {
           if (receipt?.continuation === 'invalidated') {
             remember(null);

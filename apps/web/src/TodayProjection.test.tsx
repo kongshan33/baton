@@ -165,7 +165,7 @@ describe('R39 original result links', () => {
     expect(await screen.findByRole('button', { name: '加入合并队列' })).toBeEnabled();
     expect(location.search).toBe(row.path.slice(1));
     expect(calls(service, 'task_report_get')).toEqual([locator]);
-    await user.click(screen.getByRole('button', { name: '← 返回' }));
+    await user.click(screen.getByRole('button', { name: '返回今天' }));
     expect(await screen.findByText(row.title)).toBeVisible();
     for (const method of ['today_view_set', 'merge_enqueue', 'task_rework'])
       expect(calls(service, method)).toEqual([]);
@@ -440,6 +440,26 @@ it('keeps the current Today layout and focused composer while the first snapshot
   expect(screen.queryByText('正在加载今天的事项…')).toBeNull();
   expect(input).toHaveFocus();
   expect(input).toHaveValue('继续写');
+});
+
+it('keeps the structured skeleton until both today_get and needs_you_list complete without flashing checking text', async () => {
+  let releaseNeeds!: () => void;
+  const pendingNeeds = new Promise<void>((done) => {
+    releaseNeeds = done;
+  });
+  openProject(todayFixture(), {
+    needs_you_list: async () => {
+      await pendingNeeds;
+      return { items: [], nextCursor: null };
+    },
+  });
+  await screen.findByRole('textbox', { name: '用一句话描述目标' });
+  expect(screen.getByText('正在加载今天的事项…')).toBeInTheDocument();
+  expect(screen.queryByText('正在核对最新事项…')).toBeNull();
+  expect(screen.queryByText(row.title)).toBeNull();
+  await act(async () => releaseNeeds());
+  expect(await screen.findByText(row.title)).toBeVisible();
+  expect(screen.queryByText('正在加载今天的事项…')).toBeNull();
 });
 
 it('keeps a failed initial read distinct from a legacy response and an empty project', async () => {

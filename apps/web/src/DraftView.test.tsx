@@ -570,6 +570,46 @@ function openDraft(get: () => DraftViewData, handlers: Partial<Service['handlers
 }
 
 describe('42.3.2–3 explicit decisions on the reviewed draft', () => {
+  it('keeps review, activity and evidence separate and never starts on review or Escape', async () => {
+    const user = userEvent.setup();
+    await openDraft(() =>
+      readyDraft({
+        importedDiscussion: null,
+        coordinatorProgress: {
+          status: 'ok',
+          toolCalls: [{ tool: 'Read', target: 'src/app.ts', at: Date.now() }],
+        },
+      }),
+    );
+    expect(screen.getByText('确认任务范围后才能开始')).toBeVisible();
+    expect(screen.getByText('AC-2')).toBeVisible();
+    expect(screen.getByText('Read src/app.ts')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '确认并启动' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: '核对并启动' }));
+    await waitFor(() => expect(start()).toHaveFocus());
+    expect(screen.getByText(/任务上限 10 分钟，最多修复 2 轮/)).toBeVisible();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('button', { name: '确认并启动' })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: '证据' }));
+    expect(screen.getByText('确认启动后才会生成执行记录。')).toBeVisible();
+    await user.click(screen.getByRole('tab', { name: '任务信息' }));
+    expect(screen.getByText('任务契约')).toBeVisible();
+    expect(calls('tasks_draft_start')).toHaveLength(0);
+  });
+
+  it('keeps preflight visible on a completed manual contract and opens its saved fields for editing', async () => {
+    const user = userEvent.setup();
+    await openDraft(() => readyDraft({ coordinatorProgress: { status: 'idle', toolCalls: [] } }));
+    expect(screen.getByRole('complementary', { name: '启动前核对' })).toBeVisible();
+    expect(start()).toBeEnabled();
+    await user.click(screen.getByRole('button', { name: '手工编辑' }));
+    expect(within(screen.getByTestId('manual-edit-form')).getByLabelText('修改范围')).toHaveValue(
+      baseTask().scope,
+    );
+    expect(start()).toBeDisabled();
+    expect(calls('tasks_draft_start')).toHaveLength(0);
+  });
+
   it('keeps the local edit on 409 and requires review and a fresh save on the newer revision', async () => {
     const user = userEvent.setup();
     const newer = 'b'.repeat(64);
@@ -590,6 +630,7 @@ describe('42.3.2–3 explicit decisions on the reviewed draft', () => {
         return accepted();
       },
     });
+    await user.click(screen.getByRole('button', { name: '更多操作' }));
     await user.click(screen.getByRole('button', { name: '手工编辑' }));
     const goal = within(screen.getByTestId('manual-edit-form')).getByLabelText('目标');
     await user.clear(goal);
@@ -629,6 +670,7 @@ describe('42.3.2–3 explicit decisions on the reviewed draft', () => {
         throw httpError(409, 'changed');
       },
     });
+    await user.click(screen.getByRole('button', { name: '更多操作' }));
     const toggle = () => screen.getByRole('button', { name: /调整契约/ });
     await user.click(toggle());
     await user.type(screen.getByLabelText('草稿讨论内容'), 'keep me');
@@ -658,6 +700,7 @@ describe('42.3.2–3 explicit decisions on the reviewed draft', () => {
         return { ...accepted(), duplicate: true };
       },
     });
+    fireEvent.click(screen.getByRole('button', { name: '核对并启动' }));
     const button = start();
     fireEvent.click(button);
     fireEvent.click(button);
@@ -679,6 +722,7 @@ describe('42.3.2–3 explicit decisions on the reviewed draft', () => {
       finish = () => resolve(accepted());
     });
     await openDraft(() => readyDraft(), { tasks_draft_start: () => delayed });
+    fireEvent.click(screen.getByRole('button', { name: '核对并启动' }));
     vi.useFakeTimers();
     try {
       fireEvent.click(start());
@@ -723,6 +767,8 @@ describe('42.3.2–3 explicit decisions on the reviewed draft', () => {
         return accepted();
       },
     });
+    fireEvent.click(screen.getByRole('button', { name: '核对并启动' }));
+    expect(screen.getByText('当前没有空位，确认后会自动排队。')).toBeVisible();
     expect(calls('tasks_draft_start')).toHaveLength(0);
     fireEvent.click(start());
     await waitFor(() => expect(screen.queryByTestId('draft-view')).toBeNull());
@@ -812,6 +858,7 @@ describe('42.2.1 versioned handoff to 42.3.3 confirmation', () => {
       taskId: 't-draft-1',
       expectedRevision: revision,
     });
+    await user.click(screen.getByRole('button', { name: '更多操作' }));
     await user.click(screen.getByRole('button', { name: '手工编辑' }));
     const field = within(screen.getByTestId('manual-edit-form')).getByLabelText('修改范围');
     await user.clear(field);

@@ -1,0 +1,62 @@
+.agents,
+.agent {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  max-width: 100%;
+}
+.agents {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px 18px;
+}
+dd .agents {
+  justify-content: flex-start;
+}
+.agent {
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 22px;
+  color: var(--ink);
+}
+.agent > :first-child {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  font-size: 11px;
+  border-radius: var(--radius-sm);
+}
+.agentEntry {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.model {
+  font-size: 12px;
+  font-family: var(--font-mono);
+  color: var(--sub);
+}
+.changeBlock {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 8px;
+}
+.warning {
+  color: var(--dt-warn);
+  font-size: 13px;
+}
+.timestamp {
+  display: block;
+  margin-top: 4px;
+}
+.notes {
+  display: grid;
+  gap: 8px;
+}
+.notes strong:not(:first-child) {
+  margin-top: 12px;
+}

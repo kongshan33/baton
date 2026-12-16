@@ -14,6 +14,7 @@ import s from './AgentFleet.module.css';
 import { rejectionLabel, waitLabel } from './routingLabels';
 import { AgentIcon, AgentOverview, Runtime, agentKey, agentName } from './AgentOverview';
 import { PageHeader } from './PageHeader';
+import { ReturnBanner } from './ReturnBanner';
 import { Skeleton } from './Skeleton';
 
 const roleNames = { developer: '开发', reviewer: '独立审查', qa_author: 'QA 撰写者' } as const;
@@ -964,9 +965,11 @@ export function AgentFleet({
   workflow,
   routingTask,
   onOpenTask,
+  returnTo,
 }: {
   routingTask?: string;
   onOpenTask?: (id: string) => void;
+  returnTo?: { context: string; label: string; onReturn: () => void };
   manage: boolean;
   workflow?: ProjectView['workflow'];
 }) {
@@ -1008,6 +1011,24 @@ export function AgentFleet({
       aria-label={tr('Agent 舰队', 'Agent Fleet')}
       className={s.fleet}
     >
+      {routingTask && onOpenTask ? (
+        <ReturnBanner
+          context={tr(
+            '来自任务派工 · 核对或完成角色认证后可返回原任务。',
+            'From task dispatch · Return to the task after checking or certifying roles.',
+          )}
+          label={`${tr('返回任务', 'Return to task')} · ${routingTask.slice(0, 8)}`}
+          onReturn={() => onOpenTask(routingTask)}
+        />
+      ) : (
+        returnTo && (
+          <ReturnBanner
+            context={returnTo.context}
+            label={returnTo.label}
+            onReturn={returnTo.onReturn}
+          />
+        )
+      )}
       <PageHeader
         inTopBar
         title={tr('Agent 舰队', 'Agent Fleet')}
@@ -1019,13 +1040,6 @@ export function AgentFleet({
           )
         }
       />
-      {routingTask && onOpenTask && (
-        <div>
-          <button className={b.ghostCompact} onClick={() => onOpenTask(routingTask)}>
-            {tr('返回任务', 'Return to task')} · {routingTask.slice(0, 8)}
-          </button>
-        </div>
-      )}
       {agents.error && <ErrorLine text={agents.error.message} />}
       {!agents.error && !!agents.data?.length && (
         <AgentOverview

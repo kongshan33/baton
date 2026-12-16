@@ -5,6 +5,7 @@ import { useI18n } from '../i18n';
 import { allTasksUrl, phaseLabel, stateLabel, taskUrl, type Row } from '../model';
 import type { TodayProcessing } from '../types';
 import { Empty } from './Empty';
+import { ChevronRightIcon, ProcessingIcon } from './StatusIcons';
 import sec from './Section.module.css';
 import t from './TaskList.module.css';
 import s from './TodaySections.module.css';
@@ -20,7 +21,6 @@ export function ProcessingRow({
   onProcessing: (item: TodayProcessing) => void;
 }) {
   const { tr, locale } = useI18n();
-  const waiting = row.stopPending || row.status === 'QUEUED';
   function progress() {
     if (row.stopPending) return tr('等待停写', 'Awaiting stop');
     if (row.mergeEntryId) return tr('合并队列', 'Merge queue');
@@ -30,20 +30,11 @@ export function ProcessingRow({
   }
   return (
     <li className={s.row}>
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 20 20"
-        className={!waiting && row.status === 'RUNNING' ? s.processing : undefined}
-      >
-        {waiting ? (
-          <>
-            <circle cx="10" cy="10" r="8" />
-            <path d="M10 5v5l3 2" />
-          </>
-        ) : (
-          <path d="M10 2a8 8 0 0 1 0 16M5 16a8 8 0 0 1-3-6" />
-        )}
-      </svg>
+      <ProcessingIcon
+        status={row.status}
+        stopPending={row.stopPending}
+        mergeEntryId={row.mergeEntryId}
+      />
       <div className={s.entry}>
         <div className={s.content}>
           <strong>{row.title}</strong>
@@ -56,6 +47,7 @@ export function ProcessingRow({
           onClick={() => onProcessing(row)}
         >
           {progress()}
+          <ChevronRightIcon />
         </button>
       </div>
     </li>

@@ -36,15 +36,15 @@
   border-color: var(--ink);
   box-shadow: 0 0 0 0.5px var(--ink);
 }
-/* Invalid fields: dashed lower edge; pair with alert.module.css .fieldError via aria-describedby. */
+/* Invalid fields: subtle crimson hairline + soft focus halo; pair with alert.module.css .fieldError via aria-describedby. */
 .field :is(input, textarea, select)[aria-invalid='true'],
 .control[aria-invalid='true'] {
-  border-color: var(--danger);
-  border-bottom-style: dashed;
+  border-color: color-mix(in srgb, var(--signal-error) 55%, var(--line-strong));
 }
 .field :is(input, textarea, select)[aria-invalid='true']:focus,
 .control[aria-invalid='true']:focus {
-  box-shadow: 0 0 0 0.5px var(--danger);
+  border-color: var(--signal-error);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--signal-error) 14%, transparent);
 }
 @media (forced-colors: active) {
   .field :is(input, textarea, select):focus,

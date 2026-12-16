@@ -1,24 +1,49 @@
+import { ReviewRecords } from './VerificationRows';
 import { useLayoutEffect, useRef } from 'react';
 import { useI18n } from '../i18n';
-import type { ReportDecisionView, ReportGate } from '../types';
+import type { ReportGate, TaskVerification, Task } from '../types';
 import type { ReportEvidenceCategory, TaskReportData } from './ReportView';
-import { GateRows, reviewPoints } from './ReportFindings';
+import { DisclosureChevron, GateRows, reviewPoints } from './ReportFindings';
 import { gateLevels, INDEPENDENCE_LABELS } from './gateLabels';
+import {
+  DetailAC,
+  DetailCode,
+  DetailRow,
+  DetailSection,
+  DetailSplit,
+  DetailStatus,
+  type DetailTone,
+} from './TaskDetail';
+import { CodeBlock } from './CodeBlock';
+import {
+  buildEditorHref,
+  editorLabel,
+  openEditorHref,
+  parseFileLocation,
+  usePreferredEditor,
+} from './editorLink';
+import t from './TaskDetail.module.css';
 import b from '../styles/button.module.css';
 import s from './ReportView.module.css';
 import d from './ReportDecision.module.css';
 
 interface Props {
   report: TaskReportData;
-  decision: ReportDecisionView;
+  task?: Task;
+  verification?: TaskVerification;
+  pendingApproval?: boolean;
+  evidence?: boolean;
+  omitAcceptance?: boolean;
+  onRouting: () => void;
   criteria: Map<string, string>;
   onEvidence: (category: ReportEvidenceCategory) => void;
-  location: string | null;
+  onOpenAssurance?: () => void;
   showCode: (location: string) => void;
   loadDiff: () => void;
   close: () => void;
   diff?: string;
   diffError?: string;
+  editorRoot?: string | null;
 }
 
 // The evidence endpoint provides a candidate patch, never an arbitrary filesystem read.
@@ -42,14 +67,18 @@ function patchForLocation(diff: string, location: string) {
   return hunk ? '@@ ' + hunk : 'diff --git ' + section;
 }
 
-function CodeDialog({
+export function CodeDialog({
   location,
   close,
   diff,
   diffError,
   onEvidence,
-}: Pick<Props, 'close' | 'diff' | 'diffError' | 'onEvidence'> & { location: string }) {
+  editorRoot,
+}: Pick<Props, 'close' | 'diff' | 'diffError' | 'onEvidence' | 'editorRoot'> & {
+  location: string;
+}) {
   const { tr } = useI18n();
+  const [editor] = usePreferredEditor();
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
     const trigger = document.activeElement;
@@ -62,53 +91,89 @@ function CodeDialog({
     };
   }, []);
   const patch = diff && patchForLocation(diff, location);
+  const parsedLoc = parseFileLocation(location);
+  const openHref = buildEditorHref(editor, editorRoot, parsedLoc.file, parsedLoc.line);
+  const activeEditor = editorLabel(editor);
   return (
     <dialog ref={ref} className={d.dialog} aria-labelledby="report-code-title" onCancel={close}>
       <header>
         <h2 id="report-code-title">
           <code>{location}</code>
         </h2>
-        <button type="button" className={b.ghost} onClick={close}>
-          {tr('关闭', 'Close')}
-        </button>
+        <div className={d.dialogHeaderActions}>
+          {openHref && (
+            <a className={d.editorLink} href={openHref}>
+              {tr(`在 ${activeEditor} 中打开`, `Open in ${activeEditor}`)}
+            </a>
+          )}
+          <button type="button" className={b.ghostCompact} onClick={close}>
+            {tr('关闭', 'Close')}
+          </button>
+        </div>
       </header>
       {patch ? (
-        <pre tabIndex={0}>
-          {patch.split('\n').map((line, index) => (
-            <span
-              key={index}
-              className={line.startsWith('+') ? d.add : line.startsWith('-') ? d.remove : undefined}
-            >
-              {line + '\n'}
-            </span>
-          ))}
-        </pre>
+        <CodeBlock
+          code={patch}
+          diff
+          label={location}
+          maxHeight="60dvh"
+          basePath={editorRoot}
+          filePath={parsedLoc.file}
+        />
       ) : (
-        <p role="status">
+        <p className={d.dialogStatus} role="status">
           {diffError ??
             (diff === undefined
               ? tr('加载候选差异…', 'Loading candidate diff…')
               : tr('此位置没有可核对的代码片段。', 'No matching code excerpt at this location.'))}
         </p>
       )}
-      <button
-        className={b.secondary}
-        type="button"
-        onClick={() => {
-          close();
-          onEvidence('diff');
-        }}
-      >
-        {tr('查看全部差异', 'View full diff')}
-      </button>
+      <div className={d.dialogFooter}>
+        <button
+          className={b.secondaryCompact}
+          type="button"
+          onClick={() => {
+            close();
+            onEvidence('diff');
+          }}
+        >
+          {tr('查看全部差异', 'View full diff')}
+        </button>
+      </div>
     </dialog>
   );
 }
 
 export function ReportReview(props: Props) {
   const { tr } = useI18n();
-  const { report, decision, criteria, showCode, onEvidence, location } = props;
-  const { review } = decision;
+  const [editor] = usePreferredEditor();
+  const { report, task, criteria, showCode, onEvidence, onOpenAssurance, editorRoot } = props;
+  const { decision } = report;
+  const verification =
+    props.verification &&
+    props.verification.specVersion === report.specVersion &&
+    props.verification.candidateId === report.candidateId
+      ? props.verification
+      : undefined;
+  const currentReview = verification?.review;
+  const destination = decision?.destination;
+  const review =
+    decision?.review ??
+    ({
+      actual:
+        currentReview?.actual ??
+        (report.reviewerIndependence ? [report.reviewerIndependence] : null),
+      required:
+        currentReview?.required ??
+        report.minReviewerIndependence ??
+        task?.minReviewerIndependence ??
+        null,
+      baseline: 'unknown',
+      missingEvidence: [],
+      waivers: [],
+      deviations: [],
+      evidenceRefs: [],
+    } as const);
   const unknown = tr('未知', 'Unknown');
   const actual =
     review.actual
@@ -127,15 +192,6 @@ export function ReportReview(props: Props) {
   const insufficient =
     !!review.required &&
     (!review.actual?.length || review.actual.some((level) => level < review.required!));
-  const outcomes = {
-    execution: tr('执行通过', 'Passed tests'),
-    review: tr('仅审查确认', 'Review only'),
-    manual: tr('仅人工确认', 'Manual only'),
-    unknown: tr('缺少证据', 'Missing evidence'),
-    pass: tr('通过', 'Passed'),
-    fail: tr('未通过', 'Failed'),
-    missing: tr('缺少证据', 'Missing evidence'),
-  };
   const gaps = [
     ...review.missingEvidence.map((text) => tr('缺证', 'Missing evidence') + ' · ' + text),
     ...review.waivers.map((text) => tr('豁免', 'Waiver') + ' · ' + text),
@@ -160,93 +216,330 @@ export function ReportReview(props: Props) {
   // Show the server's diffstat verbatim for renamed, binary and quoted file names.
   const stat = props.diff?.split('--- diffstat ---\n')[1]?.split('\n--- diff ---')[0].trim();
   for (const path of props.diff?.matchAll(/^\+\+\+ b\/(.+)$/gm) ?? []) files.add(path[1]);
-  const items =
-    report.assurance?.acceptance.map((ac) => ({
-      id: ac.id,
-      text: ac.text,
-      basis: ac.basis,
-      evidence: ac.sourceRef,
-    })) ??
-    report.acceptanceTraceability?.items.map((ac) => ({
-      id: ac.id,
-      text: criteria.get(ac.id) ?? ac.text,
-      basis: ac.status,
-      evidence: ac.evidenceRef,
-    })) ??
-    [];
+  const contract = new Map(task?.acceptanceItems?.map((ac) => [ac.id, ac]));
+  const ids = new Set([
+    ...criteria.keys(),
+    ...(report.assurance?.acceptance.map((ac) => ac.id) ?? []),
+    ...(report.acceptanceTraceability?.items.map((ac) => ac.id) ?? []),
+  ]);
+  const items = [...ids].map((id) => {
+    const proof = report.assurance?.acceptance.find((ac) => ac.id === id);
+    const trace = report.acceptanceTraceability?.items.find((ac) => ac.id === id);
+    const current = verification?.acceptance.find((ac) => ac.id === id);
+    const text = criteria.get(id) ?? proof?.text ?? trace?.text ?? id;
+    const kind =
+      contract.get(id)?.verify?.kind ?? trace?.verifyKind ?? proof?.basis ?? current?.basis;
+    const basis = proof?.basis ?? current?.basis;
+    const result = trace?.status ?? current?.status;
+    const manual = props.pendingApproval && kind === 'manual';
+    const missing = basis === 'unknown' || (!basis && result !== 'pass');
+    const failed = result === 'fail' || current?.status === 'fail';
+    const tone: DetailTone = failed ? 'bad' : manual || missing ? 'warn' : 'ok';
+    const state = failed
+      ? tr('未通过', 'Failed')
+      : manual
+        ? tr('待人工验收', 'Pending sign-off')
+        : missing
+          ? tr('缺少依据', 'Missing evidence')
+          : basis === 'manual'
+            ? tr('已核对', 'Confirmed')
+            : basis === 'review'
+              ? tr('仅审查确认', 'Review only')
+              : basis === 'execution'
+                ? tr('执行通过', 'Executed and passed')
+                : tr('已通过', 'Passed');
+    const mapped = changes.filter((h) => h.target === id);
+    return {
+      id,
+      text,
+      kind,
+      proof,
+      source: proof?.sourceRef ?? trace?.evidenceRef,
+      failed,
+      tone,
+      state,
+      mapped,
+      order: failed ? 0 : manual ? 1 : missing ? 2 : kind === 'manual' ? 3 : 4,
+    };
+  });
+  if (!props.evidence) items.sort((a, b) => a.order - b.order);
   const points = reviewPoints(report, criteria, tr);
   const canDiff =
     !report.evidencePurged &&
-    !!decision.locator.candidateId &&
+    !!report.candidateId &&
     (!report.l3Categories || report.l3Categories.includes('diff'));
   function code(where: string) {
+    const parsed = parseFileLocation(where);
+    const editorHref = buildEditorHref(editor, editorRoot, parsed.file, parsed.line);
+    const activeEditor = editorLabel(editor);
     return (
       <div key={where} className={d.location}>
         <code>{where}</code>
-        {canDiff && (
-          <button
-            type="button"
-            className={s.linkBtn}
-            onClick={() => {
-              showCode(where);
-              props.loadDiff();
-            }}
-          >
-            {tr('查看代码', 'View code')}
-          </button>
+        {(canDiff || editorHref) && (
+          <div className={d.locationActions}>
+            {editorHref && (
+              <button
+                type="button"
+                className={d.codeBtn}
+                onClick={() => openEditorHref(editorHref)}
+                title={tr(`在 ${activeEditor} 中打开 ${where}`, `Open ${where} in ${activeEditor}`)}
+              >
+                {tr(`用 ${activeEditor} 打开`, `Open in ${activeEditor}`)}
+              </button>
+            )}
+            {canDiff && (
+              <button
+                type="button"
+                className={d.codeBtn}
+                onClick={() => {
+                  showCode(where);
+                  props.loadDiff();
+                }}
+              >
+                {tr('查看代码', 'View code')}
+              </button>
+            )}
+          </div>
         )}
       </div>
     );
   }
 
-  return (
-    <div data-testid="decision-summary">
+  const count = items.filter((i) => i.tone === 'ok').length;
+  const acceptance = (
+    <div data-testid="report-results">
+      <DetailSection
+        title={
+          <>
+            {props.evidence ? tr('验收依据', 'Acceptance evidence') : tr('逐项验收', 'Acceptance')}{' '}
+            {items.length > 0 && (
+              <small>
+                {count} / {items.length}
+              </small>
+            )}
+          </>
+        }
+        action={
+          canDiff && (
+            <button type="button" className={t.link} onClick={() => onEvidence('diff')}>
+              {tr('查看改动', 'View changes')}
+            </button>
+          )
+        }
+      >
+        {!items.length && (
+          <p className={t.muted}>{tr('暂无逐项验收记录。', 'No itemized acceptance evidence.')}</p>
+        )}
+        {items.map(({ id, text, kind, tone, state, mapped, source, proof }) => {
+          const loc = mapped[0];
+          return (
+            <DetailAC
+              key={id}
+              id={id}
+              text={text}
+              kind={kind}
+              tone={tone}
+              state={state}
+              location={
+                loc && (kind === 'manual' || tone !== 'ok') ? `${loc.file}:${loc.line}` : undefined
+              }
+            >
+              {mapped.map((h) => (
+                <div key={h.hunk}>
+                  {h.reason}
+                  {code(h.file + ':' + h.line)}
+                </div>
+              ))}
+              {proof?.pair && (
+                <p>
+                  {proof.pair.title} <DetailCode>{proof.pair.baseRunId}</DetailCode> →{' '}
+                  <DetailCode>{proof.pair.candidateRunId}</DetailCode>
+                </p>
+              )}
+              {source ? (
+                <p>
+                  <DetailCode>{source}</DetailCode>
+                </p>
+              ) : (
+                !mapped.length && (
+                  <p>
+                    {tr(
+                      '暂未取得本项的依据引用。',
+                      'No evidence reference for this criterion yet.',
+                    )}
+                  </p>
+                )
+              )}
+              {!report.evidencePurged && (
+                <div className={t.actions}>
+                  {kind !== 'manual' && (
+                    <button
+                      className={t.link}
+                      type="button"
+                      onClick={() => onEvidence(kind === 'review' ? 'review' : 'checks')}
+                    >
+                      {kind === 'review'
+                        ? tr('查看审查意见', 'Review comments')
+                        : tr('查看检查记录', 'Check records')}
+                    </button>
+                  )}
+                  {canDiff && (
+                    <button className={t.link} type="button" onClick={() => onEvidence('diff')}>
+                      {tr('查看相关改动', 'Related changes')}
+                    </button>
+                  )}
+                </div>
+              )}
+            </DetailAC>
+          );
+        })}
+      </DetailSection>
+    </div>
+  );
+  const reports = currentReview?.reports ?? [];
+  const changesNeeded =
+    report.redlines?.some((r) => r.verdict === 'fail') ||
+    reports.some((r) => r.verdict === 'changes_requested');
+  const passed =
+    !!report.candidateId &&
+    !!currentReview?.expected &&
+    !!currentReview.required &&
+    currentReview.required === review.required &&
+    reports.length >= currentReview.expected &&
+    reports.every(
+      (r) =>
+        r.verdict === 'pass' && r.independent && !!r.level && r.level >= currentReview.required!,
+    );
+  const [reviewTone, reviewState]: [DetailTone, string] = changesNeeded
+    ? ['bad', tr('需修改', 'Changes needed')]
+    : !review.actual?.length
+      ? ['warn', tr('未核实', 'Not verified')]
+      : insufficient
+        ? ['warn', tr('独立性不足', 'Insufficient independence')]
+        : passed
+          ? ['ok', tr('已通过', 'Passed')]
+          : currentReview
+            ? ['warn', tr('待补充', 'Incomplete')]
+            : ['info', tr('已有记录', 'Recorded')];
+  const reviewRow = (
+    <DetailRow
+      icon="eye"
+      title={tr('独立审查', 'Independent review')}
+      value={<DetailStatus tone={reviewTone}>{reviewState}</DetailStatus>}
+    >
+      <dl className={t.dataList}>
+        <div>
+          <dt>{tr('独立性要求', 'Required')}</dt>
+          <dd>{review.required ? tr(...INDEPENDENCE_LABELS[review.required]) : unknown}</dd>
+        </div>
+        <div>
+          <dt>{tr('实际独立性', 'Actual')}</dt>
+          <dd>{actual}</dd>
+        </div>
+        <div>
+          <dt>{tr('基线', 'Baseline')}</dt>
+          <dd>{baseline}</dd>
+        </div>
+      </dl>
+      <ReviewRecords reports={reports} />
+      {review.evidenceRefs.length > 0 && (
+        <DetailRow
+          icon="receipt"
+          title={tr('审查回执', 'Review receipts')}
+          value={review.evidenceRefs.length}
+        >
+          {review.evidenceRefs.map((ref, i) => (
+            <DetailCode key={i}>{ref}</DetailCode>
+          ))}
+        </DetailRow>
+      )}
+      <div className={t.actions}>
+        {!report.evidencePurged && (
+          <button className={t.link} type="button" onClick={() => onEvidence('review')}>
+            {tr('审查意见', 'Review comments')}
+          </button>
+        )}
+        <button className={t.link} type="button" onClick={props.onRouting}>
+          {tr('为什么这样派工', 'Routing details')}
+        </button>
+      </div>
+    </DetailRow>
+  );
+  const verificationSummary = (
+    <DetailSection title={tr('本次验证', 'Verification')}>
+      <div className={t.verification}>
+        <GateRows gates={gates} />
+        {!report.gates?.length && !!report.checkResults?.length && (
+          <div className={d.review}>
+            {(['fail', 'baseline', 'unknown', 'pass'] as const).map((status) => {
+              const selected = report.checkResults!.filter((c) => c.status === status);
+              const labels = {
+                fail: tr('未通过', 'Failed'),
+                baseline: tr('已接受的失败', 'Accepted failures'),
+                unknown: tr('缺少回执', 'Missing receipts'),
+                pass: tr('通过', 'Passed'),
+              };
+              return selected.length ? (
+                <span key={status}>
+                  {labels[status]} {selected.length}
+                  {status !== 'pass' && ' · ' + selected[0].id}
+                </span>
+              ) : null;
+            })}
+          </div>
+        )}
+        {reviewRow}
+        <div className={d.reviewFacts} data-warning={warning || undefined}>
+          <p data-testid="report-independence-badge">
+            {tr('审查独立性', 'Review independence')} · {tr('要求', 'Required')} {required} ·{' '}
+            {tr('实际', 'Actual')} {actual}
+          </p>
+          <p>
+            {tr('基线', 'Baseline')} · {baseline}
+          </p>
+        </div>
+      </div>
       <div className={warning ? d.warning : d.review}>
-        <strong data-testid="report-independence-badge">
-          {tr('审查独立性', 'Review independence')} · {tr('要求', 'Required')} {required} ·{' '}
-          {tr('实际', 'Actual')} {actual}
-        </strong>
-        <span>
-          {tr('基线', 'Baseline')} · {baseline}
-        </span>
-        {gaps.map((text, index) => (
-          <span key={index}>{text}</span>
+        {review.actual?.some((level) => level !== 'L3') && (
+          <p>
+            {tr(
+              '未证实模型族不同。若要求 L3，需补审。',
+              'Different model families were not verified. L3 requires further review.',
+            )}
+          </p>
+        )}
+        {gaps.map((text, i) => (
+          <p key={i}>{text}</p>
         ))}
       </div>
-      <div className={d.layout}>
-        <div>
-          <section data-testid="report-results">
-            <h2>{tr('验收结果', 'Acceptance results')}</h2>
-            {report.coordinatorSummary && <p>{report.coordinatorSummary}</p>}
-            {items.length ? (
-              <ul className={d.panel}>
-                {items.map(({ id, text, basis, evidence }) => (
-                  <li key={id}>
-                    <div className={d.result}>
-                      <span>{text}</span>
-                      <span
-                        className={
-                          basis === 'execution' || basis === 'pass' ? s.passed : s.exception
-                        }
-                      >
-                        {outcomes[basis]}
-                      </span>
-                    </div>
-                    <code>
-                      {id}
-                      {evidence && ' · ' + evidence}
-                    </code>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>{tr('暂无逐项验收记录。', 'No itemized acceptance evidence.')}</p>
-            )}
-          </section>
-          <section data-testid="report-review-focus">
-            <h2>{tr('建议你看这里', 'Where to review')}</h2>
-            {review.actual?.some((level) => level !== 'L3') && (
-              <p>
+    </DetailSection>
+  );
+  if (!props.evidence)
+    return (
+      <div data-testid={decision ? 'decision-summary' : 'report-overview'}>
+        <DetailSplit main={acceptance} side={verificationSummary} />
+      </div>
+    );
+  const needsL3Caution = Boolean(review.actual?.some((level) => level !== 'L3'));
+  return (
+    <div className={d.reviewWrap}>
+      {report.coordinatorSummary && (
+        <p className={d.summaryNote}>
+          <span className={d.summaryBadge}>{tr('摘要', 'Summary')}</span>
+          <span>{report.coordinatorSummary}</span>
+        </p>
+      )}
+
+      {(points.length > 0 || needsL3Caution) && (
+        <details className={s.more} data-testid="report-review-focus">
+          <summary>
+            <span className={s.summaryTitle}>{tr('人工审查重点', 'Where to review')}</span>
+            <span className={s.summaryCount}>{points.length}</span>
+            <DisclosureChevron />
+          </summary>
+          <div className={s.disclosureBody}>
+            {needsL3Caution && (
+              <p className={d.cautionLine}>
                 {tr(
                   '未证实模型族不同。若要求 L3，需补审。',
                   'Different model families were not verified. L3 requires further review.',
@@ -255,33 +548,47 @@ export function ReportReview(props: Props) {
             )}
             {points.length ? (
               <ul className={d.panel}>
-                {points.slice(0, 3).map(({ reason, behavior, files }, index) => (
-                  <li key={index}>
-                    <span className={d.detail}>{reason} · </span>
-                    {behavior}
-                    {files.length ? (
-                      files.map(code)
+                {points.map(({ reason, behavior, files: pointFiles }, index) => (
+                  <li key={index} className={d.focusRow}>
+                    <div className={d.focusHead}>
+                      <span className={d.focusBehavior}>{behavior}</span>
+                      <span className={d.focusReason}>{reason}</span>
+                    </div>
+                    {pointFiles.length ? (
+                      <div className={d.focusFiles}>{pointFiles.map(code)}</div>
                     ) : (
-                      <span>{tr('未定位到文件', 'No file mapping')}</span>
+                      <span className={d.detail}>{tr('未定位到文件', 'No file mapping')}</span>
                     )}
                   </li>
                 ))}
               </ul>
             ) : (
-              <p>
+              <p className={d.emptyHint}>
                 {tr('未定位到文件，请对照任务差异核查。', 'No file mapping. Review the task diff.')}
               </p>
             )}
-          </section>
-          <details
-            className={s.more}
-            onToggle={(event) => {
-              if (event.currentTarget.open && canDiff) props.loadDiff();
-            }}
-          >
-            <summary>{tr('全部改动', 'All changes')}</summary>
+          </div>
+        </details>
+      )}
+      <div className={d.basisDisclosures}>
+        <details
+          className={s.more}
+          onToggle={(event) => {
+            if (event.currentTarget.open && canDiff) props.loadDiff();
+          }}
+        >
+          <summary>
+            <span className={s.summaryTitle}>{tr('全部改动', 'All changes')}</span>
+            {files.size > 0 && (
+              <span className={s.summaryCount}>{tr(`${files.size} 个文件`, `${files.size}`)}</span>
+            )}
+            <DisclosureChevron />
+          </summary>
+          <div className={s.disclosureBody}>
             {canDiff && props.diff === undefined && (
-              <p role="status">{props.diffError ?? tr('正在核对文件…', 'Checking files…')}</p>
+              <p className={d.detail} role="status">
+                {props.diffError ?? tr('正在核对文件…', 'Checking files…')}
+              </p>
             )}
             {stat && <pre className={d.stat}>{stat}</pre>}
             {[...files].map((file) => (
@@ -295,78 +602,138 @@ export function ReportReview(props: Props) {
               </div>
             ))}
             {!stat && !files.size && (!canDiff || props.diff !== undefined) && (
-              <p>{tr('缺少本次候选的文件清单。', 'No file inventory for this candidate.')}</p>
+              <p className={d.detail}>
+                {tr('缺少本次候选的文件清单。', 'No file inventory for this candidate.')}
+              </p>
             )}
             {canDiff && (
-              <button className={s.linkBtn} type="button" onClick={() => onEvidence('diff')}>
-                {tr('查看完整差异', 'Open full diff')}
-              </button>
-            )}
-          </details>
-        </div>
-        <section className={d.basis}>
-          <h2>{tr('本次交付依据', 'Evidence for this result')}</h2>
-          <div className={d.panel}>
-            <GateRows gates={gates} />
-          </div>
-          <p>{tr('证据位置', 'Evidence references')}</p>
-          {review.evidenceRefs.length ? (
-            <ul>
-              {review.evidenceRefs.map((ref, index) => (
-                <li key={index}>
-                  <code>{ref}</code>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>{tr('未提供证据位置。', 'No evidence references.')}</p>
-          )}
-          <details className={s.more}>
-            <summary>{tr('核对详细证据', 'Inspect detailed evidence')}</summary>
-            <p>
-              {tr('本次候选', 'Candidate')} · <code>{decision.locator.candidateId ?? unknown}</code>
-            </p>
-            <p>
-              {tr('证据版本', 'Report version')} · <code>{decision.locator.reportVersion}</code>
-            </p>
-            {report.trailers && (
-              <p>
-                {tr('策略', 'Policy')} · <code>{report.trailers.policyHash}</code> ·{' '}
-                {tr('候选树', 'Tree')} · <code>{report.trailers.treeHash}</code>
-              </p>
-            )}
-            {report.assurance && (
-              <p>
-                <a href="#delivery-assurance">
-                  {tr('核对候选、验收与豁免', 'Review candidate, evidence and waivers')}
-                </a>
-              </p>
-            )}
-            {report.evidencePurged ? (
-              <p>{tr('证据已过期清除', 'Evidence purged')}</p>
-            ) : (
-              <div className={s.actions}>
-                <p>
-                  {tr(
-                    '以下是任务历史，可能包含其他版本。请按上方证据编号核对本次候选。',
-                    'Task history may include other versions. Use the evidence references above to verify this candidate.',
-                  )}
-                </p>
-                <button className={s.linkBtn} type="button" onClick={() => onEvidence('review')}>
-                  {tr('审查意见', 'Review comments')}
-                </button>
-                <button className={s.linkBtn} type="button" onClick={() => onEvidence('checks')}>
-                  {tr('检查日志', 'Check logs')}
-                </button>
-                <button className={s.linkBtn} type="button" onClick={() => onEvidence('events')}>
-                  {tr('事件', 'Events')}
+              <div className={d.disclosureFooter}>
+                <button
+                  className={b.secondaryCompact}
+                  type="button"
+                  onClick={() => onEvidence('diff')}
+                >
+                  {tr('查看完整差异', 'Open full diff')}
                 </button>
               </div>
             )}
+          </div>
+        </details>
+
+        {decision && destination && (
+          <details className={s.more}>
+            <summary>
+              <span className={s.summaryTitle}>
+                {tr('核对详细证据', 'Inspect detailed evidence')}
+              </span>
+              <DisclosureChevron />
+            </summary>
+            <div className={s.disclosureBody}>
+              <dl className={d.techList}>
+                <div>
+                  <dt>{tr('契约版本', 'Spec')}</dt>
+                  <dd>v{decision.locator.specVersion}</dd>
+                </div>
+                <div>
+                  <dt>{tr('本次候选', 'Candidate')}</dt>
+                  <dd>
+                    <code>{decision.locator.candidateId ?? unknown}</code>
+                  </dd>
+                </div>
+                <div>
+                  <dt>{tr('证据版本', 'Report version')}</dt>
+                  <dd>
+                    <code>{decision.locator.reportVersion}</code>
+                  </dd>
+                </div>
+                {destination.targetRef && (
+                  <div>
+                    <dt>{tr('目标引用', 'Target ref')}</dt>
+                    <dd>
+                      <code>
+                        {destination.targetRef}
+                        {destination.targetHead ? ' · ' + destination.targetHead.slice(0, 8) : ''}
+                      </code>
+                    </dd>
+                  </div>
+                )}
+                {report.trailers && (
+                  <>
+                    <div>
+                      <dt>{tr('策略', 'Policy')}</dt>
+                      <dd>
+                        <code>{report.trailers.policyHash}</code>
+                      </dd>
+                    </div>
+                    <div>
+                      <dt>{tr('候选树', 'Tree')}</dt>
+                      <dd>
+                        <code>{report.trailers.treeHash}</code>
+                      </dd>
+                    </div>
+                  </>
+                )}
+              </dl>
+              {review.evidenceRefs.length > 0 && (
+                <div className={d.refBlock}>
+                  <span className={d.detail}>{tr('证据位置', 'Evidence references')}</span>
+                  <ul className={d.refList}>
+                    {review.evidenceRefs.map((ref, index) => (
+                      <li key={index}>
+                        <code>{ref}</code>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+              {report.assurance && (
+                <p className={d.assuranceJump}>
+                  <a href="#delivery-assurance" onClick={onOpenAssurance}>
+                    {tr('核对候选、验收与豁免', 'Review candidate, evidence and waivers')}
+                  </a>
+                </p>
+              )}
+              {report.evidencePurged ? (
+                <p className={d.detail}>{tr('证据已过期清除', 'Evidence purged')}</p>
+              ) : (
+                <div className={d.evidenceLinks}>
+                  <p className={d.detail}>
+                    {tr(
+                      '以下为完整任务历史，请按上方证据编号核对本次候选。',
+                      'Full task history below. Match the evidence references above to this candidate.',
+                    )}
+                  </p>
+                  <div className={s.actions}>
+                    <button
+                      className={b.secondaryCompact}
+                      type="button"
+                      onClick={() => onEvidence('review')}
+                    >
+                      {tr('审查意见', 'Review comments')}
+                    </button>
+                    <button
+                      className={b.secondaryCompact}
+                      type="button"
+                      onClick={() => onEvidence('checks')}
+                    >
+                      {tr('检查日志', 'Check logs')}
+                    </button>
+                    <button
+                      className={b.secondaryCompact}
+                      type="button"
+                      onClick={() => onEvidence('events')}
+                    >
+                      {tr('事件', 'Events')}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </details>
-        </section>
+        )}
       </div>
-      {location && canDiff && <CodeDialog {...props} location={location} />}
+      {verificationSummary}
+      {!props.omitAcceptance && acceptance}
     </div>
   );
 }

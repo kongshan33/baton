@@ -15,9 +15,10 @@ import { cx } from '../cx';
 interface Props {
   control: TodayViewControl;
   disabled: boolean;
+  compact?: boolean;
 }
 
-export function TodayViewActions({ control, disabled }: Props) {
+export function TodayViewActions({ control, disabled, compact = true }: Props) {
   const { key, allowed, revision, laterAt, savedAt, readAt } = control;
   const action = allowed[0];
   const expected =
@@ -43,12 +44,21 @@ export function TodayViewActions({ control, disabled }: Props) {
     <ViewAction
       key={JSON.stringify([key, revision, action])}
       disabled={disabled}
+      compact={compact}
       change={{ key, action, expectedRevision: revision }}
     />
   );
 }
 
-function ViewAction({ disabled, change }: { disabled: boolean; change: TodayViewChange }) {
+function ViewAction({
+  disabled,
+  compact,
+  change,
+}: {
+  disabled: boolean;
+  compact: boolean;
+  change: TodayViewChange;
+}) {
   const { tr } = useI18n();
   const client = useQueryClient();
   const [checking, setChecking] = useState(false);
@@ -93,7 +103,7 @@ function ViewAction({ disabled, change }: { disabled: boolean; change: TodayView
     <span>
       <button
         type="button"
-        className={cx(b.ghost, b.compact)}
+        className={compact ? cx(b.ghost, b.compact) : b.ghost}
         disabled={disabled || checking || write.state === 'pending' || write.state === 'ok'}
         onClick={() => void write.run()}
       >

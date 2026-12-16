@@ -32,11 +32,11 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { routingFixture, routingPeer, holdRun } from '../acceptance/trusted-delivery.js';
-import { scenario as deliveryFixture } from '../support/scenario.js';
+import { projectFixture, scenario as deliveryFixture } from '../support/scenario.js';
 import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { App } from '../../src/server/app.js';
 import { serve } from '../../src/server/server.js';
-import { provision } from '../../src/server/auth.js';
+import { Auth, provision } from '../../src/server/auth.js';
 import { writeDiscovery, PROTOCOL_VERSION } from '../../src/server/discovery.js';
 import { menubarStatus } from '../../src/server/menubar-status.js';
 import type {
@@ -61,6 +61,11 @@ test.before(async () => {
 test.after(async () => {
   await browser?.close();
 });
+// Browser links are redeemed against the provisioned principal, including its token hash.
+function browserOwner(dir: string, projects: string[]) {
+  const [owner] = provision(dir, [{ id: 'owner', role: 'owner', projects }]);
+  return new Auth(dir).principal(readFileSync(owner.tokenFile, 'utf8').trim());
+}
 /** Opens a page that records every CSP violation and uncaught page error. */
 async function open(context: BrowserContext) {
   const page = await context.newPage();
@@ -91,17 +96,16 @@ const decisions = (page: Page) => page.locator('section[aria-labelledby="h-needs
 const needsCount = (page: Page) => decisions(page).locator('h2 > span').innerText();
 const projectedTasks = (page: Page) =>
   page.locator(
-    'main section:is([aria-labelledby="h-needs"], [aria-labelledby="h-drafts"], [aria-labelledby="h-run"]) > ul > li',
+    'main section:is([aria-labelledby="h-drafts"], [aria-labelledby="h-run"]) > ul > li',
   );
 
 async function deferFirst(page: Page) {
-  const list = decisions(page);
-  const first = list.locator('li strong').first();
-  const title = await first.innerText();
-  const row = list.getByRole('listitem').filter({ hasText: title });
-  await row.getByRole('button', { name: '稍后', exact: true }).press('Enter');
-  await row.getByRole('button', { name: '取消稍后' }).waitFor();
-  assert.notEqual(await first.innerText(), title);
+  const deck = decisions(page);
+  const card = deck.getByRole('article');
+  const title = await card.locator('strong').first().innerText();
+  await card.getByRole('button', { name: '稍后', exact: true }).press('Enter');
+  await card.locator('strong').first().filter({ hasNotText: title }).waitFor();
+  assert.notEqual(await card.locator('strong').first().innerText(), title);
   assert.equal(await needsCount(page), '2');
   assert.equal(await page.evaluate(() => document.activeElement?.id), 'h-needs');
 }
@@ -124,9 +128,10 @@ test(
         0,
       );
       assert.equal(await needsCount(page), '2');
-      assert.equal(await projectedTasks(page).count(), 6);
+      assert.equal(await projectedTasks(page).count(), 4);
+      assert.equal(await decisions(page).getByRole('article').count(), 1);
       assert.match(await decisions(page).innerText(), /应该保留旧的错误码吗？/);
-      assert.match(await decisions(page).innerText(), /额度已用尽/);
+      assert.match(await decisions(page).innerText(), /还有 1 项/);
       assert.equal(new URL(page.url()).pathname, '/');
       assert.deepEqual(problems, []);
       await context.close();
@@ -167,8 +172,7 @@ test(
       const context = await browser.newContext({ locale: 'zh-CN' });
       try {
         const { page, problems } = await open(context);
-        await page.goto(f.link());
-        await page.goto(f.host.url + '/?project=p&view=agents');
+        await page.goto(f.link('/?project=p&view=agents'));
         await page.getByRole('heading', { name: 'Agent 舰队' }).waitFor();
         assert.equal(
           await page
@@ -180,7 +184,7 @@ test(
         const deck = decisions(page);
         await deck.getByRole('link', { name: '处理', exact: true }).first().waitFor();
         assert.equal(await page.evaluate(() => document.activeElement?.id), 'h-needs');
-        const summary = await deck.locator('li p').first().innerText();
+        const summary = await deck.locator('article p').first().innerText();
         await page.getByRole('button', { name: '需要你决定，2 项，等你验收，1 项' }).click();
         await page
           .getByRole('dialog', { name: '通知' })
@@ -217,9 +221,9 @@ test('events from the service update the page without a reload', options, async 
     await page.locator('header[data-connected="true"]').waitFor();
     assert.equal(await needsCount(page), '2');
     f.seed('p', '实时出现的任务', { status: 'RUNNING', phase: 'VERIFY' }, '这是新问题吗？');
-    await page.getByText('实时出现的任务').first().waitFor({ timeout: 10000 });
+    await decisions(page).getByText('还有 2 项').waitFor({ timeout: 10000 });
     assert.equal(await needsCount(page), '3');
-    assert.equal(await projectedTasks(page).count(), 7);
+    assert.equal(await projectedTasks(page).count(), 4);
     await context.close();
   });
 });
@@ -303,6 +307,7 @@ test(
           .filter({ hasText: '修改字幕验收' })
           .getByRole('button')
           .click();
+        await page.getByRole('button', { name: '更多操作', exact: true }).click();
         await page.getByRole('button', { name: '修改契约', exact: true }).click();
         const panel = page.getByRole('dialog', { name: '修改契约' });
         await panel.getByLabel('AC-1', { exact: true }).fill('导出中文字幕');
@@ -345,6 +350,66 @@ test('an open task detail refreshes in place on a project event', options, async
     }
   });
 });
+test(
+  'task detail centers long criteria and keeps disclosure motion optional',
+  options,
+  async () => {
+    await withFixture('empty', async (f) => {
+      const text = '恢复编辑后保留所有未提交内容，并在窄屏显示完整验收结果。'.repeat(3);
+      const task = f.seed('p', '核对验收条件', {
+        status: 'RUNNING',
+        phase: 'IMPLEMENT',
+        acceptance: [text],
+        acceptanceIds: ['AC-1'],
+      });
+      const context = await browser.newContext({ locale: 'zh-CN', reducedMotion: 'no-preference' });
+      try {
+        const { page, problems } = await open(context);
+        await page.goto(f.host.url + '/?running=' + task.id);
+        const summary = page.getByRole('tabpanel').locator('summary').filter({ hasText: text });
+        await summary.waitFor();
+        for (const width of [1280, 320]) {
+          await page.setViewportSize({ width, height: 844 });
+          const centers = await summary.evaluate((el) =>
+            Array.from(el.children, (child) => {
+              const rect = child.getBoundingClientRect();
+              return rect.y + rect.height / 2;
+            }),
+          );
+          assert.equal(centers.length, 3);
+          assert.ok(Math.max(...centers) - Math.min(...centers) < 1);
+          assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+        }
+        const detail = summary.locator('..');
+        const toggle = async (key: string, opened: boolean) => {
+          await summary.press(key);
+          assert.equal(await detail.evaluate((el) => el.hasAttribute('open')), opened);
+          await detail.evaluate(async (el) => {
+            await Promise.allSettled(el.getAnimations({ subtree: true }).map((a) => a.finished));
+          });
+          assert.equal(await summary.evaluate((el) => el === document.activeElement), true);
+        };
+        const duration = () =>
+          detail.evaluate((el) => getComputedStyle(el, '::details-content').transitionDuration);
+        const supportsMotion = await page.evaluate(
+          () =>
+            CSS.supports('interpolate-size: allow-keywords') &&
+            CSS.supports('selector(details::details-content)'),
+        );
+        if (supportsMotion) assert.notEqual(await duration(), '0s');
+        await toggle('Enter', true);
+        await toggle('Space', false);
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        if (supportsMotion) assert.equal(await duration(), '0s');
+        await toggle('Space', true);
+        await toggle('Enter', false);
+        assert.deepEqual(problems, []);
+      } finally {
+        await context.close();
+      }
+    });
+  },
+);
 test(
   'a blank manual draft persists the saved contract after reload and can be discarded',
   options,
@@ -396,9 +461,12 @@ test(
       assert.equal(draft?.status, 'DRAFT');
       assert.equal(draft.goal, '调查字幕导出');
       await page.getByText('协调者暂时不可用', { exact: true }).waitFor();
-      await page.getByRole('button', { name: '手工填写契约', exact: true }).waitFor();
-      // Without scope or acceptance criteria the editor opens directly.
-      const field = page.getByTestId('manual-edit-form').getByRole('textbox', {
+      const manual = page.getByRole('button', { name: '手工填写契约', exact: true });
+      await manual.waitFor();
+      // The coordinator can become unavailable after the draft's initial render.
+      const form = page.getByTestId('manual-edit-form');
+      if (!(await form.isVisible())) await manual.click();
+      const field = form.getByRole('textbox', {
         name: '目标',
         exact: true,
       });
@@ -658,29 +726,41 @@ test(
         const mic = page.getByRole('button', { name: '开始听写' }).locator('svg');
         assert.equal((await mic.boundingBox())?.width, 20);
         const deck = decisions(page);
-        const row = deck.getByRole('listitem').first();
-        assert.deepEqual(await row.locator('strong').evaluate(type), ['14px', '500']);
+        const row = deck.getByRole('article');
+        assert.deepEqual(await row.locator('strong').first().evaluate(type), ['14px', '500']);
         assert.deepEqual(await row.getByRole('button', { name: '稍后' }).evaluate(type), [
-          '13px',
+          '14px',
           '400',
         ]);
         assert.equal(await row.evaluate((el) => getComputedStyle(el).boxShadow), 'none');
         const count = deck.locator('h2 > span');
-        assert.deepEqual(await count.evaluate(type), ['13px', '400']);
+        assert.deepEqual(await count.evaluate(type), ['11px', '400']);
+        assert.equal((await count.boundingBox())!.height, 20);
         assert.equal(await count.innerText(), '2');
         const tones = await page.evaluate(() => {
           const root = getComputedStyle(document.documentElement);
-          return Array.from(root)
-            .filter((name) => /^--(warn|danger)(-|$)/.test(name))
-            .map((name) => root.getPropertyValue(name).trim());
+          const token = (name: string) => root.getPropertyValue('--' + name).trim();
+          return {
+            neutral: ['warn', 'danger'].every((name) => token(name) === token('ink')),
+            warningText: ['warn-ink', 'warn-bar-ink'].every(
+              (name) => token(name) === token('gray-900'),
+            ),
+            accents: ['signal-warning', 'signal-error', 'danger-ink'].map((name) =>
+              token(name).toLowerCase(),
+            ),
+            tints: ['warn', 'danger'].flatMap((tone) =>
+              ['bg', 'subtle', 'line'].map(
+                (part) => token(tone + '-' + part).match(/([0-9.]+)%/)?.[1],
+              ),
+            ),
+          };
         });
-        assert.ok(tones.length > 0);
-        for (const color of tones) {
-          const channels =
-            color.match(/^#([a-f0-9]{2})([a-f0-9]{2})([a-f0-9]{2})(?:[a-f0-9]{2})?$/i) ??
-            color.match(/^rgba?\((\d+)[, ]+([0-9]+)[, ]+(\d+)/);
-          assert.ok(channels && channels[1] === channels[2] && channels[2] === channels[3], color);
-        }
+        assert.deepEqual(tones, {
+          neutral: true,
+          warningText: true,
+          accents: ['#b4690e', '#c43c3c', '#9f2929'],
+          tints: ['8', '4', '18', '7.5', '3.5', '18'],
+        });
         await page.getByRole('button', { name: '导入讨论' }).click();
         const dialog = page.getByRole('dialog', { name: '导入讨论' });
         await dialog.getByRole('heading', { level: 2 }).waitFor();
@@ -709,13 +789,22 @@ test(
           await image.decode();
           return [style.width, style.height, style.clipPath, el.getAnimations().length];
         });
-        assert.deepEqual(icon, ['20px', '20px', 'none', 0]);
+        assert.deepEqual(icon, ['16px', '16px', 'none', 0]);
         assert.deepEqual(
-          await warning.evaluate((el) => [
-            getComputedStyle(el).backgroundColor,
-            getComputedStyle(el, '::before').backgroundColor,
-          ]),
-          ['rgb(250, 250, 250)', 'rgb(169, 91, 4)'],
+          await warning.evaluate((el) => {
+            // Chrome may serialize color-mix using color(srgb …) or rgb(…).
+            const ctx = document.createElement('canvas').getContext('2d')!;
+            return [null, '::before'].map((pseudo) => {
+              ctx.clearRect(0, 0, 1, 1);
+              ctx.fillStyle = getComputedStyle(el, pseudo).backgroundColor;
+              ctx.fillRect(0, 0, 1, 1);
+              return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+            });
+          }),
+          [
+            [252, 249, 245, 255],
+            [180, 105, 14, 255],
+          ],
         );
         const draft = f.seed('p', '已准备的草稿', { status: 'DRAFT', phase: 'PLAN' });
         await page.goto(f.host.url + '/?draft=' + draft.id);
@@ -814,9 +903,13 @@ test(
           await page.evaluate((lang) => localStorage.setItem('baton.locale', lang), locale);
           await page.goto(f.host.url + '/?report=' + done.id);
           await page.getByRole('heading', { level: 1, name: '联调导出完成汇报' }).waitFor();
+          await page.getByRole('tab', { name: /^(证据|Evidence)$/ }).click();
           const summaryToggle = page.getByText(/核对详细证据|Inspect detailed evidence/);
           await summaryToggle.click();
-          const evidence = page.getByRole('button', { name: /审查意见|Review comments/ });
+          const evidence = page
+            .locator('details')
+            .filter({ has: summaryToggle })
+            .getByRole('button', { name: /审查意见|Review comments/ });
           await evidence.scrollIntoViewIfNeeded();
           const box = await evidence.boundingBox();
           assert.ok(box && box.y >= 0 && box.y + box.height <= 844);
@@ -952,18 +1045,25 @@ test(
             riskLevel: 'high',
           });
           await page.goto(f.host.url + '/?running=' + t.id);
-          await pipe.waitFor();
-          assert.deepEqual(await pipe.evaluate(loops), status === 'RUNNING' ? [700, 1000] : []);
-          if (status === 'RUNNING') {
+          await page.getByRole('tab', { name: '概览' }).waitFor();
+          if (status !== 'RUNNING') {
+            assert.equal(await pipe.count(), 1);
+            assert.deepEqual(await page.locator('main').evaluate(loops), []);
+          } else {
+            await pipe.waitFor();
+            assert.deepEqual(await pipe.evaluate(loops), [700, 1000]);
             const current = pipe.locator('[aria-current=step]');
             assert.equal(await current.getAttribute('data-phase'), 'VERIFY');
-            assert.equal(
-              await current.evaluate((el) =>
-                getComputedStyle(el.previousElementSibling!)
-                  .getPropertyValue('--flow-offset')
-                  .trim(),
-              ),
-              '0 8px',
+            assert.deepEqual(
+              await current.evaluate((el) => {
+                const line = el.previousElementSibling!;
+                const { width, height } = line.getBoundingClientRect();
+                return [
+                  width > height,
+                  getComputedStyle(line).getPropertyValue('--flow-offset').trim(),
+                ];
+              }),
+              [true, '8px 0'],
             );
             await page.emulateMedia({ reducedMotion: 'reduce' });
             assert.deepEqual(await pipe.evaluate(loops), []);
@@ -1022,7 +1122,12 @@ test('with reduced motion requested, nothing keeps animating', options, async ()
     const { page } = await open(context);
     await page.goto(f.link());
     await page.getByText('整理缓冲区桥接的错误提示').first().waitFor();
-    await page.waitForTimeout(200);
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await new Promise<void>((done) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => done())),
+      );
+    });
     const running = await page.evaluate(
       () =>
         document
@@ -1239,11 +1344,10 @@ test(
   'a randomly selected normal delivery opens from Needs You and retains its human audit after reload',
   options,
   async () => {
-    const h = deliveryFixture();
+    const h = projectFixture();
     const context = await browser.newContext({ locale: 'zh-CN' });
     let host: Awaited<ReturnType<typeof serve>> | undefined;
     try {
-      assert.equal(h.run().status, 'DONE');
       h.store.put('projects', 'p', {
         id: 'p',
         name: 'Delivery audit',
@@ -1255,8 +1359,7 @@ test(
           humanRequired: false,
         },
       });
-      const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
-      provision(h.dir, [{ id: owner.id, role: 'owner', projects: ['p'] }]);
+      const owner = browserOwner(h.dir, ['p']);
       const app = new App(h.store, h.dir, h.factory, { auditDraw: () => 5 });
       const rpc = (name: string, args: Record<string, unknown>) =>
         commandCenterRpc(app, owner, name, args);
@@ -1276,17 +1379,16 @@ test(
         start: false,
       }).id;
       rpc('tasks_draft_start', { taskId, mode: 'confirm' });
-      for (let i = 0; i < 80 && rpc('tasks_get', { taskId }).task.status !== 'DONE'; i++)
+      for (let i = 0; i < 80 && app.task(owner, taskId).status !== 'DONE'; i++)
         await tickAndWait(app);
       assert.equal(rpc('tasks_get', { taskId }).task.status, 'DONE');
       const q = () => rpc('delivery_quality_get', { taskId });
       assert.equal(q().greenSampling.pending, 1);
       host = await serve(app);
       const { page, problems } = await open(context);
-      await page.goto(host.createOpenLink(owner).url);
-      await page.goto(host.url + '/?project=p&view=needs');
+      await page.goto(host.createOpenLink(owner, { redirectTo: '/?project=p&view=needs' }).url);
       await page
-        .locator('section[aria-labelledby="h-needs"] li')
+        .locator('section[aria-labelledby="h-needs"] article')
         .filter({ hasText: '全绿交付已抽中' })
         .getByRole('link', { name: '处理', exact: true })
         .click();
@@ -1348,7 +1450,7 @@ for (const reason of [
     'fleet certification through the native controller: ' + reason,
     { skip: skip || process.platform !== 'darwin' },
     async () => {
-      const h = deliveryFixture('normal', { reviewers: false });
+      const h = projectFixture('normal', { reviewers: false });
       const context = await browser.newContext({ locale: 'zh-CN' });
       let host: Awaited<ReturnType<typeof serve>> | undefined;
       try {
@@ -1484,8 +1586,9 @@ for (const reason of [
           host = await serve(app);
           await page.goto(host.url + '/?project=p&view=agents');
           assert.equal(registry.get(target.id).identityBlocked, true);
+        } else {
+          await page.reload();
         }
-        await page.reload();
         await openAgentDetails(page, target.id);
         await card
           .getByText(
@@ -1590,7 +1693,7 @@ for (const reason of [
             revoked = true;
           }
           await tickAndWait(app);
-          current = app.dispatch(owner, 'tasks_get', { taskId: task.id }, 'command_center').task;
+          current = app.task(owner, task.id);
         }
         assert.equal(revoked, true);
         assert.equal(current.phase, 'REVIEW');
@@ -2286,13 +2389,13 @@ test(
     assert.equal(view().routingDecisions.at(-1).id, request.meta.decisionId);
     assert.ok(agent().routing.rejected.includes('role_unverified'));
     assert.equal(agent().activeRuns, 1);
-    provision(f.dir, [{ id: f.owner.id, role: 'owner', projects: f.owner.projects }]);
+    const signedInOwner = browserOwner(f.dir, f.owner.projects);
     const context = await browser.newContext({ locale: 'zh-CN' });
     const host = await serve(f.app);
     try {
       const { page, problems } = await open(context);
       page.setDefaultTimeout(12000);
-      await page.goto(host.createOpenLink(f.owner).url);
+      await page.goto(host.createOpenLink(signedInOwner).url);
       // Optional macOS visit on this exact block. Reuse the browser run and never log open codes.
       const cliStatus = () =>
         menubarStatus(f.store, f.owner, f.app.activeExecutions(), false).body.needsYou;
@@ -2322,7 +2425,7 @@ test(
       }
       await page.goto(host.url + (native?.home ?? '/?project=p2&view=needs'));
       await page
-        .locator('section[aria-labelledby="h-needs"] li')
+        .locator('section[aria-labelledby="h-needs"] article')
         .filter({ hasText: 'Verify a second product' })
         .getByRole('link', { name: '处理', exact: true })
         .click();
@@ -2367,7 +2470,10 @@ test(
       await page.reload();
       await busy.waitFor();
       f.release('reviewer', holder);
-      await page.getByText('已通过门禁', { exact: true }).first().waitFor({ timeout: 20000 });
+      await page
+        .getByRole('heading', { name: '已通过门禁，请核对交付状态', exact: true })
+        .waitFor({ timeout: 20000 });
+      await page.getByRole('button', { name: '查看完成汇报' }).waitFor();
       assert.equal(view().task.status, 'DONE');
       assert.equal(view().attempts.length, 2);
       assert.equal(view().routingDecisions.at(-1).chosen, 'reviewer');

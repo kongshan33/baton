@@ -413,7 +413,7 @@ describe('cross-project NoticePanel and ProjectSwitcher (R23.1, R23.7, R23.8)', 
     expect(assign).not.toHaveBeenCalled();
 
     // Go back home and open check_set_proposal -> SettingsView (checks tab)
-    await user.click(screen.getByRole('button', { name: '← 今天' }));
+    await user.click(screen.getByRole('button', { name: '返回今天' }));
     await openCard('确认必需检查集合', 1);
     expect(
       await screen.findByRole('tab', { name: '检查与提议', selected: true }),

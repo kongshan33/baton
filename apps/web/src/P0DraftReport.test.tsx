@@ -412,6 +412,10 @@ describe('P0 ReportView rework navigation & human approval', () => {
     renderWithQuery(<ReportView allowApproval taskId="t-done-1" project={project} />);
 
     expect(await screen.findByTestId('report-human-acceptance-need')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '核对并验收' }));
+    expect(screen.getByRole('button', { name: '确认验收通过' })).toBeDisabled();
+    expect(service.calls.some((call) => call.method === 'tasks_approve')).toBe(false);
+    await user.click(screen.getByRole('checkbox', { name: /我已核对当前候选/ }));
     await user.click(screen.getByRole('button', { name: '确认验收通过' }));
     await waitFor(() =>
       expect(service.calls).toContainEqual({

@@ -9,18 +9,30 @@ import { OnboardingWizard, type PendingWizardItem } from './components/Onboardin
 import { localWizardOwner } from './components/wizardFirst';
 import { useConsolePage } from './hooks/useConsolePage';
 import { AppShell } from './components/AppShell';
+import { ConfirmDialogHost } from './components/ConfirmDialog';
 import { Header } from './components/Header';
 import { ErrorLine } from './components/Message';
+import { cx } from './cx';
 import { openIn, projectHref } from './navigate';
 import { useI18n } from './i18n';
 import type { IdentityView, ProjectView } from './types';
+import a from './styles/alert.module.css';
 import b from './styles/button.module.css';
 import s from './App.module.css';
 
 /** Chooses the page state: signing in, no project, or the console for the selected project. */
 export function App() {
+  return (
+    <>
+      <AppContent />
+      <ConfirmDialogHost />
+    </>
+  );
+}
+
+function AppContent() {
   const { locale, tr } = useI18n();
-  const { page, openPage } = useConsolePage();
+  const { page, openPage, previousPage } = useConsolePage();
   const entry =
     page.kind === 'draft' ? page.handoff : page.kind === 'home' ? page.prefill : undefined;
   const invalidEntry = page.kind === 'home' && page.invalidEntry;
@@ -159,7 +171,7 @@ export function App() {
   ) {
     return (
       <main className={s.standalone}>
-        <p role="alert">
+        <p className={cx(a.callout, a.warn)} role="alert">
           {tr(
             '结果链接已失效或当前无权访问。请从今天重新选择。',
             'This result link has expired or is inaccessible. Choose a result from Today.',
@@ -227,6 +239,7 @@ export function App() {
           scope={scope}
           sessionUnavailable={!!identity.error || !!projects.error}
           page={page}
+          previousPage={previousPage}
           openPage={openPage}
           identity={identity.data}
           projects={projects.data.filter((p) => isWildcardOwner || user.projects.includes(p.id))}
@@ -245,7 +258,7 @@ export function App() {
             : undefined
         }
         projects={canConfigure && onboarding ? activeProjects : undefined}
-        onNavigate={openPage}
+        onNavigate={(target) => openPage(target, { clearTrail: true })}
         canSelect={isWildcardOwner}
         connection={
           isWildcardOwner || canConfigure
@@ -259,6 +272,18 @@ export function App() {
               identity.data.role === 'owner' &&
               identity.data.identity === 'user' &&
               identity.data.via === 'command_center'
+            }
+            returnTo={
+              previousPage?.kind === 'onboarding'
+                ? {
+                    context: tr(
+                      '来自添加项目向导 · 完成角色认证后可返回继续配置。',
+                      'From project setup wizard · Return to continue setup after certifying roles.',
+                    ),
+                    label: tr('返回添加项目', 'Back to Add project'),
+                    onReturn: () => openPage(previousPage),
+                  }
+                : undefined
             }
           />
         ) : (
@@ -293,7 +318,12 @@ export function App() {
                   void openIn(pid, projectHref(pid), project.id, { canSelect: true });
                 } else if (onboarding) openPage({ kind: 'home' });
               }}
-              onOpenAgents={() => openPage({ kind: 'agents' })}
+              onOpenAgents={() =>
+                openPage(
+                  { kind: 'agents' },
+                  { from: { kind: 'onboarding', ...(wizardId ? { projectId: wizardId } : {}) } },
+                )
+              }
               onOpenSettings={(pid) => {
                 setDismissedPendingId(pid);
                 location.assign('/?' + new URLSearchParams({ project: pid, view: 'settings' }));

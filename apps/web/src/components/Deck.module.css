@@ -3,6 +3,9 @@
   padding-bottom: 16px;
   isolation: isolate;
 }
+.single {
+  padding-bottom: 0;
+}
 .layer {
   position: absolute;
   left: 0;
@@ -42,13 +45,19 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 .kind {
   composes: badge badgeWarn from '../styles/alert.module.css';
 }
+.kindDanger {
+  composes: badge badgeDanger from '../styles/alert.module.css';
+}
 .title {
   flex: 1;
   min-width: 0;
+  font-size: var(--text-base);
+  line-height: 1.25rem;
   font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -58,16 +67,75 @@
   flex: none;
   font-size: var(--text-2xs);
   color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
 }
 .text {
   margin: 6px 0 14px;
+  font-size: var(--text-sm);
+  line-height: 1.25rem;
   color: var(--ink-2);
   overflow-wrap: anywhere;
 }
 .acts {
   display: flex;
+  align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.acts [aria-disabled='true'] {
+  color: var(--gray-100);
+  background: var(--gray-400);
+  pointer-events: none;
+}
+.subList {
+  margin-top: 12px;
+}
+.subItem {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.subItem + .subItem {
+  margin-top: 12px;
+}
+.subBody {
+  flex: 1 1 min(100%, 10rem);
+  min-width: 0;
+}
+.subBody strong {
+  display: block;
+  font-size: var(--text-sm);
+  line-height: 1.25rem;
+  font-weight: 500;
+}
+.subBody p {
+  margin: 2px 0 0;
+  font-size: var(--text-xs);
+  line-height: 1rem;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.subActs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+.subActs [aria-disabled='true'] {
+  color: var(--ink-2);
+  opacity: 0.6;
+  pointer-events: none;
+}
+.deckFoot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
 }
 .tick {
   flex: none;

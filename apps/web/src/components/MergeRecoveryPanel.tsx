@@ -35,6 +35,7 @@ interface Props {
   onOpenTask?: (id: string) => void;
   historyOnly?: boolean;
   onBack?: () => void;
+  backLabel?: string;
   children: ReactNode;
 }
 
@@ -49,6 +50,7 @@ export function MergeRecoveryPanel({
   busy,
   onRecover,
   onBack,
+  backLabel,
   onOpenTask,
   historyOnly,
   children,
@@ -420,7 +422,7 @@ export function MergeRecoveryPanel({
         ) : (
           onBack && (
             <button type="button" className={b.primary} onClick={onBack}>
-              {tr('回到今天', 'Back to Today')}
+              {backLabel ?? tr('返回今天', 'Back to Today')}
             </button>
           )
         )}

@@ -46,6 +46,7 @@ export interface AllTasksViewProps {
   savedResults?: ReactNode;
   onAccessDenied?: () => void;
   initialFilter?: TaskStatusFilter;
+  onFilterChange?: (filter: TaskStatusFilter) => void;
   onOpenDraft: (taskId: string) => void;
   onOpenRunning: (taskId: string) => void;
   onOpenReport: (taskId: string) => void;
@@ -143,6 +144,7 @@ export function AllTasksView({
   savedResults,
   onAccessDenied,
   initialFilter = 'all',
+  onFilterChange,
   onOpenDraft,
   onOpenRunning,
   onOpenReport,
@@ -283,7 +285,10 @@ export function AllTasksView({
             type="button"
             className={b.filter}
             aria-pressed={filter === f.id}
-            onClick={() => setFilter(f.id)}
+            onClick={() => {
+              setFilter(f.id);
+              onFilterChange?.(f.id);
+            }}
           >
             {isEn ? STATUS_FILTER_EN[f.id] : f.label}
           </button>

@@ -7,6 +7,16 @@
   overflow-wrap: anywhere;
 }
 
+.embedded {
+  max-width: none;
+  margin: 0;
+  gap: 14px;
+}
+
+.embedded .heading h2 {
+  font-size: var(--text-md);
+}
+
 .panel :where(h2, h3, p, ul, dl, dd) {
   margin: 0;
 }

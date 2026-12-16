@@ -40,6 +40,8 @@ const gateNames: Record<string, [string, string]> = {
   'gate1.anti_sabotage': ['防止绕过检查', 'Check integrity'],
   'gate1.check_definition_drift': ['检查定义变化', 'Check definition drift'],
   'gate1.compatibility': ['兼容性', 'Compatibility'],
+  'gate1.budget_exceeded': ['边界检查预算', 'Scope check budget'],
+  'gate2.budget_exceeded': ['语义检查预算', 'Semantic check budget'],
   'gate1.review_size': ['审查规模', 'Review size'],
   'gate2.diff_hygiene': ['差异规范', 'Diff hygiene'],
   'gate2.semantic': ['行为一致性', 'Semantic checks'],

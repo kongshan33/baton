@@ -7,15 +7,19 @@
   height: 0;
   overflow: hidden;
   padding: 0 16px;
-  background: var(--ink);
-  color: #fff;
-  font-size: var(--text-sm);
+  background: var(--gray-925);
+  color: var(--gray-50);
+  font-size: var(--text-xs);
   line-height: 1.25rem;
   text-align: center;
-  transition: height var(--dur-slow) var(--ease-drill);
+  opacity: 0;
+  transition:
+    height var(--dur-slow) var(--ease-drill),
+    opacity var(--dur-base) var(--ease-standard);
 }
 .show {
   height: 36px;
+  opacity: 1;
 }
 .warn {
   background: var(--warn-subtle);
@@ -37,16 +41,21 @@
 }
 .bar button {
   margin-left: 4px;
-  height: 28px;
+  height: 26px;
   padding: 0 10px;
   border-radius: var(--radius-lg);
-  background: rgb(255 255 255 / 16%);
-  font-weight: 400;
-  transition: background-color var(--dur-fast) var(--ease-standard);
+  background: rgb(255 255 255 / 14%);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  transition:
+    background-color var(--dur-fast) var(--ease-standard),
+    border-color var(--dur-fast) var(--ease-standard);
 }
 .warn button {
   background: var(--surface);
   border: 1px solid var(--warn-line);
+  color: var(--ink);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 4%);
 }
 @keyframes blink {
   50% {
@@ -69,9 +78,9 @@
   }
 }
 .bar button:hover {
-  background: rgb(255 255 255 / 24%);
+  background: rgb(255 255 255 / 22%);
 }
 .warn button:hover {
-  background: var(--surface);
-  border-color: var(--warn);
+  background: var(--gray-50);
+  border-color: var(--gray-alpha-300);
 }

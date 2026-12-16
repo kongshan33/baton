@@ -8,6 +8,15 @@
   background: var(--surface);
   border-bottom: 1px solid var(--line);
 }
+.slot {
+  flex: 1;
+  min-width: 0;
+  container: detail-header / inline-size;
+}
+.slot:empty,
+.slot:not(:empty) + .title {
+  display: none;
+}
 .title {
   flex: 1;
   min-width: 0;

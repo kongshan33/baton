@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, api } from '../api';
 import { useAction } from '../hooks/useAction';
-import { useConfirmLeave } from '../hooks/useConsolePage';
+import { confirmDiscard, useConfirmLeave } from '../hooks/useConsolePage';
 import { useI18n } from '../i18n';
 import type { ConsolePage } from '../navigate';
 import type {
@@ -18,6 +18,7 @@ import a from '../styles/alert.module.css';
 import b from '../styles/button.module.css';
 import f from '../styles/form.module.css';
 import { InspectionFiles } from './InspectionPlan';
+import { SubpageTopline } from './TaskDetail';
 import { inspectionExplanation } from './inspectionText';
 import { importedPaths, repairBlock, repairFile } from './repairEligibility';
 import s from './DraftSummary.module.css';
@@ -241,6 +242,14 @@ export function RepairEditor({
   );
   const busy = save.state === 'pending' || save.state === 'ok';
   const locked = busy || refused || !!retry;
+  const backOriginText = direct ? tr('原检查', 'Inspection') : tr('原报告', 'Report');
+  const backOriginLabel = direct
+    ? tr('返回原检查', 'Back to inspection')
+    : tr('返回原报告', 'Back to report');
+  const handleBack = async () => {
+    if (busy) return;
+    if (!leave.current || (await confirmDiscard(leaveMessage))) onBack();
+  };
   return (
     <form
       className={s.summary}
@@ -267,6 +276,13 @@ export function RepairEditor({
         void save.run(input, {});
       }}
     >
+      <SubpageTopline
+        taskId={view.inspectionId}
+        sectionLabel={tr('关联修复', 'Linked repair')}
+        backText={backOriginText}
+        backLabel={backOriginLabel}
+        onBack={() => void handleBack()}
+      />
       <div className={v.meta}>
         <span>{tr('关联修复', 'Linked repair')}</span>
         {projectName} · {view.inspectionId}
@@ -378,11 +394,9 @@ export function RepairEditor({
           type="button"
           className={b.secondary}
           disabled={busy}
-          onClick={() => {
-            if (!leave.current || window.confirm(leaveMessage)) onBack();
-          }}
+          onClick={() => void handleBack()}
         >
-          {direct ? tr('回到原检查', 'Back to inspection') : tr('回到原报告', 'Back to report')}
+          {backOriginLabel}
         </button>
         <button type="submit" className={b.primary} disabled={!ready || busy || refused}>
           {busy

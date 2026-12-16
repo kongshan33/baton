@@ -1,6 +1,6 @@
 // Covers Tasks 29.4 (ReportView), 29.5 (MergeQueueView), and 37.4 (v0.8 incremental fields).
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { MergeQueueView, type MergeQueueData } from './components/MergeQueueView';
@@ -275,9 +275,9 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     const order = [
       screen.getByRole('heading', { level: 1, name: report.title }),
       screen.getByTestId('report-l0'),
-      screen.getByTestId('decision-summary'),
-      enqueue,
       screen.getByText('先核对候选版本'),
+      enqueue,
+      screen.getByTestId('decision-summary'),
       screen.getByTestId('report-deviations'),
       declaration,
       within(declaration).getByText(/盲测 · 契约未绑定盲测/),
@@ -345,8 +345,12 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       },
     });
     renderWithQuery(<ReportView project={project} taskId="t-101" report={report} />);
-    const results = screen.getByTestId('report-results');
+    const results = screen.getByTestId('report-overview');
     expect(within(results).getAllByText('缺少证据')).toHaveLength(3);
+    const acceptance = within(results).getByTestId('report-results');
+    expect(acceptance.querySelector('summary')).toHaveTextContent('拒绝外部地址');
+    expect(acceptance.querySelector('summary')).toHaveTextContent('AC-2');
+    expect(acceptance.querySelector('summary')).toHaveTextContent('缺少依据');
     for (const text of [
       '通过 1',
       '未通过 1 · lint',
@@ -354,16 +358,22 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       '缺少回执 1 · purged',
     ])
       expect(results).toHaveTextContent(text);
+    await userEvent.setup().click(screen.getByRole('tab', { name: '证据' }));
     const focus = screen.getByTestId('report-review-focus');
+    await userEvent.setup().click(within(focus).getByText('人工审查重点'));
     expect(focus).toHaveTextContent('未证实模型族不同');
     const rows = within(focus).getAllByRole('listitem');
     expect(rows[0]).toHaveTextContent('拒绝外部地址');
     expect(rows[0]).toHaveTextContent('未定位到文件');
     expect(rows[0]).not.toHaveTextContent('src/');
     expect(rows[1]).toHaveTextContent('保留回跳路径');
-    expect(rows[1]).toHaveTextContent('src/router.ts:8 +1');
+    expect(rows[1]).toHaveTextContent('src/router.ts:8');
+    expect(rows[1]).toHaveTextContent('src/login.ts:27');
+    expect(rows[1]).not.toHaveTextContent('src/session.ts:4');
     expect(rows[2]).toHaveTextContent('src/session.ts:4');
-    const proof = screen.getByText(/恢复路径/);
+    const proof = within(screen.getByRole('region', { name: '交付保证度声明' })).getByText(
+      /恢复路径/,
+    );
     expect(proof).not.toBeVisible();
     await userEvent.setup().click(within(proof.closest('details')!).getByText('查看依据'));
     expect(proof).toBeVisible();
@@ -405,21 +415,32 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       ],
     });
     renderWithQuery(<ReportView project={project} taskId="t-101" report={report} />);
-    const rows = screen.getByRole('group', { name: '三道门禁' }).querySelectorAll('details');
+    const rows = screen
+      .getByRole('group', { name: '三道门禁' })
+      .querySelectorAll<HTMLDetailsElement>(':scope > details');
     expect(rows.length).toBe(3);
     expect(rows[0]).toHaveTextContent(/边界与防作弊.*有豁免/);
     expect(rows[1]).toHaveTextContent(/语义与契约.*未通过/);
     expect(rows[2]).toHaveTextContent(/沙箱测试.*缺少证据/);
-    expect(screen.getByTestId('report-review-focus')).toHaveTextContent('src/auth.ts:15');
+    expect(rows[1]).toHaveTextContent('src/auth.ts:15');
     const user = userEvent.setup();
     // Chromium covers native Enter/Space activation. jsdom only toggles details on click.
     const trigger = rows[1].querySelector('summary')!;
     await user.click(trigger);
     expect(rows[1]).toHaveAttribute('open');
     expect(rows[0]).not.toHaveAttribute('open');
-    expect(within(rows[1]).getByText('行为一致性')).toBeVisible();
+    const rule = within(rows[1]).getByText('行为一致性');
+    expect(rule).toBeVisible();
+    expect(within(rows[1]).getByText('src/auth.ts:15')).toBeVisible();
+    const receipt = within(rows[1]).getByText('gate-check:g2');
+    expect(receipt).not.toBeVisible();
+    await user.click(rule);
+    expect(receipt).toBeVisible();
+    expect(within(rows[0]).getByText('gate-check:g1')).not.toBeVisible();
     await user.click(trigger);
     expect(rows[1]).not.toHaveAttribute('open');
+    await user.click(screen.getByRole('tab', { name: '证据' }));
+    expect(screen.getByTestId('report-review-focus')).toHaveTextContent('src/auth.ts:15');
     expect(screen.getByTestId('report-l3')).not.toHaveAttribute('open');
   });
 
@@ -511,6 +532,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(l1.querySelector('[data-deviation="true"]')).toBeInTheDocument();
     expect(screen.getByTestId('report-deviations')).toHaveTextContent('修复 1 轮');
 
+    fireEvent.click(screen.getByRole('tab', { name: '证据' }));
     // Hook-modified files
     expect(screen.getByTestId('report-hook-files')).toHaveTextContent('src/auth/redirect.ts');
 
@@ -522,9 +544,9 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
 
     // v0.8 Waivers & WARN/flaky
     const waiversBox = screen.getByTestId('report-waivers-warnings');
-    expect(waiversBox).toHaveTextContent('Waiver');
-    expect(waiversBox).toHaveTextContent('flaky');
-    expect(waiversBox).toHaveTextContent('WARN');
+    expect(waiversBox).toHaveTextContent('豁免');
+    expect(waiversBox).toHaveTextContent('重跑有波动');
+    expect(waiversBox).toHaveTextContent('有警告');
 
     // v0.8 Review 4 redlines with file:line
     const redlines = screen.getByTestId('report-redlines');
@@ -600,7 +622,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       l0Parts: { result: '已完成', evidence: '检查 1/1', action: '核对候选' },
     });
     renderWithQuery(<ReportView canWrite taskId="t-101" project={project} report={report} />);
-    expect(screen.getByTestId('report-l0')).toHaveTextContent('可入队');
+    expect(screen.getByTestId('report-l0')).toHaveTextContent('已完成，尚未合并');
     expect(screen.getByRole('button', { name: '加入合并队列' })).toBeEnabled();
   });
 
@@ -634,13 +656,17 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       />,
     );
 
+    expect(screen.getByRole('button', { name: '退回修复' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: '加入合并队列' }));
+    expect(screen.getByText('确认交付目标')).toBeVisible();
+    expect(service.calls.some((c) => c.method === 'merge_enqueue')).toBe(false);
     await user.click(screen.getByRole('button', { name: '查看/编辑提交说明' }));
     const textarea = screen.getByLabelText('提交说明');
     await user.clear(textarea);
     await user.type(textarea, 'fix(auth): keep redirect query after relogin');
 
-    expect(screen.getByRole('button', { name: '退回修复' })).toBeDisabled();
-    await user.click(screen.getByRole('button', { name: '加入合并队列' }));
+    expect(service.calls.some((c) => c.method === 'merge_enqueue')).toBe(false);
+    await user.click(screen.getByRole('button', { name: '确认入队' }));
     await waitFor(() =>
       expect(service.calls).toContainEqual(
         expect.objectContaining({
@@ -686,6 +712,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
       />,
     );
 
+    await user.click(screen.getByRole('tab', { name: '证据' }));
     const meta = screen.getByTestId('report-delivery-meta');
     expect(meta).toHaveTextContent('5d71c0b');
     expect(meta).toHaveTextContent('已签名');
@@ -728,6 +755,29 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(screen.getByText('修复已结束 · 改动检查全部通过（4/4）')).toBeVisible();
     expect(screen.queryByText(/审查超时/)).toBeNull();
   });
+  it('localizes exhausted budgets without inventing an attempt count and preserves the original error', async () => {
+    const error = 'attempt or time budget exhausted';
+    installService({
+      tasks_get: () => ({
+        task: {
+          id: 't-101',
+          projectId: 'p',
+          status: 'FAILED',
+          phase: 'REVIEW',
+          specVersion: 1,
+          error,
+        },
+      }),
+      task_report_get: () => baseReport({ l0: '已失败', canEnqueue: false }),
+    });
+    renderWithQuery(<ReportView taskId="t-101" project={project} />);
+    expect(await screen.findByText('执行次数或时间预算已用完')).toBeVisible();
+    expect(screen.queryByText(error)).toBeNull();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('tab', { name: '证据' }));
+    await user.click(screen.getByText('原始错误'));
+    expect(screen.getByText(error)).toBeVisible();
+  });
   it('shows the bound timeout reason above collapsed stop evidence on failed reports', async () => {
     installService({
       tasks_get: () => ({
@@ -757,7 +807,7 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(screen.queryByRole('button', { name: '重新审查' })).toBeNull();
     expect(screen.getByText(/本次操作已确认停写/)).not.toBeVisible();
     expect(screen.getByText('op-secret')).not.toBeVisible();
-    await userEvent.setup().click(screen.getByText('技术详情'));
+    await userEvent.setup().click(screen.getByText('停写确认回执'));
     expect(screen.getByText(/本次操作已确认停写/)).toBeVisible();
   });
   it('offers an attempt extension from the failed report without auto-submitting', async () => {
@@ -772,7 +822,10 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     });
     renderWithQuery(<ReportView taskId="t-101" project={project} />);
     const user = userEvent.setup();
-    await user.click(await screen.findByRole('button', { name: '追加执行次数' }));
+    await user.click(await screen.findByRole('button', { name: '核对追加条件' }));
+    expect(screen.getByRole('button', { name: '确认追加 1 次并继续' })).toBeDisabled();
+    await user.click(screen.getByRole('checkbox', { name: '同意追加本次执行' }));
+    expect(screen.getByRole('button', { name: '确认追加 1 次并继续' })).toBeEnabled();
     expect(screen.getByText(/剩余不足 1 分钟/)).toBeVisible();
     await user.click(screen.getByRole('button', { name: '取消' }));
     expect(add).not.toHaveBeenCalled();
@@ -791,9 +844,10 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     renderWithQuery(<ReportView taskId="t-101" project={project} />);
     const button = await screen.findByRole('button', { name: '重新审查' });
     expect(screen.getByText('审查超时，已重试 1 次')).toBeVisible();
+    await userEvent.setup().click(button);
     expect(screen.getByText(/最多 12 分钟/)).toBeVisible();
     expect(retry).not.toHaveBeenCalled();
-    await userEvent.setup().click(button);
+    await userEvent.setup().click(screen.getByRole('button', { name: '确认重新排队' }));
     expect(retry).toHaveBeenCalledExactlyOnceWith({ taskId: 't-101', revision: 'v7' });
     expect(await screen.findByRole('link', { name: '查看任务进度' })).toHaveAttribute(
       'href',
@@ -815,7 +869,9 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     const button = await screen.findByRole('button', { name: '重新审查' });
     service.handlers.tasks_get = () => ({ task });
     await userEvent.setup().click(button);
-    await waitFor(() => expect(button).not.toBeInTheDocument());
+    const confirm = screen.getByRole('button', { name: '确认重新排队' });
+    await userEvent.setup().click(confirm);
+    await waitFor(() => expect(confirm).not.toBeInTheDocument());
     expect(screen.getByText(/无法确认是否已排队/)).toBeVisible();
     expect(screen.queryByRole('link', { name: '查看任务进度' })).toBeNull();
   });
@@ -916,13 +972,16 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(screen.getByTestId('report-coordinator-summary')).toHaveTextContent(
       '服务端生成的协调者摘要。',
     );
+    await user.click(screen.getByRole('tab', { name: '证据' }));
     expect(screen.getByTestId('report-traceability')).toHaveTextContent('覆盖率 2/2（100%）');
     expect(screen.getByTestId('report-independence-badge')).toHaveTextContent('L3 · 异构模型族');
     expect(screen.getByTestId('report-waivers-warnings')).toHaveTextContent('protected_path');
-    expect(screen.getByTestId('report-waivers-warnings')).toHaveTextContent('flaky');
+    expect(screen.getByTestId('report-waivers-warnings')).toHaveTextContent('重跑有波动');
     expect(screen.getByTestId('report-redlines')).toHaveTextContent('src/core/auth.ts:77');
     expect(screen.getByTestId('report-trailers')).toHaveTextContent('Baton-Task: t-live-1');
+    await user.click(screen.getByRole('tab', { name: '执行记录' }));
     expect(screen.getByTestId('report-l2')).toHaveTextContent('IMPLEMENT');
+    await user.click(screen.getByRole('tab', { name: '概览' }));
     expect(await screen.findByRole('heading', { level: 1, name: '核对候选分支' })).toBeVisible();
     expect(screen.queryByRole('button', { name: '加入合并队列' })).not.toBeInTheDocument();
     expect(loadEvidence).not.toHaveBeenCalled();
@@ -932,6 +991,75 @@ describe('ReportView (Tasks 29.4 & 37.4)', () => {
     expect(await screen.findByText('check receipt')).toBeVisible();
     expect(loadEvidence).toHaveBeenCalledWith('t-live-1', 'checks');
     expect(screen.getByTestId('report-l3').querySelector('summary')).toHaveFocus();
+  });
+
+  it('keeps raw hashes collapsed by default and collapses duplicate assurance on clean decision reports', async () => {
+    installService();
+    const user = userEvent.setup();
+    const report = baseReport({
+      ...reportFixture(),
+      assurance: {
+        candidateId: 'c-81b2',
+        specVersion: 1,
+        acceptance: [
+          { id: 'AC-1', text: '超时后跳转登录页', basis: 'execution', sourceRef: 'check:1' },
+        ],
+        checkLimits: [],
+        waivers: [],
+        waiverHistoryIncomplete: false,
+        escapedDefects: { affected: 0, merged: 1, rate: 0 },
+      },
+    });
+    renderWithQuery(<ReportView canWrite taskId="t-101" project={project} report={report} />);
+
+    // Clean branch name without refs/heads/ or commit hash
+    expect(screen.getByText('main')).toBeVisible();
+    expect(screen.queryByText(/refs\/heads\/main/)).toBeNull();
+    expect(screen.queryByText('aaaaaaaa')).toBeNull();
+    expect(screen.getByRole('button', { name: '候选 c-81b2' })).toBeVisible();
+    expect(screen.queryByText('review-1')).not.toBeVisible();
+
+    // Duplicate delivery assurance starts collapsed on clean decision reports
+    const assuranceRegion = screen.getByRole('region', { name: '交付保证度声明' });
+    const assuranceToggle = within(assuranceRegion).getByRole('button', {
+      name: /交付保证度声明/,
+    });
+    expect(assuranceToggle).toHaveAttribute('aria-expanded', 'false');
+    expect(within(assuranceRegion).queryByText('完成候选')).toBeNull();
+
+    // Expanding detailed evidence reveals technical hashes and IDs
+    await user.click(screen.getByRole('tab', { name: '证据' }));
+    const detailed = screen.getByText('核对详细证据').closest('details')!;
+    await user.click(screen.getByText('核对详细证据'));
+    expect(within(detailed).getByText('c-81b2')).toBeVisible();
+    expect(within(detailed).getByText('review-1')).toBeVisible();
+    expect(within(detailed).getByText(/refs\/heads\/main · aaaaaaaa/)).toBeVisible();
+  });
+
+  it('omits empty deviation toggles on failed reports so the failure reason stands alone', async () => {
+    installService({
+      tasks_get: () => ({
+        task: {
+          id: 't-101',
+          projectId: 'p',
+          status: 'FAILED',
+          phase: 'IMPLEMENT',
+          specVersion: 1,
+          error: 'developer execution failed',
+        },
+      }),
+      task_report_get: () =>
+        baseReport({
+          l0: '已失败',
+          l1Tags: [],
+          deviations: [],
+          coordinatorSummary: null,
+          canEnqueue: false,
+        }),
+    });
+    renderWithQuery(<ReportView taskId="t-101" project={project} />);
+    expect(await screen.findByText('开发阶段执行失败')).toBeVisible();
+    expect(screen.queryByTestId('report-l1-collapsed')).toBeNull();
   });
 });
 

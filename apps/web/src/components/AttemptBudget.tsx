@@ -5,7 +5,9 @@ import { useAction } from '../hooks/useAction';
 import { useI18n } from '../i18n';
 import type { AttemptBudgetView } from '../types';
 import { ActionButton } from './ActionButton';
+import { InlinePanel } from './TaskDetail';
 import b from '../styles/button.module.css';
+import t from './TaskDetail.module.css';
 
 export type BudgetDetail = {
   attemptBudget?: AttemptBudgetView;
@@ -51,7 +53,9 @@ export function AttemptExtension({
   taskId,
   projectId,
   offer,
+  reviewCheck = false,
 }: {
+  reviewCheck?: boolean;
   taskId: string;
   projectId: string;
   offer: NonNullable<BudgetDetail['attemptExtension']>;
@@ -59,6 +63,7 @@ export function AttemptExtension({
   const client = useQueryClient();
   const { tr } = useI18n();
   const [confirm, setConfirm] = useState(false);
+  const [checked, setChecked] = useState(false);
   const refresh = () => {
     for (const queryKey of [
       ['task-detail', taskId, projectId],
@@ -99,11 +104,14 @@ export function AttemptExtension({
   if (!confirm)
     return (
       <button type="button" className={b.primary} onClick={() => setConfirm(true)}>
-        {tr('追加执行次数', 'Add an attempt')}
+        {reviewCheck
+          ? tr('核对追加条件', 'Review extra attempt')
+          : tr('追加执行次数', 'Add an attempt')}
       </button>
     );
-  return (
-    <div>
+  const body = (
+    <>
+      {reviewCheck && <strong>{tr('只追加 1 次执行', 'Add one attempt only')}</strong>}
       <p>
         {tr(
           '追加 1 次，从当前阶段继续，可能消耗模型用量。',
@@ -119,26 +127,55 @@ export function AttemptExtension({
               'The time limit stays the same. Less than 1 min left.',
             )}
       </p>
-      <ActionButton
-        type="button"
-        state={action.state}
-        error={action.error}
-        timedOut={action.timedOut}
-        onClick={() => void action.run()}
-      >
-        {tr('确认追加 1 次并继续', 'Confirm and continue with 1 more attempt')}
-      </ActionButton>
-      <button
-        type="button"
-        className={b.secondaryCompact}
-        disabled={action.state === 'pending'}
-        onClick={() => {
-          action.reset();
-          setConfirm(false);
-        }}
-      >
-        {tr('取消', 'Cancel')}
-      </button>
-    </div>
+      {reviewCheck && (
+        <label className={t.checkLine}>
+          <input
+            type="checkbox"
+            checked={checked}
+            disabled={action.state === 'pending'}
+            onChange={(event) => setChecked(event.target.checked)}
+          />
+          {tr('同意追加本次执行', 'Approve one additional attempt')}
+        </label>
+      )}
+      <div className={reviewCheck ? t.actions : undefined}>
+        <ActionButton
+          type="button"
+          disabled={reviewCheck && !checked}
+          state={action.state}
+          error={action.error}
+          timedOut={action.timedOut}
+          onClick={() => (!reviewCheck || checked) && void action.run()}
+        >
+          {tr('确认追加 1 次并继续', 'Confirm and continue with 1 more attempt')}
+        </ActionButton>
+        <button
+          type="button"
+          className={b.secondary}
+          disabled={action.state === 'pending'}
+          onClick={() => {
+            action.reset();
+            setChecked(false);
+            setConfirm(false);
+          }}
+        >
+          {tr('取消', 'Cancel')}
+        </button>
+      </div>
+    </>
+  );
+  return reviewCheck ? (
+    <InlinePanel
+      disabled={action.state === 'pending'}
+      onClose={() => {
+        action.reset();
+        setChecked(false);
+        setConfirm(false);
+      }}
+    >
+      {body}
+    </InlinePanel>
+  ) : (
+    <div>{body}</div>
   );
 }

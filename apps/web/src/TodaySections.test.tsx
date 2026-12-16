@@ -59,7 +59,7 @@ function props() {
   };
 }
 
-it('animates only running tasks until a stop is pending', () => {
+it('maps each processing, draft, and review state to a distinct status icon and animates only active work', () => {
   const p = props();
   const active = {
     ...row,
@@ -73,20 +73,106 @@ it('animates only running tasks until a stop is pending', () => {
     canCancel: true,
     mergeEntryId: null,
   } as const;
-  p.projection.counts.processing = 3;
+  p.projection.counts.processing = 6;
+  p.projection.counts.drafts = 1;
+  p.projection.sections.drafts = {
+    items: [{ ...row, key: 'draft-1', taskId: 'draft-1', kind: 'draft', title: '草稿方案' }],
+    nextCursor: null,
+  };
   p.projection.sections.processing = {
     items: [
       active,
+      {
+        ...active,
+        key: 'recovering',
+        taskId: 'recovering',
+        title: '恢复导出',
+        status: 'RECOVERING',
+      },
       { ...active, key: 'waiting', taskId: 'waiting', title: '等待导出', status: 'QUEUED' },
+      { ...active, key: 'paused', taskId: 'paused', title: '暂停导出', status: 'PAUSED' },
       { ...active, key: 'stopping', taskId: 'stopping', title: '停止导出', stopPending: true },
+      {
+        ...active,
+        key: 'merging',
+        taskId: 'merging',
+        title: '合并导出',
+        status: 'DONE',
+        mergeEntryId: 'mq-1',
+      },
     ],
     nextCursor: null,
   };
   renderWithQuery(<TodaySections {...p} />);
   const icon = (title: string) => screen.getByText(title).closest('li')?.querySelector('svg');
   expect(icon('实现导出')).toHaveClass('processing');
+  expect(icon('实现导出')).toHaveAttribute('data-status-icon', 'running');
+  expect(icon('恢复导出')).toHaveClass('processing');
+  expect(icon('恢复导出')).toHaveAttribute('data-status-icon', 'running');
   expect(icon('等待导出')).not.toHaveClass('processing');
+  expect(icon('等待导出')).toHaveAttribute('data-status-icon', 'queued');
+  expect(icon('暂停导出')).not.toHaveClass('processing');
+  expect(icon('暂停导出')).toHaveAttribute('data-status-icon', 'paused');
   expect(icon('停止导出')).not.toHaveClass('processing');
+  expect(icon('停止导出')).toHaveAttribute('data-status-icon', 'stopping');
+  expect(icon('合并导出')).not.toHaveClass('processing');
+  expect(icon('合并导出')).toHaveAttribute('data-status-icon', 'merge');
+  expect(icon('草稿方案')).toHaveAttribute('data-status-icon', 'draft');
+  expect(icon('候选版本 p')).toHaveAttribute('data-status-icon', 'ready');
+});
+
+it('renders decisions as a stacked v2 deck with type badges, remaining count, and cycling', async () => {
+  const user = userEvent.setup();
+  const p = props();
+  const firstNeed: TodayNeed = {
+    ...request('r-push'),
+    taskId: 't-push',
+    kind: 'push_failed',
+    summary: '远端拒绝推送',
+    view: { ...request('r-push').view, allowed: ['clear_defer'], laterAt: 10 },
+  };
+  const secondNeed: TodayNeed = {
+    ...request('r-split'),
+    taskId: 't-split',
+    kind: 'review_split',
+    summary: '需要拆分审查范围',
+  };
+  p.projection.counts.decisions = 2;
+  p.projection.counts.decisionCards = 2;
+  p.projection.sections.decisions = {
+    items: [
+      {
+        ...row,
+        key: 't-push',
+        taskId: 't-push',
+        kind: 'decision',
+        title: '推送发布分支',
+        summary: '远端拒绝推送',
+        requests: [firstNeed],
+      },
+      {
+        ...row,
+        key: 't-split',
+        taskId: 't-split',
+        kind: 'decision',
+        title: '精简任务汇报',
+        summary: '需要拆分审查范围',
+        requests: [secondNeed],
+      },
+    ],
+    nextCursor: null,
+  };
+  renderWithQuery(<TodaySections {...p} />);
+  const region = within(screen.getByRole('region', { name: /需要你决定/ }));
+  const card = region.getByRole('article');
+  expect(card).toHaveTextContent('推送失败');
+  expect(card).toHaveTextContent('推送发布分支');
+  expect(card).toHaveTextContent('还有 1 项');
+  expect(card.querySelector('.warningIcon')).toBeNull();
+  expect(region.queryByText('精简任务汇报')).toBeNull();
+  await user.click(region.getByRole('button', { name: '下一项' }));
+  expect(region.getByRole('article')).toHaveTextContent('精简任务汇报');
+  expect(region.getByRole('link', { name: '核对拆分方案' })).toBeVisible();
 });
 
 it('counts requests, groups them once, and keeps each original link and defer action', async () => {
@@ -140,7 +226,7 @@ it('counts requests, groups them once, and keeps each original link and defer ac
     '正在处理1',
   ]);
   const decisions = within(screen.getByRole('region', { name: /需要你决定/ }));
-  expect(decisions.getAllByRole('listitem')).toHaveLength(1);
+  expect(decisions.getAllByRole('article')).toHaveLength(1);
   expect(decisions.getByText('2 条请求')).toBeVisible();
   const links = decisions.getAllByRole('link', { name: '处理' });
   await user.click(links[1]);
@@ -196,7 +282,9 @@ it('shows a stale reason and a separate read-only report without consuming eithe
   renderWithQuery(<TodaySections {...p} />);
   const [stale, report] = screen.getAllByRole('listitem');
   expect(stale).toHaveTextContent('目标分支已前进');
+  expect(stale.querySelector('svg')).toHaveAttribute('data-status-icon', 'warning');
   expect(report).toHaveTextContent('检查报告 · 只读');
+  expect(report.querySelector('svg')).toHaveAttribute('data-status-icon', 'document');
   expect(within(report).getByRole('button', { name: '标为已阅' })).toBeEnabled();
   expect(within(report).queryByText('验收')).toBeNull();
   await user.click(within(stale).getByRole('button', { name: '查看' }));

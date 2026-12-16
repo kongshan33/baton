@@ -1,149 +1,74 @@
 .report {
-  container-type: inline-size;
   overflow-wrap: anywhere;
   font-size: var(--text-sm);
-  line-height: 1.25rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.report :where(h1, h2, h3, p, ul, dl, dd) {
-  margin: 0;
+  line-height: 1.5;
 }
 .report h1 {
   margin: 14px 0 10px;
   font-size: var(--text-2xl);
-  line-height: 1.35;
-}
-.report h2 {
-  margin-bottom: 12px;
-}
-.report code {
-  font-family: var(--font-mono);
 }
 .report > button {
   margin-top: 16px;
 }
-
-.byline,
 .meta,
 .meta span,
-.boundary,
 .actions {
   display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.meta,
-.byline,
-.actions {
   flex-wrap: wrap;
-}
-.byline,
-.meta,
-.lead,
-.scope dt,
-.result p,
-.details p {
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
   color: var(--ink-2);
 }
-.meta span,
-.boundary {
-  gap: 6px;
-  color: var(--ink);
-  background: var(--gray-alpha-75);
-  border-radius: var(--radius-sm);
-  padding: 3px 9px;
-  font-size: var(--text-xs);
+.actions {
+  justify-content: end;
+  margin-top: 12px;
 }
-.lead {
-  font-size: var(--text-md);
-  line-height: 1.5;
-}
-
-.warning {
-  composes: callout warn from '../styles/alert.module.css';
-  margin: 18px 0;
-}
+.warning,
 .note {
-  composes: callout from '../styles/alert.module.css';
-  margin-top: 8px;
+  margin-top: 10px;
+  color: var(--dt-warn);
+  font-size: 13px;
 }
-.columns {
+.stack {
   display: grid;
-  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr);
-  gap: 24px;
-  align-items: start;
-  margin-top: 26px;
+  gap: 20px;
 }
-.main {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 22px;
-}
-.box,
-.finding {
-  border: 1px solid var(--line-strong);
-  border-radius: var(--radius-card);
+.box {
+  margin: 0;
   list-style: none;
   padding: 0;
 }
 .result,
-.finding,
-.box summary {
-  padding: 14px 16px;
+.finding {
+  padding: 11px 0;
+  font-size: 13px;
+  line-height: 21px;
 }
 .result {
-  display: flex;
-  gap: 12px;
-}
-.result p,
-.finding p {
-  margin-top: 5px;
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) auto;
+  gap: 10px;
+  align-items: baseline;
 }
 .result + .result,
-.scope dl > div + div {
-  border-top: 1px solid var(--line-strong);
-}
-.pass,
-.fail,
-.limited {
-  width: 16px;
-  height: 16px;
-  flex: none;
-  margin-top: 2px;
-}
-.pass,
-.fail {
-  text-align: center;
-  line-height: 14px;
-  border: 1px solid currentColor;
-  border-radius: var(--radius-full);
-}
-.pass {
-  color: var(--signal-success);
-}
-.fail {
-  color: var(--signal-error);
-}
-.limited {
-  composes: warningIcon from '../styles/alert.module.css';
-}
 .finding + .finding {
-  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.finding p {
+  margin-top: 6px;
 }
 .steps {
-  font-family: var(--font-mono);
+  font-family: var(--mono);
   white-space: pre-wrap;
-  border-radius: var(--radius-lg);
+  border-radius: 8px;
   padding: 12px;
-  background: var(--gray-50);
-}
-.box summary {
-  cursor: pointer;
-  border-radius: inherit;
+  background: var(--soft);
 }
 .details {
-  padding: 0 16px 14px;
+  font-size: 13px;
+  line-height: 21px;
+  overflow-wrap: anywhere;
 }
 .details h3 {
   margin: 16px 0 8px;
@@ -151,54 +76,12 @@
 .details p + p {
   margin-top: 6px;
 }
-.scope {
-  padding-inline-start: 20px;
-  border-inline-start: 1px solid var(--line-strong);
-}
-.scope dl > div {
-  display: grid;
-  grid-template-columns: 34% minmax(0, 1fr);
-  gap: 6px;
-  padding: 10px 0;
-}
-.boundary {
-  align-items: flex-start;
-  border-radius: var(--radius-xl);
-  padding: 14px;
-  margin-top: 18px;
-  font-size: var(--text-sm);
-  font-weight: 500;
-}
-.boundary svg {
-  flex: none;
-  margin-top: 3px;
-}
-.actions {
-  justify-content: flex-end;
-  margin-top: 26px;
-  padding-top: 18px;
-  border-top: 1px solid var(--line-strong);
-}
-
-@container (max-width: 680px) {
-  .columns {
+@container task-detail (max-width:480px) {
+  .result {
     grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
   }
-  .scope {
-    border-inline-start: 0;
-    padding-inline-start: 0;
-    border-top: 1px solid var(--line-strong);
-    padding-top: 20px;
-  }
-  .report h1 {
-    font-size: var(--text-xl);
-  }
-  .lead {
-    font-size: var(--text-base);
-  }
-  .result,
-  .finding,
-  .box summary {
-    padding: 12px;
+  .actions {
+    justify-content: start;
   }
 }

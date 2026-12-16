@@ -5,6 +5,7 @@ import { useI18n, type Locale } from '../i18n';
 import { needHref, needKindLabel } from '../model';
 import type { NeedsYouItem } from '../types';
 import { mergeNoticeText } from './mergeRecovery';
+import { ChevronRightIcon } from './StatusIcons';
 import s from './NeedsItems.module.css';
 interface Props {
   items: NeedsYouItem[];
@@ -48,19 +49,26 @@ export function NeedsItems({ items, added, currentProjectId, onOpen, times = tru
                 <span className={s.summary}>
                   {item.taskTitle ?? (item.mergeBlock && item.taskId) ?? item.summary}
                 </span>
-                {(item.taskTitle || item.mergeBlock) && <span>{mergeNoticeText(item)}</span>}
+                {(item.taskTitle || item.mergeBlock) && (
+                  <span className={s.detail}>{mergeNoticeText(item)}</span>
+                )}
                 <span className={s.meta}>
                   <span className={cx(s.project, other && s.other)}>
                     {item.projectName}
                     {other ? tr(' · 切换项目', ' · Switch project') : ''}
                   </span>
-                  {times && item.createdAt ? <span>{time(item.createdAt, locale)}</span> : null}
+                  {times && item.createdAt ? (
+                    <span className={s.time}>{time(item.createdAt, locale)}</span>
+                  ) : null}
                 </span>
               </span>
-              <span className={s.kind}>
-                {item.retry?.action === 'retry_routing'
-                  ? tr('派工受阻', 'Dispatch blocked')
-                  : needKindLabel(item.kind, locale)}
+              <span className={s.aside}>
+                <span className={s.kind}>
+                  {item.retry?.action === 'retry_routing'
+                    ? tr('派工受阻', 'Dispatch blocked')
+                    : needKindLabel(item.kind, locale)}
+                </span>
+                <ChevronRightIcon />
               </span>
             </a>
           </li>

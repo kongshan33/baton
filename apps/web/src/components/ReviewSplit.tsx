@@ -15,9 +15,18 @@ interface Props {
   answered: boolean;
   refresh: () => Promise<unknown>;
   onResolved: () => void;
+  embedded?: boolean;
 }
 
-export function ReviewSplit({ task, view, canConfirm, answered, refresh, onResolved }: Props) {
+export function ReviewSplit({
+  task,
+  view,
+  canConfirm,
+  answered,
+  refresh,
+  onResolved,
+  embedded = false,
+}: Props) {
   const { tr } = useI18n();
   const [count, setCount] = useState(2);
   const [groups, setGroups] = useState(() => task.acceptance.map((_, i) => (i < 2 ? i + 1 : 0)));
@@ -93,9 +102,11 @@ export function ReviewSplit({ task, view, canConfirm, answered, refresh, onResol
   const kib = limits.bytes / 1024;
   return (
     <section className={s.needCard} aria-label={tr('拆分方案', 'Split plan')}>
-      <div className={s.needHead}>
-        <strong>{tr('改动超出审查上限', 'Change exceeds the review limit')}</strong>
-      </div>
+      {!embedded && (
+        <div className={s.needHead}>
+          <strong>{tr('改动超出审查上限', 'Change exceeds the review limit')}</strong>
+        </div>
+      )}
       <p>
         {answered &&
           tr('已收到你的回复，尚未创建草稿。', 'Your reply was saved. No drafts created yet. ')}

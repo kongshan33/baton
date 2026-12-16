@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { cx } from '../cx';
 import { useI18n } from '../i18n';
 import type {
   DependencyPreview,
@@ -25,6 +26,7 @@ interface Props {
   onSettings: () => void;
   onFleet?: () => void;
   onSubmit: (choice: ResolveChoice) => void;
+  embedded?: boolean;
 }
 
 type Copy = [string, string];
@@ -275,6 +277,7 @@ export function ResolvePanel({
   onSettings,
   onFleet,
   onSubmit,
+  embedded = false,
 }: Props) {
   const { tr } = useI18n();
   const group = useId();
@@ -357,7 +360,11 @@ export function ResolvePanel({
     return tr('核对派工资格', 'Check dispatch eligibility');
   }
   return (
-    <section className={s.panel} aria-busy={busy} aria-labelledby={group}>
+    <section
+      className={cx(s.panel, embedded && s.embedded)}
+      aria-busy={busy}
+      aria-labelledby={group}
+    >
       <header className={s.heading}>
         <h2 id={group}>{title()}</h2>
         {routing && !denied && settled && onFleet && (

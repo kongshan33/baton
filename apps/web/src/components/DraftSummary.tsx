@@ -280,16 +280,34 @@ function Repair({
   );
 }
 
-function Preflight({
+export function useDraftDestination(draft: DraftViewData) {
+  const { tr, locale } = useI18n();
+  const unknown = tr('未知', 'Unknown');
+  const startFacts =
+    draft.startFacts?.projectId === draft.task.projectId ? draft.startFacts : undefined;
+  const risk = draft.riskLevel ? riskLevelLabel(draft.riskLevel, locale) : unknown;
+  const branch = startFacts?.targetRef || unknown;
+  const target =
+    !startFacts || typeof startFacts.pushAfterMerge !== 'boolean'
+      ? unknown
+      : startFacts.pushAfterMerge
+        ? tr(
+            `${branch} · 合并后推送到 ${startFacts.pushRemote || unknown}`,
+            `${branch} · Push to ${startFacts.pushRemote || unknown} after merge`,
+          )
+        : tr(`${branch} · 仅本地合并`, `${branch} · Local merge only`);
+  return { risk, target };
+}
+
+export function DraftPreflight({
   draft,
   project,
   onNavigate,
   onRepair,
   disableStart,
   allowDefaults = false,
-  risk,
-  target,
-}: Props & { risk: string; target: string }) {
+}: Props) {
+  const { risk, target } = useDraftDestination(draft);
   const { tr } = useI18n();
   const names: Record<Check['gate'], string> = {
     draft: tr('起草', 'Draft'),
@@ -412,8 +430,7 @@ function Preflight({
 export function DraftSummary(props: Props) {
   const { draft, children } = props;
   const { task, fieldSources } = draft;
-  const startFacts = draft.startFacts?.projectId === task.projectId ? draft.startFacts : undefined;
-  const { tr, locale } = useI18n();
+  const { tr } = useI18n();
   const unknown = tr('未知', 'Unknown');
   const paths = task.scopePaths ?? [];
   const rows = Array.isArray(draft.summary) ? draft.summary.filter(validRow) : [];
@@ -422,17 +439,7 @@ export function DraftSummary(props: Props) {
   const preserved =
     draft.invariants?.filter((item) => item.source === 'user' || item.confirmedBy) ?? [];
   const acceptance = task.acceptance;
-  const risk = draft.riskLevel ? riskLevelLabel(draft.riskLevel, locale) : unknown;
-  const branch = startFacts?.targetRef || unknown;
-  const target =
-    !startFacts || typeof startFacts.pushAfterMerge !== 'boolean'
-      ? unknown
-      : startFacts.pushAfterMerge
-        ? tr(
-            `${branch} · 合并后推送到 ${startFacts.pushRemote || unknown}`,
-            `${branch} · Push to ${startFacts.pushRemote || unknown} after merge`,
-          )
-        : tr(`${branch} · 仅本地合并`, `${branch} · Local merge only`);
+  const { risk, target } = useDraftDestination(draft);
   const goal = task.goal.trim() || tr('目标未知', 'Goal unknown');
   const title = task.title?.trim() || goal;
   const link = task.linkedRepair;
@@ -571,7 +578,7 @@ export function DraftSummary(props: Props) {
           )}
           {children}
         </div>
-        <Preflight {...props} target={target} risk={risk} />
+        <DraftPreflight {...props} />
       </div>
     </div>
   );
