@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import fc from 'fast-check';
-import { Store } from '../../src/store/store.js';
+import { freshStore } from '../support/fresh-store.js';
 import {
   memoryAB,
   parseStatsRange,
@@ -32,7 +32,7 @@ function open() {
   const base = resolve('work/p1');
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(resolve(base, 'stats-'));
-  return { dir, store: new Store(resolve(dir, 'control.sqlite')) };
+  return { dir, store: freshStore(dir) };
 }
 const median = (v: number[]) => {
   const s = [...v].sort((a, b) => a - b);

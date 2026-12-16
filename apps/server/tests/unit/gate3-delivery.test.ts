@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { git } from '../../src/workspace/workspace.js';
-import { scenario } from '../support/scenario.js';
+import { projectFixture } from '../support/scenario.js';
 import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { App } from '../../src/server/app.js';
 import { Registry } from '../../src/agents/registry.js';
@@ -16,9 +16,8 @@ import type { Principal } from '../../src/server/types.js';
 
 for (const required of ['acceptance test', 'blind check'] as const) {
   test(`draft start with green ordinary checks blocks delivery when the required ${required} has no result`, async () => {
-    const h = scenario('normal', { extraReviewer: 'acp' });
+    const h = projectFixture('normal', { extraReviewer: 'acp' });
     try {
-      assert.equal(h.run().status, 'DONE');
       h.store.put('projects', 'p', {
         id: 'p',
         name: 'Gate 3 fixture',
@@ -164,7 +163,7 @@ for (const required of ['acceptance test', 'blind check'] as const) {
       );
       assert.equal(blocker.meta.gateLevel, 'GATE_3_SANDBOX_TEST');
       assert.equal(view.reviews.length, 0, 'missing evidence must block before LLM review');
-      const candidateId = h.workflow.get(taskId).candidateId!;
+      const candidateId = app.flow.get(taskId).candidateId!;
       const facts = collectGateFacts(h.store, view.task, candidateId)!;
       const condition =
         required === 'acceptance test' ? 'v08_acceptance:AC-1' : 'v08_blind:boundary-suite';

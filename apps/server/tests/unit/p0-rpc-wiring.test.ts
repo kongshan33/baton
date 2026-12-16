@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { scenario } from '../support/scenario.js';
+import { projectFixture } from '../support/scenario.js';
 import { confirmFixtureCheck } from '../support/confirmed-check.js';
 import { App } from '../../src/server/app.js';
 import { ApiError, type Principal, type Project } from '../../src/server/types.js';
@@ -20,8 +20,7 @@ function git(cwd: string, args: string[]): string {
 }
 
 function makeFixture() {
-  const h = scenario();
-  assert.equal(h.run().status, 'DONE');
+  const h = projectFixture();
 
   // Ensure a clean separate target branch repo for merge tests
   const repoDir = mkdtempSync(join(tmpdir(), 'baton-p0-rpc-repo-'));
@@ -101,7 +100,7 @@ function createRealCandidate(
 }
 
 function seedDoneTask(
-  h: ReturnType<typeof scenario>,
+  h: ReturnType<typeof projectFixture>,
   projectId: string,
   repoDir: string,
   taskId: string,

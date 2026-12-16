@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { writeFileSync, rmSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { scenario, ScriptedDriver } from '../support/scenario.js';
+import { projectFixture, workingCalculator, ScriptedDriver } from '../support/scenario.js';
 import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { Registry } from '../../src/agents/registry.js';
 import { App } from '../../src/server/app.js';
@@ -29,12 +29,12 @@ for (const mode of [
   'unstarted',
 ] as const) {
   test(`normal task entry: ${mode}`, async (ctx) => {
-    const h = scenario('normal', {
+    const h = projectFixture('normal', {
+      calculator: workingCalculator,
       extraReviewer: 'acp',
       soloDeveloper: true,
     });
     try {
-      assert.equal(h.run().status, 'DONE');
       // All projects start with working calculator code, so documentation edits can stay pure.
       const commitFixture = (files: string[]) => {
         git(h.workspace, ['add', '--', ...files]);
@@ -48,7 +48,6 @@ for (const mode of [
           'test: prepare check baseline',
         ]);
       };
-      commitFixture(['calc.py']);
       if (mode === 'base policy' || mode === 'same family') {
         mkdirSync(join(h.workspace, '.baton'), { recursive: true });
         writeFileSync(

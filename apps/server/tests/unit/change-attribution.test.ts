@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { scenario, ScriptedDriver } from '../support/scenario.js';
+import { projectFixture, workingCalculator, ScriptedDriver } from '../support/scenario.js';
 import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { Registry } from '../../src/agents/registry.js';
 import { App } from '../../src/server/app.js';
@@ -40,9 +40,8 @@ for (const mode of [
   'missing snapshot',
 ] as const) {
   test('normal task entry audits changed hunks: ' + mode, async () => {
-    const h = scenario();
+    const h = projectFixture('normal', { calculator: workingCalculator });
     try {
-      assert.equal(h.run().status, 'DONE');
       const source = (limit: number, local: string) =>
         `def retry_count(attempts=${limit}):\n    ${local} = attempts\n    return ${local}\n`;
       writeFileSync(join(h.workspace, 'settings.py'), source(3, 'count'));
@@ -64,7 +63,6 @@ for (const mode of [
       if (mode === 'config') writeFileSync(join(h.workspace, file), '{"limit":3}');
       git(h.workspace, [
         'add',
-        'calc.py',
         'settings.py',
         ...(mode === 'schema' || mode === 'config' ? [file] : []),
       ]);

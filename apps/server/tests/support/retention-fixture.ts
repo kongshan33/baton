@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { Store } from '../../src/store/store.js';
+import { freshStore } from './fresh-store.js';
 import type { Status } from '../../src/domain/types.js';
 
 export const DAY = 86_400_000;
@@ -16,7 +16,7 @@ export function stateWith(rows: Row[]) {
   const base = resolve('work/p1');
   mkdirSync(base, { recursive: true });
   const dir = mkdtempSync(resolve(base, 'retention-'));
-  const store = new Store(resolve(dir, 'control.sqlite'));
+  const store = freshStore(dir);
   const logs = resolve(dir, 'artifacts');
   mkdirSync(logs, { recursive: true });
   store.tx(() => {

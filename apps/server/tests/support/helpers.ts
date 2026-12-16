@@ -2,6 +2,7 @@ import { mkdtempSync, mkdirSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Core } from '../../src/core/core.js';
 import { Store } from '../../src/store/store.js';
+import { freshStore } from './fresh-store.js';
 import { FakeDriver } from '../../src/agents/fake-driver.js';
 import type { Effect, Phase, Task } from '../../src/domain/types.js';
 /** Injected clock: tests advance time explicitly instead of sleeping. */
@@ -26,7 +27,7 @@ export function setup() {
   const workspace = resolve(dir, 'repo');
   mkdirSync(workspace);
   const time = clock();
-  let store = new Store(resolve(dir, 'control.sqlite'));
+  let store = freshStore(dir);
   let driver = new FakeDriver(resolve(dir, 'fake.sqlite'));
   let core = new Core(store, driver, time.now);
   core.policy('p', 'explicit fixture authorization', [workspace], ['launch', 'deliver']);

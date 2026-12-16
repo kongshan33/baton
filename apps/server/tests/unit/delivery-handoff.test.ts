@@ -54,11 +54,3 @@ test('delivery handoff rejects a skipped stage, missing evidence or stale pointe
   assert.throws(() => validate(open, '# 41.3', () => '41.1'), /report must identify 41\.2/);
   validate(open, '# 41.3', () => '41.1 and 41.2');
 });
-
-// Keep repaired regressions running even if live evidence is still pending.
-const checks = await import('../acceptance/trusted-delivery.js');
-checks.mergeAcceptance();
-checks.routingAcceptance();
-
-await import('../acceptance/slow-check.test.js');
-await import('../acceptance/operation-recovery.test.js');

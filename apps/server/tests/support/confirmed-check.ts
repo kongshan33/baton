@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import type { App } from '../../src/server/app.js';
 import type { Principal } from '../../src/server/types.js';
+import { readProjectRow } from '../../src/projects/projects.js';
 import { defaultTargetBranch } from '../../src/checks/sets.js';
 import { git } from '../../src/workspace/workspace.js';
 
@@ -19,8 +20,10 @@ export async function confirmFixtureCheck(
   projectId: string,
   command: string,
 ) {
-  const branch = defaultTargetBranch(app.project(owner, projectId).repo);
-  app.dispatch(owner, 'target_branch_set', { projectId, branch }, 'command_center');
+  if (!readProjectRow(app.store, projectId)?.targetBranch) {
+    const branch = defaultTargetBranch(app.project(owner, projectId).repo);
+    app.dispatch(owner, 'target_branch_set', { projectId, branch }, 'command_center');
+  }
   const item = { key: 'user:fixture', use: 'test', command, required: true };
   const job = await app.dispatch(
     owner,

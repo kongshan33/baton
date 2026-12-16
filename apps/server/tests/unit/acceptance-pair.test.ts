@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { scenario, ScriptedDriver } from '../support/scenario.js';
+import { projectFixture, workingCalculator, ScriptedDriver } from '../support/scenario.js';
 import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { App } from '../../src/server/app.js';
 import { git } from '../../src/workspace/workspace.js';
@@ -33,9 +33,12 @@ for (const mode of [
 ] as const)
   test(`normal task entry pairs acceptance receipts: ${mode}`, async () => {
     const high = mode.startsWith('high-');
-    const h = scenario('normal', { extraReviewer: 'acp', soloDeveloper: true });
+    const h = projectFixture('normal', {
+      calculator: workingCalculator,
+      extraReviewer: 'acp',
+      soloDeveloper: true,
+    });
     try {
-      assert.equal(h.run().status, 'DONE');
       const commitCalc = (body: string) => {
         writeFileSync(join(h.workspace, 'calc.py'), body);
         git(h.workspace, ['add', 'calc.py']);
@@ -49,8 +52,7 @@ for (const mode of [
           'test: prepare acceptance baseline',
         ]);
       };
-      const good = 'def add(a,b):\n    return a+b\ndef multiply(a,b):\n    return a*b\n';
-      commitCalc(good);
+      const good = workingCalculator;
       h.store.put('projects', 'p', {
         id: 'p',
         name: 'Pairing',

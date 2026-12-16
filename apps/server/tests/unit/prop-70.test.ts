@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import fc from 'fast-check';
-import { Store } from '../../src/store/store.js';
+import { freshStore } from '../support/fresh-store.js';
 import { App } from '../../src/server/app.js';
 import {
   checkRepoAvailability,
@@ -119,7 +119,7 @@ test('Property 70b: needs_you_list equals union over active projects and project
       ),
       (specs) => {
         const dir = tempDir();
-        const store = new Store(resolve(dir, 'control.sqlite'));
+        const store = freshStore(dir);
         try {
           store.tx(() => {
             const defs: [string, string, number, ProjectLifecycle][] = [
@@ -334,7 +334,7 @@ test('Property 70b: needs_you_list equals union over active projects and project
 
 test('R23.16: checkRepoAvailability transitions ok <-> unavailable, emits feed events, and skips scheduling while unavailable', () => {
   const dir = tempDir();
-  const store = new Store(resolve(dir, 'control.sqlite'));
+  const store = freshStore(dir);
   try {
     let available = false;
     const gitRunner = () =>

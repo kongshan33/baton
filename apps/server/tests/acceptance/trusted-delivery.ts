@@ -25,7 +25,8 @@ import { App } from '../../src/server/app.js';
 import type { Principal } from '../../src/server/types.js';
 import { git } from '../../src/workspace/workspace.js';
 import { confirmFixtureCheck } from '../support/confirmed-check.js';
-import { scenario } from '../support/scenario.js';
+import { projectFixture } from '../support/scenario.js';
+import { waitForWorkers } from '../support/tick.js';
 
 const python = '/usr/local/bin/python3';
 const rule = 'from calc import multiply; from limits import CAP; assert multiply(2,3)<=CAP';
@@ -37,6 +38,8 @@ async function advance(app: App, settled: () => boolean) {
   do {
     app.tick();
     if (settled()) return;
+    // Observe the dispatch first. Still tick periodically for recovery of a lost worker.
+    await waitForWorkers(app, Math.min(deadline, Date.now() + 1000));
     await delay(25);
   } while (Date.now() < deadline);
   assert.fail('scheduler did not settle within the fixture time limit');
@@ -59,10 +62,12 @@ export async function start(
     if (previous === undefined) delete process.env.GIT_ALLOW_PROTOCOL;
     else process.env.GIT_ALLOW_PROTOCOL = previous;
   });
-  const h = scenario(routing?.mode ?? 'normal', { soloDeveloper: true, fixtureRoot });
+  const h = projectFixture(routing?.mode ?? 'normal', {
+    soloDeveloper: true,
+    fixtureRoot,
+    calculator: 'def add(a,b):\n    return a+b\ndef multiply(a,b):\n    return a+b\n',
+  });
   t.after(() => h.close());
-  // Finish the fixture's seed task before submitting a new task via the command center.
-  if (!routing) assert.equal(h.run().status, 'DONE');
   const repo = h.workspace;
   const g = (args: string[]) => git(repo, args);
   const head = () => g(['rev-parse', 'HEAD']);
@@ -76,11 +81,6 @@ export async function start(
   };
   g(['config', '--local', 'user.name', 'Baton fixture']);
   g(['config', '--local', 'user.email', 'test@example.invalid']);
-  commit(
-    'calc.py',
-    'def add(a,b):\n    return a+b\ndef multiply(a,b):\n    return a+b\n',
-    'test(merge): prepare the original calculation',
-  );
   commit('limits.py', 'CAP = 6\n', 'test(merge): set the initial limit');
   const receiver = join(h.dir, 'receiver.git');
   const remoteHead = () => git(receiver, ['rev-parse', 'HEAD']);
@@ -120,8 +120,8 @@ export async function start(
   const owner: Principal = { id: 'owner', role: 'owner', projects: ['p'], tokenHash: '' };
   const rpc = (method: string, params: Record<string, unknown>) =>
     commandCenterRpc(app, owner, method, params);
-  if (routing) rpc('tasks_cancel', { taskId: h.id });
-  rpc('target_branch_set', { projectId: 'p', branch: g(['branch', '--show-current']) });
+  const branch = g(['branch', '--show-current']);
+  rpc('target_branch_set', { projectId: 'p', branch });
   // Local-only fixtures have no receiver. Make that choice explicit before draft preflight.
   rpc('git_settings_set', {
     projectId: 'p',
@@ -215,7 +215,6 @@ export async function start(
     h.restart();
     app = createApp();
   }
-  const branch = g(['branch', '--show-current']);
   async function competingTask() {
     app = new App(h.store, h.dir, (id) => {
       const driver = h.factory(id);
@@ -415,6 +414,9 @@ export function mergeAcceptance() {
       assert.equal(retried.pushStatus, result.push_status);
     });
   }
+}
+
+export function mergeConflictAcceptance() {
   test('41.1 a second target move invalidates verification, including across restart', async (t) => {
     const f = await start(t);
     const q = await f.enqueue(7);
@@ -587,7 +589,9 @@ export function mergeAcceptance() {
       f.store.get<Candidate>('candidates', review.candidateId)!.tree,
     );
   });
+}
 
+export function deliveryRecoveryAcceptance() {
   test('41.1 a crash before push cannot authorize a stale replay receipt', async (t) => {
     const f = await start(t, 'clean');
     const q = await f.enqueue();
@@ -689,7 +693,9 @@ export function mergeAcceptance() {
         assert.equal(retried.pushError, diverged ? 'remote_diverged' : null);
       },
     );
+}
 
+export function deliveryRestartAcceptance() {
   test('41.1 restart between local ref CAS and checkout preserves edits and finishes once', async (t) => {
     const f = await start(t);
     const q = await f.enqueue();

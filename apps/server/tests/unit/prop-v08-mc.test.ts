@@ -12,7 +12,8 @@ import {
 } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { Store } from '../../src/store/store.js';
+import type { Store } from '../../src/store/store.js';
+import { freshStore } from '../support/fresh-store.js';
 import { Core } from '../../src/core/core.js';
 import { integrationSignature } from '../../src/domain/integration.js';
 import { verifyEvidenceChain } from '../../src/domain/evidence-chain.js';
@@ -384,7 +385,7 @@ test('Property 122: AUTHOR_TESTS write boundary, assertion-level red verificatio
           assert.equal(verifyLockedAcceptanceTests(ws, verifyRes.lock, [relTestPath]).ok, false);
 
           // Persist task, pipeline, certified developer, and blind check results in Store; then revise spec_version.
-          const store = new Store(join(stateDir, 'control.sqlite'));
+          const store = freshStore(stateDir);
           try {
             const dev = makeIntegration('dev-1', 'claude', '2.1.0');
             store.put('integrations', dev.id, dev);
@@ -575,7 +576,7 @@ test('Property 123: blind-check uncertified-sandbox hard gate, host storage hash
         // Verify live SQLite Store evaluation matches the same hard-gate invariant.
         const dir = mkTempDir('baton-prop123-gate-');
         try {
-          const store = new Store(join(dir, 'control.sqlite'));
+          const store = freshStore(dir);
           try {
             const devIds: string[] = [];
             for (let i = 0; i < modes.length; i++) {
@@ -757,7 +758,7 @@ test('Property 123: blind-check uncertified-sandbox hard gate, host storage hash
           assert.ok(redacted.failedCount >= 1);
 
           // Full Gate 3 execution + evidence chain recording + binding validation.
-          const store = new Store(join(stateDir, 'control.sqlite'));
+          const store = freshStore(stateDir);
           try {
             const dev = makeIntegration('dev-1', 'claude', '2.1.0');
             store.put('integrations', dev.id, dev);

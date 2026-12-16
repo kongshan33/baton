@@ -103,12 +103,13 @@ test('Baton monorepo golden check detection matches expected candidates, exclude
     reason: 'covered',
     coveredBy: 'npm:check',
   });
-  assert.deepEqual(skippedByKey.get('npm:test:server'), {
-    key: 'npm:test:server',
-    command: 'node --test apps/server/build/tests/unit/*.test.js',
-    reason: 'covered',
-    coveredBy: 'npm:test',
-  });
+  for (const script of ['server', 'changed', 'fast', 'e2e'])
+    assert.deepEqual(skippedByKey.get('npm:test:' + script), {
+      key: 'npm:test:' + script,
+      command: 'node tools/tests.mjs',
+      reason: 'covered',
+      coveredBy: 'npm:test',
+    });
   assert.deepEqual(skippedByKey.get('npm:test:web'), {
     key: 'npm:test:web',
     command: 'npm run test -w @baton/web',

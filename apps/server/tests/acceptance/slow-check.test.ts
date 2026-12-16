@@ -28,7 +28,7 @@ import type { Principal } from '../../src/server/types.js';
 import { checkerRuntime } from '../../src/workspace/offline-check.js';
 import { git } from '../../src/workspace/workspace.js';
 import { confirmFixtureCheck } from '../support/confirmed-check.js';
-import { scenario } from '../support/scenario.js';
+import { projectFixture } from '../support/scenario.js';
 
 // Trial and baseline see the original code. Only the implementation waits. Signal in the
 // existing sandbox TMPDIR. The release file belongs to the observer outside the sandbox.
@@ -95,7 +95,7 @@ interface Fixture {
 }
 
 async function runService(root: string) {
-  const h = scenario('normal', { soloDeveloper: true, fixtureRoot: root });
+  const h = projectFixture('normal', { soloDeveloper: true, fixtureRoot: root });
   const app = new App(h.store, h.dir, h.factory);
   provision(h.dir, [{ id: 'owner', role: 'owner', projects: ['p', 'peer'] }]);
   const owner: Principal = { id: 'owner', role: 'owner', projects: ['p', 'peer'], tokenHash: '' };
@@ -144,7 +144,6 @@ async function runService(root: string) {
     "exec /usr/local/bin/python3 -B '" + script.replaceAll("'", "'\\''") + "'",
   );
   const peer = await draft('peer', other, 'test -f calc.py');
-  rpc('tasks_cancel', { taskId: h.id }); // scenario's unused seed
   await app.recoverChecks();
   const server = await serve(app);
   try {

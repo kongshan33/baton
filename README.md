@@ -201,6 +201,14 @@ For vulnerability reporting, see [SECURITY.md](SECURITY.md).
 # Typecheck all workspaces + Prettier formatting check
 npm run check
 
+# Preview the tests affected by staged, unstaged and untracked changes
+npm run test:changed -- --list
+npm run test:changed
+
+# Run a fixed smoke suite or the two Chrome suites
+npm run test:fast
+npm run test:e2e
+
 # Full test suite: Web build + server unit tests + Chrome E2E + Web Vitest
 npm test
 
@@ -210,6 +218,8 @@ npm run test:harness
 # Watch and rebuild the Web UI during development
 npm run dev:web
 ```
+
+The three focused commands build the artifacts they need. Add `-- --list` to preview files without building or running them. `test:changed` follows imports from local changes relative to HEAD. It expands to a workspace or the full suite for unmapped files and shared infrastructure. Root Markdown and `docs/` changes alone select no tests. Static imports cannot capture every runtime dependency, so keep `npm test` as the full regression check. Chrome tests require a local Chrome installation.
 
 When Baton checks its own repository, verify both npm and uv caches in Settings → Dependency Cache. The harness test script uses `VIRTUAL_ENV` when set and falls back to `work/p0/venv`. Offline browser tests on macOS can use a locally installed Chrome Headless Shell. During offline self-checks, Baton runs Codex QA in one sandbox with an isolated local test provider. Ordinary certification uses Codex's native sandbox. See [F06 and F07](docs/reports/p6/42-human-flow-0c52.md).
 
@@ -265,7 +275,14 @@ baton observe <project-id> replay
 
 铃铛和菜单栏分别显示有权查看的待办条数和待验收数。通知定位到原请求或原版报告，过期时从列表重新核对。派工受阻时可前往舰队核对资格与额度，恢复后回到原任务重试。
 
-任务汇报先看“本次结果”的三道门禁。点击单行可核对规则。“人工审查重点”列出需要核对的业务行为和有依据的文件位置。展开验收项的“查看依据”可查其他行号与理由。项目历史仅供参考。
+打开任务详情，先看标题下方的当前进度或待处理事项。右上角“更多操作”提供当前任务可用的操作。等待停写时请先核对停止状态。
+
+- “概览”显示最近三组进展和本阶段要核对的内容。展开一条进展时，新记录会提示你查看，当前行保持原位。
+- “执行记录”按日期和阶段列出实际动作，展开可看时间、执行者和来源。有记录的阶段可以直接从进度条进入。
+- “证据”用于核对检查、审查和候选依据。验收条件分别标出编号、核对方式和结果。展开 G1、G2、G3 可查看边界与防作弊、语义与契约、沙箱测试的具体规则。
+- “任务信息”用于回查契约、范围和任务版本等信息。项目历史仅供参考。
+
+任务进入人工验收时，先核对待验收项及其对应改动，再确认当前候选。执行检查通过后，仍需分别核对审查结论和交付状态。
 
 完成卡会分别提示能否加入合并队列和退回修复。若操作已过期，请刷新后核对当前候选、证据与队列状态。
 

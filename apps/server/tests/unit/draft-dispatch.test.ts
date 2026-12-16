@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { git } from '../../src/workspace/workspace.js';
 import { tmpdir } from 'node:os';
-import { scenario } from '../support/scenario.js';
+import { projectFixture, scenario } from '../support/scenario.js';
 import { configureLocalDelivery, confirmFixtureCheck } from '../support/confirmed-check.js';
 import { Store } from '../../src/store/store.js';
 import { App } from '../../src/server/app.js';
@@ -118,11 +118,8 @@ test('imported project records a single routing request when the developer loses
 });
 
 test('tasks_draft_start -> App.tick() lazily creates worktree and Pipeline and advances QUEUED -> RUNNING', async () => {
-  const h = scenario();
+  const h = projectFixture();
   try {
-    // Finish the default fixture task so it does not compete for slots.
-    assert.equal(h.run().status, 'DONE');
-
     const project: Project = {
       id: 'p',
       name: 'Draft dispatch fixture',
@@ -364,11 +361,8 @@ test('App.tick() pauses workspace setup faults without creating user decisions',
 });
 
 test('Scheduler.evaluate() and App.tick() respect project.workflow.developer when task has no developerPreference', async () => {
-  const h = scenario();
+  const h = projectFixture();
   try {
-    // Finish the default fixture task so it does not compete for slots.
-    assert.equal(h.run().status, 'DONE');
-
     // Replace fixture integrations with antigravity (lexicographically first) and codex (project default).
     h.store.sql('DELETE FROM capability_observations');
     h.store.sql('DELETE FROM integrations');

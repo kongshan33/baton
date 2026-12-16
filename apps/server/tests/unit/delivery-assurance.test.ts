@@ -39,6 +39,7 @@ for (const first of ['ci_failure', 'revert', 'hotfix'] as const)
   test(`normal task entry reports bounded assurance and counts ${first} as the first escape`, async () => {
     const h = scenario();
     try {
+      // The waiver rate below needs one completed delivery without a waiver.
       assert.equal(h.run().status, 'DONE');
       const repo = h.workspace;
       // The warm-up task runs in this fixture's original checkout. Give the normal task a clean target.

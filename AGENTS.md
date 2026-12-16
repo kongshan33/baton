@@ -44,6 +44,7 @@ Baton 是本地优先的 coding agent 协调器。以下规则适用于本仓库
 
 - Node.js 版本遵循 `package.json`（当前为 `>=24.15.0 <25`）；安装依赖使用 `npm ci --ignore-scripts`。
 - 开发中只为复现问题、验证关键改动或排查失败运行必要的定向用例。阶段验证清单按阶段汇总，禁止每个子项、每次回复或每次切换会话都重复跑全量。用户明确要求不测试时跳过并如实注明。
+- 日常可用 `npm run test:fast` 做固定冒烟验证，用 `npm run test:e2e` 跑两组 Chrome 测试。先用 `npm run test:changed -- --list` 预览相对 HEAD 的未提交改动影响范围，再决定是否执行 `npm run test:changed`。公共模块和未知依赖可能触发全量，这些入口不能替代阶段末回归。
 - 阶段末统一运行一次 `npm run check` 和一次 `npm test`。独立任务在最终交付时执行一次。失败修复后只复测失败项和受影响范围，补跑因中断未执行的检查。记录全量原结果和定向复测结果，不把单项复测写成全量通过。仅在已有结果因改动失效且无法缩小验证范围，或用户明确要求时重跑全量。
 - CLI 与 Web 使用 `apps/server/dist/` 与 `apps/web/dist/` 产物（`apps/server/dist/cli` 来自 `apps/server/src/`，`apps/web/dist` 来自 `apps/web/`），直接运行前先执行 `npm run build`；测试编译到 `apps/server/build/`。`npm test` 同时运行前端构建、服务端测试、浏览器端到端（需要本机 Chrome，缺失时跳过）与 Vitest。
 - P0 自动测试：`npm run test:harness`；环境准备见 `packages/harness/SETUP.md`。

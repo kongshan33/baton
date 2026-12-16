@@ -1,6 +1,8 @@
 import { symlinkSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Store } from '../../src/store/store.js';
+import { freshRepo } from './repo-template.js';
+import { freshStore } from './fresh-store.js';
 import { Core } from '../../src/core/core.js';
 import { FakeDriver } from '../../src/agents/fake-driver.js';
 import {
@@ -245,59 +247,64 @@ export class ScriptedDriver extends FakeDriver {
     return this.db.prepare('SELECT * FROM corrections ORDER BY rowid').all() as never;
   }
 }
-export function scenario(
-  mode: Mode = 'normal',
-  options: {
-    human?: boolean;
-    reviewers?: boolean;
-    /** Observe review_multiturn=pass for the reviewer so corrections use the same session. */
-    multiturn?: boolean;
-    /** Harness kind of the author (default codex). */
-    authorKind?: 'codex' | 'claude' | 'acp';
-    /** Harness kind of the first reviewer (default claude). */
-    reviewerKind?: 'codex' | 'claude' | 'acp';
-    /** Adds a second, fully verified reviewer integration of this kind after the first. */
-    extraReviewer?: 'codex' | 'claude' | 'acp';
-    /** Only the author holds a verified developer role. */
-    soloDeveloper?: boolean;
-    /** Injected clock for the workflow and core. */
-    now?: () => number;
-    maxRepairs?: number;
-    maxMs?: number;
-    checker?: string[];
-    fixtureRoot?: string;
-    inheritedReviewLink?: boolean;
-  } = {},
-) {
+export const workingCalculator =
+  'def add(a,b):\n    return a+b\ndef multiply(a,b):\n    return a*b\n';
+
+interface ProjectOptions {
+  calculator?: string;
+  reviewers?: boolean;
+  /** Observe review_multiturn=pass for the reviewer so corrections use the same session. */
+  multiturn?: boolean;
+  /** Harness kind of the author (default codex). */
+  authorKind?: 'codex' | 'claude' | 'acp';
+  /** Harness kind of the first reviewer (default claude). */
+  reviewerKind?: 'codex' | 'claude' | 'acp';
+  /** Adds a second, fully verified reviewer integration of this kind after the first. */
+  extraReviewer?: 'codex' | 'claude' | 'acp';
+  /** Only the author holds a verified developer role. */
+  soloDeveloper?: boolean;
+  /** Injected clock for the workflow and core. */
+  now?: () => number;
+  fixtureRoot?: string;
+  inheritedReviewLink?: boolean;
+}
+
+/** Independent repo, store, policy and drivers. RPC suites submit their own first task. */
+export function projectFixture(mode: Mode = 'normal', options: ProjectOptions = {}) {
   const root = resolve(options.fixtureRoot ?? 'work/p0/p3');
   if (!root.startsWith(resolve('work/p0') + '/')) throw new Error('isolated fixture required');
   mkdirSync(root, { recursive: true });
   const dir = mkdtempSync(resolve(root, 'test-')),
     workspace = resolve(dir, 'repo');
-  mkdirSync(workspace);
-  git(workspace, ['init', '-q']);
-  writeFileSync(
-    resolve(workspace, 'calc.py'),
-    'def add(a,b):\n    return a-b\ndef multiply(a,b):\n    return a+b\n',
+  freshRepo(
+    workspace,
+    JSON.stringify(['calculator', options.calculator, options.inheritedReviewLink]),
+    (workspace) => {
+      git(workspace, ['init', '-q']);
+      writeFileSync(
+        resolve(workspace, 'calc.py'),
+        options.calculator ?? 'def add(a,b):\n    return a-b\ndef multiply(a,b):\n    return a+b\n',
+      );
+      git(workspace, ['add', 'calc.py']);
+      if (options.inheritedReviewLink) {
+        mkdirSync(resolve(workspace, 'docs', 'v2'), { recursive: true });
+        symlinkSync('../../calc.py', resolve(workspace, 'docs', 'v2', 'example.py'));
+        git(workspace, ['add', 'docs/v2/example.py']);
+      }
+      git(workspace, ['diff', '--cached', '--stat']);
+      git(workspace, ['diff', '--cached']);
+      git(workspace, [
+        '-c',
+        'user.name=Baton fixture',
+        '-c',
+        'user.email=baton@example.invalid',
+        'commit',
+        '-qm',
+        'test: add isolated review fixture',
+      ]);
+    },
   );
-  git(workspace, ['add', 'calc.py']);
-  if (options.inheritedReviewLink) {
-    mkdirSync(resolve(workspace, 'docs', 'v2'), { recursive: true });
-    symlinkSync('../../calc.py', resolve(workspace, 'docs', 'v2', 'example.py'));
-    git(workspace, ['add', 'docs/v2/example.py']);
-  }
-  git(workspace, ['diff', '--cached', '--stat']);
-  git(workspace, ['diff', '--cached']);
-  git(workspace, [
-    '-c',
-    'user.name=Baton fixture',
-    '-c',
-    'user.email=baton@example.invalid',
-    'commit',
-    '-qm',
-    'test: add isolated review fixture',
-  ]);
-  let store = new Store(resolve(dir, 'control.sqlite'));
+  let store = freshStore(dir);
   const registry = new Registry(store);
   const integrations: [string, 'codex' | 'claude' | 'acp', string][] = [
     ['author', options.authorKind ?? 'codex', '/usr/local/bin/python3'],
@@ -335,18 +342,57 @@ export function scenario(
   const d = factory('author'),
     core = new Core(store, d);
   core.policy('p', 'authorized isolated P3 fixture', [workspace], ['launch', 'deliver']);
+  d.close();
+  let workflow = new Workflow(store, factory, resolve(dir, 'artifacts'), options.now);
+  return {
+    dir,
+    workspace,
+    factory,
+    get store() {
+      return store;
+    },
+    get workflow() {
+      return workflow;
+    },
+    core() {
+      const d = factory('author');
+      return { core: new Core(store, d), driver: d };
+    },
+    restart() {
+      store.close();
+      store = new Store(resolve(dir, 'control.sqlite'));
+      workflow = new Workflow(store, factory, resolve(dir, 'artifacts'), options.now);
+    },
+    close() {
+      store.close();
+      rmSync(dir, { recursive: true, force: true });
+    },
+  };
+}
+
+/** Add the scripted seed task only for tests that exercise it directly. */
+export function scenario(
+  mode: Mode = 'normal',
+  options: ProjectOptions & {
+    human?: boolean;
+    maxRepairs?: number;
+    maxMs?: number;
+    checker?: string[];
+  } = {},
+) {
+  const h = projectFixture(mode, options);
+  const { core, driver } = h.core();
   const task = core.create({
     projectId: 'p',
     goal: 'Implement add and multiply',
     scope: 'calc.py only',
     acceptance: ['adds', 'multiplies'],
-    workspace,
+    workspace: h.workspace,
     maxRepairs: options.maxRepairs ?? 2,
     maxMs: options.maxMs,
   });
-  d.close();
-  let workflow = new Workflow(store, factory, resolve(dir, 'artifacts'), options.now);
-  workflow.configure(task.id, {
+  driver.close();
+  h.workflow.configure(task.id, {
     developer: 'author',
     reviewers: options.extraReviewer ? ['reviewer', 'reviewer2'] : ['reviewer'],
     humanRequired: options.human ?? false,
@@ -363,40 +409,18 @@ export function scenario(
       },
     ],
   });
-  return {
-    dir,
-    workspace,
+  return Object.assign(h, {
     id: task.id,
-    factory,
-    get store() {
-      return store;
-    },
-    get workflow() {
-      return workflow;
-    },
-    core() {
-      const d = factory('author');
-      return { core: new Core(store, d), driver: d };
-    },
     tick() {
-      return workflow.tick(task.id);
+      return h.workflow.tick(task.id);
     },
     run(until?: () => boolean) {
       for (let i = 0; i < 100; i++) {
-        const t = workflow.tick(task.id);
+        const t = h.workflow.tick(task.id);
         if (until?.() || ['DONE', 'FAILED', 'WAITING_INPUT', 'CANCELLED'].includes(t.status))
           return t;
       }
       throw new Error('workflow did not settle');
     },
-    restart() {
-      store.close();
-      store = new Store(resolve(dir, 'control.sqlite'));
-      workflow = new Workflow(store, factory, resolve(dir, 'artifacts'), options.now);
-    },
-    close() {
-      store.close();
-      rmSync(dir, { recursive: true, force: true });
-    },
-  };
+  });
 }

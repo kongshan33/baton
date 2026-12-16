@@ -1,6 +1,8 @@
-import { mergeAcceptance, routingAcceptance } from './trusted-delivery.js';
-
-mergeAcceptance();
-routingAcceptance();
-await import('./slow-check.test.js');
-await import('./operation-recovery.test.js');
+// The focused command and the default suite register exactly the same groups.
+import '../unit/delivery-merge.test.js';
+import '../unit/delivery-conflicts.test.js';
+import '../unit/delivery-recovery.test.js';
+import '../unit/delivery-restart.test.js';
+import '../unit/delivery-routing.test.js';
+import '../unit/delivery-slow-check.test.js';
+import '../unit/delivery-operations.test.js';
