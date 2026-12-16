@@ -66,6 +66,8 @@ const actions = (s: Service) =>
   );
 function today(withReport = false) {
   const projection = todayFixture();
+  // The server includes the report rows in the snapshot digest.
+  if (withReport) projection.snapshotId += '-reported';
   const count = withReport ? 1 : 0;
   projection.counts.acceptance = count;
   projection.counts.inspections = count;
