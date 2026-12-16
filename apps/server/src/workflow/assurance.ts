@@ -107,7 +107,8 @@ export function reportGates(
   });
 }
 
-export function deliveryAssurance(
+/** Shared by the live detail and the delivery report. Inputs are bound to one candidate. */
+export function reportAcceptance(
   store: Store,
   task: Task,
   candidate: (Candidate & { purgedAt?: number | null }) | undefined,
@@ -116,9 +117,8 @@ export function deliveryAssurance(
   review: Review | undefined,
   gates: GateCheckResult[],
   tests: ContractTestEvidence[],
-  waivers: DeliveryAssurance['waivers'],
-  completionWaiverIds?: string[],
-): DeliveryAssurance {
+  approvals?: Approval[],
+) {
   const items: AcceptanceItem[] =
     task.acceptanceItems ??
     task.acceptance.map((text, i) => ({
@@ -190,18 +190,16 @@ export function deliveryAssurance(
       basis = 'review';
       sourceRef = `review:${review.id}`;
     } else if (verify.kind === 'manual' && candidate && pipeline) {
-      const approval = store
-        .all<Approval>('approvals')
-        .find(
-          (a) =>
-            a.taskId === task.id &&
-            a.candidateId === candidate.id &&
-            a.specVersion === task.specVersion &&
-            a.policyVersion === pipeline.policyVersion &&
-            a.inputSeq === pipeline.inputSeq &&
-            !a.ineligibleAt &&
-            a.source.trim(),
-        );
+      const approval = (approvals ??= store.all<Approval>('approvals')).find(
+        (a) =>
+          a.taskId === task.id &&
+          a.candidateId === candidate.id &&
+          a.specVersion === task.specVersion &&
+          a.policyVersion === pipeline.policyVersion &&
+          a.inputSeq === pipeline.inputSeq &&
+          !a.ineligibleAt &&
+          a.source.trim(),
+      );
       if (approval) {
         basis = 'manual';
         sourceRef = `approval:${approval.id}`;
@@ -210,6 +208,31 @@ export function deliveryAssurance(
     const pair = tests.find((t) => t.condition === 'v08_acceptance:' + id)?.pair;
     return { id, text, basis, sourceRef, ...(basis === 'execution' && pair ? { pair } : {}) };
   });
+  return { definitions, executed, acceptance };
+}
+
+export function deliveryAssurance(
+  store: Store,
+  task: Task,
+  candidate: (Candidate & { purgedAt?: number | null }) | undefined,
+  pipeline: Pipeline | undefined,
+  checks: CheckRun[],
+  review: Review | undefined,
+  gates: GateCheckResult[],
+  tests: ContractTestEvidence[],
+  waivers: DeliveryAssurance['waivers'],
+  completionWaiverIds?: string[],
+): DeliveryAssurance {
+  const { definitions, executed, acceptance } = reportAcceptance(
+    store,
+    task,
+    candidate,
+    pipeline,
+    checks,
+    review,
+    gates,
+    tests,
+  );
   const limits = new Map<string, string>();
   if (!task.blindChecks?.length)
     limits.set('blind_checks', tr('契约未绑定盲测', 'No blind check bound to the contract'));

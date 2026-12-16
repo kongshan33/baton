@@ -26,6 +26,10 @@ import type {
   Pipeline,
   ReviewerIndependence,
   RiskLevel,
+  ReportCheck,
+  ReportGate,
+  ReportReviewSummary,
+  ReviewOutput,
   ReportLocator,
   TodayViewControl,
   InspectionFreshness,
@@ -426,9 +430,72 @@ export interface TodayInspection extends TodayRow {
 }
 export interface TaskStageProgress {
   summary: string;
+  /** Set when this step is more specific than the controller phase. */
+  phase?: TaskJournalEntry['phase'];
   startedAt?: number;
   deadline?: number;
   failure?: boolean;
+}
+/** Localized, display-only facts. Never includes raw agent messages or command lines. */
+export interface TaskJournalEntry {
+  id: string;
+  phase: Phase | 'DRAFT' | 'QUEUE' | 'BASELINE' | 'ACCEPTANCE' | 'DELIVERY';
+  at: number;
+  actor: string;
+  source:
+    | 'system'
+    | 'decision'
+    | 'execution'
+    | 'tool'
+    | 'check'
+    | 'review'
+    | 'checkpoint'
+    | 'delivery';
+  tone: 'neutral' | 'info' | 'ok' | 'warn' | 'danger';
+  label: string;
+  details?: string[];
+  target?:
+    | 'contract'
+    | 'routing'
+    | 'checkpoints'
+    | 'workspace'
+    | 'checks'
+    | 'review'
+    | 'acceptance'
+    | 'delivery'
+    | 'diff';
+  candidateId?: string;
+  specVersion: number;
+}
+export interface TaskVerification {
+  candidateId: string | null;
+  specVersion: number;
+  gates?: Pick<ReportGate, 'gateLevel' | 'status'>[];
+  checks: { label: string; status: ReportCheck['status'] }[];
+  baseline: { label: string; status: ReportCheck['status'] }[];
+  review: Pick<ReportReviewSummary, 'required' | 'actual'> & {
+    expected: number;
+    reports: {
+      id: string;
+      independent: boolean;
+      level: 'L0' | ReviewerIndependence | null;
+      verdict: ReviewOutput['verdict'];
+    }[];
+  };
+  acceptance: {
+    id: string;
+    basis: 'execution' | 'review' | 'manual' | 'unknown';
+    status: 'pass' | 'fail' | 'unknown';
+  }[];
+}
+/** Current execution policy only. No grant, answer, or permission to resume. */
+export interface TaskAuthorizationCheck {
+  requestId: string;
+  policyVersion: number | null;
+  launch: boolean;
+  deliver: boolean;
+  workspace: boolean;
+  allowed: boolean;
 }
 export interface TodayProcessing extends TodayRow {
   kind: 'processing';

@@ -200,6 +200,8 @@ import { attemptBudget } from '../domain/attempt-budget.js';
 import { extendAttempt, extensionOffer } from './attempt-extension.js';
 import { retryReview, reviewRetryView } from './review-retry.js';
 import { taskProgress, taskActivity } from './task-progress.js';
+import { taskJournal } from './task-journal.js';
+import { taskAuthorizationCheck, taskEvidence } from './task-verification.js';
 import { reviewTimeoutRetries } from './review-timeout.js';
 import { reviewSplitView, sizeBlock, splitReview } from './review-split.js';
 import { prepareTaskRework } from '../workflow/rework.js';
@@ -2731,7 +2733,6 @@ export class App {
                 (r) => r.specVersion === t.specVersion && !r.invalidatedAt,
               )
             : [];
-          const latestByRule = new Map(currentGateChecks.map((r) => [r.ruleId, r]));
           const allCandidates = this.store
             .all<Candidate>('candidates')
             .filter((candidate) => candidate.taskId === t.id)
@@ -2900,6 +2901,9 @@ export class App {
             channelOf(p) === 'local';
           const budget = attemptBudget(t, f.attempts, pipeline);
           const reviews = this.store.all<Review>('reviews').filter((r) => r.taskId === t.id);
+          const evidence = canReadEvidence
+            ? taskEvidence(this.store, t, pipeline, allCandidates, reviews, currentGateChecks)
+            : undefined;
           const retries = reviewTimeoutRetries(this.directory, t, pipeline, f.attempts);
           return {
             task: linkedRepair && !canReadEvidence ? summary : t,
@@ -2925,7 +2929,8 @@ export class App {
               ? this.store.get<Candidate>('candidates', pipeline.candidateId)?.risk
               : undefined,
             gateChecks: Array.from(
-              latestByRule.values(),
+              evidence?.visibleGates ??
+                new Map(currentGateChecks.map((r) => [r.ruleId, r])).values(),
               ({ id, ruleId, gateLevel, status, blocking, summary, errorKind, offending }) => ({
                 id,
                 ruleId,
@@ -2973,6 +2978,7 @@ export class App {
                 base,
                 specVersion,
                 purpose,
+                kind,
                 createdAt,
                 excluded_generated,
                 scopeViolations,
@@ -2982,6 +2988,7 @@ export class App {
                 base,
                 specVersion,
                 purpose,
+                ...(kind === 'replay' ? { kind } : {}),
                 createdAt,
                 excluded_generated,
                 scopeViolations,
@@ -3003,7 +3010,21 @@ export class App {
             },
             relation: this.store.get<Relation>('relations', t.id) ?? null,
             reviews,
-            progress: taskProgress(this.store, t, undefined, f.attempts),
+            ...(evidence
+              ? {
+                  ...taskJournal(
+                    this.store,
+                    t,
+                    evidence,
+                    f.attempts,
+                    f.requests,
+                    f.effects,
+                    routingDecisions,
+                  ),
+                  verification: evidence.verification,
+                  authorizationCheck: taskAuthorizationCheck(t, f.requests, f.currentPolicy),
+                }
+              : { progress: taskProgress(this.store, t, undefined, f.attempts) }),
             activity: taskActivity(this.store, t, pipeline, f.attempts, reviews, currentGateChecks),
             findings: this.store.all<Finding>('findings').filter((r) => r.taskId === t.id),
           };

@@ -5,7 +5,7 @@ import type { Attempt, GateCheckResult, Phase, Pipeline, Review, Task } from '..
 import type { Store } from '../store/store.js';
 import type { TaskStageProgress } from './types.js';
 
-function phaseName(phase: Phase) {
+export function phaseName(phase: Phase) {
   return {
     PLAN: tr('计划', 'planning'),
     AUTHOR_TESTS: tr('编写验收测试', 'test authoring'),
@@ -17,7 +17,7 @@ function phaseName(phase: Phase) {
   }[phase];
 }
 
-function mergeStep(state: string) {
+export function mergeStep(state: string) {
   const known = new Map([
     ['queued', tr('等待合并', 'Waiting to merge')],
     ['rebasing', tr('正在把改动应用到最新版本', 'Replaying changes on the latest version')],
@@ -34,7 +34,7 @@ function mergeStep(state: string) {
 }
 
 // Only label well-known checks. Arbitrary command text, paths and tool output stay private.
-function checkLabel(id?: string) {
+export function checkLabel(id?: string) {
   return new Map([
     ['npm:build', tr('构建', 'Build')],
     ['npm:build:test', tr('编译测试', 'Compile tests')],
@@ -149,7 +149,7 @@ export function taskProgress(
           ? tr('审查超时，等待确认停写', 'Review timed out. Waiting for stop confirmation')
           : tr('等待确认停写', 'Waiting for stop confirmation'),
     };
-  if (mergeState) return { summary: mergeStep(mergeState) };
+  if (mergeState) return { phase: 'DELIVERY', summary: mergeStep(mergeState) };
   if (t.status === 'FAILED') {
     const reason = budgetFailure(store, t, attempts);
     return reason ? { summary: reason, failure: true } : undefined;
@@ -170,19 +170,21 @@ export function taskProgress(
               )
             : tr('任务已暂停，等待继续', 'Paused. Waiting to resume'),
     };
-  if (t.status === 'WAITING_INPUT')
-    return {
-      summary: store.db
-        .prepare(
-          "SELECT 1 FROM requests WHERE json_extract(doc,'$.taskId')=? AND json_extract(doc,'$.status')='open' AND json_extract(doc,'$.kind')='acceptance'",
-        )
-        .get(t.id)
-        ? tr('等待你验收本次改动', 'Waiting for your acceptance')
-        : tr(
+  if (t.status === 'WAITING_INPUT') {
+    const accepting = store.db
+      .prepare(
+        "SELECT 1 FROM requests WHERE json_extract(doc,'$.taskId')=? AND json_extract(doc,'$.specVersion')=? AND json_extract(doc,'$.status')='open' AND json_extract(doc,'$.kind')='acceptance'",
+      )
+      .get(t.id, t.specVersion);
+    return accepting
+      ? { phase: 'ACCEPTANCE', summary: tr('等待你验收本次改动', 'Waiting for your acceptance') }
+      : {
+          summary: tr(
             `${phaseName(t.phase)}阶段，等待你处理待办`,
             `Waiting for input during ${phaseName(t.phase)}`,
           ),
-    };
+        };
+  }
   if (t.status === 'RECOVERING' || t.pendingReassign)
     return {
       summary: t.pendingReassign
@@ -210,7 +212,20 @@ export function taskProgress(
       : undefined;
   const timing = a ? { startedAt: a.startedAt, deadline: a.deadline } : {};
   const queued = t.status === 'QUEUED';
-  const check = op?.state === 'running' && intentOf(op).action === 'check';
+  const intent = op?.state === 'running' ? intentOf(op) : undefined;
+  const check = !!(
+    p &&
+    intent?.action === 'check' &&
+    intent.recordCheck &&
+    intent.binding?.specVersion === t.specVersion &&
+    intent.binding.inputSeq === t.inputSeq &&
+    intent.binding.policyVersion === p.policyVersion &&
+    intent.binding.checkSetVersion === (p.checkSetVersion ?? null) &&
+    intent.binding.candidateId ===
+      (p.stage === 'develop' || p.acceptanceReplay?.candidateId === p.candidateId
+        ? p.baselineCandidateId
+        : p.candidateId)
+  );
   if (t.phase === 'REVIEW') {
     const current =
       p?.stage === 'review' &&
@@ -233,11 +248,12 @@ export function taskProgress(
     !a &&
     (!queued || !!op || !!p.baselineCandidateId)
   )
-    return { summary: checks(p, true, check) };
+    return { phase: 'BASELINE', summary: checks(p, true, check) };
   if (t.phase === 'VERIFY' && p?.stage === 'check' && (!queued || !!op))
     return { summary: checks(p, false, check) };
   if (queued)
     return {
+      phase: 'QUEUE',
       summary:
         t.phase === 'PLAN'
           ? tr('已排队，等待分配执行者', 'Queued for assignment')
@@ -274,6 +290,14 @@ export function taskProgress(
     FINALIZE: tr('正在核对审查结论与交付条件', 'Verifying the review and delivery requirements'),
   }[t.phase];
   return { summary, ...timing };
+}
+
+export function reviewProblems(store: Store, seriesId: string) {
+  return store.db
+    .prepare(
+      `SELECT at,round,EXISTS(SELECT 1 FROM json_each(errors) WHERE json_extract(value,'$.field')='redlines' AND json_extract(value,'$.kind')='missing') AS missing_redlines FROM review_rounds WHERE review_id=? AND ok=0 ORDER BY round`,
+    )
+    .all(seriesId);
 }
 
 // History is limited to this contract. An ended process alone never means a passed review.
@@ -355,12 +379,7 @@ export function taskActivity(
     );
   }
   for (const id of series) {
-    const rounds = store.db
-      .prepare(
-        `SELECT at,round,EXISTS(SELECT 1 FROM json_each(errors) WHERE json_extract(value,'$.field')='redlines' AND json_extract(value,'$.kind')='missing') AS missing_redlines FROM review_rounds WHERE review_id=? AND ok=0 ORDER BY round`,
-      )
-      .all(id);
-    for (const row of rounds)
+    for (const row of reviewProblems(store, id))
       if (Number(row.round) < 2)
         add(
           Number(row.at),

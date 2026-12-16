@@ -198,21 +198,22 @@ export class Reviews {
       formatError: formatError ?? null,
       responseContract: {
         instruction:
-          'Return ONLY one JSON object. candidate_id and spec_version are fixed below; spec_version is a number. Use each acceptance id (AC-n) exactly once, and each requiredRechecks id exactly once; always include rechecks (an empty array when there are none). New finding ids must not reuse prior ids. Use changes_requested for missing requirements even if tests pass. Do not infer pass from author claims. Use inconclusive if evidence is insufficient.',
+          'Return ONLY one JSON object. candidate_id and spec_version are fixed below; spec_version is a number. Use each acceptance id (AC-n) exactly once, and each requiredRechecks id exactly once; always include rechecks (an empty array when there are none). New finding ids must not reuse prior ids. Use changes_requested for missing requirements even if tests pass. Do not infer pass from author claims. Use inconclusive if evidence is insufficient. Write all human-facing explanations (evidence, reason, trigger, impact, validation) in the same language as contract.goal and contract.acceptance (e.g. concise Chinese when the contract is in Chinese): state the user-visible conclusion or behavior in plain language first, then cite the file:line concisely instead of pasting raw symbol dumps.',
         ...binding,
         change_trace: [
           {
             hunk: 'id from changeHunks',
             target: 'AC ID or explicitly authorized maintenance ID for this file',
             reason:
-              'Explain how these changed lines satisfy the target. For an unrelated hunk use target orphan and verdict changes_requested. Cover each hunk once.',
+              'Plain-language explanation (matching contract language) of how these changed lines satisfy the target. For an unrelated hunk use target orphan and verdict changes_requested. Cover each hunk once.',
           },
         ],
         verdict: 'pass | changes_requested | inconclusive',
         acceptance_results: ids.map((id) => ({
           id,
           status: 'pass | fail | unknown',
-          evidence: 'concrete code location and reasoning',
+          evidence:
+            '1-2 plain-language sentences (matching contract language) stating whether the requirement works as expected and why, with concise file:line reference',
         })),
         findings: [
           {
@@ -220,15 +221,17 @@ export class Reviews {
             severity: 'critical | high | medium | low',
             path: 'relative/file',
             line: 1,
-            trigger: 'specific input',
-            impact: 'observable incorrect behavior',
-            validation: 'suggested independent test',
+            trigger:
+              'plain-language scenario or input that triggers the bug (matching contract language)',
+            impact: 'observable wrong behavior a user sees (matching contract language)',
+            validation: 'concise verification step or test idea (matching contract language)',
           },
         ],
         rechecks: previous.map((f) => ({
           finding_id: f.id,
           status: 'resolved | open',
-          evidence: 'candidate location and verification',
+          evidence:
+            'plain-language confirmation of whether the issue is fixed (matching contract language), with concise file:line reference',
         })),
       },
       bindingReminder: `Your JSON must have candidate_id ${JSON.stringify(c.id)} and spec_version ${c.specVersion}.`,

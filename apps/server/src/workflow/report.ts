@@ -1137,6 +1137,15 @@ type CompletionGate = Gate & {
 
 type ReportCandidate = Candidate & { purgedAt?: number | null };
 
+export function completionGate(store: Store, taskId: string): CompletionGate | undefined {
+  const completion = store.db
+    .prepare(
+      "SELECT body FROM events WHERE task_id=? AND kind='task.completed' ORDER BY cursor DESC LIMIT 1",
+    )
+    .get(taskId);
+  return completion && JSON.parse(String(completion.body)).gate;
+}
+
 /** Explicit human decisions only. A completion or queue entry is not an approval. */
 export function reportApproval(
   store: Store,
@@ -1165,7 +1174,7 @@ export function reportApproval(
 }
 
 /** The original baseline and the optional acceptance replay are separate observations. */
-function boundRuns(
+export function boundRuns(
   store: Store,
   p: Pipeline,
   candidate: ReportCandidate | undefined,
@@ -1194,6 +1203,50 @@ interface ResultFacts {
   review: ReportReviewSummary;
 }
 
+export function reviewRequirement(
+  store: Store,
+  task: Task,
+  p?: Pipeline,
+  candidate?: Candidate,
+  riskTier?: RiskTier | null,
+) {
+  const floor = store.db
+    .prepare(
+      "SELECT json_extract(doc,'$.independentReviewFloor') AS floor FROM authorizations WHERE task_id=? ORDER BY spec_version LIMIT 1",
+    )
+    .get(task.id)?.floor;
+  const high = [riskTier, p?.riskFloor, candidate?.risk?.tier, task.riskLevel].includes('high');
+  const floors = [task.minReviewerIndependence, p?.reviewerFloor, floor, high ? 'L2' : null];
+  const required = (['L3', 'L2', 'L1'] as const).find((level) => floors.includes(level)) ?? null;
+  return { high, floors, required };
+}
+
+export function matchesReportReview(
+  r: Review | undefined,
+  id: string,
+  task: Task,
+  policyVersion: number,
+  candidateId: string,
+): r is Review {
+  return !(
+    !r ||
+    r.id !== id ||
+    r.taskId !== task.id ||
+    r.candidateId !== candidateId ||
+    r.specVersion !== task.specVersion ||
+    r.inputSeq !== task.inputSeq ||
+    r.policyVersion !== policyVersion ||
+    r.ineligibleAt != null ||
+    r.purgedAt != null ||
+    r.placeholder ||
+    !r.valid ||
+    !r.integrationId ||
+    (r.reviewKind === 'same_source' ? !r.sameSourceSettingAtStart : !r.independent) ||
+    r.output?.candidate_id !== candidateId ||
+    r.output.spec_version !== task.specVersion
+  );
+}
+
 function reviewEvidence({ store, task, p, candidate, gate, high, review }: ResultFacts) {
   const { required, evidenceRefs, deviations, missingEvidence } = review;
   const candidateId = candidate.id;
@@ -1209,23 +1262,7 @@ function reviewEvidence({ store, task, p, candidate, gate, high, review }: Resul
         : tr('缺少审查记录', 'Review missing'),
     );
   const valid = reviews.filter((r, i): r is Review => {
-    if (
-      !r ||
-      r.id !== reviewIds[i] ||
-      r.taskId !== task.id ||
-      r.candidateId !== candidateId ||
-      r.specVersion !== task.specVersion ||
-      r.inputSeq !== task.inputSeq ||
-      r.policyVersion !== p.policyVersion ||
-      r.ineligibleAt != null ||
-      r.purgedAt != null ||
-      r.placeholder ||
-      !r.valid ||
-      !r.integrationId ||
-      (r.reviewKind === 'same_source' ? !r.sameSourceSettingAtStart : !r.independent) ||
-      r.output?.candidate_id !== candidateId ||
-      r.output.spec_version !== task.specVersion
-    ) {
+    if (!matchesReportReview(r, reviewIds[i], task, p.policyVersion, candidateId)) {
       missingEvidence.push(
         tr('审查记录缺失或失效', 'Missing or invalid review') + ' · ' + reviewIds[i],
       );
@@ -1474,12 +1511,7 @@ export function reportEvidence(
   task: Task,
   candidateId: string | null,
 ): { review: ReportReviewSummary; digest: string } {
-  const completion = store.db
-    .prepare(
-      "SELECT body FROM events WHERE task_id=? AND kind='task.completed' ORDER BY cursor DESC LIMIT 1",
-    )
-    .get(task.id);
-  const gate: CompletionGate | undefined = completion && JSON.parse(String(completion.body)).gate;
+  const gate = completionGate(store, task.id);
   const candidate = candidateId ? store.get<ReportCandidate>('candidates', candidateId) : undefined;
   const stored = store.get<Pipeline>('pipelines', task.id);
   const p = stored && {
@@ -1488,16 +1520,7 @@ export function reportEvidence(
     checkIds: stored.checkIds ?? [],
     baselineIds: stored.baselineIds ?? [],
   };
-  const floor = store.db
-    .prepare(
-      "SELECT json_extract(doc,'$.independentReviewFloor') AS floor FROM authorizations WHERE task_id=? ORDER BY spec_version LIMIT 1",
-    )
-    .get(task.id)?.floor;
-  const high = [gate?.riskTier, p?.riskFloor, candidate?.risk?.tier, task.riskLevel].includes(
-    'high',
-  );
-  const floors = [task.minReviewerIndependence, p?.reviewerFloor, floor, high ? 'L2' : null];
-  const required = (['L3', 'L2', 'L1'] as const).find((level) => floors.includes(level)) ?? null;
+  const { high, floors, required } = reviewRequirement(store, task, p, candidate, gate?.riskTier);
   const review: ReportReviewSummary = {
     required,
     actual: null,
