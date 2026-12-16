@@ -145,10 +145,11 @@ export function stopOperation(store: Store, owner: string, actor: string) {
   return true;
 }
 
-const workers = new WeakMap<Store, URL>();
+type CheckStartup = (ticket: Ticket) => string | undefined;
+const workers = new WeakMap<Store, { worker: URL; checkStartup?: CheckStartup }>();
 const children = new Set<string>();
-export function enableOperations(store: Store, worker: URL) {
-  workers.set(store, worker);
+export function enableOperations(store: Store, worker: URL, checkStartup?: CheckStartup) {
+  workers.set(store, { worker, checkStartup });
 }
 interface Turn {
   owner: Owner;
@@ -259,17 +260,29 @@ function claim(store: Store, job: NonNullable<Turn['dispatch']>) {
   );
   if (!claimed) return;
   store.fault?.('after_claim');
-  const child = spawn(process.execPath, [fileURLToPath(workers.get(store)!), dir], {
+  const { worker, checkStartup } = workers.get(store)!;
+  const issued = ticket(i);
+  // Only ordinary checks are recorded. Keep startup evidence out of the
+  // operation input, durable intent, claim and result, including on recovery.
+  const startup = i.action === 'check' && i.recordCheck ? checkStartup?.(issued) : undefined;
+  const child = spawn(process.execPath, [fileURLToPath(worker), dir], {
     detached: true,
-    stdio: ['pipe', 'ignore', 'ignore'],
+    stdio: ['pipe', 'ignore', 'ignore', startup ? 'pipe' : 'ignore'],
   });
   children.add(i.id);
   child.once('error', () => children.delete(i.id));
   child.once('exit', () => children.delete(i.id));
-  child.stdin.on('error', () => {
+  child.stdin!.on('error', () => {
     /* An incomplete handoff has no stop receipt. */
   });
-  child.stdin.end(JSON.stringify({ ticket: ticket(i), input }));
+  const pipe = child.stdio[3];
+  if (pipe && 'end' in pipe) {
+    pipe.on('error', () => {
+      /* A missing handoff makes the worker probe for itself. */
+    });
+    pipe.end(startup);
+  }
+  child.stdin!.end(JSON.stringify({ ticket: issued, input, hasStartup: !!startup }));
   child.unref();
 }
 

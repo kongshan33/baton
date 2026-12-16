@@ -77,6 +77,7 @@ import { projectToday, todayNotice } from './today.js';
 import { applyTodayChange, paginateToday, todayMenuCounts } from './today-shared.js';
 import { tr } from '../domain/i18n.js';
 import { prepareRepairWorkspace } from '../workspace/repair-workspace.js';
+import { sandboxSelftestHandoff } from '../workspace/selftest.js';
 import { prepareDeveloperWorkspace, reserveTaskWorkspace } from '../workspace/task-workspace.js';
 import { taskBranch } from '../domain/task-names.js';
 import { Workspaces, changedTreePaths, git } from '../workspace/workspace.js';
@@ -426,7 +427,9 @@ export class App {
     options: AppOptions = {},
   ) {
     this.edits = new MessageEdits(store, () => this.collectReceipts());
-    enableOperations(store, new URL('../workflow/operation-worker.js', import.meta.url));
+    enableOperations(store, new URL('../workflow/operation-worker.js', import.meta.url), (ticket) =>
+      sandboxSelftestHandoff(directory, ticket),
+    );
     this.investigations = new DraftInvestigations(store, directory);
     this.recentSessions = options.recentSessions ?? new RecentSessions();
     this.folderPicker = options.folderPicker ?? new FolderPicker(killGroup, redact);

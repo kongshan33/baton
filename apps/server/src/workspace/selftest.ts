@@ -1,15 +1,21 @@
 import { spawnSync } from 'node:child_process';
 import {
   accessSync,
+  closeSync,
   constants,
+  fstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { sandboxProbe } from './checker-runtime.js';
+import type { Ticket } from '../core/operations.js';
+import { hash } from '../domain/hash.js';
+import { checkerRuntime, sandboxProbe } from './checker-runtime.js';
 import { checkProfile, SEATBELT_EXEC } from '../domain/sandbox.js';
 
 export interface SandboxSelftestRecord {
@@ -107,7 +113,84 @@ function checkCacheWrite() {
 })();
 `;
 
-const memCache = new Map<string, SandboxSelftestRecord>();
+interface Success {
+  key: string;
+  record: SandboxSelftestRecord;
+}
+const memCache = new Map<string, Success>();
+
+// A recreated state directory or replaced runtime invalidates the old probe,
+// even for a long-lived service. Never use a peer result for a host launch.
+function probeKey(state: string, osVersion: string) {
+  try {
+    const root = statSync(state);
+    const { python, script } = checkerRuntime();
+    const runtime = [SEATBELT_EXEC, process.execPath, python, script].map((file) => {
+      const s = statSync(file);
+      return [file, s.dev, s.ino, s.size, s.ctimeMs];
+    });
+    return hash(
+      JSON.stringify([
+        state,
+        root.dev,
+        root.ino,
+        root.birthtimeMs,
+        osVersion,
+        runtime,
+        process.env.BATON_CHECK_PEER,
+        checkProfile({ writable: [state] }),
+        SELFTEST_NODE_SCRIPT,
+      ]),
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/** Only the controller's actual successful probe is eligible. No disk lookup. */
+export function sandboxSelftestHandoff(stateDir: string, ticket: Ticket) {
+  if (process.env.BATON_CHECK_PEER !== undefined || ticket.action !== 'check') return;
+  try {
+    const state = realpathSync(stateDir);
+    const cached = memCache.get(state);
+    if (cached?.record.osVersion && cached.key === probeKey(state, cached.record.osVersion))
+      return JSON.stringify({ parent: process.pid, ticket, cached });
+  } catch {
+    // The normal check will diagnose any missing state or executable.
+  }
+}
+
+/** Only fd 3 from claim(), never job input. ensureSandboxSelftest still checks
+ * the current OS version, runtime and canonical directory before a cache hit. */
+export function receiveSandboxSelftest(stateDir: string, ticket: Ticket) {
+  if (process.env.BATON_CHECK_PEER !== undefined || ticket.action !== 'check') return;
+  try {
+    if (!fstatSync(3).isSocket()) return;
+    let data: string;
+    try {
+      data = readFileSync(3, 'utf8');
+    } finally {
+      closeSync(3);
+    }
+    const { parent, ticket: issued, cached } = JSON.parse(data);
+    if (parent !== process.ppid || JSON.stringify(issued) !== JSON.stringify(ticket)) return;
+    const record = cached.record as SandboxSelftestRecord;
+    if (
+      record.ok !== true ||
+      record.platform !== 'darwin' ||
+      !record.osVersion ||
+      !record.checks.testNet1Denied ||
+      !record.checks.mdnsDenied ||
+      !record.checks.loopbackAllowed ||
+      !record.checks.cacheWriteDenied
+    )
+      return;
+    const state = realpathSync(stateDir);
+    if (cached.key && cached.key === probeKey(state, record.osVersion)) memCache.set(state, cached);
+  } catch {
+    // Absent, truncated, or stale startup evidence always requires a fresh probe.
+  }
+}
 
 export function clearSandboxSelftestMemoryCache(): void {
   memCache.clear();
@@ -138,6 +221,7 @@ export function ensureSandboxSelftest(
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const canonicalState = realpathSync(stateDir);
   const recordPath = resolve(canonicalState, 'sandbox-selftest.json');
+  if (options.force || options.probeRunner) memCache.delete(canonicalState);
 
   if (options.probeRunner) {
     const rec = options.probeRunner();
@@ -146,6 +230,7 @@ export function ensureSandboxSelftest(
   }
 
   if (platform !== 'darwin') {
+    memCache.delete(canonicalState);
     const rec: SandboxSelftestRecord = {
       ok: false,
       platform,
@@ -167,6 +252,7 @@ export function ensureSandboxSelftest(
     if (sandboxBin !== SEATBELT_EXEC) throw new Error('invalid sandbox launcher');
     accessSync(sandboxBin, constants.X_OK);
   } catch {
+    memCache.delete(canonicalState);
     const rec: SandboxSelftestRecord = {
       ok: false,
       platform,
@@ -186,6 +272,7 @@ export function ensureSandboxSelftest(
 
   const osVersion = readOsVersion();
   if (!osVersion) {
+    memCache.delete(canonicalState);
     const rec: SandboxSelftestRecord = {
       ok: false,
       platform,
@@ -204,10 +291,10 @@ export function ensureSandboxSelftest(
   }
 
   // The disk file is an audit record, not authorization to skip a startup self-test.
-  const key = JSON.stringify([canonicalState, sandboxBin, osVersion]);
-  const cached = memCache.get(key);
-  if (!options.force && cached) return cached;
-  memCache.delete(key);
+  const key = probeKey(canonicalState, osVersion);
+  const cached = memCache.get(canonicalState);
+  if (key && cached?.key === key) return cached.record;
+  memCache.delete(canonicalState);
 
   const probeRoot = mkdtempSync(join(canonicalState, 'selftest-'));
   try {
@@ -271,8 +358,8 @@ export function ensureSandboxSelftest(
             }),
           }),
     };
-    if (ok) memCache.set(key, rec);
     writeFileSync(recordPath, JSON.stringify(rec, null, 2), { mode: 0o600 });
+    if (ok && key) memCache.set(canonicalState, { key, record: rec });
     return rec;
   } finally {
     rmSync(probeRoot, { recursive: true, force: true });

@@ -11,6 +11,11 @@ const owners = {
   external: ['packages/harness/adapters.py'],
   appServer: ['packages/harness/sandbox.py', 'packages/harness/supervisor.py'],
   transport: ['packages/harness/sandbox.py', 'packages/harness/runtime/seatbelt_peer.py'],
+  sendSelftest: ['apps/server/src/workspace/selftest.ts', 'apps/server/src/server/app.ts'],
+  receiveSelftest: [
+    'apps/server/src/workspace/selftest.ts',
+    'apps/server/src/workflow/operation-worker.ts',
+  ],
   unchecked: [] as string[],
 };
 function check(file: string, source: string) {
@@ -24,6 +29,8 @@ function check(file: string, source: string) {
   forbid('nativeProbe', /["']sandbox["']\s*,\s*["']--["']|\bcodex\s+sandbox\b/);
   forbid('appServer', /["']app-server["']|\bcodex\s+app-server\b/);
   forbid('external', /["']externalSandbox["']/);
+  forbid('sendSelftest', /\bsandboxSelftestHandoff\b/);
+  forbid('receiveSelftest', /\breceiveSandboxSelftest\b/);
   forbid(
     'transport',
     /(?:\[|\()\s*SEATBELT_EXEC\s*,\s*["']-[pD]["']|(?:spawn(?:Sync)?|execFile(?:Sync)?|Popen|subprocess\.run)\s*\(\s*\[?\s*SEATBELT_EXEC\b/,
@@ -59,6 +66,8 @@ test('Seatbelt architecture guard rejects business code that recreates a launche
     "policy = {'type': 'externalSandbox'}",
     "const args = [SEATBELT_EXEC, '-p', profile]",
     "run('codex sandbox -- true')",
+    'sandboxSelftestHandoff(state, ticket)',
+    'receiveSandboxSelftest(state, ticket)',
     "cmd = [cli, 'app-server']",
   ])
     assert.equal(check('apps/server/src/workflow/example.ts', snippet).length, 1, snippet);
