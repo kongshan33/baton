@@ -38,8 +38,10 @@ export function ImportDiscussionDialog({
   const { tr } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
   const session = useRef(0);
-  const [tab, setTab] = useState<Tab>(projected ? 'paste' : 'push');
+  const [selectedTab, setTab] = useState<Tab | null>(null);
   const [pasteText, setPasteText] = useState('');
+  // Today can identify a legacy server after this dialog has mounted.
+  const tab = selectedTab ?? (projected || pasteText ? 'paste' : 'push');
   const [uncertain, setUncertain] = useState(false);
   const copy = useAction((text: string) => navigator.clipboard.writeText(text));
 
@@ -77,7 +79,7 @@ export function ImportDiscussionDialog({
     if (!el) return;
     if (open && !el.open) {
       session.current++;
-      if (projected) setTab('paste');
+      if (projected) setTab(null);
       el.showModal();
       copy.reset();
       if (!pending) importPaste.reset();

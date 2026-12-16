@@ -9,6 +9,22 @@ function openDialog() {
   return user;
 }
 
+it('chooses the import method after Today loads without losing pasted notes', async () => {
+  const user = userEvent.setup();
+  const props = { projectId: 'p', onClose: vi.fn(), onImported: vi.fn() };
+  const { rerender } = render(<ImportDiscussionDialog {...props} open={false} projected />);
+  rerender(<ImportDiscussionDialog {...props} open projected={false} />);
+  expect(screen.getByRole('tab', { name: '在 Agent 里推送', selected: true })).toBeVisible();
+
+  rerender(<ImportDiscussionDialog {...props} open projected />);
+  await user.type(screen.getByLabelText('粘贴讨论摘要'), '保留内容');
+  rerender(<ImportDiscussionDialog {...props} open projected={false} />);
+  expect(screen.getByLabelText('讨论内容')).toHaveValue('保留内容');
+  await user.click(screen.getByRole('tab', { name: '在 Agent 里推送' }));
+  expect(screen.getByText(/请调用 baton_propose_task/)).toBeVisible();
+  expect(props.onImported).not.toHaveBeenCalled();
+});
+
 it('reports copy success only after a completed write and offers manual copying on rejection', async () => {
   const user = openDialog();
   let finish!: () => void;
