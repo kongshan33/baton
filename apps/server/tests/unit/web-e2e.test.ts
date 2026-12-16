@@ -141,7 +141,8 @@ test(
       const context = await browser.newContext();
       const { page, problems } = await open(context);
       await page.goto(f.host.url);
-      await page.getByRole('heading', { name: /今天交给 Baton 什么/ }).waitFor();
+      await page.getByRole('heading', { name: '今天想完成什么？', exact: true }).waitFor();
+      await page.locator('header[data-connected="true"]').waitFor();
       assert.equal(await page.getByLabel('本地访问令牌').count(), 0);
       assert.deepEqual(problems, []);
       await context.close();
@@ -700,7 +701,7 @@ test(
         assert.equal((await confirm.boundingBox())!.height, 32);
         assert.deepEqual(await page.locator('main h1').evaluate(type), ['22px', '500']);
         assert.deepEqual(await page.locator('main h2').first().evaluate(type), ['16px', '500']);
-        const warning = page.getByText(/这些命令来自仓库文件/);
+        const warning = page.locator('p').filter({ hasText: '这些命令来自仓库文件' });
         const icon = await warning.evaluate(async (el) => {
           const style = getComputedStyle(el, '::before');
           const image = new Image();
@@ -1185,7 +1186,7 @@ test(
         const { page, problems } = await open(context);
         await page.goto(f.link());
         await page
-          .getByRole('heading', { name: /今天交给 Baton 什么/ })
+          .getByRole('heading', { name: '今天想完成什么？', exact: true })
           .waitFor({ timeout: 10000 });
 
         // Open SettingsView
