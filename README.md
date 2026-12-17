@@ -96,31 +96,37 @@ Start from a plain goal, import a discussion via MCP (`baton_propose_task`) or p
 
 ![Today Command Center](docs/assets/screenshots/en/01-today.png)
 
-### 2. Contract-First Authorization (`Task Draft`)
+### 2. Chat-Native Task Delegation & Draft Card (`Codex` + MCP)
+
+Propose a task directly from your coding agent chat over MCP (`baton_propose_task`) and render the interactive **Baton Draft Snapshot** card inline (`baton_draft_card`). You can expand and check off acceptance criteria as read right inside Codex without triggering execution, then click **Review in Web** to open the exact same draft revision in the Web Command Center for final confirmation.
+
+![Proposing a Baton Draft and Opening the Checklist Card in Codex](docs/assets/screenshots/en/07-codex-draft-card.png)
+
+### 3. Contract-First Authorization (`Task Draft`)
 
 Before any worktree is created or any file is modified, Baton locks in `scope_paths`, invariants, acceptance criteria with explicit verification bindings (`Command` or `Independent review`), risk level, attempt budget, and L2/L3 role preflight readiness. Saving edits and confirming execution are separate, revision-bound decisions.
 
 ![Draft Contract Confirmation](docs/assets/screenshots/en/02-draft-contract.png)
 
-### 3. Isolated Execution & Live Progress (`Task Details`)
+### 4. Isolated Execution & Live Progress (`Task Details`)
 
 Each development attempt runs in an isolated Git worktree with a readable local branch (`baton/<slug>`), supervised by a Python process-tree guard (`packages/harness/`) with verified stop-write quiescence. Task Details displays the live pipeline stage, attempt deadline, recent activity, execution journal, and turn checkpoints.
 
 ![Running Task Details](docs/assets/screenshots/en/03-task-detail.png)
 
-### 4. Programmatic Gates & Independent Review (`Delivery Report`)
+### 5. Programmatic Gates & Independent Review (`Delivery Report`)
 
 Once the developer confirms stop-write, Baton freezes the candidate and evaluates three programmatic gates — **G1** Scope & Integrity (path boundaries, hunk attribution, AST rules), **G2** Semantics & Contract (policy trust root, optional `snapshot_replay` / `sql_explain` plugins), and **G3** Offline Sandbox Tests — then routes to a certified **independent cross-harness reviewer** (`L2`/`L3`, excluding the author's harness/model family) with candidate-bound structured JSON schemas and four redline checks.
 
 ![Evidence-Backed Delivery Report](docs/assets/screenshots/en/04-delivery-report.png)
 
-### 5. Serialized Merge Queue & Verifiable Receipts (`Merge Queue`)
+### 6. Serialized Merge Queue & Verifiable Receipts (`Merge Queue`)
 
 Reaching `DONE` never mutates your target branch automatically. When you explicitly enqueue a candidate, Baton replays changes if the target branch moved, reruns all required checks, demands independent review for any conflict resolution, executes Git hooks without bypassing them, supports non-interactive GPG signing (`gpg-nopin`), pushes fast-forward only, and records **Enqueued**, **Merge Commit**, **Remote Push**, and **Local Sync** separately — with SHA-256 commit trailers verifiable offline via `baton verify <commit>`.
 
 ![Merge Queue and Delivery Receipt](docs/assets/screenshots/en/05-merge-queue.png)
 
-### 6. Certified Multi-Agent Fleet (`Agent Fleet`)
+### 7. Certified Multi-Agent Fleet (`Agent Fleet`)
 
 Built-in adapters for **Claude Code** and **Codex**, plus generic **ACP** onboarding (such as Antigravity). Local CLI discovery is strictly separated from runtime fingerprint-bound role certification (`Developer`, `Independent Reviewer`, `QA Author`). Changing supervisor scripts or tool versions invalidates stale certifications automatically.
 

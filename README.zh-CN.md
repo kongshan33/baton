@@ -96,31 +96,37 @@ flowchart TD
 
 ![今天指挥台](docs/assets/screenshots/zh/01-today.png)
 
-### 2. 契约先行与启动前核对（任务草稿）
+### 2. 对话内发起任务与草稿核对卡（Codex + MCP）
+
+在 Codex 等支持 MCP 的对话客户端中，可以直接用自然语言通过 `baton_propose_task` 发起任务草稿，并调用 `baton_draft_card` 在原处渲染交互式 **Baton 草稿快照**卡片。你可以直接在聊天里展开并逐项勾选核对验收条件（勾选仅表示已读，绝不自动启动执行），确认无误后点击「在 Web 核对」直达同版本草稿页完成最终授权。
+
+![在 Codex 对话中发起 Baton 草稿并调起核对卡](docs/assets/screenshots/zh/07-codex-draft-card.png)
+
+### 3. 契约先行与启动前核对（任务草稿）
 
 在创建 worktree 或发生任何文件写入前，明确锁定修改范围（`scope_paths`）、不变量、逐项验收条件及其验证方式（命令检查 / 独立审查）、风险级别、执行预算，并实时预检开发与 `L2`/`L3` 独立审查组合。保存编辑与确认启动分开绑定草稿版本。
 
 ![任务草稿与启动前核对](docs/assets/screenshots/zh/02-draft-contract.png)
 
-### 3. 隔离执行与实时进展（任务详情）
+### 4. 隔离执行与实时进展（任务详情）
 
 每次开发尝试都在独立的 Git worktree 与可读本地分支（`baton/<短名>`）中运行，由 Python 进程树监管器（`packages/harness/`）全程监控并在结束或取消时确认停写。任务详情展示当前流水线阶段、本次执行截止时间、最新进展、按阶段分组的执行记录与回合检查点。
 
 ![运行中的任务详情](docs/assets/screenshots/zh/03-task-detail.png)
 
-### 4. 三道程序化门禁与独立审查（交付汇报）
+### 5. 三道程序化门禁与独立审查（交付汇报）
 
 确认执行者停写后，Baton 冻结候选并执行三道程序化检查——**G1 边界与防作弊**（范围路径、改动块归属、AST 规则）、**G2 语义与契约**（基线策略信任根、可选 `snapshot_replay` / `sql_explain` 插件）、**G3 沙箱测试**（离线必需检查），再派发给经过认证的**独立跨 Harness / 异构模型族审查者**（`L2`/`L3`，强制排除作者 harness 与同族模型），结合候选专属 JSON Schema 与四条红线逐项核验。
 
 ![证据驱动的交付汇报](docs/assets/screenshots/zh/04-delivery-report.png)
 
-### 5. 串行合并队列与分账交付回执（合并队列）
+### 6. 串行合并队列与分账交付回执（合并队列）
 
 任务到达 `DONE` 不会自动改写目标分支。由用户在指挥台显式加入合并队列后，若目标分支前进则自动重放差异并重跑全部必需检查，冲突解决必须重新经过独立审查；支持不跳过 Git 钩子、无提示 GPG 签名（`gpg-nopin`）与只快进推送，并分别记录**已入队**、**已生成合并提交**、**远端已收到**与**本地已同步**，提交附带可由 `baton verify <commit>` 离线核验的 SHA-256 证据 Trailer。
 
 ![合并队列与交付回执](docs/assets/screenshots/zh/05-merge-queue.png)
 
-### 6. 多 Agent 舰队与指纹绑定认证（Agent 舰队）
+### 7. 多 Agent 舰队与指纹绑定认证（Agent 舰队）
 
 内置 **Claude Code** 与 **Codex** 适配器，并支持接入任意兼容 **ACP 协议** 的 Agent（如 Antigravity）。本机工具发现与按运行时指纹绑定的角色实测认证（开发、独立审查、QA 撰写者）严格分开；工具版本或监管脚本变化时自动使旧认证失效并提示重测。
 
